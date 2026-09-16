@@ -1,0 +1,979 @@
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { chmodSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
+import {
+  commandSchema, commandMetadataSchema, eventSchema, machineSchema, resultSchema, sessionSchema, toolDetailsSchema,
+  type BridgeEvent, type Command, type CommandMetadata, type CommandResult, type Machine, type Session, type ToolDetails,
+} from "./protocol.js";
+import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "./event-public.js";
+
+const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
+const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
+const MACHINE_CONTACT_PERSIST_MS = 60000;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "browser_sessions", "store_meta"] as const;
+
+export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
+  const { id, sessionId, generation, kind } = command;
+  return commandMetadataSchema.parse({
+    id, sessionId, generation, kind,
+    ...(kind === "prompt" && command.mode !== undefined ? { mode: command.mode } : {}),
+  });
+}
+
+export function commandFingerprint(command: Command): string {
+  const parsed = commandSchema.parse(command);
+  return createHash("sha256").update(JSON.stringify([
+    parsed.id, parsed.sessionId, parsed.generation, parsed.kind,
+    parsed.kind === "interrupt" ? null : parsed.text,
+    parsed.kind === "prompt" ? parsed.mode ?? null : null,
+  ])).digest("hex");
+}
+
+export function compactCommandRow(body: string, resultBody: string, fingerprint?: string): { body: string; result: string; fingerprint: string } {
+  const value: unknown = JSON.parse(body);
+  const result = resultSchema.parse(JSON.parse(resultBody));
+  const full = commandSchema.safeParse(value);
+  const metadata = full.success ? commandMetadata(full.data) : commandMetadataSchema.parse(value);
+  if (metadata.id !== result.commandId || metadata.sessionId !== result.sessionId || metadata.generation !== result.generation) {
+    throw new Error("Stored command receipt target mismatch");
+  }
+  const canonical = full.success ? commandFingerprint(full.data) : fingerprint;
+  if (!canonical || !/^[a-f0-9]{64}$/.test(canonical) || (fingerprint && fingerprint !== canonical)) {
+    throw new Error("Stored command fingerprint is missing or invalid");
+  }
+  if (result.status === "queued" && !full.success) throw new Error("Queued command delivery body is missing");
+  return {
+    body: JSON.stringify(result.status === "queued" && full.success ? full.data : metadata),
+    result: JSON.stringify(result), fingerprint: canonical,
+  };
+}
+
+export interface StoredCommand {
+  command: CommandMetadata;
+  pendingCommand?: Command | undefined;
+  fingerprint: string;
+  result: CommandResult;
+}
+
+export interface StoredEvent { sequence: number; event: BridgeEvent }
+export interface HistoryOptions {
+  after?: number;
+  before?: number;
+  tail?: boolean;
+  generation?: string;
+  view?: "all" | "conversation" | "activity" | "terminal" | "user";
+  visible?: boolean;
+  compact?: boolean;
+  snapshot?: number;
+  limit?: number;
+}
+export interface HistoryPage {
+  events: StoredEvent[];
+  cursor: number;
+  oldestCursor: number | null;
+  hasEarlier: boolean;
+  hasMore: boolean;
+  highWatermark: number;
+}
+export interface UserMessageEntry {
+  sequence: number;
+  id: string;
+  sessionId: string;
+  generation: string;
+  timestamp: string;
+  preview: string;
+}
+export interface UserMessagesPage {
+  messages: UserMessageEntry[];
+  cursor: number;
+  oldestCursor: number | null;
+  hasEarlier: boolean;
+  hasMore: boolean;
+  highWatermark: number;
+}
+export interface SearchOptions {
+  q: string;
+  after?: number;
+  before?: number;
+  tail?: boolean;
+  generation?: string;
+  snapshot?: number;
+  limit?: number;
+}
+export interface SyncOptions {
+  after: number;
+  usersAfter: number;
+  q?: string;
+  searchAfter?: number;
+  generation?: string;
+  limit?: number;
+}
+export interface SyncPage {
+  events: HistoryPage;
+  users: UserMessagesPage;
+  search?: HistoryPage;
+  highWatermark: number;
+}
+export interface StoredToolDetails {
+  tool: ToolDetails;
+  generation: string;
+  hasRecordedContent: boolean;
+}
+export interface ToolDetailsLookup {
+  status: "found" | "missing";
+  stored?: StoredToolDetails;
+}
+export interface BrowserSession {
+  sessionHash: string;
+  credentialFingerprint: string;
+  expiresAt: string;
+}
+export type StoreChange =
+  | { type: "sessions" }
+  | { type: "events"; sessionId: string }
+  | { type: "commands" };
+interface ProjectionWriter {
+  insertProjection: StatementSync;
+  insertSearch: StatementSync;
+}
+type SearchRow = ReturnType<StatementSync["all"]>[number];
+
+export class BridgeStore {
+  private readonly db: DatabaseSync;
+  private readonly projectionVersion = "9";
+  private readonly changeListeners = new Set<(change: StoreChange) => void>();
+  private readonly connectedMachines = new Map<string, { lastSeenAt: string; persistedAt: number }>();
+
+  constructor(path: string, private readonly options: { history?: boolean } = {}) {
+    this.db = new DatabaseSync(path);
+    if (path !== ":memory:") chmodSync(path, 0o600);
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA busy_timeout=5000;
+      PRAGMA temp_store=MEMORY;
+      PRAGMA cache_size=-65536;
+      PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
+      INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
+      CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `);
+    if (options.history !== false) this.db.exec(`
+      CREATE TABLE IF NOT EXISTS events (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+        session_id TEXT NOT NULL, body TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS events_session ON events(session_id, sequence);
+      CREATE INDEX IF NOT EXISTS events_pending ON events(sequence) WHERE delivered=0;
+      CREATE INDEX IF NOT EXISTS events_generation ON events(session_id, json_extract(body, '$.generation'), sequence);
+      CREATE INDEX IF NOT EXISTS events_message_type ON events(session_id, json_extract(body, '$.generation'), json_extract(body, '$.type'), sequence);
+      CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS event_projection (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT UNIQUE NOT NULL,
+        session_id TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        type TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        visible INTEGER NOT NULL,
+        category TEXT NOT NULL,
+        is_user_index INTEGER NOT NULL,
+        public_text TEXT NOT NULL,
+        search_text TEXT NOT NULL,
+        search_indexed INTEGER NOT NULL DEFAULT 0,
+        compact_body TEXT NOT NULL,
+        tool_call_id TEXT,
+        tool_name TEXT,
+        agent_id TEXT,
+        parent_tool_call_id TEXT,
+        status TEXT,
+        success INTEGER,
+        started_at TEXT,
+        ended_at TEXT,
+        has_tool_details INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS event_projection_scope ON event_projection(session_id, generation, category, visible, sequence);
+      CREATE INDEX IF NOT EXISTS event_projection_session ON event_projection(session_id, sequence);
+      CREATE INDEX IF NOT EXISTS event_projection_user ON event_projection(session_id, generation, is_user_index, sequence);
+      CREATE INDEX IF NOT EXISTS event_projection_tool ON event_projection(session_id, tool_call_id, generation, agent_id, sequence);
+      CREATE INDEX IF NOT EXISTS event_projection_unindexed ON event_projection(session_id, search_indexed, sequence);
+      CREATE VIRTUAL TABLE IF NOT EXISTS event_search USING fts5(search_text, content='', tokenize='trigram');
+      CREATE TABLE IF NOT EXISTS tool_details (
+        session_id TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL DEFAULT '',
+        first_sequence INTEGER NOT NULL,
+        last_sequence INTEGER NOT NULL,
+        details_body TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(session_id, generation, tool_call_id, agent_id)
+      );
+      CREATE INDEX IF NOT EXISTS tool_details_lookup ON tool_details(session_id, tool_call_id, generation, agent_id, last_sequence);
+      DROP TRIGGER IF EXISTS sessions_delete_private_projection;
+      DROP TRIGGER IF EXISTS events_delete_private_projection;
+      CREATE TRIGGER sessions_delete_private_projection
+      AFTER DELETE ON sessions BEGIN
+        DELETE FROM events WHERE session_id=OLD.id;
+        DELETE FROM event_projection WHERE session_id=OLD.id;
+        DELETE FROM tool_details WHERE session_id=OLD.id;
+      END;
+      CREATE TRIGGER events_delete_private_projection
+      AFTER DELETE ON events BEGIN
+        INSERT INTO event_search(event_search,rowid,search_text)
+          SELECT 'delete', OLD.sequence, search_text FROM event_projection WHERE sequence=OLD.sequence AND search_text<>'';
+        DELETE FROM event_projection WHERE sequence=OLD.sequence;
+        DELETE FROM tool_details
+          WHERE session_id=OLD.session_id
+            AND tool_call_id=COALESCE(json_extract(OLD.body, '$.data.toolCallId'), '');
+      END;
+    `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS commands (
+        id TEXT PRIMARY KEY, body TEXT NOT NULL, result TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS browser_sessions (
+        session_hash TEXT PRIMARY KEY,
+        credential_fingerprint TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS browser_sessions_expires ON browser_sessions(expires_at);
+    `);
+    if (!this.db.prepare("PRAGMA table_info(commands)").all().some((column) => column.name === "fingerprint")) {
+      this.db.exec("ALTER TABLE commands ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const update = this.db.prepare("UPDATE commands SET body=?,result=?,fingerprint=? WHERE id=?");
+      for (const row of this.db.prepare("SELECT id,body,result,fingerprint FROM commands WHERE fingerprint='' OR json_type(body,'$.text') IS NOT NULL").iterate()) {
+        const compact = compactCommandRow(String(row.body), String(row.result), String(row.fingerprint) || undefined);
+        update.run(compact.body, compact.result, compact.fingerprint, String(row.id));
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      this.db.close();
+      throw error;
+    }
+    if (options.history !== false) {
+      this.ensureProjectionVersion();
+      this.backfillProjections();
+      this.backfillAgentMetadata();
+    }
+  }
+
+  notifyHistoryChanged(sessionId: string): void {
+    this.changed({ type: "events", sessionId });
+  }
+
+  notifyHistory(sessionId: string): void {
+    this.notifyHistoryChanged(sessionId);
+  }
+
+  private requireHistory(): void {
+    if (this.options.history === false) throw new Error("Persistent history is disabled; use the native history source");
+  }
+
+  putSession(session: Session): void {
+    const previous = this.changeListeners.size ? this.getSession(session.id) : undefined;
+    this.db.prepare("INSERT INTO sessions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body")
+      .run(session.id, JSON.stringify(session));
+    this.db.prepare("INSERT OR IGNORE INTO machines(id) VALUES (?)").run(session.machineId);
+    if (!previous || !isDeepStrictEqual({ ...previous, updatedAt: undefined }, { ...session, updatedAt: undefined })) {
+      this.changed({ type: "sessions" });
+    }
+  }
+
+  onChange(listener: (change: StoreChange) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => { this.changeListeners.delete(listener); };
+  }
+
+  private changed(change: StoreChange): void {
+    for (const listener of this.changeListeners) {
+      try { listener(change); }
+      catch {
+        // An observer cannot turn an already committed write into a failed mutation.
+        console.error("[abr-store] change listener failed");
+      }
+    }
+  }
+
+  getSession(id: string): Session | undefined {
+    const row = this.db.prepare("SELECT body FROM sessions WHERE id=?").get(id);
+    return row ? sessionSchema.parse(JSON.parse(String(row.body))) : undefined;
+  }
+
+  sessions(): Session[] {
+    return this.db.prepare("SELECT body FROM sessions ORDER BY id").all()
+      .map((row) => sessionSchema.parse(JSON.parse(String(row.body))));
+  }
+
+  machines(): Machine[] {
+    return this.db.prepare("SELECT id,hostname,last_seen_at FROM machines ORDER BY id").all().map((row) => {
+      const id = String(row.id);
+      const contact = this.connectedMachines.get(id);
+      const lastSeenAt = contact?.lastSeenAt ?? row.last_seen_at;
+      return machineSchema.parse({
+        id, connected: contact !== undefined,
+        ...(row.hostname === null ? {} : { hostname: row.hostname }),
+        ...(lastSeenAt === null ? {} : { lastSeenAt }),
+      });
+    });
+  }
+
+  registerMachine(id: string, hostname?: string): void {
+    const previous = this.db.prepare("SELECT hostname FROM machines WHERE id=?").get(id);
+    if (this.connectedMachines.has(id) && (hostname === undefined || hostname === previous?.hostname)) {
+      this.touchMachine(id);
+      return;
+    }
+    const now = new Date();
+    this.db.prepare(`INSERT INTO machines(id,hostname,last_seen_at) VALUES (?,?,?)
+      ON CONFLICT(id) DO UPDATE SET hostname=COALESCE(excluded.hostname,machines.hostname), last_seen_at=excluded.last_seen_at`)
+      .run(id, hostname ?? null, now.toISOString());
+    this.connectedMachines.set(id, { lastSeenAt: now.toISOString(), persistedAt: now.getTime() });
+    this.changed({ type: "sessions" });
+  }
+
+  touchMachine(id: string): void {
+    const contact = this.connectedMachines.get(id);
+    if (!contact) return;
+    const now = new Date();
+    contact.lastSeenAt = now.toISOString();
+    // Keep live HTTP reads current without writing every event/pong or refreshing the browser inventory.
+    if (now.getTime() - contact.persistedAt >= MACHINE_CONTACT_PERSIST_MS) {
+      this.db.prepare("UPDATE machines SET last_seen_at=? WHERE id=?").run(contact.lastSeenAt, id);
+      contact.persistedAt = now.getTime();
+    }
+  }
+
+  disconnectMachine(id: string): void {
+    const contact = this.connectedMachines.get(id);
+    if (!contact) return;
+    if (Date.parse(contact.lastSeenAt) !== contact.persistedAt) {
+      this.db.prepare("UPDATE machines SET last_seen_at=? WHERE id=?").run(contact.lastSeenAt, id);
+    }
+    this.connectedMachines.delete(id);
+    this.changed({ type: "sessions" });
+  }
+
+  offline(machineId?: string): Session[] {
+    const changed: Session[] = [];
+    for (const session of this.sessions()) {
+      if (session.connected && (!machineId || session.machineId === machineId)) {
+        const offline = { ...session, connected: false, activity: "unknown" as const, updatedAt: new Date().toISOString() };
+        this.putSession(offline);
+        changed.push(offline);
+      }
+    }
+    return changed;
+  }
+
+  addEvent(event: BridgeEvent): boolean {
+    this.requireHistory();
+    const body = JSON.stringify(event);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.db.prepare("INSERT OR IGNORE INTO events(id,session_id,body) VALUES (?,?,?)")
+        .run(event.id, event.sessionId, body);
+      if (result.changes !== 1) {
+        const existing = this.db.prepare("SELECT body FROM events WHERE id=?").get(event.id);
+        if (String(existing?.body ?? "") !== body) throw new Error("Event ID was reused with different content");
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.projectStoredEvent(Number(result.lastInsertRowid), event, this.projectionWriter());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.changed({ type: "events", sessionId: event.sessionId });
+    return true;
+  }
+
+  addEvents(events: BridgeEvent[]): number {
+    this.requireHistory();
+    let added = 0;
+    const changedSessions = new Set<string>();
+    const existingStatement = this.db.prepare("SELECT body FROM events WHERE id=?");
+    const insertStatement = this.db.prepare("INSERT OR IGNORE INTO events(id,session_id,body) VALUES (?,?,?)");
+    const writer = this.projectionWriter();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const event of events) {
+        const body = JSON.stringify(event);
+        const result = insertStatement.run(event.id, event.sessionId, body);
+        if (result.changes === 1) {
+          this.projectStoredEvent(Number(result.lastInsertRowid), event, writer);
+          added++;
+          changedSessions.add(event.sessionId);
+        } else {
+          const existing = existingStatement.get(event.id);
+          if (String(existing?.body ?? "") !== body) throw new Error("Event ID was reused with different content");
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const sessionId of changedSessions) this.changed({ type: "events", sessionId });
+    return added;
+  }
+
+  events(sessionId: string, after = 0, limit = 100): StoredEvent[] {
+    return this.history(sessionId, { after, limit }).events;
+  }
+
+  history(sessionId: string, options: HistoryOptions = {}): HistoryPage {
+    this.requireHistory();
+    const limit = options.limit ?? 100;
+    const reversed = options.tail === true || options.before !== undefined;
+    const scope = this.projectionScope(sessionId, options);
+    const upper = this.capturedHighWatermark(scope, options.snapshot);
+    const boundary = options.before !== undefined ? " AND p.sequence<?" : options.tail ? "" : " AND p.sequence>?";
+    const values: (string | number)[] = [...scope.values, upper];
+    if (options.before !== undefined) values.push(options.before);
+    else if (!options.tail) values.push(options.after ?? 0);
+    // Older compact rows omitted lifecycle reasons. Repair only selected rows in memory, without a journal migration.
+    const bodyColumn = options.compact
+      ? `CASE WHEN p.type IN (${LIFECYCLE_REPROJECT_SQL}) THEN e.body ELSE p.compact_body END` : "e.body";
+    const rows = this.db.prepare(`SELECT p.sequence,${bodyColumn} AS body FROM event_projection p JOIN events e ON e.sequence=p.sequence WHERE ${scope.sql} AND p.sequence<=?${boundary} ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
+      .all(...values, limit + 1);
+    const selected = rows.slice(0, limit);
+    if (reversed) selected.reverse();
+    const events = selected.map((row) => {
+      const event = eventSchema.parse(JSON.parse(String(row.body)));
+      return { sequence: Number(row.sequence), event: options.compact
+        ? LIFECYCLE_REPROJECT_TYPES.has(event.type) ? compactPublicEvent(publicEvent(event)) : event : publicEvent(event) };
+    });
+    const oldestCursor = events[0]?.sequence ?? null;
+    const hasEarlier = reversed ? rows.length > limit : oldestCursor !== null &&
+      Boolean(this.db.prepare(`SELECT 1 FROM event_projection p WHERE ${scope.sql} AND p.sequence<=? AND p.sequence<? LIMIT 1`).get(...scope.values, upper, oldestCursor));
+    return {
+      events, cursor: events.at(-1)?.sequence ?? options.after ?? 0,
+      oldestCursor, hasEarlier, hasMore: !reversed && rows.length > limit,
+      highWatermark: upper,
+    };
+  }
+
+  userMessages(sessionId: string, options: Omit<HistoryOptions, "view" | "compact" | "visible"> = {}): UserMessagesPage {
+    const page = this.history(sessionId, { ...options, view: "user", visible: true, compact: true });
+    return {
+      messages: page.events.map(({ sequence, event }) => ({
+        sequence, id: event.id, sessionId: event.sessionId, generation: event.generation,
+        timestamp: event.timestamp, preview: preview(messageText(event.data)),
+      })).filter((message) => message.preview.length > 0),
+      cursor: page.cursor,
+      oldestCursor: page.oldestCursor,
+      hasEarlier: page.hasEarlier,
+      hasMore: page.hasMore,
+      highWatermark: page.highWatermark,
+    };
+  }
+
+  search(sessionId: string, options: SearchOptions): HistoryPage {
+    this.requireHistory();
+    const limit = options.limit ?? 100;
+    const q = options.q.trim();
+    const tail = options.tail === true || (options.tail === undefined && options.after === undefined && options.before === undefined);
+    const reversed = tail || options.before !== undefined;
+    const scope = this.projectionScope(sessionId, {
+      ...(options.generation === undefined ? {} : { generation: options.generation }),
+      visible: true,
+    });
+    const upper = this.capturedHighWatermark(scope, options.snapshot);
+    const boundary = options.before !== undefined ? " AND p.sequence<?" : tail ? "" : " AND p.sequence>?";
+    const boundaryValue = options.before ?? options.after ?? 0;
+    const lower = q.toLocaleLowerCase();
+    const rows = shouldUseFts(lower)
+      ? this.searchRowsWithFts(lower, scope, upper, boundary, boundaryValue, tail, reversed, limit)
+      : this.db.prepare(`SELECT p.sequence,p.compact_body AS body FROM event_projection p
+        WHERE instr(p.search_text, ?) > 0 AND ${scope.sql} AND p.sequence<=?${boundary}
+        ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
+        .all(...searchBoundaryValues(lower, scope.values, upper, boundaryValue, tail), limit + 1);
+    const selected = rows.slice(0, limit);
+    if (reversed) selected.reverse();
+    const original = this.db.prepare("SELECT body FROM events WHERE sequence=?");
+    const events = selected.map((row) => {
+      const event = eventSchema.parse(JSON.parse(String(row.body)));
+      const data = event.data;
+      let text = [data.content, data.toolName, data.argumentsPreview, data.outputPreview, data.errorPreview]
+        .find((value): value is string => typeof value === "string" && value.toLocaleLowerCase().includes(lower));
+      if (text === undefined) {
+        const source = original.get(Number(row.sequence));
+        if (!source) throw new Error("Search result references a missing event");
+        text = projectEvent(eventSchema.parse(JSON.parse(String(source.body)))).publicText;
+      }
+      return {
+        sequence: Number(row.sequence),
+        event: addSearchPreview(event, text, lower),
+      };
+    });
+    const oldestCursor = events[0]?.sequence ?? null;
+    const earlier = !reversed && oldestCursor !== null && (options.after ?? 0) > 0
+      ? this.hasSearchMatchBefore(scope, upper, q, oldestCursor)
+      : false;
+    return {
+      events,
+      cursor: events.at(-1)?.sequence ?? options.after ?? 0,
+      oldestCursor,
+      hasEarlier: reversed ? rows.length > limit : earlier,
+      hasMore: !reversed && rows.length > limit,
+      highWatermark: upper,
+    };
+  }
+
+  sync(sessionId: string, options: SyncOptions): SyncPage {
+    const limit = options.limit ?? 200;
+    const generationOption = options.generation === undefined ? {} : { generation: options.generation };
+    const scope = this.projectionScope(sessionId, { ...generationOption, visible: true });
+    const highWatermark = this.capturedHighWatermark(scope, undefined);
+    const events = this.history(sessionId, {
+      after: options.after,
+      limit,
+      visible: true,
+      compact: true,
+      snapshot: highWatermark,
+      ...generationOption,
+    });
+    const users = this.userMessages(sessionId, {
+      after: options.usersAfter,
+      limit,
+      snapshot: highWatermark,
+      ...generationOption,
+    });
+    const search = options.q?.trim()
+      ? this.search(sessionId, {
+        q: options.q,
+        after: options.searchAfter ?? 0,
+        limit,
+        snapshot: highWatermark,
+        ...generationOption,
+      })
+      : undefined;
+    return { events, users, ...(search ? { search } : {}), highWatermark };
+  }
+
+  publicEvent(sessionId: string, eventId: string): StoredEvent | undefined {
+    this.requireHistory();
+    const row = this.db.prepare("SELECT sequence,body FROM events WHERE session_id=? AND id=?").get(sessionId, eventId);
+    return row ? { sequence: Number(row.sequence), event: publicEvent(eventSchema.parse(JSON.parse(String(row.body)))) } : undefined;
+  }
+
+  toolDetails(sessionId: string, toolCallId: string, options: { generation?: string; agentId?: string } = {}): ToolDetailsLookup {
+    this.requireHistory();
+    const scope = ["session_id=?", "tool_call_id=?"];
+    const values: (string | number)[] = [sessionId, toolCallId];
+    if (options.generation !== undefined) { scope.push("generation=?"); values.push(options.generation); }
+    if (options.agentId !== undefined) { scope.push("agent_id=?"); values.push(options.agentId); }
+    const mergeGenerations = options.generation === undefined && this.getSession(sessionId)?.adapter === "extension";
+    const groups = new Map<string, { generation: string; lastSequence: number; tool: ToolDetails }>();
+    for (const row of this.db.prepare(`SELECT p.sequence,p.generation,e.body FROM event_projection p INDEXED BY event_projection_tool JOIN events e ON e.sequence=p.sequence WHERE ${scope.map((clause) => `p.${clause}`).join(" AND ")} ORDER BY p.sequence`).all(...values)) {
+      const projection = projectEvent(eventSchema.parse(JSON.parse(String(row.body))));
+      if (!projection.toolDetails) continue;
+      const agentId = projection.toolDetails.agentId ?? "";
+      const key = JSON.stringify([mergeGenerations ? null : String(row.generation), agentId]);
+      const current = groups.get(key);
+      groups.set(key, {
+        generation: String(row.generation),
+        lastSequence: Number(row.sequence),
+        tool: mergeToolDetails(current?.tool ?? null, projection.toolDetails),
+      });
+    }
+    const candidates = [...groups.values()].sort((left, right) => right.lastSequence - left.lastSequence);
+    const roots = candidates.filter((candidate) => !candidate.tool.agentId);
+    if (options.agentId === undefined && !roots.length && new Set(candidates.map((candidate) => candidate.tool.agentId)).size > 1) return { status: "missing" };
+    let selected = roots[0] ?? candidates[0];
+    const cacheScope = [...scope];
+    const cacheValues = [...values];
+    if (options.agentId === undefined && selected) {
+      cacheScope.push("agent_id=?");
+      cacheValues.push(selected.tool.agentId ?? "");
+    }
+    const cache = this.db.prepare(`SELECT generation,last_sequence,details_body FROM tool_details WHERE ${cacheScope.join(" AND ")} ORDER BY (agent_id='') DESC,last_sequence DESC LIMIT 1`).get(...cacheValues);
+    if (cache) {
+      const cached = {
+        generation: String(cache.generation),
+        lastSequence: Number(cache.last_sequence),
+        tool: toolDetailsSchema.parse(JSON.parse(String(cache.details_body))),
+      };
+      selected = selected && (mergeGenerations || selected.generation === cached.generation) && (selected.tool.agentId ?? "") === (cached.tool.agentId ?? "")
+        ? { generation: selected.generation, lastSequence: Math.max(selected.lastSequence, cached.lastSequence), tool: mergeToolDetails(selected.tool, cached.tool) }
+        : selected && selected.lastSequence > cached.lastSequence ? selected : cached;
+    }
+    if (!selected) return { status: "missing" };
+    return { status: "found", stored: { tool: selected.tool, generation: selected.generation, hasRecordedContent: hasRecordedToolContent(selected.tool) } };
+  }
+
+  cacheToolDetails(sessionId: string, generation: string, details: ToolDetails): StoredToolDetails {
+    this.requireHistory();
+    const current = this.toolDetails(sessionId, details.toolCallId, {
+      generation,
+      ...(details.agentId === undefined ? {} : { agentId: details.agentId }),
+    }).stored?.tool ?? null;
+    const merged = mergeToolDetails(current, { ...details, recovered: true });
+    const agentId = merged.agentId ?? "";
+    const row = this.db.prepare("SELECT first_sequence,last_sequence FROM tool_details WHERE session_id=? AND generation=? AND tool_call_id=? AND agent_id=?")
+      .get(sessionId, generation, merged.toolCallId, agentId);
+    const first = row ? Number(row.first_sequence) : 0;
+    const last = row ? Number(row.last_sequence) : 0;
+    this.db.prepare(`INSERT INTO tool_details(session_id,generation,tool_call_id,agent_id,first_sequence,last_sequence,details_body,updated_at)
+      VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(session_id,generation,tool_call_id,agent_id) DO UPDATE SET
+        first_sequence=excluded.first_sequence, last_sequence=excluded.last_sequence,
+        details_body=excluded.details_body, updated_at=excluded.updated_at`)
+      .run(sessionId, generation, merged.toolCallId, agentId, first, last, JSON.stringify(merged), new Date().toISOString());
+    if (hasRecordedToolContent(merged) &&
+        !isDeepStrictEqual({ ...current, recovered: undefined }, { ...merged, recovered: undefined })) {
+      this.changed({ type: "events", sessionId });
+    }
+    return { tool: merged, generation, hasRecordedContent: hasRecordedToolContent(merged) };
+  }
+
+  private ensureProjectionVersion(): void {
+    const row = this.db.prepare("SELECT value FROM store_meta WHERE key='event_projection_version'").get();
+    const version = String(row?.value ?? "");
+    if (version === this.projectionVersion) return;
+    const searchSchema = String(this.db.prepare("SELECT sql FROM sqlite_master WHERE name='event_search'").get()?.sql ?? "");
+    // Compatible projection upgrades must not rebuild the potentially very large terminal FTS index.
+    if (["7", "8"].includes(version) && /\bfts5\s*\(/i.test(searchSchema) &&
+        /\bcontent\s*=\s*''/i.test(searchSchema) && /\btokenize\s*=\s*'trigram'/i.test(searchSchema)) {
+      this.upgradeCompatibleProjections();
+      return;
+    }
+    this.db.exec(`
+      DROP TABLE IF EXISTS event_search;
+      DROP TABLE IF EXISTS event_search_grams;
+      DROP TABLE IF EXISTS event_search_gram_stats;
+      DROP TABLE IF EXISTS event_search_terms;
+      DROP TABLE IF EXISTS event_search_term_stats;
+      CREATE VIRTUAL TABLE event_search USING fts5(search_text, content='', tokenize='trigram');
+      DELETE FROM event_projection;
+      INSERT INTO store_meta(key,value) VALUES('event_projection_version','${this.projectionVersion}')
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value;
+    `);
+  }
+
+  private upgradeCompatibleProjections(): void {
+    const page = this.db.prepare(`SELECT p.sequence,p.search_text,e.body FROM event_projection p
+      JOIN events e ON e.sequence=p.sequence
+      WHERE p.sequence>? AND p.type<>'terminal.snapshot' ORDER BY p.sequence LIMIT 200`);
+    const writer = this.projectionWriter();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      let cursor = 0;
+      for (;;) {
+        const rows = page.all(cursor);
+        if (!rows.length) break;
+        for (const row of rows) {
+          cursor = Number(row.sequence);
+          this.projectStoredEvent(cursor, eventSchema.parse(JSON.parse(String(row.body))), writer, String(row.search_text));
+        }
+      }
+      this.db.prepare("UPDATE store_meta SET value=? WHERE key='event_projection_version'").run(this.projectionVersion);
+      this.db.prepare("INSERT INTO store_meta(key,value) VALUES('event_agent_metadata_version', '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private backfillProjections(): void {
+    const sessions = this.db.prepare("SELECT DISTINCT session_id FROM events INDEXED BY events_session");
+    const page = this.db.prepare(`SELECT e.sequence FROM events e INDEXED BY events_session
+      LEFT JOIN event_projection p INDEXED BY event_projection_session
+        ON p.session_id=e.session_id AND p.sequence=e.sequence
+      WHERE e.session_id=? AND e.sequence>? AND p.sequence IS NULL ORDER BY e.sequence LIMIT 200`);
+    const event = this.db.prepare("SELECT body FROM events WHERE sequence=?");
+    const writer = this.projectionWriter();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      // Covering indexes check complete journals without reading large recorded bodies.
+      for (const session of sessions.all()) {
+        let cursor = 0;
+        for (;;) {
+          const rows = page.all(String(session.session_id), cursor);
+          if (!rows.length) break;
+          for (const row of rows) {
+            cursor = Number(row.sequence);
+            const stored = event.get(cursor);
+            if (!stored) throw new Error("Event disappeared during projection backfill");
+            this.projectStoredEvent(cursor, eventSchema.parse(JSON.parse(String(stored.body))), writer);
+          }
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private backfillAgentMetadata(): void {
+    const key = "event_agent_metadata_version";
+    if (this.db.prepare("SELECT value FROM store_meta WHERE key=?").get(key)?.value === "1") return;
+    const page = this.db.prepare(`SELECT p.sequence,e.body FROM event_projection p
+      JOIN events e ON e.sequence=p.sequence
+      WHERE p.sequence>? AND p.type<>'terminal.snapshot' ORDER BY p.sequence LIMIT 200`);
+    const update = this.db.prepare("UPDATE event_projection SET compact_body=? WHERE sequence=?");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      let cursor = 0;
+      for (;;) {
+        const rows = page.all(cursor);
+        if (!rows.length) break;
+        for (const row of rows) {
+          cursor = Number(row.sequence);
+          const event = publicEvent(eventSchema.parse(JSON.parse(String(row.body))));
+          update.run(JSON.stringify(compactPublicEvent(event)), cursor);
+        }
+      }
+      this.db.prepare("INSERT INTO store_meta(key,value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private projectionWriter(): ProjectionWriter {
+    return {
+      insertProjection: this.db.prepare(`INSERT INTO event_projection(
+          sequence,id,session_id,generation,type,timestamp,visible,category,is_user_index,
+          public_text,search_text,search_indexed,compact_body,tool_call_id,tool_name,agent_id,parent_tool_call_id,
+          status,success,started_at,ended_at,has_tool_details
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(sequence) DO UPDATE SET
+          id=excluded.id, session_id=excluded.session_id, generation=excluded.generation, type=excluded.type,
+          timestamp=excluded.timestamp, visible=excluded.visible, category=excluded.category,
+          is_user_index=excluded.is_user_index, public_text=excluded.public_text,
+          search_text=excluded.search_text, search_indexed=excluded.search_indexed,
+          compact_body=excluded.compact_body,
+          tool_call_id=excluded.tool_call_id, tool_name=excluded.tool_name, agent_id=excluded.agent_id,
+          parent_tool_call_id=excluded.parent_tool_call_id, status=excluded.status,
+          success=excluded.success, started_at=excluded.started_at, ended_at=excluded.ended_at,
+          has_tool_details=excluded.has_tool_details`),
+      insertSearch: this.db.prepare("INSERT INTO event_search(rowid,search_text) VALUES(?,?)"),
+    };
+  }
+
+  private projectStoredEvent(sequence: number, event: BridgeEvent, writer: ProjectionWriter, previousSearchText?: string): void {
+    const projection = projectEvent(event);
+    writer.insertProjection
+      .run(
+        sequence, projection.event.id, projection.event.sessionId, projection.event.generation, projection.event.type,
+        projection.event.timestamp, bool(projection.visible), projection.category, bool(projection.isUserIndex),
+        preview(projection.publicText), projection.searchText, bool(projection.searchText.length > 0), JSON.stringify(projection.compactEvent),
+        projection.toolCallId, projection.toolName, projection.agentId, projection.parentToolCallId,
+        projection.status, nullableBool(projection.success), projection.startedAt, projection.endedAt,
+        bool(projection.hasToolDetails),
+      );
+    if (previousSearchText !== undefined && previousSearchText !== projection.searchText && previousSearchText.length > 0) {
+      this.db.prepare("INSERT INTO event_search(event_search,rowid,search_text) VALUES('delete',?,?)").run(sequence, previousSearchText);
+    }
+    if (projection.searchText.length > 0 && previousSearchText !== projection.searchText) writer.insertSearch.run(sequence, projection.searchText);
+  }
+
+  private projectionScope(sessionId: string, options: Pick<HistoryOptions, "generation" | "view" | "visible">): { sql: string; values: (string | number)[] } {
+    const clauses = ["p.session_id=?"];
+    const values: (string | number)[] = [sessionId];
+    if (options.generation !== undefined) { clauses.push("p.generation=?"); values.push(options.generation); }
+    if (options.view === "conversation") clauses.push("p.category='conversation'");
+    else if (options.view === "activity") clauses.push("p.category='activity'");
+    else if (options.view === "terminal") clauses.push("p.category='terminal'");
+    else if (options.view === "user") clauses.push("p.is_user_index=1");
+    if (options.visible) clauses.push("p.visible=1");
+    return { sql: clauses.join(" AND "), values };
+  }
+
+  private capturedHighWatermark(scope: { sql: string; values: (string | number)[] }, snapshot: number | undefined): number {
+    const row = snapshot === undefined
+      ? this.db.prepare(`SELECT COALESCE(MAX(p.sequence),0) AS high FROM event_projection p WHERE ${scope.sql}`).get(...scope.values)
+      : this.db.prepare(`SELECT COALESCE(MAX(p.sequence),0) AS high FROM event_projection p WHERE ${scope.sql} AND p.sequence<=?`).get(...scope.values, snapshot);
+    return Number(row?.high ?? 0);
+  }
+
+  private hasSearchMatchBefore(scope: { sql: string; values: (string | number)[] }, upper: number, q: string, before: number): boolean {
+    const lower = q.trim().toLocaleLowerCase();
+    if (shouldUseFts(lower)) {
+      return this.searchRowsWithFts(lower, scope, upper, " AND p.sequence<?", before, false, false, 1).length > 0;
+    }
+    return Boolean(this.db.prepare(`SELECT 1 FROM event_projection p
+      WHERE instr(p.search_text, ?) > 0 AND ${scope.sql} AND p.sequence<=? AND p.sequence<? LIMIT 1`)
+      .get(lower, ...scope.values, upper, before));
+  }
+
+  private searchRowsWithFts(lower: string, scope: { sql: string; values: (string | number)[] }, upper: number, boundary: string, boundaryValue: number, tail: boolean, reversed: boolean, limit: number): SearchRow[] {
+    const boundaryValues = boundary ? [boundaryValue] : [];
+    return this.db.prepare(`SELECT p.sequence,p.compact_body AS body
+      FROM event_search s CROSS JOIN event_projection p
+      WHERE s.search_text MATCH ? AND p.sequence=s.rowid AND instr(p.search_text, ?) > 0
+        AND ${scope.sql} AND p.sequence<=?${boundary}
+      ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
+      .all(ftsPhrase(lower), lower, ...scope.values, upper, ...(tail ? [] : boundaryValues), limit + 1);
+  }
+
+  pendingEvents(limit = 200): BridgeEvent[] {
+    if (this.options.history === false) return [];
+    return this.db.prepare(`SELECT e.body FROM events e INDEXED BY events_pending
+      JOIN event_projection p ON p.sequence=e.sequence
+      WHERE e.delivered=0 AND p.type<>'terminal.snapshot' ORDER BY e.sequence LIMIT ?`)
+      .all(limit).map((row) => eventSchema.parse(JSON.parse(String(row.body))));
+  }
+
+  acknowledge(id: string): void {
+    if (this.options.history === false) return;
+    this.db.prepare("UPDATE events SET delivered=1 WHERE id=?").run(id);
+  }
+
+  command(id: string): StoredCommand | undefined {
+    const row = this.db.prepare("SELECT body,result,fingerprint FROM commands WHERE id=?").get(id);
+    if (!row) return undefined;
+    const result = resultSchema.parse(JSON.parse(String(row.result)));
+    const body: unknown = JSON.parse(String(row.body));
+    const pendingCommand = result.status === "queued" ? commandSchema.parse(body) : undefined;
+    return {
+      command: pendingCommand ? commandMetadata(pendingCommand) : commandMetadataSchema.parse(body),
+      ...(pendingCommand ? { pendingCommand } : {}),
+      result, fingerprint: String(row.fingerprint),
+    };
+  }
+
+  addCommand(command: Command, result: CommandResult): void {
+    const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
+    this.db.prepare("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)")
+      .run(command.id, row.body, row.result, row.fingerprint);
+    this.changed({ type: "commands" });
+  }
+
+  setResult(result: CommandResult): boolean {
+    result = resultSchema.parse(result);
+    const saved = this.command(result.commandId);
+    if (!saved) return false;
+    const current = saved.result;
+    if (result.sessionId !== saved.command.sessionId || result.generation !== saved.command.generation) {
+      throw new Error("Command result target mismatch");
+    }
+    if (current.status !== "queued" && result.status === "queued") return false;
+    if (current.status === "completed" && result.status !== "completed") return false;
+    if (current.status === "accepted" && result.status === "delivery_unknown") return false;
+    const updated = this.db.prepare("UPDATE commands SET result=?,body=? WHERE id=?")
+      .run(JSON.stringify(result), JSON.stringify(result.status === "queued" ? saved.pendingCommand : saved.command), result.commandId).changes === 1;
+    if (updated && !isDeepStrictEqual(current, result)) this.changed({ type: "commands" });
+    return updated;
+  }
+
+  markUnconfirmed(sessionIds: ReadonlySet<string>, reason: string): CommandResult[] {
+    const results: CommandResult[] = [];
+    for (const row of this.db.prepare("SELECT result FROM commands").all()) {
+      const result = resultSchema.parse(JSON.parse(String(row.result)));
+      if (result.status === "queued" && sessionIds.has(result.sessionId)) {
+        const unknown = { ...result, status: "delivery_unknown" as const, error: reason };
+        this.setResult(unknown);
+        results.push(unknown);
+      }
+    }
+    return results;
+  }
+
+  results(): CommandResult[] {
+    return this.db.prepare("SELECT result FROM commands").all()
+      .map((row) => resultSchema.parse(JSON.parse(String(row.result))))
+      .filter((result) => result.status !== "queued");
+  }
+
+  saveBrowserSession(sessionHash: string, credentialFingerprint: string, expiresAt: string): void {
+    this.pruneExpiredBrowserSessions();
+    this.db.prepare("INSERT INTO browser_sessions VALUES (?, ?, ?) ON CONFLICT(session_hash) DO UPDATE SET credential_fingerprint=excluded.credential_fingerprint, expires_at=excluded.expires_at")
+      .run(sessionHash, credentialFingerprint, expiresAt);
+  }
+
+  validBrowserSession(sessionHash: string, credentialFingerprint: string, now = new Date()): BrowserSession | undefined {
+    const row = this.db.prepare("SELECT session_hash,credential_fingerprint,expires_at FROM browser_sessions WHERE session_hash=?")
+      .get(sessionHash);
+    if (!row) return undefined;
+    const session = {
+      sessionHash: String(row.session_hash),
+      credentialFingerprint: String(row.credential_fingerprint),
+      expiresAt: String(row.expires_at),
+    };
+    if (session.credentialFingerprint !== credentialFingerprint) return undefined;
+    if (Date.parse(session.expiresAt) <= now.getTime()) {
+      this.revokeBrowserSession(sessionHash);
+      return undefined;
+    }
+    return session;
+  }
+
+  revokeBrowserSession(sessionHash: string): void {
+    this.db.prepare("DELETE FROM browser_sessions WHERE session_hash=?").run(sessionHash);
+  }
+
+  pruneExpiredBrowserSessions(now = new Date()): void {
+    this.db.prepare("DELETE FROM browser_sessions WHERE expires_at<=?").run(now.toISOString());
+  }
+
+  recoverPending(): void {
+    for (const row of this.db.prepare("SELECT result FROM commands").all()) {
+      const result = resultSchema.parse(JSON.parse(String(row.result)));
+      if (result.status === "queued") {
+        this.setResult({ ...result, status: "delivery_unknown", error: "Bridge restarted before delivery was confirmed. The command was not retried." });
+      }
+    }
+  }
+
+  close(): void {
+    this.changeListeners.clear();
+    this.db.close();
+  }
+}
+
+function bool(value: boolean): number {
+  return value ? 1 : 0;
+}
+
+function nullableBool(value: boolean | null): number | null {
+  if (value === null) return null;
+  return value ? 1 : 0;
+}
+
+function searchBoundaryValues(lower: string, scopeValues: (string | number)[], upper: number, boundaryValue: number, tail: boolean): (string | number)[] {
+  return tail ? [lower, ...scopeValues, upper] : [lower, ...scopeValues, upper, boundaryValue];
+}
+
+function shouldUseFts(value: string): boolean {
+  if ([...value].length < 3 || value.includes("\0")) return false;
+  if (/^[\p{L}_]+$/u.test(value)) return false;
+  return true;
+}
+
+function ftsPhrase(value: string): string {
+  return `"${value.replaceAll("\"", "\"\"")}"`;
+}
+
+function addSearchPreview(event: BridgeEvent, searchText: string, query: string): BridgeEvent {
+  const folded = searchText.toLocaleLowerCase();
+  const index = folded.indexOf(query);
+  if (index === -1) return event;
+  const originalOffset = (offset: number): number => {
+    if (folded.length === searchText.length) return offset;
+    let low = 0, high = searchText.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (searchText.slice(0, middle).toLocaleLowerCase().length < offset) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const radius = 120;
+  const start = Math.max(0, originalOffset(index) - radius);
+  const end = Math.min(searchText.length, originalOffset(index + query.length) + radius);
+  const snippet = `${start > 0 ? "..." : ""}${searchText.slice(start, end).replace(/\s+/g, " ").trim()}${end < searchText.length ? "..." : ""}`;
+  if (!snippet) return event;
+  return eventSchema.parse({ ...event, data: { ...event.data, searchPreview: snippet.slice(0, 260) } });
+}

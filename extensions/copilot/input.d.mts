@@ -1,0 +1,12 @@
+import type { Command, InputMode, Registration } from "../../src/protocol.js";
+import type { JoinedSession } from "./runtime.mjs";
+
+type InputCapabilities = NonNullable<Registration["capabilities"]["input"]>;
+export class InputRejected extends Error {}
+export function promptSyntaxError(text: string): string | undefined;
+export function inputCapabilities(session: JoinedSession): Promise<InputCapabilities>;
+export function validateInput(command: Command, capabilities: InputCapabilities): { name: string; input: string } | undefined;
+export function promptMode(session: JoinedSession, requested: InputMode | undefined, activity: string): Promise<"enqueue" | "immediate">;
+export function dispatchSlash(
+  session: JoinedSession, parsed: { name: string; input: string }, capabilities: InputCapabilities, activity: string,
+): Promise<{ status: "accepted" | "completed"; output: string }>;

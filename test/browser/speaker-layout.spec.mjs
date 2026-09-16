@@ -1,0 +1,171 @@
+import { test, expect } from "@playwright/test";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW } from "./fixtures.mjs";
+
+async function start(page, request, extra = {}) {
+  await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { speakerLayout: true, ...extra } });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator(".speaker-row")).toHaveCount(1);
+  await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+}
+
+for (const width of [1440, 390]) {
+  test(`sender avatars, adjacent timestamps and tool boundaries are aligned at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 1200 });
+    await start(page, request);
+    await expect(page.locator(".event.user .event-label")).toHaveText(["Fixture User", "Fixture User"]);
+    await expect(page.locator(".speaker-row .event-label")).toHaveText("Copilot");
+    await expect(page.locator(".event.assistant .event-header")).toHaveCount(1);
+    await expect(page.locator(".event.assistant .event-label")).toHaveText("Copilot");
+    await expect(page.locator("#composer-model")).toHaveText("Fixture model");
+    await expect(page.locator(".copilot-avatar-icon")).toHaveCount(2);
+    await expect(page.locator(".message-avatar img")).toHaveCount(0);
+    const geometry = await page.locator("#events").evaluate((viewport) => {
+      const user = viewport.querySelector(".event.user"), header = viewport.querySelector(".speaker-row");
+      const avatar = user.querySelector(".message-avatar"), name = user.querySelector(".event-label"), time = user.querySelector("time"), content = user.querySelector(".event-content");
+      const tools = [...viewport.querySelectorAll(".tool-badge")];
+      const reply = [...viewport.querySelectorAll(".event.assistant")][0];
+      const rect = (element) => element.getBoundingClientRect();
+      return {
+        firstKind: [...viewport.querySelector(".virtual-rows").children].slice(0, 3).map((row) => row.firstElementChild.className),
+        avatarColumn: rect(avatar).right < rect(name).left,
+        nameBodyAligned: rect(name).left === rect(content).left,
+        belowName: rect(content).top >= rect(user.querySelector(".event-header")).bottom,
+        adjacentTime: time.previousElementSibling === name && rect(time).left >= rect(name).right,
+        nameSize: parseFloat(getComputedStyle(name).fontSize),
+        senderCenters: [...viewport.querySelectorAll(".event-header")].map((heading) => {
+          const center = (element) => { const box = rect(element); return box.top + box.height / 2; };
+          const avatar = heading.parentElement.querySelector(".message-avatar");
+          return [center(heading.querySelector(".event-label")) - center(avatar), center(heading.querySelector("time")) - center(avatar)];
+        }),
+        avatars: [...viewport.querySelectorAll(".message-avatar")].map((avatar) => [rect(avatar).width, rect(avatar).height]),
+        upperGap: rect(tools[0]).top - rect(header).bottom,
+        lowerGap: rect(reply).top - Math.max(...tools.map((tool) => rect(tool).bottom)),
+        fullBackground: rect(user).left === rect(viewport).left && rect(user).right === rect(viewport).right,
+      };
+    });
+    expect(geometry.firstKind[0]).toContain("user");
+    expect(geometry.firstKind[1]).toBe("speaker-row");
+    expect(geometry.firstKind[2]).toContain("tool-call");
+    expect(geometry.avatarColumn).toBe(true);
+    expect(geometry.nameBodyAligned).toBe(true);
+    expect(geometry.belowName).toBe(true);
+    expect(geometry.adjacentTime).toBe(true);
+    expect(geometry.nameSize).toBeGreaterThanOrEqual(15);
+    expect(geometry.avatars.every(([width, height]) => width === 24 && height === 24)).toBe(true);
+    expect(geometry.senderCenters.flat().every((difference) => Math.abs(difference) < .5)).toBe(true);
+    expect(geometry.upperGap).toBeGreaterThanOrEqual(8);
+    expect(geometry.lowerGap).toBeGreaterThanOrEqual(8);
+    expect(geometry.fullBackground).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.mouse.move(0, 0);
+    await expect(page.locator("#tool-preview")).toBeHidden();
+    await page.screenshot({ path: info.outputPath("sender-message-stream.png") });
+  });
+}
+
+test("GitHub avatars use the authenticated local route and keep a fixed-size fallback", async ({ page, request }) => {
+  const requests = [];
+  await page.route("**/api/sessions/**/avatar?**", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ status: 502, json: { error: "Avatar unavailable" } });
+  });
+  await start(page, request, { userProfile: { login: "octocat", displayName: "Octocat", host: "github.com" } });
+  await expect(page.locator(".event.user .event-label")).toHaveText(["Octocat", "Octocat"]);
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  expect(requests.every((url) => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+  await expect(page.locator(".event.user .message-avatar").first()).toHaveAttribute("title", "GitHub avatar unavailable");
+  const avatar = await page.locator(".event.user .message-avatar").first().boundingBox();
+  expect(avatar.width).toBe(24);
+  expect(avatar.height).toBe(24);
+  await expect(page.locator(".event.user .avatar-initial").first()).toHaveText("O");
+});
+
+test("a delayed GitHub avatar loads without moving the sender, message or timeline", async ({ page, request }) => {
+  let release;
+  const ready = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/sessions/**/avatar?**", async (route) => {
+    await ready;
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+    });
+  });
+  await start(page, request, { userProfile: { login: "octocat", displayName: "Octocat", host: "github.com" } });
+  const geometry = () => page.locator("#events").evaluate((viewport) => ({
+    scrollTop: viewport.scrollTop,
+    scrollHeight: viewport.scrollHeight,
+    boxes: [".event.user", ".message-avatar", ".event-header", ".event-content"].map((selector) => {
+      const rect = viewport.querySelector(selector).getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    }),
+  }));
+  const before = await geometry();
+  release();
+  const image = page.locator(".event.user .message-avatar img").first();
+  await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+  await expect(image).toBeVisible();
+  await expect.poll(geometry).toEqual(before);
+  const avatar = await image.boundingBox();
+  expect(avatar.width).toBe(24);
+  expect(avatar.height).toBe(24);
+});
+
+for (const width of [1440, 390]) {
+  test(`only the composer shows the current model without reflow or stale session labels at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.route("**/api/sessions", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const session = data.sessions.find((item) => item.id === DOCS);
+      delete session.model;
+      delete session.modelName;
+      await route.fulfill({ response, json: data });
+    });
+    await start(page, request);
+    const model = page.locator("#composer-model");
+    await expect(model).toHaveText("Fixture model");
+    await page.locator("#message").fill("Preserve this draft.\nAnd this line.");
+    const geometry = () => page.locator("#events").evaluate((viewport) => ({
+      height: viewport.clientHeight, scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight,
+      composerHeight: document.querySelector("#message-form").getBoundingClientRect().height,
+    }));
+    const before = await geometry();
+    await page.evaluate(() => { window.__senderHeader = document.querySelector(".speaker-row"); });
+    const longName = "A long current model name ".repeat(8).trim();
+    const update = await request.post(`${CONTROL_URL}/session`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      data: { id: PAYMENTS, patch: { model: "current-model", modelName: longName } },
+    });
+    expect(update.ok()).toBe(true);
+    await expect(model).toHaveText(longName);
+    await expect(model).toHaveAttribute("title", longName);
+    await expect(page.locator("#events")).not.toContainText(longName);
+    await expect(page.locator(".speaker-row .event-label")).toHaveText("Copilot");
+    expect(await geometry()).toEqual(before);
+    expect(await page.evaluate(() => window.__senderHeader === document.querySelector(".speaker-row"))).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator(".composer-footer").evaluate((element) => {
+      const model = element.querySelector("#composer-model").getBoundingClientRect();
+      const interrupt = element.querySelector("#interrupt").getBoundingClientRect();
+      return model.right <= interrupt.left && interrupt.right <= element.getBoundingClientRect().right;
+    })).toBe(true);
+    for (const id of [DOCS, REVIEW]) {
+      if (width < 820) await page.locator("#sidebar-toggle").click();
+      await page.locator(`.session-card[data-session-id="${id}"]`).click();
+      await expect(model).toBeHidden();
+      await expect(model).toHaveText("");
+    }
+    if (width < 820) await page.locator("#sidebar-toggle").click();
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect(model).toHaveText(longName);
+    await expect(page.locator("#message")).toHaveValue("Preserve this draft.\nAnd this line.");
+    const logout = await page.request.post("/api/auth/logout", { headers: { origin: new URL(page.url()).origin } });
+    expect(logout.ok()).toBe(true);
+    await expect(page.locator("#auth-screen")).toBeVisible();
+    await expect(model).toBeHidden();
+    await expect(model).toHaveText("");
+  });
+}

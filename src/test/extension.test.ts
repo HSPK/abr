@@ -1,0 +1,1195 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { appendFile, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocketServer, type WebSocket } from "ws";
+import { initialize, setToolDetailCapture } from "../config.js";
+import { AbrClient } from "../client.js";
+import { startDaemon } from "../daemon.js";
+import { extensionStatus, installExtension, removeExtension } from "../extension.js";
+import { wireSchema, type Command, type WireMessage } from "../protocol.js";
+import {
+  daemonUrl, readExtensionConfig, startBridge,
+  type BridgeOptions, type CopilotEvent, type JoinedSession,
+} from "../../extensions/copilot/runtime.mjs";
+import { promptSyntaxError } from "../../extensions/copilot/input.mjs";
+
+class FakeSession implements JoinedSession {
+  readonly listeners = new Set<(event: CopilotEvent) => void>();
+  readonly prompts: { prompt: string; mode: "enqueue" | "immediate" }[] = [];
+  aborts = 0;
+  sendImpl: (() => Promise<string>) | undefined;
+  rpc?: NonNullable<JoinedSession["rpc"]>;
+
+  constructor(readonly sessionId = "fixture-foreground") {}
+
+  on(handler: (event: CopilotEvent) => void): () => void {
+    this.listeners.add(handler);
+    return () => { this.listeners.delete(handler); };
+  }
+  async send(options: { prompt: string; mode: "enqueue" | "immediate" }): Promise<string> {
+    this.prompts.push(options);
+    return this.sendImpl ? this.sendImpl() : "accepted-message-id";
+  }
+  async abort(): Promise<void> { this.aborts++; }
+  emit(type: string, data: Record<string, unknown>, agentId?: string): CopilotEvent {
+    const event = { id: randomUUID(), type, data, timestamp: new Date().toISOString(), ...(agentId === undefined ? {} : { agentId }) };
+    for (const handler of this.listeners) handler(event);
+    return event;
+  }
+}
+
+test("unsupported CLI syntax is explicit without rejecting ordinary paths, email addresses, or punctuation", () => {
+  for (const input of ["!ls", "  ! echo hello", "@src/file.ts", "Inspect @src/file.ts", "@" ]) {
+    assert.match(promptSyntaxError(input) ?? "", /local Copilot terminal/);
+  }
+  for (const input of ["Explain src/file.ts", "Email user@example.invalid", "Great! Next step.", "Explain `@decorator`"]) {
+    assert.equal(promptSyntaxError(input), undefined, input);
+  }
+});
+
+async function until<T>(read: () => T, ready: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const value = read();
+    if (ready(value)) return value;
+    if (Date.now() > deadline) throw new Error("Timed out waiting for extension fixture");
+    await delay(10);
+  }
+}
+
+async function fixture(context: TestContext, options: Partial<BridgeOptions> = {}, configure?: (session: FakeSession) => void) {
+  const home = await mkdtemp(join(process.cwd(), ".abr-extension-"));
+  const config = await initialize(home);
+  const session = new FakeSession();
+  configure?.(session);
+  const logs: string[] = [];
+  const frames: { socket: WebSocket; frame: WireMessage }[] = [];
+  const connections: WebSocket[] = [];
+  const protocols: string[] = [];
+  const bridges: Awaited<ReturnType<typeof startBridge>>[] = [];
+  const state = { acknowledge: true, heartbeat: true };
+  const server = new WebSocketServer({
+    host: "127.0.0.1", port: 0,
+    handleProtocols: (offered) => {
+      protocols.push(...offered);
+      return offered.has("abr") && offered.has(`abr-token.${config.daemon.token}`) ? "abr" : false;
+    },
+  });
+  context.after(async () => {
+    for (const bridge of bridges) await bridge.stop();
+    for (const socket of connections) socket.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(home, { recursive: true, force: true });
+  });
+  server.on("connection", (socket, request) => {
+    assert.equal(request.url, "/bridge/extension");
+    connections.push(socket);
+    socket.on("message", (raw) => {
+      const frame = wireSchema.parse(JSON.parse(raw.toString()));
+      frames.push({ socket, frame });
+      if (frame.type === "register") {
+        socket.send(JSON.stringify({ type: "registered", sessionId: `${config.machineId}:extension:${frame.session.nativeSessionId}` }));
+      } else if (frame.type === "event" && state.acknowledge) {
+        socket.send(JSON.stringify({ type: "ack", eventId: frame.event.id }));
+      } else if (frame.type === "heartbeat" && state.heartbeat) {
+        socket.send(JSON.stringify(frame));
+      }
+    });
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  config.daemon.port = address.port;
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  async function start(currentSession = session) {
+    const count = frames.filter(({ frame }) => frame.type === "register").length;
+    const bridge = await startBridge({
+      session: currentSession, home, log: (message) => logs.push(message),
+      reconnectMinMs: 10, reconnectMaxMs: 40, heartbeatMs: 1000, shutdownGraceMs: 0,
+      ...options,
+    });
+    bridges.push(bridge);
+    await until(() => frames.filter(({ frame }) => frame.type === "register").length, (length) => length > count);
+    await delay(10);
+    return bridge;
+  }
+  const bridge = await start();
+  const sessionId = `${config.machineId}:extension:${session.sessionId}`;
+  const send = (command: unknown) => {
+    const socket = connections.at(-1);
+    assert.ok(socket);
+    socket.send(JSON.stringify({ type: "command", command }));
+  };
+  const command = (text = "fixture prompt"): Command => ({
+    id: randomUUID(), sessionId, generation: bridge.generation, kind: "prompt", text,
+  });
+  const results = (id: string) => frames.flatMap(({ frame }) => frame.type === "result" && frame.result.commandId === id ? [frame.result] : []);
+  return { home, config, session, logs, frames, connections, protocols, state, bridge, start, send, command, results };
+}
+
+test("installer is idempotent, respects scope/home, protects modifications and removes only its file", async () => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-install-"));
+  const previous = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = join(home, "copilot");
+  try {
+    const expected = join(home, "copilot", "extensions", "abr", "extension.mjs");
+    assert.deepEqual(await extensionStatus(), { path: expected, installed: false });
+    assert.equal(await installExtension(), expected);
+    const source = await readFile(new URL("../../extensions/copilot/extension.mjs", import.meta.url), "utf8");
+    assert.equal(await readFile(expected, "utf8"), source);
+    assert.equal(await installExtension(), expected);
+    assert.equal((await extensionStatus()).installed, true);
+    const sibling = join(dirname(expected), "keep.txt");
+    await writeFile(sibling, "not owned by abr");
+    await writeFile(expected, "locally customized");
+    await assert.rejects(() => installExtension(), /--force/);
+    await assert.rejects(() => removeExtension(), /--force/);
+    assert.equal(await readFile(expected, "utf8"), "locally customized");
+    await installExtension({ force: true });
+    await removeExtension();
+    await removeExtension();
+    assert.equal(await readFile(sibling, "utf8"), "not owned by abr");
+    assert.equal((await extensionStatus()).installed, false);
+    const project = { scope: "project" as const, projectDir: join(home, "project") };
+    assert.equal(await installExtension(project), join(project.projectDir, ".github", "extensions", "abr", "extension.mjs"));
+    assert.equal((await extensionStatus(project)).installed, true);
+    await removeExtension(project);
+  } finally {
+    if (previous === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("installer refuses symlinked managed files and directories", async () => {
+  if (process.platform === "win32") return;
+  const home = await mkdtemp(join(process.cwd(), ".abr-install-link-"));
+  const options = { scope: "project" as const, projectDir: home, force: true };
+  try {
+    const destination = (await extensionStatus(options)).path;
+    await mkdir(dirname(destination), { recursive: true });
+    const target = join(home, "keep.mjs");
+    await writeFile(target, "keep");
+    await symlink(target, destination);
+    await assert.rejects(() => installExtension(options), /non-regular/);
+    await assert.rejects(() => removeExtension(options), /non-regular/);
+    assert.equal(await readFile(target, "utf8"), "keep");
+    await rm(destination);
+    await rm(dirname(destination), { recursive: true });
+    await symlink(home, dirname(destination));
+    await assert.rejects(() => installExtension(options), /linked extension directory/);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("installed entrypoint joins when imported by a host bootstrap rather than executed directly", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-bootstrap-"));
+  const bridgeHome = join(home, "abr");
+  const config = await initialize(bridgeHome);
+  const daemon = await startDaemon({
+    host: "127.0.0.1", port: 0, token: config.daemon.token, home: bridgeHome, machineId: config.machineId,
+  });
+  const address = daemon.server.address();
+  assert.ok(address && typeof address !== "string");
+  config.daemon.port = address.port;
+  await writeFile(join(bridgeHome, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  const projectDir = join(home, "project");
+  const entry = await installExtension({ scope: "project", projectDir });
+  const sdk = join(projectDir, "node_modules", "@github", "copilot-sdk");
+  await mkdir(sdk, { recursive: true });
+  await writeFile(join(sdk, "package.json"), JSON.stringify({
+    name: "@github/copilot-sdk", type: "module", exports: { "./extension": "./extension.mjs" },
+  }));
+  await writeFile(join(sdk, "extension.mjs"), `
+    export async function joinSession() {
+      return {
+        sessionId: "host-bootstrap-fixture",
+        on() { return () => {}; },
+        async send() { return "accepted"; },
+        async abort() {},
+      };
+    }
+  `);
+  const child = spawn(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(entry).href)});`], {
+    env: { ...process.env, ABR_HOME: bridgeHome }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let diagnostics = "";
+  child.stderr.on("data", (data: Buffer) => { diagnostics += data.toString(); });
+  context.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
+      await exited;
+    }
+    await daemon.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
+  assert.equal(sessions[0]?.nativeSessionId, "host-bootstrap-fixture", diagnostics);
+});
+
+test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-runtime-config-"));
+  try {
+    await assert.rejects(() => readExtensionConfig(home), /abr init/);
+    const config = await initialize(home);
+    assert.deepEqual(await readExtensionConfig(home), config);
+    assert.equal(daemonUrl({ host: "::1", port: 7788 }), "ws://[::1]:7788/bridge/extension");
+    assert.equal(daemonUrl({ host: "[::1]", port: 7788 }), "ws://[::1]:7788/bridge/extension");
+    for (const host of ["user@example.com", "host/path", "host?query", "[::bad::]", "host#fragment"]) {
+      assert.throws(() => daemonUrl({ host, port: 7788 }));
+    }
+    await writeFile(join(home, "config.json"), '{"token":"do-not-leak-this",');
+    await assert.rejects(() => readExtensionConfig(home), (error: Error) => {
+      assert.equal(error.message, "Invalid JSON in abr configuration");
+      return true;
+    });
+    await writeFile(join(home, "config.json"), JSON.stringify({ ...config, daemon: { ...config.daemon, token: "invalid" } }));
+    await assert.rejects(() => readExtensionConfig(home), /Invalid abr daemon configuration/);
+    if (process.platform !== "win32") {
+      await writeFile(join(home, "config.json"), JSON.stringify(config));
+      await chmod(join(home, "config.json"), 0o644);
+      await assert.rejects(() => readExtensionConfig(home), /private permissions/);
+      await chmod(join(home, "config.json"), 0o600);
+      await chmod(home, 0o755);
+      await assert.rejects(() => readExtensionConfig(home), /private permissions/);
+    }
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("native WebSocket registers foreground identity and forwards only allowlisted event metadata", async (context) => {
+  const f = await fixture(context, { heartbeatMs: 20 });
+  const registered = f.frames.find(({ frame }) => frame.type === "register")?.frame;
+  assert.ok(registered?.type === "register");
+  assert.equal(registered.session.nativeSessionId, f.session.sessionId);
+  assert.equal(registered.session.generation, f.bridge.generation);
+  assert.equal(registered.session.pid, process.ppid);
+  assert.equal(registered.session.cwd, process.cwd());
+  assert.equal(registered.session.activity, "unknown");
+  assert.deepEqual(registered.session.capabilities, {
+    read: true, prompt: true, interrupt: true, terminal: false, input: f.bridge.registration.capabilities.input,
+  });
+  assert.deepEqual(registered.session.capabilities.input?.modes, ["auto", "enqueue", "immediate"]);
+  assert.equal(registered.session.capabilities.input?.defaultMode, "immediate");
+  assert.deepEqual(f.protocols, ["abr", `abr-token.${f.config.daemon.token}`]);
+  f.session.emit("assistant.reasoning", { content: "private reasoning" });
+  f.session.emit("system.message", { content: "private instructions" });
+  f.session.emit("user.message", { content: "hidden skill", source: "skill-fixture" });
+  f.session.emit("assistant.message", { content: "public reply", messageId: "m1", encryptedContent: "private", reasoning: "private" });
+  f.session.emit("user.message", { content: "public prompt\nsecond line", transformedContent: "private wrapping", attachments: ["private path"] });
+  f.session.emit("tool.execution_start", { toolCallId: "t1", toolName: "bash", arguments: { command: "private" } });
+  f.session.emit("tool.execution_complete", { toolCallId: "t1", success: false, result: { content: "private result" }, error: { message: "private args" } });
+  f.session.emit("permission.requested", { requestId: "p1", permissionRequest: { kind: "shell", fullCommandText: "private command" } });
+  f.session.emit("session.idle", { aborted: false });
+  f.session.emit("session.error", { errorType: "fixture", message: "public error", stack: "private stack" });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 7,
+  );
+  assert.equal(events[0]?.type, "assistant.message");
+  assert.equal(events[0]?.data.messageId, "m1");
+  assert.equal(events[1]?.type, "user.message");
+  assert.equal(events[1]?.data.attachmentCount, 1);
+  assert.deepEqual(events[4]?.data.permissionRequest, { kind: "shell" });
+  assert.ok(events.every((event) => event.generation === f.bridge.generation && event.sessionId === f.command().sessionId));
+  assert.doesNotMatch(JSON.stringify(events), /private|hidden skill|public reply|public prompt|public error/);
+  for (const event of events) {
+    for (const field of ["content", "arguments", "output", "error", "result", "message"]) assert.equal(event.data[field], undefined);
+  }
+  await until(() => f.frames.some(({ frame }) => frame.type === "heartbeat"), Boolean);
+  assert.equal(f.logs.length, 6);
+  assert.ok(f.logs.every((entry) => entry.startsWith("Copilot public metadata ")));
+});
+
+test("empty tool envelopes are not exported as blank assistant messages", async (context) => {
+  const f = await fixture(context);
+  f.session.emit("assistant.message", { content: "", toolRequests: [{ name: "bash" }], reasoningText: "never-export-internal" });
+  f.session.emit("assistant.message", { content: " \n\t ", encryptedContent: "never-export-encrypted" });
+  f.session.emit("assistant.message", { content: [{ type: "text", text: "Visible " }, { type: "reasoning", text: "never-export-internal" }, { type: "output_text", text: "text" }] });
+  f.session.emit("user.message", { content: "", attachments: [{ type: "file", path: "/private/attachment" }], turnId: "turn-a" });
+  const exported = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (events) => events.length === 2,
+  );
+  assert.equal(exported[0]?.type, "assistant.message");
+  assert.equal(exported[0]?.data.content, undefined);
+  assert.equal(exported[1]?.data.attachmentCount, 1);
+  assert.equal(exported[1]?.data.turnId, "turn-a");
+  assert.doesNotMatch(JSON.stringify(exported), /never-export|private\/attachment|Visible text/);
+});
+
+test("native subagent lifecycles preserve public names and parentage without conflating task launches", async (context) => {
+  const f = await fixture(context);
+  f.session.emit("subagent.started", {
+    toolCallId: "launch-a", agentName: "research", agentDisplayName: "API investigator",
+    agentDescription: `Inspect documented APIs ${f.config.daemon.token}`, parentId: "parent-worker",
+    agentType: "research", executionMode: "background", model: "fixture-model", resumable: false,
+    prompt: "never-export-prompt", reasoningText: "never-export-reasoning", tools: ["never-export-tools"],
+  }, "worker-a");
+  f.session.emit("subagent.started", {
+    toolCallId: "launch-b", agentName: "reviewer", agentDisplayName: "Test reviewer", agentDescription: "Check coverage",
+  }, "worker-b");
+  f.session.emit("tool.execution_complete", {
+    toolCallId: "launch-a", toolName: "task", success: true, result: { content: "never-parse-name-or-status" },
+  });
+  f.session.emit("assistant.message", { content: "Still investigating" }, "worker-a");
+  f.session.emit("assistant.message", { content: "Independent review" }, "worker-b");
+  f.session.emit("assistant.message", { content: "Root response" });
+  f.session.emit("assistant.message", { content: "Unknown worker response" }, "worker-unknown");
+  f.session.emit("tool.execution_start", { toolCallId: "shared-id", toolName: "view" }, "worker-a");
+  f.session.emit("tool.execution_start", { toolCallId: "shared-id", toolName: "rg" }, "worker-b");
+  f.session.emit("tool.execution_start", { toolCallId: "shared-id", toolName: "bash" });
+  f.session.emit("tool.execution_complete", { toolCallId: "shared-id", success: true }, "worker-b");
+  f.session.emit("tool.execution_complete", { toolCallId: "shared-id", success: true }, "worker-a");
+  f.session.emit("tool.execution_complete", { toolCallId: "shared-id", success: true });
+  f.session.emit("subagent.configured", { model: "resolved", multiTurn: true, contextTier: "default", reasoningEffort: "high", systemPrompt: "never-export-system" }, "worker-a");
+  f.session.emit("subagent.completed", { toolCallId: "launch-a", agentName: "research", agentDisplayName: "API investigator", cancelled: true, durationMs: 123 }, "worker-a");
+  f.session.emit("subagent.failed", { toolCallId: "launch-b", agentName: "reviewer", agentDisplayName: "Test reviewer", error: `Failed ${f.config.server.token}`, stack: "never-export-stack" }, "worker-b");
+  f.session.emit("subagent.selected", { agentName: "custom-root", agentDisplayName: "Custom root", tools: ["never-export-tools"] });
+  f.session.emit("subagent.deselected", { prompt: "never-export-prompt" });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 18,
+  );
+  const message = events.find((event) => event.type === "assistant.message" && event.data.agentId === "worker-a")!;
+  assert.equal(message.data.agentId, "worker-a");
+  assert.equal(message.data.agentName, "research");
+  assert.equal(message.data.agentDisplayName, "API investigator");
+  assert.match(String(message.data.agentDescription), /Inspect documented APIs \[redacted\]/);
+  assert.equal(message.data.parentToolCallId, "launch-a");
+  assert.equal(message.data.parentId, "parent-worker");
+  assert.equal(message.data.status, undefined);
+  assert.equal(events.find((event) => event.type === "assistant.message" && event.data.agentId === "worker-b")?.data.parentToolCallId, "launch-b");
+  for (const agentId of [undefined, "worker-unknown"]) {
+    const hint = events.find((event) => event.type === "assistant.message" && event.data.agentId === agentId);
+    assert.ok(hint);
+    assert.equal(hint.data.agentName, undefined);
+  }
+  assert.ok(events.filter((event) => event.type === "assistant.message").every((event) => event.data.content === undefined));
+  const completedTools = events.filter((event) => event.type === "tool.execution_complete" && event.data.toolCallId === "shared-id");
+  assert.deepEqual(completedTools.map((event) => [event.data.agentId, event.data.toolName]), [
+    ["worker-b", "rg"], ["worker-a", "view"], [undefined, "bash"],
+  ]);
+  assert.equal(events.filter((event) => event.type === "subagent.completed").length, 1);
+  assert.equal(events.find((event) => event.type === "subagent.completed")?.data.cancelled, true);
+  assert.equal(events.find((event) => event.type === "subagent.failed")?.data.error, undefined);
+  assert.equal(events.find((event) => event.type === "subagent.selected")?.data.agentId, undefined);
+  assert.doesNotMatch(JSON.stringify(events), /never-export|never-parse/);
+  assert.ok(!JSON.stringify(events).includes(f.config.daemon.token));
+  assert.ok(!JSON.stringify(events).includes(f.config.server.token));
+});
+
+test("subagent public metadata is bounded and malformed identities never become root events", async (context) => {
+  const f = await fixture(context);
+  f.session.emit("subagent.started", {
+    toolCallId: "launch", agentName: "n".repeat(1000), agentDisplayName: "d".repeat(1000),
+    agentDescription: "x".repeat(10000), parentId: "p".repeat(300),
+  }, "worker");
+  f.session.emit("subagent.failed", { toolCallId: "launch", agentName: { private: true }, error: "e".repeat(10000), durationMs: -1 }, "worker");
+  f.session.emit("session.shutdown", { shutdownType: "routine" }, "a".repeat(257));
+  f.session.emit("assistant.message", { content: "Root still here", parentToolCallId: "legacy-launch" });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 3,
+  );
+  assert.equal(String(events[0]?.data.agentName).length, 512);
+  assert.equal(String(events[0]?.data.agentDisplayName).length, 512);
+  assert.equal(String(events[0]?.data.agentDescription).length, 4096);
+  assert.equal(events[0]?.data.parentId, undefined);
+  assert.equal(events[1]?.data.error, undefined);
+  assert.equal(events[1]?.data.durationMs, undefined);
+  assert.equal(events[2]?.data.parentToolCallId, "legacy-launch");
+  assert.equal(f.session.listeners.size, 1);
+  assert.equal(f.bridge.registration.activity, "unknown");
+  assert.ok(f.logs.some((entry) => /Invalid sub-agent identifier/.test(entry)));
+});
+
+test("nested lifecycle subject IDs remain distinct from spawning parents and launch tool IDs", async (context) => {
+  const f = await fixture(context);
+  f.session.emit("subagent.started", {
+    toolCallId: "root-launch", agentName: "parent-agent", agentDisplayName: "Parent worker", agentDescription: "Coordinate",
+  }, "parent-instance");
+  f.session.emit("tool.execution_start", { toolCallId: "child-launch", toolName: "task" }, "parent-instance");
+  f.session.emit("subagent.started", {
+    toolCallId: "child-launch", agentName: "child-agent", agentDisplayName: "Child worker",
+    agentDescription: "Inspect", parentId: "parent-instance",
+  }, "child-instance");
+  f.session.emit("subagent.completed", {
+    toolCallId: "child-launch", agentName: "child-agent", agentDisplayName: "Child worker",
+  }, "child-instance");
+  f.session.emit("assistant.message", { content: "Parent still coordinating" }, "parent-instance");
+  f.session.emit("assistant.message", { content: "Child result" }, "child-instance");
+  f.session.emit("subagent.started", {
+    toolCallId: "unidentified-launch", agentName: "unidentified", agentDisplayName: "Unidentified", agentDescription: "Unknown owner",
+  });
+  f.session.emit("assistant.message", { content: "Root remains root" });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 8,
+  );
+  const launch = events[1]!.data;
+  assert.equal(launch.agentId, "parent-instance");
+  assert.equal(launch.toolCallId, "child-launch");
+  assert.equal(launch.parentToolCallId, "root-launch");
+  const started = events[2]!.data;
+  assert.equal(started.agentId, "child-instance");
+  assert.equal(started.parentId, "parent-instance");
+  assert.equal(started.toolCallId, "child-launch");
+  assert.equal(events[3]?.data.agentId, "child-instance");
+  assert.equal(events[4]?.data.agentName, "parent-agent");
+  assert.equal(events[4]?.data.parentToolCallId, "root-launch");
+  assert.equal(events[5]?.data.agentName, "child-agent");
+  assert.equal(events[5]?.data.parentId, "parent-instance");
+  assert.equal(events[5]?.data.parentToolCallId, "child-launch");
+  assert.equal(events[6]?.data.agentId, undefined);
+  assert.equal(events[7]?.data.agentId, undefined);
+  assert.equal(events[7]?.data.agentName, undefined);
+});
+
+test("child activity, title and shutdown cannot overwrite root registration or stop the bridge", async (context) => {
+  const f = await fixture(context);
+  const title = f.bridge.registration.title;
+  f.session.emit("user.message", { content: "Root working" });
+  for (const type of ["session.idle", "session.error", "permission.requested", "user_input.requested", "session.shutdown"]) {
+    f.session.emit(type, { requestId: "child-request", shutdownType: "routine" }, "worker");
+    assert.equal(f.bridge.registration.activity, "running", type);
+  }
+  f.session.emit("session.title_changed", { title: "Child title" }, "worker");
+  f.session.emit("session.idle", { parentToolCallId: "legacy-child" });
+  assert.equal(f.bridge.registration.activity, "running");
+  assert.equal(f.bridge.registration.title, title);
+  assert.equal(f.session.listeners.size, 1);
+  f.session.emit("session.idle", {});
+  f.session.emit("user.message", { content: "Child working" }, "worker");
+  f.session.emit("tool.execution_start", { toolCallId: "child-tool", toolName: "view" }, "worker");
+  assert.equal(f.bridge.registration.activity, "idle");
+  await until(() => f.frames.filter(({ frame }) => frame.type === "event").length, (length) => length === 11);
+  assert.equal(f.connections.length, 1);
+  assert.equal(f.session.aborts, 0);
+  f.session.emit("session.shutdown", { shutdownType: "routine" });
+  await until(() => f.session.listeners.size, (length) => length === 0);
+});
+
+test("tool detail settings never authorize producer body forwarding", async (context) => {
+  const f = await fixture(context);
+  await setToolDetailCapture(true, f.home);
+  await f.bridge.stop();
+  await f.start();
+  f.session.emit("tool.execution_start", {
+    toolCallId: "detail-call", toolName: "bash",
+    arguments: { command: "curl -H 'Authorization: Bearer fixture-credential' https://example.invalid", apiKey: "hidden-api-key", token: f.config.server.token },
+  });
+  f.session.emit("tool.execution_complete", {
+    toolCallId: "detail-call", success: false,
+    result: { content: "short version", detailedContent: `Detailed result ${f.config.daemon.token}`, binaryResultsForLlm: [{ data: "never-forward-binary" }] },
+    error: { message: "password=hidden-password", stack: "never-forward-stack" },
+  });
+  const completed = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" && frame.event.type === "tool.execution_complete" && frame.event.data.toolCallId === "detail-call" ? [frame.event] : []),
+    (events) => events.length === 1,
+  );
+  const data = completed[0]!.data;
+  assert.equal(data.toolName, "bash");
+  assert.equal(data.detailsCaptured, undefined);
+  assert.equal(data.detailsRedacted, undefined);
+  assert.equal(typeof data.startedAt, "string");
+  assert.equal(data.hasError, true);
+  assert.equal(data.success, false);
+  for (const field of ["arguments", "output", "error", "result"]) assert.equal(data[field], undefined);
+  const serialized = JSON.stringify(data);
+  for (const secret of ["curl", "Detailed result", "short version", "fixture-credential", "hidden-api-key", "hidden-password", f.config.server.token, f.config.daemon.token, "never-forward-binary", "never-forward-stack"]) {
+    assert.equal(serialized.includes(secret), false);
+  }
+  f.session.emit("tool.execution_start", { toolCallId: "large-detail", toolName: "view", arguments: { text: "x".repeat(100000) } });
+  f.session.emit("tool.execution_complete", { toolCallId: "large-detail", success: true, result: { content: "y".repeat(100000) } });
+  const large = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" && frame.event.type === "tool.execution_complete" && frame.event.data.toolCallId === "large-detail" ? [frame.event] : []),
+    (events) => events.length === 1,
+  );
+  assert.equal(large[0]!.data.detailsTruncated, undefined);
+  assert.equal(large[0]!.data.arguments, undefined);
+  assert.equal(large[0]!.data.output, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(large[0])) < 4096);
+});
+
+test("commands preserve prompts, validate targets, deduplicate and persist private receipts", async (context) => {
+  const f = await fixture(context);
+  const command = f.command("line one\nline two");
+  f.send(command);
+  await until(() => f.results(command.id), (items) => items.length === 1);
+  assert.equal(f.results(command.id)[0]?.status, "accepted");
+  assert.deepEqual(f.session.prompts, [{ prompt: command.kind === "prompt" ? command.text : "", mode: "immediate" }]);
+  assert.equal(f.results(command.id)[0]?.mode, "immediate");
+  f.send(command);
+  await until(() => f.results(command.id), (items) => items.length === 2);
+  f.send({ ...command, text: "different task" });
+  await until(() => f.results(command.id), (items) => items.length === 3);
+  assert.equal(f.results(command.id).at(-1)?.status, "rejected");
+  assert.equal(f.session.prompts.length, 1);
+  const invalid = [
+    { ...f.command(), generation: "stale" },
+    { ...f.command(), sessionId: "other-session" },
+    { ...f.command(), text: "" },
+    { ...f.command(), text: "   " },
+    { ...f.command(), text: "x".repeat(65537) },
+    { ...f.command(), text: "!echo fixture" },
+    { ...f.command(), text: "Please inspect @src/example.ts" },
+    { ...f.command(), attachments: [{ type: "file", path: "example.ts" }] },
+    { ...f.command(), kind: "interrupt", text: "not allowed" },
+    { ...f.command(), kind: "terminal" },
+  ];
+  for (const item of invalid) f.send(item);
+  for (const item of invalid) {
+    await until(() => f.results(item.id), (items) => items.length === 1);
+    assert.equal(f.results(item.id)[0]?.status, "rejected");
+  }
+  const interrupt = { id: randomUUID(), sessionId: command.sessionId, generation: command.generation, kind: "interrupt" };
+  f.send(interrupt);
+  await until(() => f.results(interrupt.id), (items) => items.length === 1);
+  assert.equal(f.results(interrupt.id)[0]?.status, "completed");
+  assert.equal(f.session.aborts, 1);
+  const root = join(f.home, "copilot-commands");
+  const directory = join(root, (await readdir(root))[0]!);
+  const receipt = join(directory, `${command.id}.json`);
+  const saved = JSON.parse(await readFile(receipt, "utf8")) as { result: { status: string } };
+  assert.equal(saved.result.status, "accepted");
+  assert.doesNotMatch(await readFile(receipt, "utf8"), /line one|line two/);
+  if (process.platform !== "win32") {
+    assert.equal((await stat(directory)).mode & 0o777, 0o700);
+    assert.equal((await stat(receipt)).mode & 0o777, 0o600);
+  }
+});
+
+test("registration derives the session's own cwd and title from public SDK metadata", async (context) => {
+  const f = await fixture(context);
+  await f.bridge.stop();
+  f.session.rpc = {
+    metadata: {
+      snapshot: async () => ({
+        sessionId: f.session.sessionId, workingDirectory: "/fixture/session-cwd", initialName: "Named foreground session",
+      }),
+    },
+  };
+  const next = await f.start();
+  assert.equal(next.registration.cwd, "/fixture/session-cwd");
+  assert.equal(next.registration.title, "Named foreground session");
+  assert.equal(next.registration.activity, "unknown");
+});
+
+test("registration prefers the current workspace name over construction names and skips empty or foreign names", async (context) => {
+  for (const [workspace, initialName, summary, expected] of [
+    [{ id: "fixture-foreground", name: "Current renamed session", user_named: true }, "Old startup name", "Automatic summary", "Current renamed session"],
+    [{ id: "another-session", name: "Foreign workspace" }, "Own startup name", "Own summary", "Own startup name"],
+    [{ id: "fixture-foreground", name: "   " }, "", "Generated session name", "Generated session name"],
+    [null, "", "", `Copilot: fixture-cwd`],
+  ] as const) {
+    const f = await fixture(context, {}, (session) => {
+      session.rpc = { metadata: { snapshot: async () => ({
+        sessionId: session.sessionId, workingDirectory: "/fixture/fixture-cwd", workspace, initialName, summary,
+      }) } };
+    });
+    assert.equal(f.bridge.registration.title, expected);
+  }
+});
+
+test("session identity uses credential-free SDK status and model changes preserve message and tool provenance", async (context) => {
+  let authReads = 0;
+  let modelReads = 0;
+  let login = "octocat";
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = {
+      gitHubAuth: { getStatus: async () => { authReads++; return { isAuthenticated: true, login, host: "https://github.com" }; } },
+      model: {
+        getCurrent: async () => { modelReads++; return { modelId: "first-model" }; },
+        list: async () => ({ list: [{ id: "first-model", name: "First Model" }, { id: "next-model", name: "Next Model" }] }),
+      },
+    };
+  });
+  assert.deepEqual(f.bridge.registration.user, { login: "octocat", host: "github.com" });
+  assert.equal(f.bridge.registration.model, "first-model");
+  assert.equal(f.bridge.registration.modelName, "First Model");
+  f.session.emit("user.message", { content: "Public request", model: "undocumented-user-model" });
+  f.session.emit("assistant.turn_start", { turnId: "turn", model: "first-model" });
+  f.session.emit("tool.execution_start", { toolCallId: "old-tool", toolName: "view" });
+  f.session.emit("session.model_change", { newModel: "next-model", previousModel: "first-model", source: "slash_command" });
+  f.session.emit("assistant.message", { content: "Already in flight", turnId: "turn" });
+  f.session.emit("tool.execution_complete", { toolCallId: "old-tool", success: true });
+  f.session.emit("assistant.turn_end", { turnId: "turn" });
+  f.session.emit("assistant.message", { content: "New model response" });
+  f.session.emit("assistant.message", { content: "Explicit routing", model: "routed-model" });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 7,
+  );
+  assert.deepEqual(events.map((event) => event.data.model), ["first-model", "first-model", "next-model", "first-model", "first-model", "next-model", "routed-model"]);
+  assert.equal(events[6]?.data.modelName, undefined);
+  assert.equal(events[0]?.data.user && (events[0].data.user as { login: string }).login, "octocat");
+  assert.equal(authReads, 1, "messages do not poll auth");
+  assert.equal(modelReads, 1, "messages and native model changes do not poll selected model");
+  const updates = f.frames.flatMap(({ frame }) => frame.type === "session-metadata" ? [frame] : []);
+  assert.equal(updates.at(-1)?.metadata.model, "next-model");
+  assert.equal(updates.at(-1)?.generation, f.bridge.generation);
+  assert.equal(f.connections.length, 1);
+  login = "next-user";
+  f.session.emit("session.info", { infoType: "authentication", message: "Not parsed for identity" });
+  await until(() => f.bridge.registration.user?.login, (value) => value === "next-user");
+  assert.equal(authReads, 2);
+  assert.equal((events[0]?.data.user as { login: string }).login, "octocat", "historical identities are immutable");
+  const command = f.command("Still same target");
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "accepted");
+});
+
+test("root inter-agent and autopilot user events never acquire the authenticated human sender", async (context) => {
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = { gitHubAuth: { getStatus: async () => ({ isAuthenticated: true, login: "octocat", host: "github.com" }) } };
+  });
+  f.session.emit("user.message", { content: "Peer agent message", source: "agent-peer" });
+  f.session.emit("user.message", { content: "Auto continuation", isAutopilotContinuation: true });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 2,
+  );
+  assert.ok(events.every((event) => event.data.user === undefined));
+});
+
+test("unknown and legacy child models never inherit the root model or human identity", async (context) => {
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = {
+      gitHubAuth: { getStatus: async () => ({ isAuthenticated: true, login: "octocat", host: "github.com" }) },
+      model: { getCurrent: async () => ({ modelId: "root-model" }) },
+    };
+  });
+  f.session.emit("assistant.turn_start", { turnId: "root-turn", model: "root-model" });
+  f.session.emit("assistant.message", { content: "Unknown child" }, "child");
+  f.session.emit("user.message", { content: "Internal child instruction" }, "child");
+  f.session.emit("assistant.message", { content: "Legacy child", parentToolCallId: "parent" });
+  f.session.emit("subagent.configured", { model: "child-model" }, "child");
+  f.session.emit("assistant.message", { content: "Configured child" }, "child");
+  f.session.emit("session.model_change", { newModel: "second-child-model" }, "child");
+  f.session.emit("assistant.message", { content: "Updated child" }, "child");
+  f.session.emit("tool.execution_start", { toolCallId: "collision", toolName: "root" });
+  f.session.emit("tool.execution_start", { toolCallId: "collision", toolName: "legacy", parentToolCallId: "parent" });
+  f.session.emit("tool.execution_complete", { toolCallId: "collision", parentToolCallId: "parent", success: true });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 10,
+  );
+  for (const entry of events.slice(0, 3)) {
+    assert.equal(entry.data.model, undefined);
+    assert.equal(entry.data.user, undefined);
+  }
+  assert.equal(events[4]?.data.model, "child-model");
+  assert.equal(events[6]?.data.model, "second-child-model");
+  assert.equal(events[9]?.data.model, undefined);
+  assert.equal(events[9]?.data.user, undefined);
+  assert.equal(events[9]?.data.toolName, "legacy");
+  assert.equal(f.bridge.registration.model, "root-model");
+});
+
+test("unsupported, failed and absent SDK identity metadata remains absent with bounded diagnostics", async (context) => {
+  let calls = 0;
+  const f = await fixture(context, { metadataTimeoutMs: 20 }, (session) => {
+    session.rpc = {
+      metadata: { snapshot: async () => { throw new Error("never-log-sensitive-error"); } },
+      gitHubAuth: { getStatus: async () => { calls++; return new Promise(() => {}); } },
+      model: { getCurrent: async () => ({}) },
+    };
+  });
+  assert.equal(f.bridge.registration.user, undefined);
+  assert.equal(f.bridge.registration.model, undefined);
+  for (let i = 0; i < 10; i++) {
+    f.session.emit("session.info", { infoType: "authentication", message: "ignored" });
+    f.session.emit("assistant.message", { content: `Unknown ${i}` });
+  }
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 10,
+  );
+  assert.ok(events.every((event) => event.data.user === undefined && event.data.model === undefined));
+  assert.equal(calls, 1, "a timed-out SDK read cannot create unbounded abandoned RPCs");
+  assert.ok(f.logs.length <= 6);
+  assert.match(f.logs.join("\n"), /SDK read failed or timed out/);
+  assert.doesNotMatch(f.logs.join("\n"), /never-log-sensitive-error/);
+});
+
+test("metadata snapshot fallback and model startup races preserve authoritative events", async (context) => {
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = {
+      metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: process.cwd(), selectedModel: "snapshot-model" }) },
+      gitHubAuth: { getStatus: async () => ({ isAuthenticated: true, login: "enterprise-user", host: "https://github.example.com" }) },
+      model: { getCurrent: async () => {
+        session.emit("session.model_change", { newModel: "authoritative-model" });
+        return { modelId: "stale-model" };
+      } },
+    };
+  });
+  assert.equal(f.bridge.registration.model, "authoritative-model");
+  assert.equal(f.bridge.registration.user?.displayName, undefined);
+  assert.deepEqual(f.bridge.registration.user, { login: "enterprise-user", host: "github.example.com" });
+  await f.bridge.stop();
+  f.session.rpc!.model!.getCurrent = async () => ({});
+  const fallback = await f.start();
+  assert.equal(fallback.registration.model, "snapshot-model");
+  assert.equal(fallback.registration.modelName, undefined);
+  await fallback.stop();
+  f.session.rpc!.gitHubAuth!.getStatus = async () => ({ isAuthenticated: false, login: "not-authenticated", host: "github.com" });
+  const anonymous = await f.start();
+  assert.equal(anonymous.registration.user, undefined);
+});
+
+test("interrupt bypasses in-flight prompts and uncertain deliveries are never retried after restart", async (context) => {
+  const f = await fixture(context);
+  let finish: ((value: string) => void) | undefined;
+  f.session.sendImpl = () => new Promise<string>((resolve) => { finish = resolve; });
+  const first = f.command();
+  const interrupt = { id: randomUUID(), sessionId: first.sessionId, generation: first.generation, kind: "interrupt" };
+  f.send(first);
+  await until(() => f.session.prompts.length, (count) => count === 1);
+  f.send(first);
+  f.send(interrupt);
+  await until(() => f.results(interrupt.id).length, (count) => count === 1);
+  assert.equal(f.session.aborts, 1);
+  assert.ok(finish);
+  finish("accepted");
+  await until(() => f.results(first.id).length, (count) => count === 1);
+  assert.equal(f.session.aborts, 1);
+  f.session.sendImpl = async () => { throw new Error("RPC disconnected after sending"); };
+  const uncertain = f.command("do not repeat");
+  f.send(uncertain);
+  await until(() => f.results(uncertain.id).length, (count) => count === 1);
+  assert.equal(f.results(uncertain.id)[0]?.status, "delivery_unknown");
+  f.send(uncertain);
+  await until(() => f.results(uncertain.id).length, (count) => count === 2);
+  assert.equal(f.session.prompts.length, 2);
+  await f.bridge.stop();
+  const nextSession = new FakeSession();
+  const next = await f.start(nextSession);
+  assert.notEqual(next.generation, f.bridge.generation);
+  f.send({ ...uncertain, generation: next.generation });
+  await until(() => f.results(uncertain.id).length, (count) => count === 3);
+  assert.equal(f.results(uncertain.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(f.results(uncertain.id).at(-1)?.generation, next.generation);
+  f.send({ ...first, generation: next.generation });
+  await until(() => f.results(first.id).length, (count) => count === 2);
+  assert.equal(f.results(first.id).at(-1)?.status, "accepted");
+  assert.equal(nextSession.prompts.length, 0);
+  f.connections.at(-1)!.terminate();
+  await until(() => f.results(first.id).length, (count) => count === 3);
+  assert.equal(f.results(first.id).at(-1)?.status, "accepted");
+  assert.equal(f.results(first.id).at(-1)?.generation, next.generation);
+  assert.equal(nextSession.prompts.length, 0);
+});
+
+test("a persisted in-flight claim survives a lost SDK response and prevents restart redelivery", async (context) => {
+  const f = await fixture(context);
+  f.session.sendImpl = () => new Promise<string>(() => {});
+  const command = f.command("in-flight fixture");
+  f.send(command);
+  await until(() => f.session.prompts.length, (count) => count === 1);
+  const root = join(f.home, "copilot-commands");
+  const directory = join(root, (await readdir(root))[0]!);
+  const receipt = join(directory, `${command.id}.json`);
+  assert.equal((JSON.parse(await readFile(receipt, "utf8")) as { result: { status: string } }).result.status, "delivery_unknown");
+  await f.bridge.stop();
+  const nextSession = new FakeSession();
+  const next = await f.start(nextSession);
+  f.send({ ...command, generation: next.generation });
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  assert.equal(nextSession.prompts.length, 0);
+  await writeFile(receipt, "corrupted receipt", { mode: 0o600 });
+  f.send({ ...command, generation: next.generation });
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(nextSession.prompts.length, 0);
+  assert.ok(f.logs.some((message) => /Corrupt abr command receipt/.test(message)));
+});
+
+test("ordinary input uses CLI-style immediate delivery even with background work; only explicit Queue enqueues", async (context) => {
+  let processing = false;
+  let processingReads = 0;
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = { metadata: { isProcessing: async () => { processingReads++; return { processing }; } } };
+  });
+  const cases = [
+    { busy: false, mode: undefined, expected: "immediate" },
+    { busy: false, mode: "auto", expected: "immediate" },
+    { busy: true, mode: "auto", expected: "immediate" },
+    { busy: true, mode: undefined, expected: "immediate" },
+    { busy: false, mode: "enqueue", expected: "enqueue" },
+    { busy: true, mode: "immediate", expected: "immediate" },
+  ] as const;
+  for (const item of cases) {
+    processing = item.busy;
+    if (processing) f.session.emit("tool.execution_start", { toolCallId: randomUUID(), toolName: "bash" });
+    const command = { ...f.command(), ...(item.mode ? { mode: item.mode } : {}) };
+    f.send(command);
+    await until(() => f.results(command.id).length, (count) => count === 1);
+    assert.equal(f.session.prompts.at(-1)?.mode, item.expected);
+    assert.equal(f.results(command.id)[0]?.mode, item.expected);
+    assert.equal(f.results(command.id)[0]?.status, "accepted");
+  }
+  delete f.session.rpc;
+  f.session.emit("session.idle", {});
+  const idle = f.command();
+  f.send(idle);
+  await until(() => f.results(idle.id).length, (count) => count === 1);
+  assert.equal(f.session.prompts.at(-1)?.mode, "immediate");
+  f.session.emit("permission.requested", { permissionRequest: { kind: "shell" } });
+  const busy = f.command();
+  f.send(busy);
+  await until(() => f.results(busy.id).length, (count) => count === 1);
+  assert.equal(f.session.prompts.at(-1)?.mode, "immediate");
+  assert.equal(processingReads, 0, "background-processing state is not a prompt-routing signal");
+  assert.equal(f.session.aborts, 0, "ordinary sends never cancel background work");
+});
+
+test("mode-affecting command ID conflicts are rejected both in flight and from durable receipts", async (context) => {
+  const f = await fixture(context);
+  let finish!: (messageId: string) => void;
+  f.session.sendImpl = () => new Promise((resolve) => { finish = resolve; });
+  const command = { ...f.command(), mode: "enqueue" };
+  f.send(command);
+  await until(() => f.session.prompts.length, (count) => count === 1);
+  f.send({ ...command, mode: "immediate" });
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  finish("accepted");
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  f.send({ ...command, mode: "auto" });
+  await until(() => f.results(command.id).length, (count) => count === 3);
+  assert.equal(f.results(command.id).at(-1)?.status, "rejected");
+  assert.equal(f.session.prompts.length, 1);
+});
+
+test("legacy no-mode receipts replay without redelivery after a bridge upgrade", async (context) => {
+  const f = await fixture(context);
+  const command = f.command();
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  const root = join(f.home, "copilot-commands");
+  const path = join(root, (await readdir(root))[0]!, `${command.id}.json`);
+  const record = JSON.parse(await readFile(path, "utf8")) as { fingerprint: string; result: { mode?: string } };
+  record.fingerprint = createHash("sha256").update(JSON.stringify([
+    command.sessionId, command.kind, command.kind === "prompt" ? command.text : null,
+  ])).digest("hex");
+  delete record.result.mode;
+  await writeFile(path, JSON.stringify(record), { mode: 0o600 });
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  assert.equal(f.results(command.id).at(-1)?.status, "accepted");
+  f.send({ ...command, mode: "immediate" });
+  await until(() => f.results(command.id).length, (count) => count === 3);
+  assert.equal(f.results(command.id).at(-1)?.status, "rejected");
+  assert.equal(f.session.prompts.length, 1);
+});
+
+test("full prompt queue cannot block immediate steering or interrupts", async (context) => {
+  const f = await fixture(context, { maxQueuedCommands: 1, maxCommands: 1 });
+  let finish!: (messageId: string) => void;
+  f.session.sendImpl = () => f.session.prompts.length === 1
+    ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve("steered");
+  const first = f.command();
+  f.send(first);
+  await until(() => f.session.prompts.length, (count) => count === 1);
+  const overflow = f.command("must not send");
+  const steer = { ...f.command("steer fixture"), mode: "immediate" };
+  const interrupt = { id: randomUUID(), sessionId: first.sessionId, generation: first.generation, kind: "interrupt" };
+  f.send(overflow);
+  f.send(steer);
+  f.send(interrupt);
+  for (const command of [overflow, steer, interrupt]) {
+    await until(() => f.results(command.id).length, (count) => count === 1);
+  }
+  assert.equal(f.results(overflow.id)[0]?.status, "rejected");
+  assert.equal(f.results(steer.id)[0]?.status, "accepted");
+  assert.equal(f.results(interrupt.id)[0]?.status, "completed");
+  assert.equal(f.session.aborts, 1);
+  assert.equal(f.session.prompts.length, 2);
+  finish("accepted");
+});
+
+test("timed-out delivery produces one durable uncertain receipt and never retries or later claims acceptance", async (context) => {
+  const f = await fixture(context, { commandTimeoutMs: 40 });
+  let finish!: (messageId: string) => void;
+  f.session.sendImpl = () => new Promise((resolve) => { finish = resolve; });
+  const command = f.command();
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  finish("late acceptance");
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(f.session.prompts.length, 1);
+});
+
+test("ordinary sends do not depend on background-processing lookup availability", async (context) => {
+  let reads = 0;
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = { metadata: { isProcessing: async () => { reads++; throw new Error("state unavailable"); } } };
+  });
+  const command = f.command();
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "accepted");
+  assert.equal(f.session.prompts[0]?.mode, "immediate");
+  assert.equal(reads, 0);
+});
+
+test("an unconfirmed model switch remains uncertain rather than claiming a safe rejection", async (context) => {
+  let attempts = 0;
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = { model: {
+      getCurrent: async () => ({ modelId: "before" }),
+      switchTo: async () => { attempts++; return { modelId: "not-confirmed" }; },
+    } };
+  });
+  const command = { ...f.command("/model requested"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  assert.equal(attempts, 1);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("supported slash commands use public model APIs, return bounded output, and never become prompts", async (context) => {
+  const switches: unknown[] = [];
+  let confirmation = false;
+  let deferred = false;
+  let catalogCalls = 0;
+  const f = await fixture(context, {}, (session) => {
+    session.rpc = {
+      commands: { list: async () => {
+        catalogCalls++;
+        return { commands: [{ name: "model", description: "Select a model" }, { name: "allow-all", description: "Never expose this" }] };
+      } },
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      model: {
+        getCurrent: async () => ({ modelId: "fixture-model", reasoningEffort: "high" }),
+        list: async () => ({ list: [{ id: "fixture-model", name: "Fixture" }, { id: "next-model" }] }),
+        switchTo: async (options) => {
+          switches.push(options);
+          return confirmation ? { status: "confirmation_required", confirmation: {} }
+            : deferred ? { deferred: true } : { modelId: options.modelId, status: "applied" };
+        },
+      },
+    };
+  });
+  assert.equal(catalogCalls, 0, "registration does not depend on native terminal command discovery");
+  assert.deepEqual(f.bridge.registration.capabilities.input?.slashCommands.map((entry) => entry.name), ["help", "status", "model", "models"]);
+  for (const text of ["/help", "/status", "/model", "/model list", "/models", "/model next-model"]) {
+    const command = { ...f.command(text), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, (count) => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "completed", text);
+    assert.ok(f.results(command.id)[0]?.output);
+    assert.ok(f.results(command.id)[0]!.output!.length <= 8192);
+    if (text === "/model next-model") {
+      f.send(command);
+      await until(() => f.results(command.id).length, (count) => count === 2);
+    }
+  }
+  assert.deepEqual(switches, [{
+    modelId: "next-model", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+  }]);
+  for (const command of [
+    { ...f.command("/help") },
+    { ...f.command("/clear"), kind: "slash" },
+    { ...f.command("/allow-all"), kind: "slash" },
+    { ...f.command("/model fixture-model --allow"), kind: "slash" },
+    { ...f.command("/help extra"), kind: "slash" },
+    { ...f.command("/help"), kind: "slash", mode: "immediate" },
+  ]) {
+    f.send(command);
+    await until(() => f.results(command.id).length, (count) => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "rejected");
+  }
+  confirmation = true;
+  const guarded = { ...f.command("/model next-model"), kind: "slash" };
+  f.send(guarded);
+  await until(() => f.results(guarded.id).length, (count) => count === 1);
+  assert.equal(f.results(guarded.id)[0]?.status, "rejected");
+  assert.match(f.results(guarded.id)[0]!.error!, /local Copilot terminal/);
+  assert.equal(switches.length, 2, "no automatic approval or second model-switch call");
+  confirmation = false;
+  deferred = true;
+  const queuedModel = { ...f.command("/model next-model"), kind: "slash" };
+  f.send(queuedModel);
+  await until(() => f.results(queuedModel.id).length, (count) => count === 1);
+  assert.equal(f.results(queuedModel.id)[0]?.status, "accepted");
+  assert.match(f.results(queuedModel.id)[0]!.output!, /unchanged/);
+  f.session.rpc!.model!.getCurrent = async () => { throw new Error("model RPC failed"); };
+  const failed = { ...f.command("/model"), kind: "slash" };
+  f.send(failed);
+  await until(() => f.results(failed.id).length, (count) => count === 1);
+  assert.equal(f.results(failed.id)[0]?.status, "delivery_unknown");
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.session.aborts, 0);
+});
+
+test("reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks", async (context) => {
+  const f = await fixture(context);
+  f.state.acknowledge = false;
+  f.session.emit("assistant.message", { content: "keep until ack" });
+  const command = f.command();
+  f.send(command);
+  await until(() => f.results(command.id).length, (count) => count === 1);
+  const original = f.frames.find(({ frame }) => frame.type === "event")?.frame;
+  assert.ok(original?.type === "event");
+  f.connections[0]!.terminate();
+  await until(() => f.connections.length, (count) => count === 2);
+  await until(() => f.frames.filter(({ frame }) => frame.type === "event" && frame.event.id === original.event.id).length, (count) => count === 2);
+  await until(() => f.results(command.id).length, (count) => count === 2);
+  const registrations = f.frames.flatMap(({ frame }) => frame.type === "register" ? [frame.session] : []);
+  assert.equal(registrations.length, 2);
+  assert.equal(registrations[0]?.generation, registrations[1]?.generation);
+  assert.equal(f.session.prompts.length, 1);
+  f.state.acknowledge = true;
+  f.connections.at(-1)!.send(JSON.stringify({ type: "ack", eventId: original.event.id }));
+  await delay(20);
+  f.connections.at(-1)!.terminate();
+  await until(() => f.connections.length, (count) => count === 3);
+  await until(() => f.results(command.id).length, (count) => count === 3);
+  assert.equal(f.frames.filter(({ frame }) => frame.type === "event" && frame.event.id === original.event.id).length, 2);
+  assert.equal(f.session.prompts.length, 1);
+});
+
+test("event buffering is bounded and lost events produce an explicit overflow report", async (context) => {
+  const f = await fixture(context, { maxPendingEvents: 2 });
+  f.state.acknowledge = false;
+  for (let index = 0; index < 5; index++) f.session.emit("assistant.message", { content: `event ${index}` });
+  const events = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" ? [frame.event] : []),
+    (items) => items.length === 2,
+  );
+  assert.equal(f.logs.filter((message) => /overflow/.test(message)).length, 1);
+  f.state.acknowledge = true;
+  for (const event of events) f.connections.at(-1)!.send(JSON.stringify({ type: "ack", eventId: event.id }));
+  const overflow = await until(
+    () => f.frames.flatMap(({ frame }) => frame.type === "event" && frame.event.data.errorType === "abr.event_overflow" ? [frame.event] : []),
+    (items) => items.length === 1,
+  );
+  assert.equal(overflow[0]?.data.droppedEvents, 3);
+  assert.equal(overflow[0]?.type, "session.error");
+});
+
+test("missing heartbeat replies trigger reconnect, while policy closure stops it", async (context) => {
+  const f = await fixture(context, { heartbeatMs: 20 });
+  f.state.heartbeat = false;
+  await until(() => f.connections.length, (count) => count === 2);
+  f.state.heartbeat = true;
+  assert.ok(f.logs.some((message) => /heartbeat timed out/.test(message)));
+  f.connections.at(-1)!.close(1008, "Policy rejection");
+  await until(() => f.session.listeners.size, (count) => count === 0);
+  await delay(70);
+  assert.equal(f.connections.length, 2);
+});
+
+test("shutdown is forwarded and stops reconnecting without aborting Copilot", async (context) => {
+  const f = await fixture(context);
+  f.session.emit("session.shutdown", { shutdownType: "normal", modelMetrics: { private: "usage" } });
+  await until(() => f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.shutdown"), Boolean);
+  await f.bridge.stop();
+  await delay(70);
+  assert.equal(f.connections.length, 1);
+  assert.equal(f.session.listeners.size, 0);
+  assert.equal(f.session.aborts, 0);
+  assert.equal(f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "bridge.detached"), false);
+});
+
+test("stopping the extension records bridge detachment rather than a Copilot session shutdown", async (context) => {
+  const f = await fixture(context);
+  await f.bridge.stop();
+  const detached = await until(() => f.frames.flatMap(({ frame }) =>
+    frame.type === "event" && frame.event.type === "bridge.detached" ? [frame.event] : []), (events) => events.length === 1);
+  assert.deepEqual(detached[0]?.data, { reason: "extension_stop" });
+  assert.equal(f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.shutdown"), false);
+  assert.equal(f.session.aborts, 0);
+});
+
+test("official runtime interoperates with the actual daemon and client using a fake Copilot session", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-copilot-daemon-"));
+  const previousCopilotHome = process.env.COPILOT_HOME;
+  const nativeHome = join(home, "native-copilot");
+  process.env.COPILOT_HOME = nativeHome;
+  const session = new FakeSession(randomUUID());
+  const nativeDirectory = join(nativeHome, "session-state", session.sessionId);
+  await mkdir(nativeDirectory, { recursive: true, mode: 0o700 });
+  const nativePath = join(nativeDirectory, "events.jsonl");
+  await writeFile(nativePath, "", { mode: 0o600 });
+  const config = await initialize(home);
+  const daemon = await startDaemon({
+    home, host: config.daemon.host, port: 0, token: config.daemon.token, machineId: config.machineId,
+  });
+  const address = daemon.server.address();
+  assert.ok(address && typeof address !== "string");
+  config.daemon.port = address.port;
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  const logs: string[] = [];
+  const bridge = await startBridge({ session, home, log: (message) => logs.push(message), shutdownGraceMs: 0 });
+  context.after(async () => {
+    await bridge.stop();
+    await daemon.close();
+    if (previousCopilotHome === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = previousCopilotHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const client = new AbrClient(`http://127.0.0.1:${address.port}`, config.daemon.token);
+  async function nativeEmit(type: string, data: Record<string, unknown>, agentId?: string): Promise<void> {
+    const event = session.emit(type, data, agentId);
+    await appendFile(nativePath, JSON.stringify(event) + "\n");
+  }
+  async function waitFor<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const value = await read();
+      if (ready(value)) return value;
+      if (Date.now() > deadline) throw new Error("Timed out waiting for daemon");
+      await delay(10);
+    }
+  }
+  const sessions = await waitFor(() => client.sessions(), (items) => items.length === 1);
+  const registered = sessions[0]!;
+  assert.equal(registered.nativeSessionId, session.sessionId);
+  assert.equal(registered.activity, "unknown");
+  const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
+  const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
+  assert.equal(delivered.result.status, "accepted");
+  assert.equal(session.prompts.length, 1);
+  await nativeEmit("assistant.message", { content: "fixture reply" });
+  await nativeEmit("session.idle", {});
+  const history = await waitFor(() => client.history(registered.id), (page) => page.events.length === 2);
+  assert.equal(history.events[0]?.event.data.content, "fixture reply");
+  assert.ok(history.historyEpoch);
+  assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
+  await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
+  await nativeEmit("user.message", { content: "Root work continues" });
+  await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
+  for (const type of ["session.idle", "session.error", "permission.requested", "user_input.requested", "session.shutdown"]) {
+    await nativeEmit(type, { shutdownType: "routine", requestId: "child-request" }, "child-worker");
+  }
+  await waitFor(() => client.history(registered.id), (page) => page.events.length === 8);
+  assert.equal((await client.sessions())[0]?.activity, "running");
+  assert.equal((await client.sessions())[0]?.connected, true);
+  assert.equal(bridge.registration.activity, "running");
+  assert.equal(session.listeners.size, 1);
+  await nativeEmit("session.idle", {});
+  await nativeEmit("user.message", { content: "Child-only work" }, "child-worker");
+  await waitFor(() => client.history(registered.id), (page) => page.events.length === 10);
+  assert.equal((await client.sessions())[0]?.activity, "idle");
+  const interrupt = await client.interrupt(registered);
+  await waitFor(() => client.command(interrupt.commandId), (saved) => saved.result.status === "completed");
+  assert.equal(session.aborts, 1);
+  assert.equal(logs.length, 6);
+  assert.ok(logs.every((entry) => entry.startsWith("Copilot public metadata ")));
+});

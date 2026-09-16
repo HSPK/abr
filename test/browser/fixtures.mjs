@@ -1,0 +1,39 @@
+export const TEST_TOKEN = "abr-browser-fixture-not-a-production-credential";
+export const CONTROL_URL = "http://127.0.0.1:18790";
+export const MACHINE = "11111111-1111-4111-8111-111111111111";
+export const OTHER_MACHINE = "22222222-2222-4222-8222-222222222222";
+export const MACHINE_HOSTNAME = "dev-workstation";
+export const OTHER_MACHINE_HOSTNAME = "review-node";
+export const PAYMENTS = `${MACHINE}:extension:payments`;
+export const DOCS = `${MACHINE}:extension:docs`;
+export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export const INPUT_CAPABILITIES = {
+  modes: ["auto", "enqueue", "immediate"],
+  defaultMode: "auto",
+  slashCommands: [
+    { name: "help", description: "List supported remote commands", usage: "/help" },
+    { name: "model", description: "Inspect or change the model", usage: "/model [id]" },
+    { name: "status", description: "Inspect the current session", usage: "/status" },
+  ],
+};
+
+export function sessions() {
+  const make = (machineId, adapter, nativeSessionId, title, activity, overrides = {}) => ({
+    id: `${machineId}:${adapter}:${nativeSessionId}`, machineId, adapter, nativeSessionId, title, activity,
+    generation: "generation-1", cwd: `/workspace/${nativeSessionId}`, pid: 4200,
+    connected: true, updatedAt: new Date().toISOString(),
+    ...(adapter === "extension" ? { user: { login: "fixture-user", displayName: "Fixture User", host: "github.example" }, model: "gpt-fixture", modelName: "Fixture model" } : {}),
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: INPUT_CAPABILITIES }, ...overrides,
+  });
+  return [
+    make(MACHINE, "extension", "payments", "Payments API", "running", { pid: 4201, cwd: "/workspace/services/payments-api" }),
+    make(MACHINE, "extension", "docs", "Documentation build", "idle", { pid: 4202 }),
+    make(OTHER_MACHINE, "herdr", "review", "Migration review", "waiting_permission", {
+      pid: 4203, capabilities: { read: true, prompt: false, interrupt: false, terminal: true },
+    }),
+    make(OTHER_MACHINE, "extension", "archive", "Archive cleanup", "idle", { connected: false, pid: 4204 }),
+    make(MACHINE, "process", "worker", "Worker process", "unknown", {
+      pid: 4205, capabilities: { read: false, prompt: false, interrupt: false, terminal: false },
+    }),
+  ];
+}

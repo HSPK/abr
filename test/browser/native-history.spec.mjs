@@ -1,0 +1,136 @@
+import { test, expect } from "@playwright/test";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function login(page) {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+}
+async function select(page, id, mobile = false) {
+  if (mobile) await page.locator("#sidebar-toggle").click();
+  await page.locator(`.session-card[data-session-id="${id}"]`).click();
+}
+test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+for (const width of [1440, 390]) {
+  test.describe(`native history availability at ${width}px`, () => {
+    test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
+
+    test("unavailable history keeps the healthy workspace and loaded messages, with an explicit retry", async ({ page, request }, info) => {
+      await login(page);
+      await page.locator("#message").fill("Keep the current draft independently of history.");
+      await page.locator("#input-mode").selectOption("enqueue");
+      await control(request, "native-history", { unavailable: true });
+      await expect(page.locator("#history-source-notice")).toContainText("unavailable");
+      await expect(page.locator("#history-source-notice")).toContainText("already loaded");
+      await expect(page.locator("#events")).toContainText("Retry strategy");
+      await expect(page.locator("#connection-notice")).toBeHidden();
+      await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
+      await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+      await expect(page.locator("#message")).toHaveValue("Keep the current draft independently of history.");
+      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath("native-history-unavailable.png"), fullPage: true });
+      await control(request, "native-history", { unavailable: false, notify: false });
+      await page.locator("#history-source-retry").click();
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#events")).toContainText("Retry strategy");
+      await expect(page.locator("#message")).toHaveValue("Keep the current draft independently of history.");
+      expect((await control(request, "commands")).commands).toHaveLength(0);
+    });
+
+    test("an unavailable initial source does not become empty success or an endless loading state", async ({ page, request }, info) => {
+      await control(request, "native-history", { id: DOCS, unavailable: true });
+      await login(page);
+      await page.locator("#message").fill("Keep Payments draft.");
+      await select(page, DOCS, width <= 820);
+      await expect(page.locator("#history-source-notice")).toContainText("unavailable");
+      await expect(page.locator("#history-empty")).toHaveText("Copilot history unavailable.");
+      await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
+      await expect(page.locator("#connection-notice")).toBeHidden();
+      await page.locator("#message").fill("Docs remains a valid command target.");
+      await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+      await page.screenshot({ path: info.outputPath("native-source-empty-unavailable.png"), fullPage: true });
+      await select(page, PAYMENTS, width <= 820);
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#events")).toContainText("Retry strategy");
+      await expect(page.locator("#message")).toHaveValue("Keep Payments draft.");
+    });
+
+    test("rewritten native history replaces cursors, details and caches without retargeting a draft", async ({ page, request }, info) => {
+      await login(page);
+      await page.locator("#message").fill("Keep draft through a native rewrite.");
+      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator(".tool-call .tool-badge").first().click();
+      await expect(page.locator("#tool-dialog")).toBeVisible();
+      const epochs = new Set();
+      page.on("request", request => {
+        const epoch = new URL(request.url()).searchParams.get("historyEpoch");
+        if (epoch) epochs.add(epoch);
+      });
+      await control(request, "native-history", { replace: true });
+      await expect(page.locator("#tool-dialog")).toBeHidden();
+      await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
+      await expect(page.locator("#events")).not.toContainText("Retry strategy");
+      await expect(page.locator("#user-message-markers .message-marker")).toHaveCount(1);
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#generation-notice")).toBeHidden();
+      await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
+      await expect(page.locator("#message")).toHaveValue("Keep draft through a native rewrite.");
+      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      expect(epochs.size).toBeGreaterThan(0);
+      await page.screenshot({ path: info.outputPath("native-source-rewritten.png"), fullPage: true });
+      expect((await control(request, "commands")).commands).toHaveLength(0);
+    });
+  });
+}
+
+test("a late source failure cannot replace the newly selected session's state", async ({ page }) => {
+  await login(page);
+  let release, entered;
+  const held = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { entered = resolve; });
+  await page.route(`**/api/sessions/${encodeURIComponent(DOCS)}/**`, async route => {
+    entered();
+    await held;
+    await route.fulfill({ status: 409, json: { code: "history_unavailable", error: "Old source is unavailable." } });
+  });
+  await select(page, DOCS);
+  await started;
+  await select(page, PAYMENTS);
+  release();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#history-source-notice")).toBeHidden();
+  await expect(page.locator("#connection-notice")).toBeHidden();
+  await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
+});
+
+test("the first native epoch replaces an already-loaded legacy transcript instead of mixing sequence spaces", async ({ page, request }) => {
+  let legacy = true;
+  await page.route("**/api/sessions/**", async route => {
+    const response = await route.fetch();
+    if (!response.ok() || !/\/(?:events|user-messages|sync)$/.test(new URL(route.request().url()).pathname)) {
+      await route.fulfill({ response });
+      return;
+    }
+    const data = await response.json();
+    if (legacy) delete data.historyEpoch;
+    await route.fulfill({ response, json: data });
+  });
+  await login(page);
+  await page.locator("#message").fill("Keep draft during native-first cutover.");
+  legacy = false;
+  await control(request, "native-history", { replace: true });
+  await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
+  await expect(page.locator("#events")).not.toContainText("Retry strategy");
+  await expect(page.locator("#user-message-markers .message-marker")).toHaveCount(1);
+  await expect(page.locator("#message")).toHaveValue("Keep draft during native-first cutover.");
+  await expect(page.locator("#generation-notice")).toBeHidden();
+});

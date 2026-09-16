@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <title>abr — Agent Bridge</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to workspace</a>
+    <header class="topbar">
+      <button id="sidebar-toggle" class="button icon-button mobile-only" type="button" aria-label="Show sessions" aria-controls="session-browser" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button>
+      <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace">
+        <button id="sessions-tab" class="workspace-tab" type="button" role="tab" aria-selected="true" aria-controls="sessions-page" data-page="sessions">Sessions</button>
+        <button id="machines-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="machines-page" tabindex="-1" data-page="machines">Machines</button>
+        <button id="connect-tab" class="workspace-tab" type="button" role="tab" aria-selected="false" aria-controls="connect-page" tabindex="-1" data-page="connect">Connect</button>
+      </div>
+      <div class="connection-controls">
+        <span id="connection-status" class="connection-dot" tabindex="0" aria-label="Not connected" aria-describedby="connection-info"><span class="connection-light" aria-hidden="true"></span><span id="connection-info" class="connection-tooltip" role="tooltip">Sign in to connect.</span></span>
+        <div id="header-controls" class="header-controls">
+          <button id="user-index-toggle" class="button icon-button mobile-only" type="button" aria-label="Browse user messages" title="Browse user messages" aria-expanded="false" aria-controls="user-message-rail" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12H9l-4 4V4Z"></path><path d="M9 8h6m-6 4h4"></path></svg><span>User messages</span></button>
+          <button id="inspector-toggle" class="button icon-button compact" type="button" aria-label="Session details" title="Session details" aria-controls="inspector-dialog" aria-expanded="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"></circle><path d="M10 9v5m0-8v1"></path></svg><span class="mobile-only">Details</span></button>
+          <button id="theme-toggle" class="button icon-button" type="button" aria-label="Switch color theme" title="Switch color theme">
+            <svg id="theme-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3"></circle><path d="M10 1v2m0 14v2M1 10h2m14 0h2M3.6 3.6 5 5m10 10 1.4 1.4M3.6 16.4 5 15M15 5l1.4-1.4"></path></svg>
+            <svg id="theme-moon" viewBox="0 0 20 20" aria-hidden="true" hidden><path d="M17 12.4A7.5 7.5 0 0 1 7.6 3a7.5 7.5 0 1 0 9.4 9.4Z"></path></svg>
+          </button>
+          <button id="disconnect" class="button text-button compact" type="button">Sign in</button>
+        </div>
+        <button id="workspace-menu-toggle" class="button icon-button" type="button" aria-label="Workspace controls" title="Workspace controls" aria-expanded="false" aria-controls="workspace-controls"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
+      </div>
+    </header>
+    <main id="main">
+      <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title">
+        <form id="auth-form" class="auth-card" method="post">
+          <div class="auth-heading">
+            <h1 id="auth-title">Sign in to abr</h1>
+          </div>
+          <div class="endpoint-row">
+            <span>Server</span>
+            <code id="server-origin">Same-origin server</code>
+          </div>
+          <label for="token">Server access token</label>
+          <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="token-help" placeholder="Paste server token" disabled>
+          <p id="token-help" class="field-help">Run <code>abr token server</code>. This browser stays signed in for 30 days; the token itself is not saved.</p>
+          <p id="auth-error" class="notice danger" role="alert" hidden></p>
+          <button id="connect" class="button primary" type="submit" disabled><span data-label>Sign in</span></button>
+        </form>
+        <p class="auth-footnote">Use HTTPS outside localhost.</p>
+      </section>
+      <div id="app" class="app-shell" hidden>
+        <section id="sessions-page" class="app-layout" role="tabpanel" aria-labelledby="sessions-tab">
+        <aside id="session-panel" class="session-panel" aria-label="Session browser">
+          <div id="session-browser" class="session-browser">
+          <div class="registry-header">
+            <label class="visually-hidden" for="session-search">Search sessions</label>
+            <div class="search-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 20-4.5-4.5M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"></path></svg>
+              <input id="session-search" type="search" placeholder="Search sessions"               title="Search session names, paths, machine names or IDs, and PIDs. Shortcut: /" autocomplete="off" spellcheck="false">
+            </div>
+            <button id="filter-toggle" class="button icon-button" type="button" aria-label="Filter sessions" title="Filter sessions" aria-haspopup="dialog" aria-expanded="false" aria-controls="registry-options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z"></path></svg></button>
+            <button id="refresh" class="button icon-button" type="button" aria-label="Refresh sessions" title="Refresh sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a7 7 0 1 0 1 7M18 8h-5M18 8V3"></path></svg></button>
+          </div>
+          <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden>
+            <div id="status-scope" class="filter-scope" hidden><button id="clear-status-filter" class="button active-filter-chip" type="button" aria-label="Clear status filter"><span id="status-scope-label"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"></path></svg></button></div>
+            <div id="source-scope" class="filter-scope" hidden><button id="clear-source-filter" class="button active-filter-chip" type="button" aria-label="Clear source filter"><span id="source-scope-label"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"></path></svg></button></div>
+            <div id="machine-scope" class="filter-scope machine-scope" hidden><button id="clear-machine-filter" class="button active-filter-chip machine-scope-chip" type="button" aria-label="Clear machine filter"><span id="machine-scope-label"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"></path></svg></button></div>
+            <div id="secondary-scope" class="filter-scope" hidden><button id="clear-secondary-filter" class="button active-filter-chip" type="button" aria-label="Clear secondary-observation filter"><span id="secondary-scope-label"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"></path></svg></button></div>
+          </div>
+          <div class="registry-scroll">
+            <div id="session-list" class="session-list" aria-label="Available sessions"></div>
+            <div id="no-sessions" class="empty-copy" hidden><strong>No sessions found</strong><p id="no-sessions-help">Start a daemon or adjust the filters.</p><button id="clear-filters" class="button secondary compact" type="button">Clear filters</button></div>
+            <button id="more-sessions" class="button secondary load-sessions" type="button" hidden>Show more sessions</button>
+          </div>
+          <div id="registry-footer" class="registry-footer" hidden><span id="session-matches"></span></div>
+          </div>
+          <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabindex="0" title="Drag to resize. Arrow keys adjust; double-click resets."></div>
+        </aside>
+        <section id="workspace" class="workspace" aria-label="Session workspace">
+          <p id="action-error" class="notice danger" role="alert" hidden></p>
+          <div id="choose-session" class="empty-workspace">
+            <h1>Select a session</h1>
+            <p>Choose from the list to read or send messages.</p>
+          </div>
+          <div id="selected-workspace" class="selected-workspace" hidden>
+            <div id="generation-notice" class="notice warning" role="alert" hidden><p>The session changed. Controls are locked to prevent sending your draft to a different generation.</p><button id="confirm-generation" class="button secondary compact" type="button">Confirm new generation and clear draft</button></div>
+            <p id="session-notice" class="notice warning" role="status" hidden></p>
+            <div class="operation-grid">
+              <div class="conversation-column">
+                <section class="history-panel" aria-labelledby="history-heading">
+                  <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
+                  <div id="history-source-notice" class="notice history-source-notice" role="status" hidden><p id="history-source-message"></p><button id="history-source-retry" class="button secondary" type="button">Retry history</button></div>
+                  <div id="conversation-view" class="timeline-scroll">
+                    <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabindex="0">
+                      <div id="history-empty" class="empty-copy" role="status">Loading conversation…</div>
+                    </div>
+                    <div id="history-loading" class="history-loading" role="status" hidden><span>Loading conversation…</span></div>
+                    <nav id="user-message-rail" class="user-message-rail" aria-label="User message navigation" hidden><div class="user-index-heading"><h2>User messages</h2><button id="user-index-close" class="button text-button" type="button" aria-label="Close user messages">Close</button></div><div id="user-message-markers" class="user-message-markers"><p id="user-index-empty" class="empty-copy">No user messages recorded.</p></div></nav>
+                  </div>
+                  <section id="terminal-view" class="terminal-view" aria-label="Live terminal" hidden>
+                    <div class="terminal-toolbar"><span id="terminal-status" class="field-help" role="status"></span><button id="terminal-refresh" class="button icon-button" type="button" aria-label="Refresh terminal" title="Refresh terminal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a7 7 0 1 0 1 7M18 8h-5M18 8V3"></path></svg></button></div>
+                    <p id="terminal-error" class="notice danger" role="alert" hidden></p>
+                    <p id="terminal-note" class="field-help" hidden></p>
+                    <pre id="terminal-content" class="terminal-content" aria-label="Current terminal output" tabindex="0"></pre>
+                  </section>
+                  <div id="history-footer" class="history-footer" hidden><span id="history-progress" class="field-help" hidden></span></div>
+                  <p id="event-announcement" class="visually-hidden" role="status" aria-live="polite"></p>
+                </section>
+                <aside id="composer-feedback" class="composer-feedback" aria-label="Input feedback">
+                  <p id="input-help" class="field-help" role="status" hidden></p>
+                  <p id="draft-notice" class="field-help" role="status"></p>
+                  <p id="composer-target" class="field-help" hidden></p>
+                  <p id="character-count" class="field-help" hidden></p>
+                  <div id="terminal-warning" class="terminal-input-note" hidden><p>Terminal input is best effort and requires explicit daemon opt-in.</p><label class="checkbox-label" for="terminal-consent"><input id="terminal-consent" type="checkbox">Allow terminal controls for this selection</label></div>
+                  <details id="delivery-panel" class="delivery-panel" hidden>
+                    <summary><span>Delivery <span id="delivery-count" class="count">0</span></span><span id="delivery-summary" class="field-help" hidden></span></summary>
+                    <div class="delivery-heading"><p class="field-help">Delivery receipt, not agent task completion.</p><button id="clear-deliveries" class="button text-button compact" type="button">Clear resolved</button></div>
+                    <ol id="command-list" class="command-list" aria-label="Command delivery history"></ol>
+                    <p id="command-announcement" class="visually-hidden" role="status" aria-live="polite"></p>
+                  </details>
+                </aside>
+                <form id="message-form" class="composer" data-can-send="false">
+                  <label for="message" class="visually-hidden">Instruction</label>
+                  <div class="compose-row">
+                    <textarea id="message" rows="1" maxlength="65536" placeholder="Message" aria-describedby="draft-notice input-help character-count" aria-controls="slash-suggestions" aria-expanded="false" aria-keyshortcuts="Enter Shift+Enter Control+Enter Meta+Enter" autocomplete="off"></textarea>
+                  </div>
+                  <div class="composer-footer">
+                    <div class="input-tools"><label for="input-mode" class="visually-hidden">Input mode</label><div class="input-mode-control"><select id="input-mode" aria-describedby="input-help"><option value="immediate">Immediate</option></select><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4 3 3 3-3"></path></svg></div></div>
+                    <div class="composer-actions"><output id="composer-model" class="composer-model" aria-label="Current model" hidden></output><button id="interrupt" class="button icon-button" type="button" aria-label="Interrupt session" title="Interrupt session" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1"></rect></svg></button></div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+        </section>
+        <section id="machines-page" class="page-panel" role="tabpanel" aria-labelledby="machines-tab" hidden>
+          <div class="machines-content">
+          <div class="machines-heading">
+            <div><h1>Machines</h1><span id="machine-total" class="machine-total"></span></div>
+            <p id="machines-help">Online means the daemon is connected to this server, even when no sessions are connected.</p>
+          </div>
+          <div class="machine-toolbar">
+            <input id="machine-search" type="search" aria-label="Search machines by name or ID" placeholder="Search name or ID" autocomplete="off" spellcheck="false">
+            <select id="machine-status-filter" aria-label="Machine status"><option value="all">All states</option><option value="online">Online</option><option value="offline">Offline</option></select>
+            <span id="machine-matches" class="machine-matches" role="status"></span>
+            <button id="machine-refresh" class="button icon-button" type="button" aria-label="Refresh machines" title="Refresh machines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a7 7 0 1 0 1 7M18 8h-5M18 8V3"></path></svg></button>
+          </div>
+          <table id="machines-table" class="machines-table" role="table" aria-label="Machine inventory" aria-describedby="machines-help"><thead><tr><th scope="col">Machine</th><th scope="col">Sessions</th><th scope="col">Daemon connection</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody id="machine-list"></tbody></table>
+          <p id="no-machines" class="empty-copy" hidden>No machines recorded. Connect an abr daemon to this server.</p>
+          <button id="clear-machine-search" class="button secondary" type="button" hidden>Clear machine filters</button>
+          <button id="more-machines" class="button load-sessions" type="button" hidden>Show more machines</button>
+          </div>
+        </section>
+        <section id="connect-page" class="page-panel" role="tabpanel" aria-labelledby="connect-tab" hidden></section>
+      </div>
+    </main>
+    <dialog id="inspector-dialog" class="inspector-dialog" aria-labelledby="inspector-heading">
+      <div class="inspector-heading"><h2 id="inspector-heading">Session details</h2><button id="inspector-close" class="button secondary compact" type="button" aria-label="Close session details">Close</button></div>
+      <section id="session-inspector" class="session-inspector" aria-label="Selected session details">
+        <div class="inspector-section"><span>Session</span><strong id="inspector-session-title"></strong><span id="inspector-session-status"></span></div>
+        <div class="inspector-section"><span>Source</span><strong id="target-source"></strong></div>
+        <div class="inspector-section"><span>Machine</span><strong id="target-machine"></strong></div>
+        <div class="inspector-section"><div class="inspector-field-heading"><span>Workspace</span><button id="copy-workspace" class="button text-button compact" type="button" aria-label="Copy workspace path" hidden>Copy path</button></div><p id="workspace-copy-feedback" class="field-help" role="status" hidden></p><code id="target-path"></code></div>
+        <div class="inspector-section"><span id="target-pid"></span><span id="target-capability"></span></div>
+        <details class="identity-details"><summary>Connection identity</summary><div><code id="target-generation"></code><p id="session-copy-feedback" class="field-help" role="status" hidden></p><button id="copy-session" class="button secondary compact" type="button">Copy session ID</button></div></details>
+        <section id="session-activity" class="inspector-section" aria-label="Recent session activity" hidden>
+          <span>Recent session activity</span>
+          <p class="field-help">From loaded history.</p>
+          <p id="session-activity-empty" class="field-help">No lifecycle updates in the loaded history.</p>
+          <ol id="session-activity-list" class="session-activity-list"></ol>
+        </section>
+      </section>
+    </dialog>
+    <dialog id="interrupt-dialog" class="confirmation-dialog" aria-labelledby="interrupt-title" aria-describedby="interrupt-description">
+      <div class="dialog-heading"><h2 id="interrupt-title">Interrupt this session?</h2></div>
+      <p id="interrupt-description">The current operation may stop before its work is complete. This does not roll back changes already made.</p>
+      <div id="interrupt-target" class="dialog-target"></div>
+      <p id="interrupt-error" class="notice danger" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="cancel-interrupt" class="button secondary" type="button" autofocus>Keep running</button><button id="confirm-interrupt" class="button destructive" type="button">Interrupt session</button></div>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div class="global-notices">
+      <p id="connection-notice" class="notice connection-notice" role="status" hidden></p>
+      <div id="signout-notice" class="notice signout-notice" role="alert" hidden><p>Sign out could not be confirmed. This browser may still be signed in.</p><button id="signout-retry" class="button secondary" type="button">Retry sign out</button></div>
+    </div>
+    <section id="registry-options" class="registry-filter-popup" role="dialog" aria-label="Session filters" hidden>
+      <div id="status-filters" class="status-filters" role="group" aria-label="Filter session status">
+        <button type="button" data-status="all" aria-pressed="true">All <span id="filter-all">0</span></button>
+        <button type="button" data-status="working" aria-pressed="false">Working <span id="filter-working">0</span></button>
+        <button type="button" data-status="attention" aria-pressed="false">Attention <span id="filter-attention">0</span></button>
+        <button type="button" data-status="offline" aria-pressed="false">Offline <span id="filter-offline">0</span></button>
+      </div>
+      <div class="registry-filters">
+        <label><span>Source</span><select id="source-filter"><option value="all">All sources</option><option value="extension">Copilot SDK</option><option value="tmux">tmux</option><option value="herdr">herdr</option><option value="process">Process only</option></select></label>
+        <label><span>Machine</span><select id="machine-filter"><option value="all">All machines</option></select></label>
+      </div>
+      <label class="checkbox-label advanced-filter" for="secondary-sources"><input id="secondary-sources" type="checkbox">Show secondary observations for the same process</label>
+      <button id="reset-filters" class="button text-button compact" type="button">Reset filters</button>
+    </section>
+    <aside id="user-message-preview" class="user-message-preview" role="tooltip" hidden><time id="user-preview-time"></time><div id="user-preview-text"></div></aside>
+    <section id="workspace-controls" class="workspace-controls" aria-label="Workspace controls" tabindex="-1" hidden>
+      <div class="connection-details"><strong>Server connection</strong><code id="connection-origin"></code><span id="transport-status"></span><span id="connection-latency"></span></div>
+      <div id="menu-actions" class="menu-actions"></div>
+    </section>
+    <section id="slash-suggestions" class="slash-suggestions" aria-label="Slash commands" hidden><div id="slash-list" role="listbox" aria-label="Available slash commands"></div></section>
+    <noscript><p class="notice danger">JavaScript is required. No credentials have been sent.</p></noscript>
+  </body>
+</html>

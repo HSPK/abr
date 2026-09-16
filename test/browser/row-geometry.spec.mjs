@@ -1,0 +1,141 @@
+import { test, expect } from "@playwright/test";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+
+async function open(page, request, data) {
+  await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", /[1-9]/);
+}
+
+for (const follow of [true, false]) {
+test(follow ? "scrolling back to the live edge follows the final arriving tool row"
+  : "forward prefetch preserves a reader who has not reached the live edge", async ({ page, request }) => {
+  await open(page, request, { denseTools: 1200, toolTail: true });
+  const viewport = page.locator("#events");
+  await expect(viewport).toHaveAttribute("data-buffered-events", "2401");
+  await viewport.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -600 }));
+    element.scrollTop = Math.max(0, element.scrollTop - 600);
+  });
+  for (let index = 0; index < 12; index++) {
+    await request.post(`${CONTROL_URL}/events`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      data: { type: "tool.execution_start", data: { toolCallId: `arriving-${index}`, toolName: "apply_patch" } },
+    });
+  }
+  const response = await page.request.get(`/api/sessions/${encodeURIComponent(PAYMENTS)}/events?tail=true&compact=true&limit=1`);
+  const latest = await response.json();
+  await expect.poll(async () => Number(await viewport.getAttribute("data-synced-through"))).toBeGreaterThanOrEqual(latest.highWatermark);
+  await viewport.evaluate((element, follow) => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: 100000 }));
+    element.scrollTop = element.scrollHeight - element.clientHeight - (follow ? 0 : 300);
+  }, follow);
+  await expect(viewport).toHaveAttribute("data-buffered-events", "2413");
+  if (!follow) {
+    const distance = await viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+    expect(distance).toBeGreaterThanOrEqual(300);
+    return;
+  }
+  const last = page.locator('.tool-call[data-tool-call-id="arriving-11"] .tool-badge');
+  await expect(last).toHaveCount(1);
+  await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(1);
+  const bottom = await last.evaluate((element) => element.getBoundingClientRect().bottom);
+  expect(bottom).toBeLessThanOrEqual((await viewport.boundingBox()).y + (await viewport.boundingBox()).height + 1);
+});
+}
+
+for (const width of [1440, 390]) {
+  test(`the upper history boundary shows loading without moving the visible tool at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const releases = [];
+    await page.route("**/events?**", async (route) => {
+      if (!new URL(route.request().url()).searchParams.has("before")) { await route.continue(); return; }
+      const response = await route.fetch();
+      await new Promise((resolve) => releases.push(resolve));
+      await route.fulfill({ response });
+    });
+    try {
+      await open(page, request, { denseTools: 2000, toolTail: true });
+      const viewport = page.locator("#events");
+      await viewport.evaluate((element) => {
+        element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 }));
+        element.scrollTop = 0;
+      });
+      await expect.poll(() => releases.length).toBeGreaterThan(0);
+      await expect(page.locator("#history-loading")).toHaveAttribute("data-edge", "older");
+      await expect(page.locator("#history-loading")).toBeVisible();
+      await expect(page.locator("#history-loading")).toHaveText("Loading earlier messages…");
+      await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+      const waiting = await viewport.evaluate((element) => {
+        const tool = element.querySelector(".tool-call"), badge = tool.querySelector(".tool-badge");
+        const top = element.getBoundingClientRect().top;
+        return { id: tool.dataset.toolCallId, offset: badge.getBoundingClientRect().top - top,
+          loaderOffset: document.querySelector("#history-loading span").getBoundingClientRect().top - top,
+          composerTop: document.querySelector("#message-form").getBoundingClientRect().top,
+          oldest: Number(element.dataset.oldestSequence) };
+      });
+      expect(waiting.loaderOffset).toBeGreaterThanOrEqual(0);
+      expect(waiting.loaderOffset).toBeLessThan(16);
+      await page.screenshot({ path: info.outputPath("upper-boundary-loading.png") });
+      releases[0]();
+      await expect.poll(async () => Number(await viewport.getAttribute("data-oldest-sequence"))).toBeLessThan(waiting.oldest);
+      const target = page.locator(`.tool-call[data-tool-call-id="${waiting.id}"] .tool-badge`);
+      await expect(target).toBeVisible();
+      const offset = await target.evaluate((element) => element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
+      expect(Math.abs(offset - waiting.offset)).toBeLessThan(1);
+      expect(await viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      expect((await page.locator("#message-form").boundingBox()).y).toBe(waiting.composerTop);
+      await expect(page.locator("#history-loading")).toBeHidden();
+      await info.attach("upper-boundary-anchor", { body: JSON.stringify({ width, before: waiting.offset, after: offset }), contentType: "application/json" });
+    } finally {
+      await page.locator("#machines-tab").click();
+      for (const release of releases) release();
+    }
+  });
+
+  test(`capsule row geometry is exact and the last badge is reachable at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, request, { denseTools: 1200, toolTail: true });
+    await page.locator("#events").focus();
+    await page.keyboard.press("End");
+    await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+    const geometry = await page.locator("#events").evaluate((viewport) => {
+      const rows = [...viewport.querySelectorAll(".virtual-inline")];
+      const errors = rows.map((row) => row.getBoundingClientRect().height
+        - row.querySelector(".tool-badge").getBoundingClientRect().height
+        - parseFloat(getComputedStyle(row).paddingTop) - parseFloat(getComputedStyle(row).paddingBottom));
+      const last = viewport.querySelector('.tool-call[data-tool-call-id="dense-1199"] .tool-badge');
+      return {
+        maximumHeightError: Math.max(...errors.map(Math.abs)),
+        tailGap: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        lastBottom: last?.getBoundingClientRect().bottom,
+        viewportBottom: viewport.getBoundingClientRect().bottom,
+      };
+    });
+    await info.attach("row-geometry", { body: JSON.stringify(geometry), contentType: "application/json" });
+    expect(geometry.maximumHeightError).toBeLessThan(1);
+    expect(Math.abs(geometry.tailGap)).toBeLessThanOrEqual(1);
+    expect(geometry.lastBottom).toBeLessThanOrEqual(geometry.viewportBottom + 1);
+    expect(Math.abs(geometry.viewportBottom - geometry.lastBottom - 36)).toBeLessThan(1);
+  });
+
+  test(`sender headings have balanced section insets at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await open(page, request, { messageRhythm: true });
+    const sections = await page.locator(".event:has(.event-header)").evaluateAll((items) => items.map((item) => {
+      const block = item.parentElement.getBoundingClientRect();
+      const heading = item.querySelector(".event-header").getBoundingClientRect();
+      const content = item.querySelector(".event-content, .markdown").getBoundingClientRect();
+      return { top: heading.top - block.top, bottom: block.bottom - content.bottom };
+    }));
+    expect(sections.length).toBeGreaterThan(2);
+    for (const section of sections) {
+      expect(section.top).toBe(8);
+      expect(section.bottom).toBe(8);
+    }
+  });
+}

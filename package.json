@@ -1,0 +1,38 @@
+{
+  "name": "agent-bridge",
+  "version": "0.1.0",
+  "description": "Non-invasive Copilot session bridge",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "abr": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js test/unit/*.test.mjs",
+    "test:browser": "playwright test",
+    "start": "node dist/cli.js",
+    "report": "node scripts/report.mjs",
+    "monitor": "node scripts/monitor.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.2.0",
+    "@fontsource/ibm-plex-sans": "^5.2.0",
+    "commander": "^14.0.0",
+    "dompurify": "^3.2.6",
+    "marked": "^16.0.0",
+    "stream-json": "^3.6.0",
+    "ws": "^8.18.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.9.0"
+  }
+}

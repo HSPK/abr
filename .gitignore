@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+benchmark-results/
+.abr-progress.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

@@ -1,0 +1,1170 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="30"><title>abr implementation report</title>
+<style>body{font:16px system-ui;background:#0d1117;color:#e6edf3;max-width:1200px;margin:40px auto;padding:0 24px}h1{color:#79c0ff}table{width:100%;border-collapse:collapse}td,th{padding:12px;text-align:left;border-bottom:1px solid #30363d;vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#a6b3c3}.done,.passed{color:#3fb950}.failed,.blocked{color:#f85149}.in_progress{color:#d29922}time{color:#8b949e}li{margin:22px 0}progress{width:100%}</style>
+<h1>abr / Agent Bridge</h1>
+<p>Implementation and observation window: <strong>2026-09-06T15:09:20Z — 2026-09-06T15:39:20Z</strong></p>
+<p>Last recorded update: 2026-09-14T10:54:20.429Z. Elapsed: 11265.0 minutes. Updates describe observed results, not estimated completion.</p>
+<progress value="30" max="30"></progress>
+<h2>Components</h2><table><thead><tr><th>Component</th><th>Status</th><th>Observed result</th><th>Updated (UTC)</th></tr></thead><tbody><tr><td>foundation</td><td class="done">done</td><td>Shared runtime-validated protocol, private configuration, SQLite journals and reusable authenticated transport are implemented.</td><td>2026-09-06T15:21:46.673Z</td></tr><tr><td>monitor</td><td class="done">done</td><td>Thirty-minute observation window completed. Component-specific entries record delivered functionality and remaining limitations.</td><td>2026-09-06T15:39:20.003Z</td></tr><tr><td>typecheck</td><td class="passed">passed</td><td>Final TypeScript build succeeded.</td><td>2026-09-06T15:45:17.625Z</td></tr><tr><td>automated-tests</td><td class="passed">passed</td><td>Final assembled run: 52 tests passed, zero failures. Includes imported-host bootstrapping, real HTTP/WebSocket services with fake Copilot fixtures, reconnect persistence, terminal safety and web assertions.</td><td>2026-09-06T15:45:17.581Z</td></tr><tr><td>daemon-server</td><td class="done">done</td><td>Local abr server and official-extension-first daemon are running and responding to health requests; web assets are served with restrictive CSP. Upstream registration is operational, with no live Copilot session claimed yet.</td><td>2026-09-06T15:37:07.977Z</td></tr><tr><td>integration</td><td class="passed">passed</td><td>All 48 assembled tests passed and browser JavaScript parses. Real Copilot registration has not yet been performed; service startup is next.</td><td>2026-09-06T15:36:04.634Z</td></tr><tr><td>reliability</td><td class="done">done</td><td>Private configuration, authenticated transport, generation guards, durable daemon/server journals, deduplication, delivery-unknown handling and safe default terminal input are implemented.</td><td>2026-09-06T15:45:17.661Z</td></tr><tr><td>documentation</td><td class="done">done</td><td>README includes installation, all CLI commands, security boundaries, single-owner scope, event-buffer limits and remaining features.</td><td>2026-09-06T15:45:17.695Z</td></tr><tr><td>core-protocol</td><td class="passed">passed</td><td>Updated core regression fixtures cover API authentication, read-only capability enforcement, port-conflict safety, disconnect receipts, terminal escaping, generation guards and durable reconnect replay.</td><td>2026-09-06T15:23:42.545Z</td></tr><tr><td>naming</td><td class="done">done</td><td>Per clarification, herdr is the only supported spelling; no herder alias is provided.</td><td>2026-09-06T15:20:12.486Z</td></tr><tr><td>extension</td><td class="done">done</td><td>Official user extension is installed and ready. The actual current Copilot session registered through the real SDK, and assistant/tool events reached the server. An imported-entrypoint regression was found and fixed after the timed observation window.</td><td>2026-09-06T15:45:17.508Z</td></tr><tr><td>terminal-adapters</td><td class="done">done</td><td>Actual installed tmux and herdr discovery commands succeeded: zero tmux Copilot panes and ten herdr Copilot panes found. No terminal input was sent; terminal control remains opt-in.</td><td>2026-09-06T15:40:18.445Z</td></tr><tr><td>web</td><td class="passed">passed</td><td>Browser assets are served successfully with CSP; syntax and static interface checks pass. Accepted prompt receipts no longer trigger unbounded status polling.</td><td>2026-09-06T15:37:57.210Z</td></tr><tr><td>connect</td><td class="done">done</td><td>CLI list/connect/web commands are assembled; explicit targets, per-command receipts and remote TLS requirements are implemented.</td><td>2026-09-06T15:37:08.015Z</td></tr><tr><td>observation</td><td class="done">done</td><td>The requested 15:09:20–15:39:20 UTC observation window is complete and recurring checks have stopped. The assembled suite passes and local services are responsive. Live extension installation/registration is a separate final integration step and is not yet claimed.</td><td>2026-09-06T15:39:34.763Z</td></tr><tr><td>live-extension</td><td class="passed">passed</td><td>Actual Copilot registration and event capture succeeded; the extension also reconnected after the real daemon restarted. No prompt or interrupt was sent to any existing user session. Prompt/interrupt behavior is covered by protocol/runtime fixtures.</td><td>2026-09-06T15:45:17.545Z</td></tr><tr><td>delivery</td><td class="done">done</td><td>Requested commands delivered: extension, tmux, herdr, daemon, server, connect and web. Canonical herdr only. Server: http://127.0.0.1:7789; daemon: 127.0.0.1:7788. Services are attached to this CLI session, not installed as permanent system services. Remote approvals, third-party messaging adapters and multi-tenant authorization are not implemented.</td><td>2026-09-06T15:45:17.732Z</td></tr><tr><td>operations-console</td><td class="done">done</td><td>UI upgraded to an operations console with searchable/filterable session sources, accurate observed status, generation-bound drafts, interruption confirmation, sanitized Markdown, code copying, keyboard/mobile navigation and light/dark themes. History opens at the tail, supports backward paging and view/generation filters, and keeps at most 500 timeline entries in the browser.</td><td>2026-09-06T16:28:16.524Z</td></tr><tr><td>ui-quality</td><td class="passed">passed</td><td>Thirteen Chromium workflows pass, including measured achromatic colors, no left accent/shadow decorations, focus outline at most 1px, title height at most 26px, and header height at most 40px on desktop/mobile. The existing all-interface deployment renders actual sessions without sending agent input.</td><td>2026-09-06T17:30:22.949Z</td></tr><tr><td>skill-guided-design</td><td class="done">done</td><td>Applied Anthropic official frontend-design from the installed project SKILL.md (the running skill-tool registry remained stale). The pass followed palette/type/layout planning, anti-template critique, implementation and screenshot review. Result: a route-based abr identity, IBM Plex typography, registry/conversation/inspector layout, and no generic KPI card row.</td><td>2026-09-06T17:08:31.199Z</td></tr><tr><td>design-critique</td><td class="done">done</td><td>Screenshot review removed redundant route decoration and avatar pills, flattened decorative gradients/shadows, corrected the timeline rule tiling, improved text contrast and added explicit modal focus containment. Primary observations collapse lower-level views of one process without merging distinct logical sessions or changing the selected target.</td><td>2026-09-06T17:08:31.232Z</td></tr><tr><td>design-quality</td><td class="passed">passed</td><td>Twelve Chromium workflows pass, including self-hosted font loading, readable line measure, dark-theme contrast, mobile layouts, inspector keyboard containment, generation-safe drafts and source-view switching. Existing API integration and UI model cases also pass. Deployment remains authenticated on 0.0.0.0:7789.</td><td>2026-09-06T17:08:31.266Z</td></tr><tr><td>monochrome-interface</td><td class="done">done</td><td>Applied the explicit user constraints: black/white/gray only, no left accent bars or decorative route lines, no shadows/glowing outlines, and compact single-line headings. Removed the overview, source badges, permanent inspector, duplicated target labels and normal-state counters. Filters, timeline tools and technical details are available on demand.</td><td>2026-09-06T17:30:22.908Z</td></tr><tr><td>unified-timeline</td><td class="done">done</td><td>Removed the four duplicate view tabs. One timeline shows messages, tool calls, terminal snapshots and session events. Tool start/completion merge into one stable entry; opening details hides redundant previews. Conversation content uses the available width with small side padding.</td><td>2026-09-06T18:11:10.508Z</td></tr><tr><td>tool-details</td><td class="done">done</td><td>Enabled the explicit private tool-detail setting and reloaded the official extension. New calls capture bounded arguments, text output and errors with best-effort credential redaction; binary results and internal reasoning are excluded. Actual SDK tool input/output appeared in the live browser. Older stored records are not automatically backfilled.</td><td>2026-09-06T18:11:10.544Z</td></tr><tr><td>focus-policy</td><td class="done">done</td><td>All application focus outlines are explicitly reset to zero, including browser-default widths. Keyboard focus uses internal background/text changes instead. Black/white styling, no left accent bars, compact titles and existing control safety remain intact.</td><td>2026-09-06T18:11:10.581Z</td></tr><tr><td>message-normalization</td><td class="done">done</td><td>An initial native-log sample contained 595 assistant records, 550 without public text; these included tool-request and non-display envelopes. The collector now skips empty display messages, and a shared public-content decoder handles text blocks and attachment-only messages without reading reasoning or encrypted fields. Legacy empty records are filtered during display.</td><td>2026-09-06T19:19:56.697Z</td></tr><tr><td>conversation-navigation</td><td class="done">done</td><td>Added thin monochrome scrollbars, loaded-user-message markers, previous/next user-message navigation with indexed historical lookup, and automatic older-history loading with preserved scroll position. Same SDK conversation history spans extension reconnections; terminal histories and command routing remain generation-safe.</td><td>2026-09-06T19:19:56.734Z</td></tr><tr><td>conversation-presentation</td><td class="done">done</td><td>Assistant headings are grouped per user turn, while inline tools retain their details. Fixed duplicate DOM nodes during history prepend. Options is removed, conversation search is visible directly, Working uses a monochrome badge, and focus outlines remain disabled.</td><td>2026-09-06T19:19:56.769Z</td></tr><tr><td>navigation-quality</td><td class="passed">passed</td><td>Browser coverage includes auto-loading/scroll anchoring, jumps beyond the loaded window, scrollbar marker positions, empty/rich/attachment messages, per-turn headings, subagent exclusion, safe generation changes and mobile behavior. The live 0.0.0.0:7789 deployment rendered real history and jumped to a real user message without sending an agent prompt.</td><td>2026-09-06T19:19:56.807Z</td></tr><tr><td>persistent-web-login</td><td class="done">done</td><td>Browser login now uses a 30-day opaque HttpOnly SameSite=Strict session cookie; only hashes/expiry/credential fingerprints are stored server-side. Refresh and new tabs restore authentication. Sign out revokes the session. Raw bearer tokens are not saved in browser storage; Origin checks protect cookie-based mutations and browser WebSockets.</td><td>2026-09-07T05:27:55.485Z</td></tr><tr><td>compact-header-navigation</td><td class="done">done</td><td>Removed Load earlier events and duplicate Latest controls. Upward scrolling loads history automatically; Show latest clearly resumes following. Search/navigation share the title row. User indicators are grouped and reveal a left-side hover/focus preview. Theme is icon-only; Sign in/Sign out replaces Lock console.</td><td>2026-09-07T05:27:55.530Z</td></tr><tr><td>websocket-status</td><td class="done">done</td><td>The header now uses a small green dot only when API and browser WebSocket are healthy. Hover/focus shows measured ping/pong RTT, not an HTTP estimate. The live all-interface deployment restored login after reload, reported actual WebSocket latency and revoked the diagnostic session on sign-out without sending agent input.</td><td>2026-09-07T05:27:55.568Z</td></tr><tr><td>performance-data-flow</td><td class="done">done</td><td>Separated live synchronization, bounded reading window, continuously paged user-message index and query-revision-guarded search results. Searching/clearing preserves the transcript and scroll anchor. Removed count/warning and previous/next/pause/latest controls. Variable-height virtualization, bounded detail queues/caches and explicit retry states replace large DOM/transcript redraws. Public progress and response labels do not expose private reasoning.</td><td>2026-09-07T08:41:00.552Z</td></tr><tr><td>historical-tool-recovery</td><td class="done">done</td><td>The deployed server recovered genuine input/output for an actual early metadata-only tool call: 29 argument characters and 37 output characters, without printing their contents. Recovery uses the current SDK binding across reconnects, caches under historical scope and preserves raw event order. Journal reads remain opt-in, bounded and read-only; unavailable/unrecorded content is not fabricated.</td><td>2026-09-07T08:41:00.558Z</td></tr><tr><td>performance-ui-cleanup</td><td class="done">done</td><td>Obsolete count/warning and navigation controls are removed. Search, background synchronization, marker updates, long-message retries and delayed tool lifecycle hydration have separate race guards. Public progress and responses are visually distinct; private reasoning is not exported.</td><td>2026-09-07T07:54:22.732Z</td></tr><tr><td>event-storage-performance</td><td class="done">done</td><td>100,000 synthetic events, Node v22.23.2, 80 warmed samples. Bulk ingestion 30610.33 ms (3266.87 events/s), versus the earlier 116365.7 ms manual-posting implementation: 3.80x faster. FTS5 trigram candidates retain exact literal verification; short/common queries use scoped scans. Duplicate replay skips reprojection. Public API paths strip private content; search snippets preserve case and late Unicode matches. Projection upgrades retain raw journals, recovered details and browser sessions. Final p95 storage timings (ms): {&quot;history-tail-compact&quot;:3.12,&quot;history-tail-full&quot;:4.78,&quot;history-after-compact&quot;:3.57,&quot;user-index-tail&quot;:1.85,&quot;search-literal&quot;:0.85,&quot;search-chinese&quot;:1.36,&quot;search-short-fallback&quot;:2.57,&quot;tool-detail&quot;:0.5,&quot;sync-live&quot;:7.1}. Compact page bytes 118338, full 328866. These are local storage timings, not network/model latency.</td><td>2026-09-07T08:41:00.562Z</td></tr><tr><td>browser-volume-performance</td><td class="passed">passed</td><td>Separate 100,000-event browser workload: fixture seeding 14860 ms; sign-in/session opening 312 ms; search including debounce 245 ms; active-scroll frame p95 18.9 ms; 20 mounted conversation rows. Main DOM remains bounded to 100 rows and user indicators to 60 while 1,000+ user messages are indexed and continue updating. Different payload mix from the backend benchmark; results are machine-specific. All 27 assembled Chromium workflows and 91 Node regressions passed.</td><td>2026-09-07T08:41:00.566Z</td></tr><tr><td>high-volume-deployment</td><td class="done">done</td><td>Final daemon/server build is running on 127.0.0.1:7788 and 0.0.0.0:7789; abr-owned official extension updated and reloaded. Existing ~54k event journals, including ~694 MiB of terminal snapshots, were retained and indexed. Live browser at http://10.8.163.61:7789 restored login after reload, displayed actual WebSocket RTT (2 ms in the observed run), searched without replacing the transcript and signed out its diagnostic cookie. No prompt or interrupt was sent to existing Copilot sessions. Services remain attached to this CLI session, not installed as permanent system services.</td><td>2026-09-07T08:41:00.570Z</td></tr><tr><td>mobile-web-workspace</td><td class="done">done</td><td>One 48px mobile header now holds session title, Working/status, workspace path, session drawer, in-place search, user-message index and workspace controls. Theme, sign-out, transport and latency details are on demand. At 390x844 the conversation retains 729px and the composer uses 67px. Input grows within bounds and follows mobile visual viewport/safe areas. Touch controls are at least 44px; no colored tap highlights or focus outlines.</td><td>2026-09-10T18:12:30.428Z</td></tr><tr><td>mobile-layout-measurements</td><td class="in_progress">in_progress</td><td>Isolated mobile layout review with a simulated connection channel: at widths 360, 390, 430 and 768px and height 844px, header measured 48px, composer 67px and timeline 729px, with no horizontal overflow. At a 400px keyboard-sized viewport the send control stayed within the viewport and timeline retained 237px. Touch review found and removed native blue tap highlights. Real push-channel integration is still pending, not claimed by these layout measurements.</td><td>2026-09-10T17:55:08.139Z</td></tr><tr><td>browser-push-sync</td><td class="done">done</td><td>Committed store changes now produce selected-session WebSocket invalidations with 50ms coalescing and a 64KiB slow-client bound. The browser requests existing cursor pages on notifications/subscribe/reconnect, not a recurring polling timer. Inventory heartbeats and duplicate events remain silent. In-flight notification races, reconnect recovery, command receipts and cookie revocation are covered; socket frames contain no event bodies or keys.</td><td>2026-09-10T18:12:30.434Z</td></tr><tr><td>mobile-browser-compatibility</td><td class="passed">passed</td><td>Final assembled run: 102 Node regressions and 33 Chromium workflows passed, including the 100k-event workload. Six mobile WebKit workflows also passed. WebKit exposed a real login rejection: no-referrer sent Origin:null on same-origin POST. API requests now use same-origin referrer policy while server Origin validation remains strict; external links keep no-referrer. Keyboard-sized viewport and mobile drawer/search/index interactions preserve drafts and reading context.</td><td>2026-09-10T18:12:30.438Z</td></tr><tr><td>remote-web-deployment</td><td class="done">done</td><td>Web UI remains same-origin with the server; remote hosts use HTTPS/WSS and HttpOnly cookies, without storing the API key in browser storage or URLs. Added deploy/nginx.conf.example with WebSocket upgrade headers and TLS; README documents server/daemon topology, token-file provisioning and single-owner trust. Local config keys are permission-protected, not encrypted at rest. Third-party platform connectors and an at-rest key vault are not implemented in this web-focused change.</td><td>2026-09-10T18:12:30.442Z</td></tr><tr><td>mobile-web-performance</td><td class="passed">passed</td><td>100,000-event Chromium workload after push/mobile changes: seed 15499 ms; opening 421 ms; search including debounce 260 ms; active-scroll frame p95 16.8 ms; 21 mounted rows. Separate idle-browser coverage observed zero recurring session API reads and selected-session changes triggering cursor catch-up. Metrics are local synthetic workload measurements, not model latency.</td><td>2026-09-10T18:16:06.519Z</td></tr><tr><td>mobile-web-deployment</td><td class="done">done</td><td>Updated server and daemon are running at 0.0.0.0:7789 and 127.0.0.1:7788 using existing journals. Live mobile WebKit at http://10.8.163.61:7789 rendered a 48px header with no horizontal overflow, received ready/subscribed frames, restored login after reload and revoked its isolated diagnostic cookie. No Copilot prompts or interrupts were sent. This LAN endpoint remains HTTP, not encrypted; remote HTTPS/WSS deployment needs a domain/certificate and the supplied reverse proxy configuration. Services are attached to this CLI session, not a persistent system service.</td><td>2026-09-10T18:16:06.525Z</td></tr><tr><td>headerless-workspace</td><td class="done">done</td><td>Removed the global header. Left navigation/session area and right transcript/composer now use 14-15px target/body typography, surface fills and minimal separators, not complete tool/control/code frames. Search and readable user-message navigation open from the left rail. A compact target label, mode selector and slash command picker sit with the composer. Mobile rail, visual-viewport keyboard handling, touch controls and monochrome focus/tap feedback remain intact.</td><td>2026-09-11T06:07:57.642Z</td></tr><tr><td>web-input-controls</td><td class="done">done</td><td>Composer advertises Send, Queue and Send now from the exact session capabilities, with per-generation mode drafts. Slash completion uses explicit kind:slash and a bounded supported catalog: help/status/model/models (availability-dependent), never an LLM-prompt fallback. Unsupported local CLI dialogs, shell escapes, native @ expansion and attachments are explicitly rejected. Bridge queued is displayed as Dispatching; Queue accepted describes SDK admission rather than claiming input is still queued. Definitive rejections restore only untouched input, and later receipts can resolve unconfirmed delivery.</td><td>2026-09-11T06:07:57.638Z</td></tr><tr><td>web-input-delivery</td><td class="done">done</td><td>Removed unconditional enqueue from extension prompt delivery. Auto queries the public SDK processing state: idle -&gt; immediate, busy -&gt; enqueue. Explicit immediate input and interruption have a reserved control path independent of blocked ordinary prompt admission. Input-affecting modes participate in durable dedup fingerprints; legacy no-mode receipts remain final. Timeouts stay delivery_unknown and are never automatically resent. Optional native command discovery no longer delays registration or silently falls back.</td><td>2026-09-11T06:07:57.632Z</td></tr><tr><td>input-delivery-validation</td><td class="passed">passed</td><td>Final assembled run: 113 Node regressions and 41 Chromium workflows passed, including the 100k-event workload. Fourteen input/mobile WebKit workflows passed, plus a final focused mobile-selector run. Coverage includes default idle delivery, explicit queue/immediate, concurrent interruption/steering, bounded slash output, model preflight without auto approval, mode-aware durable replay, unconfirmed model outcomes, unsupported input forms, late receipts, rejection draft safety and IME input.</td><td>2026-09-11T06:07:57.646Z</td></tr><tr><td>headerless-volume-performance</td><td class="passed">passed</td><td>100,000-event browser workload: seed 14527 ms; opening 416 ms; search including debounce 268 ms; active-scroll p95 18 ms; 21 mounted rows. These are local synthetic measurements, not model latency or universal throughput promises.</td><td>2026-09-11T06:07:57.649Z</td></tr><tr><td>input-release-deployment</td><td class="done">done</td><td>Updated daemon/server are running at 127.0.0.1:7788 and 0.0.0.0:7789. Installed the new abr-owned input helper and reloaded this Copilot extension. Live mobile WebKit rendered zero global headers and no horizontal overflow, advertised auto/enqueue/immediate and help/status/model/models, and completed a real read-only /status command through Web -&gt; server -&gt; daemon -&gt; SDK with a 189-character output. No model prompt, interruption, model switch or permission approval was sent to a real user session. Other already-running Copilot processes need their abr extension reloaded; legacy capability detection explains this in the UI. Existing queued input is not automatically re-sent or cleared.</td><td>2026-09-11T06:07:57.654Z</td></tr><tr><td>header-scrollbar-restoration</td><td class="done">done</td><td>Restored the compact top header with session identity/status, workspace and conversation search; removed the extra left icon rail and repeated composer title. Restored the right-side 20px message scrollbar with grouped 15px-spaced user markers, left-side hover/keyboard previews and click-to-jump. The independent user index, automatic history loading and virtualization are preserved. On mobile the compact rail remains visible, with the existing touch-expanded index available from the header.</td><td>2026-09-11T08:11:13.905Z</td></tr><tr><td>composer-visual-restoration</td><td class="done">done</td><td>Replaced the gray capsule with a plain-background composer and one subtle 1px perimeter. Mode selection, slash completion and send/interrupt controls share the lower row. Input routing, queue/immediate semantics, slash command support, generation-bound drafts, rejection recovery and WebSocket synchronization were not changed.</td><td>2026-09-11T08:11:13.910Z</td></tr><tr><td>restoration-quality</td><td class="passed">passed</td><td>All 41 Chromium workflows passed, including the 100k-event workload; 14 mobile/input WebKit workflows and 19 targeted Node web/state regressions also passed. Additional focused checks assert one header, the light composer, grouped right-side markers and left previews. Latest local workload: opening 504 ms, search 275 ms, 21 mounted rows, active-scroll frame p95 18.2 ms. These are synthetic local measurements.</td><td>2026-09-11T08:11:13.914Z</td></tr><tr><td>restoration-live</td><td class="done">done</td><td>Updated static web assets are live at http://10.8.163.61:7789 without restarting or changing the daemon/extension. Live browser showed one 50px desktop header, a 20px right marker rail, preview to its left, 1px composer border and all three input modes. No commands were sent. Existing service authentication, sessions and transport remain unchanged.</td><td>2026-09-11T08:11:13.919Z</td></tr><tr><td>signin-header</td><td class="done">done</td><td>The sign-in screen now hides the header from initial render, through failed authentication and after sign-out. Authenticated workspaces retain the compact header; restored login and cross-tab revocation follow the same rule. Focused Chromium and WebKit authentication workflows passed. No input, scrollbar or transport behavior changed.</td><td>2026-09-11T12:11:39.316Z</td></tr><tr><td>user-message-highlight-padding</td><td class="done">done</td><td>Replaced active-message padding with an absolutely positioned background using negative margins (12px vertically, 16px horizontally). Message padding is again zero. A shared 16px timeline gutter contains the background without overflow; highlighted and ordinary user/assistant text use the same column. Desktop/mobile geometry regressions confirm that selection preserves text positions, wrapping and article height; scroll navigation remains unchanged.</td><td>2026-09-11T12:29:28.971Z</td></tr><tr><td>quiet-composer-feedback</td><td class="done">done</td><td>Removed the generic slash-choice message, routine draft-restored text, duplicate empty-command hints and visible shortcut footer. Bare/partial supported slash input remains non-submittable but shows only its command suggestions. Necessary input validation, terminal consent, remaining-character warnings, rejection feedback and delivery receipts now share a compact, bounded panel above the composer, hidden when empty. No helper text remains under the input.</td><td>2026-09-11T13:01:47.720Z</td></tr><tr><td>resizable-sidebar</td><td class="done">done</td><td>Added a thin draggable sidebar separator with pointer capture, animation-frame batching, keyboard arrow/Home/End controls, double-click/Enter reset and Escape cancellation. Width is bounded to preserve conversation space, remains in the current tab across session switches, adapts to narrow/mobile drawers and keeps the header aligned. Resizing does not change the selected session or draft; open overlays receive a layout notification.</td><td>2026-09-11T13:01:47.726Z</td></tr><tr><td>feedback-sidebar-quality</td><td class="passed">passed</td><td>Twelve focused input/layout workflows passed in both Chromium and WebKit. Related rendering, safety, responsive-header and composer regressions also passed, along with 19 existing Node web/state cases. A live authenticated browser confirmed a quiet slash prefix, feedback above the input and keyboard sidebar resizing from 268px to 278px. No command was sent to a real Copilot session. Updated static assets are live on the existing server; header, message scrollbar, input routing and WebSocket synchronization remain intact.</td><td>2026-09-11T13:01:47.730Z</td></tr><tr><td>tool-capsule-presentation</td><td class="done">done</td><td>Tool calls now appear as compact name-only capsules with eight muted, type-stable palette families and light/dark variants. Known tool names have assigned colors; unknown tools are mapped deterministically, independent of event order, session or status. Color remains scoped to tool badges; existing interface chrome, input modes, header, sidebar and message scrollbar are unchanged.</td><td>2026-09-11T14:16:30.151Z</td></tr><tr><td>tool-capsule-interaction</td><td class="done">done</td><td>Hover and keyboard focus show bounded status, duration and input/output summaries without requesting full details. Click/Enter/tap expands the existing lifecycle entry and loads recorded arguments/output/errors through the established API. Closed calls do not mount full detail bodies. Completion updates preserve the same expanded node. Previews update with lifecycle changes, track visible anchors during scrolling, and clear on session changes/sign-out.</td><td>2026-09-11T14:16:30.158Z</td></tr><tr><td>tool-capsule-quality</td><td class="passed">passed</td><td>Five dedicated tool-capsule workflows pass in both Chromium and WebKit, covering fixed colors, light/dark hover contrast &gt;=4.5, lazy loading, live status changes, scroll/hover races, keyboard and touch. Existing rendering/lifecycle/delayed-detail and layout regressions pass; 21 Node web/model/state cases pass. The 100k browser scenario passed. One filtered follow-up exceeded its 30s budget because 100k fixture cleanup consumed 27.8s; the isolated detail race passed unchanged.</td><td>2026-09-11T14:16:30.162Z</td></tr><tr><td>tool-capsule-live</td><td class="done">done</td><td>Static UI changes are live at http://10.8.163.61:7789. A real session showed a colored capsule, a bounded hover summary and expanded recorded details; no prompt or interrupt was sent. Local synthetic 100k scenario: open 405 ms, search 270 ms, 26 mounted rows, active-scroll p95 16.8 ms. These are workload-specific measurements, not model latency.</td><td>2026-09-11T14:16:30.167Z</td></tr><tr><td>wrapped-tool-layout</td><td class="done">done</td><td>Consecutive tool capsules now share horizontal space and wrap naturally into multiple rows; messages remain full-width chronological boundaries. The virtualizer indexes physical rows while retaining each original event/call key. Open details expand as full-width items and preserve logical open state through DOM-cache eviction within the reading window. Prepend, resize and explicit message jumps retain anchors; foreground navigation cancels stale background viewport fills.</td><td>2026-09-12T16:36:27.517Z</td></tr><tr><td>tool-duration-hover</td><td class="done">done</td><td>Hover/focus now shows only local status and elapsed time, with no argument/output rendering or detail fetch. Only the currently hovered running call has a single one-second clock. Click/Enter/tap invokes the existing full-detail API; collapsing removes the detail body DOM while keeping bounded cached data. Stable tool colors and surrounding header/sidebar/message-scrollbar/input behavior are preserved.</td><td>2026-09-12T16:36:27.522Z</td></tr><tr><td>wrapped-tool-performance</td><td class="passed">passed</td><td>Dense workload: 100002 events / 50000 tool calls. Opening 687 ms; 416 capsules/items in 26 visible physical rows; scrolling frame p95 17.8 ms (initial implementation 22.1 ms). Hover fetched zero tool details; first click fetched one result and reopening reused it. Optimizations include memoized name widths, typed row indexes/binary search, no resize observer per closed capsule, keyed DOM cursor reconciliation, change-only mount callbacks and viewport-aware cache limits. Seed time 20005 ms is measured separately. Timings are local synthetic workload observations, not universal guarantees.</td><td>2026-09-12T16:36:27.526Z</td></tr><tr><td>wrapped-tool-validation</td><td class="passed">passed</td><td>All 57 assembled Chromium browser workflows passed, including existing mixed 100k events and the new dense 100k tool-event workload. Focused WebKit cases passed for wrapping, mouse/keyboard/touch, timing-only hover, cache eviction, anchor preservation and cancelled-prefetch navigation. All 23 Node web/model/state regressions passed.</td><td>2026-09-12T16:36:27.531Z</td></tr><tr><td>wrapped-tool-live</td><td class="done">done</td><td>Updated static web assets are live at http://10.8.163.61:7789 without changing server/daemon/extension input routing. A real-session browser displayed multiple capsules per row, a 12-character timing-only hover, zero hover detail requests and one request on clicking details. It mounted 72 items in 15 rows in that observed view; no Copilot prompt or interrupt was sent.</td><td>2026-09-12T16:36:27.537Z</td></tr><tr><td>task-detail-dialog</td><td class="done">done</td><td>Task and tool details now open in one focus-contained modal; the virtual timeline never expands. Details load only on click and reuse a bounded cache. Closing, switching tasks, signing out, late responses, source eviction and mobile viewports are covered. User and Copilot section backgrounds differ in both themes while preserving text alignment and the existing margin-based highlight.</td><td>2026-09-13T04:09:05.428Z</td></tr><tr><td>subagent-presentation</td><td class="done">done</td><td>Subagent task entries show explicit public display names, descriptions, independent lifecycle state and known parent/launch relationships. Child messages identify their speaker and child tool capsules retain fixed tool colors with a branch marker. Launch receipts and parent idle events cannot complete child tasks; selection/configuration events do not imply task progress. Unknown IDs and ambiguous launches remain explicit. Identity namespaces, 4096-character metadata bounds and root/child activity isolation are covered. Updated extension installed and reloaded in the current Copilot session.</td><td>2026-09-13T04:09:05.464Z</td></tr><tr><td>task-dialog-delivery</td><td class="done">done</td><td>Deployed daemon and server with compact-only agent metadata backfill on existing projection v9; both now use metadata marker 1. Live journals retained more than 311000 events each and all four existing browser sessions remained present. Server is responsive at 0.0.0.0:7789; the current SDK extension reconnected through daemon and server. Live read-only browser interaction opened recorded tool details with zero hover requests, one click request, no inline detail body and no page errors. Node regressions and all 63 full Chromium workflows passed before final boundary refinements; final related runs passed 18 model tests, 9 Chromium workflows and 14 WebKit workflows. Final dense benchmark: 100002 events / 50000 calls, 772ms opening, 26 rendered rows / 416 capsules, 19.7ms scroll frame P95, one detail request. No prompt, interrupt or model change was sent to a real Copilot session.</td><td>2026-09-13T04:09:05.504Z</td></tr><tr><td>smooth-history-cache</td><td class="done">done</td><td>History now starts with 500 compact events and prefetches roughly three screens before the reading edge; sparse capsule views build a four-screen buffer. Reading/live limits are 10000/1000 events with 24/4 MiB estimated payload budgets. Twelve historical pages (8 MiB) and 512 hydrated messages (16 MiB) are cached; user-index pages hold up to 1000 previews. The DOM cache weights lightweight capsules separately, retaining up to 2400 capsules or 300 rich messages. Message heights settle before paint, hydration paints coalesce, and loading never adds a footer. Final mixed workload retained 4500 events / 1125 user messages with 23 mounted items, about 5.13 MiB estimated payload, and 16.8ms frame P95. A 350ms delayed page shifted the reading anchor by 0.344px and the composer by 0px.</td><td>2026-09-13T05:48:39.276Z</td></tr><tr><td>current-message-marker</td><td class="done">done</td><td>Native transcript scrollbars are hidden while wheel, touch and keyboard scrolling remain available. The current reading turn is located by binary search in the independent user index; only its marker extends left and darkens, with no change to adjacent marker positions. Current state follows actual scrolling and End navigation, remains visible in the collapsed rail, and is retained across cache-backed jumps. Existing previews, focus access and the mobile expanded list remain available.</td><td>2026-09-13T05:48:39.311Z</td></tr><tr><td>subagent-capsules</td><td class="done">done</td><td>Subagent lifecycle tasks now use the shared name-only capsule renderer and wrapping tool flow. No arrow/return prefix appears on tool or subagent capsules. Hover reads only local lifecycle status/time; clicks retain the lazy task dialog, explicit ancestry and independent launch/subagent status. Reused nodes read current metadata, not stale closures. Native real-session user-message navigation opened the observed delegated subagent capsule and its task dialog with zero hover detail requests and one detail request on click.</td><td>2026-09-13T05:48:39.346Z</td></tr><tr><td>smooth-history-delivery</td><td class="done">done</td><td>Updated daemon and server are responsive on 127.0.0.1:7788 and 0.0.0.0:7789; the existing extension reconnected without reinstalling or reloading it. Live authenticated requests accept 1000 user previews and 500 compact history events per page. All 79 integrated Chromium workflows passed; the 15 new history/subagent WebKit workflows, 3 WebKit virtual-layout regressions and 6 existing mobile WebKit workflows passed. Full Node regressions passed earlier; a later parallel run had one pre-existing receipt-log timing assertion failure, and its isolated rerun passed without changing extension code. Final 100002-event / 50000-call benchmark: 698ms opening, 5001 projected items, 416 mounted capsules / 26 rows, 2400 cached capsule nodes, 24.8ms frame P95, zero hover detail reads and one click read. Final metrics are preserved in the session artifact directory. No prompt, interrupt, model change or approval was sent to an existing Copilot session.</td><td>2026-09-13T05:48:39.380Z</td></tr><tr><td>running-session-visibility</td><td class="done">done</td><td>Observed the daemon at 72% CPU and an authenticated/health read exceeding 15 seconds while SDK clients logged heartbeat and registration timeouts. The pending-event query had no delivery-state index and scanned the large journal repeatedly. Added a partial pending index and coalesced bounded event pumping. Targeted store/replay/lifecycle tests passed. The live daemon now uses the partial index; an empty outbox read measured 0.043ms, typical session reads were 3-6ms after startup, and 5 SDK bindings / 2 working sessions reconnected during observation. No history was removed. The journal contained 315856 events, including 307198 terminal snapshots and 142 user messages; its approximately 15GB allocation is retained data/indexes, not browser cache.</td><td>2026-09-13T06:18:02.205Z</td></tr><tr><td>workspace-toolbar</td><td class="done">done</td><td>The authenticated header is now a compact Sessions / Machines / Connect toolbar. Sessions contains the existing sidebar and conversation; Machines is a bounded read-only inventory of observed machine IDs, primary session counts and online state; Connect is intentionally empty. Dynamic target/title chrome and all conversation-search UI/state/requests were removed. The existing HTTP search API remains available. Session identity is still available in the on-demand inspector, and input remains bound to the exact confirmed generation.</td><td>2026-09-13T07:02:59.175Z</td></tr><tr><td>workspace-filters</td><td class="done">done</td><td>Sidebar search, filter and refresh share one row without a Sessions/count heading. Filters use a focus-contained popup with outside-click/Escape dismissal and reset. The sidebar has a single vertical divider; the full-width composer has only a top separator and no perimeter/radius. The current user-message marker now extends six pixels left, half the earlier amount, without moving neighboring markers.</td><td>2026-09-13T07:02:59.214Z</td></tr><tr><td>workspace-layout-delivery</td><td class="done">done</td><td>Toolbar switching preserves the selected source, draft, input mode and reading/user-index anchors. Hidden pages continue bounded synchronization but suspend heavy rendering and speculative reads. Late history responses, resizing while hidden, early index jumps, local focus return and cached-page reuse are covered. Fixed a WebKit edge case where anchor-suppressed scroll events skipped layout/prefetch notifications; stationary events no longer reverse reading direction. All 140 Node tests passed serially. The broad Chromium run covered 86 workflows; its dense-scroll performance regression was corrected by retaining no-longer-needed prefetched pages in cache instead of rebuilding the timeline, then the dense case passed two repetitions under its unchanged 50ms P95 bound. Final targeted cache coverage and 18 WebKit workspace/history/layout workflows passed. Live read-only interaction confirmed all three toolbar pages, popup filters, borderless composer, no conversation-search requests, no command submissions and no page errors. Five SDK bindings and two working sessions were present, with the daemon using the indexed outbox. No journal history was deleted.</td><td>2026-09-13T07:02:59.470Z</td></tr><tr><td>transient-terminal-backend</td><td class="done">done</td><td>Removed daemon background terminal content reads and fingerprint/snapshot publishing while preserving tmux/herdr/process discovery. New terminal.snapshot input is explicitly rejected, and pending legacy snapshots are excluded from the indexed outbox without deleting archives. Authenticated exact-generation terminal reads route server -&gt; owning daemon -&gt; verified adapter. Results use a 1s, 32-entry / 4MiB memory cache with request coalescing, eight underlying concurrent reads, bounds, timeouts and binding invalidation. No live terminal content enters events, projections, FTS, tool details or command receipts. Direct terminal reads and the legacy interactive CLI use transient output.</td><td>2026-09-13T08:17:09.973Z</td></tr><tr><td>transient-terminal-web</td><td class="done">done</td><td>tmux/herdr selections now open a separate live terminal view instead of replaying historical snapshots. Reads refresh only while the terminal and browser tab are visible; page/session changes cancel stale reads. Generation changes invalidate content and require explicit confirmation. Errors remain visible, permanent failures wait for manual refresh, text remains plain/sanitized, and only the active bounded view is retained in memory. Toolbar, drafts, input consent and SDK event-driven behavior remain intact.</td><td>2026-09-13T08:17:10.012Z</td></tr><tr><td>message-rhythm</td><td class="done">done</td><td>Message backgrounds are square with no pseudo-element expansion. A message-bar jump changes only the selected background color: no highlight margin, size or text-position changes. Physical virtual rows now carry explicit leading gaps: new user turn 24px, first reply after user 12px, reply/tool transitions 8px, consecutive replies and wrapped capsule rows 6px. Content heights are cached separately from row gaps so prepending or wrapping preserves the same reading anchor. Tool/subagent capsules remain rounded name-only controls.</td><td>2026-09-13T08:17:10.048Z</td></tr><tr><td>terminal-spacing-delivery</td><td class="done">done</td><td>Deployed updated server and daemon; both listeners are responsive and existing SDK clients reconnect without extension changes. All 160 Node tests, all 96 Chromium workflows and 20 focused WebKit workflows passed. Final dense workload: 100002 events / 50000 calls, 705ms opening, 432 mounted capsules / 27 rows, 2400 cached nodes, 45.8ms frame P95, zero hover detail reads and one click read. Live authenticated herdr reads succeeded through local and central endpoints; the browser rendered the current view with no page errors. During a nine-second observation after repeated reads, neither database added a terminal snapshot or a history row for that terminal. The last snapshot sequence in each database stayed exactly at the post-shutdown baseline. No real prompt, interrupt, approval or model change was submitted, and existing journals were not deleted or compacted.</td><td>2026-09-13T08:17:10.088Z</td></tr><tr><td>activation-reproduction</td><td class="done">done</td><td>Reproduced two independent geometry changes on browser return: restarting an already healthy WebSocket inserted a connection notice that displaced the transcript by about 52px; remeasuring an unchanged multiline composer temporarily shrank the live textarea and clamped scrollTop by 76px. These are presentation/lifecycle ownership problems, not reordered tool data or insufficient history cache.</td><td>2026-09-13T09:06:40.049Z</td></tr><tr><td>view-lifecycle-refactor</td><td class="done">done</td><td>Separated document activation in WorkspaceLifecycle, transport liveness in BrowserConnection, off-flow input measurement in ComposerLayout, and scroll-anchor preservation in timeline viewport transactions. Starting an active socket is idempotent; activation probes accept only issued pong IDs and ignore suspended measurements. Real outages still disable sending, but notices no longer consume message layout space. Hidden conversation rendering pauses while bounded synchronization continues. Activation restores geometry before catch-up and preserves open task details; real page switches/sign-out still close them. Unchanged measurements no longer write live input geometry.</td><td>2026-09-13T09:06:40.086Z</td></tr><tr><td>quiet-session-scrollbar</td><td class="done">done</td><td>The session list uses a stable thin track with a low-contrast thumb. Hover/focus raises contrast modestly without changing sidebar content width. The right user-message rail remains available and now overlays the continuous message background.</td><td>2026-09-13T09:06:40.422Z</td></tr><tr><td>continuous-message-canvas</td><td class="done">done</td><td>Transcript viewport padding is zero. Role backgrounds extend edge to edge through physical-row spacing, without white gutters or isolated message cards. Text has a 16px leading inset and reserves space for the overlay message rail. Capsule row packing accounts for the same insets, so wrapping and virtual geometry remain exact. Selection changes only the full-width background; existing hierarchy and tool colors are retained.</td><td>2026-09-13T09:06:40.458Z</td></tr><tr><td>activation-delivery</td><td class="done">done</td><td>Updated server asset routes and confirmed the live SDK conversation uses the new lifecycle and full-width layout. Eight consecutive activation frames retained identical viewport geometry, the existing healthy socket was reused, and no command was submitted. Live full-width user background, zero viewport padding, overlay message rail and text inset were confirmed with no page errors. The broad 103-workflow Chromium run passed 102 cases; the remaining old right-inset assertion was updated for the intentional overlay and passed in isolation. WebKit activation/message coverage passed all nine final cases. Node coverage passed apart from the previously observed receipt-log timing assertion, which passed on its isolated rerun without extension changes. Dense 100002-event / 50000-call workload stayed within the existing 50ms frame-P95 bound (46.3ms), with 432 mounted capsules and one click-only detail request. Existing database, SDK transport, cursor buffers, transient terminal policy and input safety were preserved.</td><td>2026-09-13T09:06:40.496Z</td></tr><tr><td>row-geometry</td><td class="done">done</td><td>Measured native capsule rows against their declared model and confirmed static row heights were exact. Reproduced the actual failure in forward live catch-up: the data window switched to live while painting still preserved the old anchor, leaving the final arriving tool row outside the viewport. The live-edge transition now drives both the data and visual follow states. Forward prefetch before reaching the edge still preserves the reader position. Static bottom reachability and dynamic positive/negative cases pass in Chromium and WebKit.</td><td>2026-09-13T09:46:17.313Z</td></tr><tr><td>compact-message-headings</td><td class="done">done</td><td>Removed the 12/24px leading row spacing that placed sender headings 20-32px below section tops. Message sections now have balanced 8px top/bottom padding, without added leading gaps. Header contents align centrally, and capsule containers explicitly use flex layout. Continuous full-width backgrounds, text insets, margin-free highlights and 6px gaps between wrapped capsule rows remain intact.</td><td>2026-09-13T09:46:17.347Z</td></tr><tr><td>hover-only-sidebar-scrollbar</td><td class="done">done</td><td>The sidebar thumb is transparent whenever the pointer is outside the sidebar, including when keyboard focus remains in the session list. Hover is inherited through a CSS variable so WebKit updates custom scrollbar parts correctly. Custom scrollbar rendering disables native end buttons and preserves the same track width; no focus-only thumb visibility remains.</td><td>2026-09-13T09:46:17.381Z</td></tr><tr><td>row-geometry-delivery</td><td class="done">done</td><td>Current Web assets are served live. Read-only live interaction confirmed a hidden idle sidebar thumb, no scrollbar end buttons, an 8px sender-heading inset and a reachable native scroll bottom, with no page errors or submitted commands. Targeted model, geometry, activation, mixed-history and dense-tool workflows passed; a marker animation assertion now waits for the existing transition endpoint. Final WebKit geometry/message coverage passed all eight cases. The dense 100002-event / 50000-call benchmark still passes its unchanged bound and its JSON is preserved as compact-row-performance-final.json. No backend restart, history deletion or terminal snapshot capture was introduced.</td><td>2026-09-13T09:46:17.417Z</td></tr><tr><td>sender-layout</td><td class="done">done</td><td>Deployed avatar-column sender layout, larger adjacent name/time, tool-first Copilot (Model) headers, and physical-row boundary padding (8px above/below tool runs, 6px wrapping gap). User labels use SDK GitHub identity and authenticated local avatars; Copilot uses the official MIT-licensed Octicons icon. Composer now sends on Enter, adds newlines on Shift+Enter, protects IME/repeated Enter, and has no send button or command hint. Existing sidebar, continuous section backgrounds and reading anchors are preserved.</td><td>2026-09-13T15:44:06.293Z</td></tr><tr><td>sender-layout-validation</td><td class="passed">passed</td><td>Node suite: 182 passed. Chromium full suite: 115 passed; added delayed-avatar case and final 15 sender/input cases passed. WebKit: 42 relevant cases passed plus final input-copy case. Dense 100002-event/50000-tool benchmark: open 730ms, 405 mounted badges in 27 rows, 2400 cached nodes, frame P95 29.7ms, hover 0 detail requests, click 1. History benchmark: 4500 buffered events, 25 mounted items, frame P95 16.9ms. Updated server and daemon are responsive, abr extension installed/reloaded in this Copilot session. Read-only live browser showed actual SDK username, Copilot model and a loaded 32px GitHub avatar; 19 recent events carried recorded model metadata. No Copilot commands were sent; only the probe browser cookie was revoked. Other existing Copilot sessions require their own extension reload. Uncaptured historical models remain unknown; no journal backfill or deletion.</td><td>2026-09-13T15:44:06.336Z</td></tr><tr><td>compact-sender-layout</td><td class="done">done</td><td>Live Web UI now uses 24px avatars and a shared 24px heading line that vertically centers avatar, name and timestamp, including headers with a separate subagent label. Messages show plain Copilot; missing historical models no longer create Unknown model labels or additional sender groups. Only the selected SDK session current model appears in the existing composer control row, hidden when unavailable; long labels truncate. Metadata-only model updates preserve the transcript DOM, geometry and drafts. No backend or extension reload was required because these are no-store Web assets.</td><td>2026-09-13T16:04:12.301Z</td></tr><tr><td>compact-sender-validation</td><td class="passed">passed</td><td>33 targeted unit cases and 63 Chromium layout/input/activation/console cases passed. Final sender plus dense benchmark: 7 passed; WebKit sender/subagent/row-layout: 23 passed. Dense 100002-event/50000-tool benchmark: open 725ms, 405 mounted capsules in 27 rows, 2400 cached nodes, frame P95 28.9ms; hover 0 details, click 1. Read-only live browser confirmed current model in composer, plain Copilot names, 24px avatars and zero vertical center offset for both name and timestamp across 5 mounted headers. No Copilot commands were sent; the probe cookie was revoked.</td><td>2026-09-13T16:04:12.336Z</td></tr><tr><td>unified-subagent-headings</td><td class="done">done</td><td>Unified heading identity across agent inputs, replies and tool-first groups: root Copilot, named subagent own display name, unnamed subagent stable short-ID fallback. Removed the separate child-name line while retaining the Agent input message-kind annotation. Nested task headings use the launching parent identity, not the spawned child name. Preserved 24px avatars and aligned adjacent timestamps. 27 targeted unit cases, 18 Chromium cases and 6 WebKit cases passed. Desktop/mobile screenshots reviewed; live no-store Web assets serve the change without a service or extension restart.</td><td>2026-09-14T03:01:08.090Z</td></tr><tr><td>responsive-conversation-navigation</td><td class="done">done</td><td>Deployed responsive user-message navigation and centered loading. Explicit jumps immediately select the target marker and show centered status; an uncached jump fetches 80 compact events instead of 500, then fills context normally. Jumps no longer wait for initial live-tail loading, and stale initial/previous-jump responses cannot overwrite the chosen window. Reading-window hits change only highlights/scrolling; historical page and live-cache hits avoid refetching. Velocity/latency-aware prefetch starts up to eight screens ahead, caches speculative pages first, and merges only near the reading edge to avoid interrupting fast scrolls. Loading-state DOM writes are idempotent and do not resize the composer. No service/extension restart or database migration was needed.</td><td>2026-09-14T04:14:58.857Z</td></tr><tr><td>responsive-navigation-validation</td><td class="passed">passed</td><td>30 targeted unit cases passed. Final Chromium navigation/lifecycle/row-layout/toolbar/tool cases: 40 passed; final WebKit navigation cases: 13 passed, with 26 WebKit layout/lifecycle cases also passing earlier. Dense 100002-event/50000-tool workload: open 732ms, frame P95 26.5ms, 405 mounted badges/27 rows, 2400 cached nodes, zero hover detail requests and one click detail request. Desktop fixture click feedback 2ms; cached click 2.9ms with zero history requests and zero timeline rebuilds. Live read-only navigation: feedback 2.4ms, target ready 73ms, cached feedback 1.3ms, final live row reachable. No Copilot commands were sent; only the probe browser cookie was revoked. Slow-network cases cover centered loading, early jumps, superseded responses, failure recovery, cache-only prefetch and unchanged reading anchors.</td><td>2026-09-14T04:14:58.893Z</td></tr><tr><td>history-boundary-anchor</td><td class="done">done</td><td>Fixed upward-boundary jumps caused by removable sender headers and changed message-header/phase heights. Virtual-list anchors now use stable tool identity or measured message body offsets, preserve fractional heights and retain required blank space beneath short reading windows during restoration. Explicit message jumps still target the message heading, while live following releases extra trailing space. Waiting for older messages is indicated at the top edge (newer at bottom); initial loading and explicit jumps remain centered. Edge status is an overlay and does not resize the transcript or composer.</td><td>2026-09-14T04:55:53.401Z</td></tr><tr><td>history-boundary-validation</td><td class="passed">passed</td><td>Reproduced both failures before the fix: tool anchor disappeared after prepend; message content shifted 58.75px when its heading disappeared. Final Chromium related regressions: 44 passed; WebKit boundary/navigation/virtual-layout cases: 29 passed. Dense 100002-event/50000-tool workload: open 722ms, scroll-frame P95 29.6ms, 405 badges in 27 rows, 2400 cached nodes, hover zero detail requests and click one. Desktop/mobile upper-boundary cases retained content position within 1px. Read-only live browser showed top-edge loading and only 0.25px reading shift after prepending; zero Copilot commands sent and only the probe cookie revoked. Web assets are live without restarting services or extensions.</td><td>2026-09-14T04:55:53.438Z</td></tr><tr><td>internal-agent-inputs</td><td class="done">done</td><td>The Web conversation now omits SDK user.message records identified as internal by the existing shared user-message classifier: child-agent instructions, inter-agent/skill inputs and automatic continuations. This is metadata-based filtering, not matching instruction text. Real user/API/attachment messages, public subagent replies, task lifecycle capsules and tool details remain. Identity metadata is still observed before filtering, so hidden instructions can identify later replies. Original journal/API events are retained; no history deletion, migration, extension or service restart.</td><td>2026-09-14T06:13:15.903Z</td></tr><tr><td>internal-agent-input-validation</td><td class="passed">passed</td><td>28 targeted unit cases, 14 Chromium cases and 5 WebKit cases passed. Coverage confirms that an incoming long Take over FINAL handoff remains available through the history API but creates no message, ghost sender header, user marker or hydration request; a genuine user message with the same words remains visible. Subagent identity learned from hidden instructions still labels subsequent tools/replies. Live no-store Web assets serve the filter. No Copilot commands were sent.</td><td>2026-09-14T06:13:15.944Z</td></tr><tr><td>cli-like-web-input</td><td class="done">done</td><td>Ordinary Web sends now explicitly use Immediate, matching local CLI start/steer semantics rather than mapping Working/background isProcessing to Queue. Queue is an explicit choice; redundant Auto is omitted when Immediate is supported. This works with already-running extensions that still advertise Auto as their default. Updated extensions also map omitted/auto API modes to Immediate without querying background-processing state. Draft mode preferences, capability changes, receipt deduplication and interrupt/permission boundaries remain intact; no running background server is aborted and old queued inputs are not resent.</td><td>2026-09-14T07:56:38.372Z</td></tr><tr><td>session-title-sync</td><td class="done">done</td><td>Fixed both title gaps: extension registration now reads the current SDK workspace.name (scoped to the same session) before immutable initialName/summary, skips blank candidates, and retains directory names only as fallback. The daemon now publishes root session.title_changed into the session registry; child/blank events and heartbeats cannot overwrite the root name. Updated daemon is running; managed abr extension files installed and this Copilot session reloaded. Live SDK sessions: 9; fallback titles decreased from 4 to 2, including this session switching to its native name. Remaining old processes may need their extension reloaded to read existing workspace names.</td><td>2026-09-14T07:56:38.411Z</td></tr><tr><td>cli-parity-validation</td><td class="passed">passed</td><td>44 targeted Node extension/integration/input tests passed. Chromium console/workspace cases passed; final input/mobile runs passed all 18 cases in Chromium and all 18 in WebKit, including Working-state Immediate sends, explicit Queue, preserved drafts and native title updates. Corrected the mobile interrupt control flex basis to retain its 44px touch target. Both abr listeners are responsive. Read-only live browser confirmed Immediate is selected for updated and older-advertised SDK sessions and the current native title is present. No Copilot prompts, interrupts, permission approvals or model changes were sent; only the probe browser cookie was revoked.</td><td>2026-09-14T07:56:38.450Z</td></tr><tr><td>lifecycle-event-separation</td><td class="done">done</td><td>Deployed distinct bridge.detached events for extension stops/reloads while preserving native session.shutdown. Legacy shutdownType=extension_stop records display as extension disconnections, not Copilot termination. Routine lifecycle rows (idle, title/model updates, normal shutdown and detach) are omitted from chat after state projection; errors, unexpected shutdowns and permission/input requests remain visible with readable labels. Session details render up to 12 recent root lifecycle entries from loaded history, bounded to 256 KiB, with no extra history scan and explicit partial-history wording.</td><td>2026-09-14T08:46:11.890Z</td></tr><tr><td>lifecycle-validation</td><td class="passed">passed</td><td>Fixed compact projection omissions for shutdownType, errorReason, reason and title. Legacy lifecycle fields are recovered only for selected history rows from original records; projection version stays unchanged and stored rows are not rewritten. 64 targeted extension/projection/UI-model tests and 16 store/browser-sync tests passed. Chromium lifecycle/console/subagent cases: 38 passed; scrolling/activation/dense cases: 16 passed; WebKit lifecycle/mobile cases: 10 passed. Dense 100002-event/50000-tool workload: open 703ms, frame P95 27.8ms, 405 mounted badges/27 rows, 2400 cached nodes, hover zero details and click one. Updated server/daemon are responsive; installed/reloaded current extension. Live read-only browser recovered 2 legacy stop reasons, showed 0 raw lifecycle rows in chat and 2 normalized entries in session details. No Copilot prompts or interrupts sent; probe cookie revoked.</td><td>2026-09-14T08:46:11.928Z</td></tr><tr><td>message-phase-labels</td><td class="done">done</td><td>Removed Progress/Response label DOM, associated styles and reserved grid rows; removed unused label bookkeeping and phase-only visual revisions. Public progress/final message bodies, source phase metadata, sender grouping, tool ordering and private-reasoning exclusion are retained. 25 targeted unit cases, 7 Chromium cases and 3 WebKit cases passed, including exact body text, 4px heading/body gap, hydration and stable prepend anchors. Live no-store Web assets serve the removal; no service or extension reload is needed.</td><td>2026-09-14T10:54:20.429Z</td></tr></tbody></table>
+<h2>Timeline</h2><ol><li><time>2026-09-14T10:54:20.429Z</time> <strong>message-phase-labels: done</strong><pre>Removed Progress/Response label DOM, associated styles and reserved grid rows; removed unused label bookkeeping and phase-only visual revisions. Public progress/final message bodies, source phase metadata, sender grouping, tool ordering and private-reasoning exclusion are retained. 25 targeted unit cases, 7 Chromium cases and 3 WebKit cases passed, including exact body text, 4px heading/body gap, hydration and stable prepend anchors. Live no-store Web assets serve the removal; no service or extension reload is needed.</pre></li><li><time>2026-09-14T08:46:11.928Z</time> <strong>lifecycle-validation: passed</strong><pre>Fixed compact projection omissions for shutdownType, errorReason, reason and title. Legacy lifecycle fields are recovered only for selected history rows from original records; projection version stays unchanged and stored rows are not rewritten. 64 targeted extension/projection/UI-model tests and 16 store/browser-sync tests passed. Chromium lifecycle/console/subagent cases: 38 passed; scrolling/activation/dense cases: 16 passed; WebKit lifecycle/mobile cases: 10 passed. Dense 100002-event/50000-tool workload: open 703ms, frame P95 27.8ms, 405 mounted badges/27 rows, 2400 cached nodes, hover zero details and click one. Updated server/daemon are responsive; installed/reloaded current extension. Live read-only browser recovered 2 legacy stop reasons, showed 0 raw lifecycle rows in chat and 2 normalized entries in session details. No Copilot prompts or interrupts sent; probe cookie revoked.</pre></li><li><time>2026-09-14T08:46:11.890Z</time> <strong>lifecycle-event-separation: done</strong><pre>Deployed distinct bridge.detached events for extension stops/reloads while preserving native session.shutdown. Legacy shutdownType=extension_stop records display as extension disconnections, not Copilot termination. Routine lifecycle rows (idle, title/model updates, normal shutdown and detach) are omitted from chat after state projection; errors, unexpected shutdowns and permission/input requests remain visible with readable labels. Session details render up to 12 recent root lifecycle entries from loaded history, bounded to 256 KiB, with no extra history scan and explicit partial-history wording.</pre></li><li><time>2026-09-14T07:56:38.450Z</time> <strong>cli-parity-validation: passed</strong><pre>44 targeted Node extension/integration/input tests passed. Chromium console/workspace cases passed; final input/mobile runs passed all 18 cases in Chromium and all 18 in WebKit, including Working-state Immediate sends, explicit Queue, preserved drafts and native title updates. Corrected the mobile interrupt control flex basis to retain its 44px touch target. Both abr listeners are responsive. Read-only live browser confirmed Immediate is selected for updated and older-advertised SDK sessions and the current native title is present. No Copilot prompts, interrupts, permission approvals or model changes were sent; only the probe browser cookie was revoked.</pre></li><li><time>2026-09-14T07:56:38.411Z</time> <strong>session-title-sync: done</strong><pre>Fixed both title gaps: extension registration now reads the current SDK workspace.name (scoped to the same session) before immutable initialName/summary, skips blank candidates, and retains directory names only as fallback. The daemon now publishes root session.title_changed into the session registry; child/blank events and heartbeats cannot overwrite the root name. Updated daemon is running; managed abr extension files installed and this Copilot session reloaded. Live SDK sessions: 9; fallback titles decreased from 4 to 2, including this session switching to its native name. Remaining old processes may need their extension reloaded to read existing workspace names.</pre></li><li><time>2026-09-14T07:56:38.372Z</time> <strong>cli-like-web-input: done</strong><pre>Ordinary Web sends now explicitly use Immediate, matching local CLI start/steer semantics rather than mapping Working/background isProcessing to Queue. Queue is an explicit choice; redundant Auto is omitted when Immediate is supported. This works with already-running extensions that still advertise Auto as their default. Updated extensions also map omitted/auto API modes to Immediate without querying background-processing state. Draft mode preferences, capability changes, receipt deduplication and interrupt/permission boundaries remain intact; no running background server is aborted and old queued inputs are not resent.</pre></li><li><time>2026-09-14T06:13:15.944Z</time> <strong>internal-agent-input-validation: passed</strong><pre>28 targeted unit cases, 14 Chromium cases and 5 WebKit cases passed. Coverage confirms that an incoming long Take over FINAL handoff remains available through the history API but creates no message, ghost sender header, user marker or hydration request; a genuine user message with the same words remains visible. Subagent identity learned from hidden instructions still labels subsequent tools/replies. Live no-store Web assets serve the filter. No Copilot commands were sent.</pre></li><li><time>2026-09-14T06:13:15.903Z</time> <strong>internal-agent-inputs: done</strong><pre>The Web conversation now omits SDK user.message records identified as internal by the existing shared user-message classifier: child-agent instructions, inter-agent/skill inputs and automatic continuations. This is metadata-based filtering, not matching instruction text. Real user/API/attachment messages, public subagent replies, task lifecycle capsules and tool details remain. Identity metadata is still observed before filtering, so hidden instructions can identify later replies. Original journal/API events are retained; no history deletion, migration, extension or service restart.</pre></li><li><time>2026-09-14T04:55:53.438Z</time> <strong>history-boundary-validation: passed</strong><pre>Reproduced both failures before the fix: tool anchor disappeared after prepend; message content shifted 58.75px when its heading disappeared. Final Chromium related regressions: 44 passed; WebKit boundary/navigation/virtual-layout cases: 29 passed. Dense 100002-event/50000-tool workload: open 722ms, scroll-frame P95 29.6ms, 405 badges in 27 rows, 2400 cached nodes, hover zero detail requests and click one. Desktop/mobile upper-boundary cases retained content position within 1px. Read-only live browser showed top-edge loading and only 0.25px reading shift after prepending; zero Copilot commands sent and only the probe cookie revoked. Web assets are live without restarting services or extensions.</pre></li><li><time>2026-09-14T04:55:53.401Z</time> <strong>history-boundary-anchor: done</strong><pre>Fixed upward-boundary jumps caused by removable sender headers and changed message-header/phase heights. Virtual-list anchors now use stable tool identity or measured message body offsets, preserve fractional heights and retain required blank space beneath short reading windows during restoration. Explicit message jumps still target the message heading, while live following releases extra trailing space. Waiting for older messages is indicated at the top edge (newer at bottom); initial loading and explicit jumps remain centered. Edge status is an overlay and does not resize the transcript or composer.</pre></li><li><time>2026-09-14T04:14:58.893Z</time> <strong>responsive-navigation-validation: passed</strong><pre>30 targeted unit cases passed. Final Chromium navigation/lifecycle/row-layout/toolbar/tool cases: 40 passed; final WebKit navigation cases: 13 passed, with 26 WebKit layout/lifecycle cases also passing earlier. Dense 100002-event/50000-tool workload: open 732ms, frame P95 26.5ms, 405 mounted badges/27 rows, 2400 cached nodes, zero hover detail requests and one click detail request. Desktop fixture click feedback 2ms; cached click 2.9ms with zero history requests and zero timeline rebuilds. Live read-only navigation: feedback 2.4ms, target ready 73ms, cached feedback 1.3ms, final live row reachable. No Copilot commands were sent; only the probe browser cookie was revoked. Slow-network cases cover centered loading, early jumps, superseded responses, failure recovery, cache-only prefetch and unchanged reading anchors.</pre></li><li><time>2026-09-14T04:14:58.857Z</time> <strong>responsive-conversation-navigation: done</strong><pre>Deployed responsive user-message navigation and centered loading. Explicit jumps immediately select the target marker and show centered status; an uncached jump fetches 80 compact events instead of 500, then fills context normally. Jumps no longer wait for initial live-tail loading, and stale initial/previous-jump responses cannot overwrite the chosen window. Reading-window hits change only highlights/scrolling; historical page and live-cache hits avoid refetching. Velocity/latency-aware prefetch starts up to eight screens ahead, caches speculative pages first, and merges only near the reading edge to avoid interrupting fast scrolls. Loading-state DOM writes are idempotent and do not resize the composer. No service/extension restart or database migration was needed.</pre></li><li><time>2026-09-14T03:01:08.090Z</time> <strong>unified-subagent-headings: done</strong><pre>Unified heading identity across agent inputs, replies and tool-first groups: root Copilot, named subagent own display name, unnamed subagent stable short-ID fallback. Removed the separate child-name line while retaining the Agent input message-kind annotation. Nested task headings use the launching parent identity, not the spawned child name. Preserved 24px avatars and aligned adjacent timestamps. 27 targeted unit cases, 18 Chromium cases and 6 WebKit cases passed. Desktop/mobile screenshots reviewed; live no-store Web assets serve the change without a service or extension restart.</pre></li><li><time>2026-09-13T16:04:12.336Z</time> <strong>compact-sender-validation: passed</strong><pre>33 targeted unit cases and 63 Chromium layout/input/activation/console cases passed. Final sender plus dense benchmark: 7 passed; WebKit sender/subagent/row-layout: 23 passed. Dense 100002-event/50000-tool benchmark: open 725ms, 405 mounted capsules in 27 rows, 2400 cached nodes, frame P95 28.9ms; hover 0 details, click 1. Read-only live browser confirmed current model in composer, plain Copilot names, 24px avatars and zero vertical center offset for both name and timestamp across 5 mounted headers. No Copilot commands were sent; the probe cookie was revoked.</pre></li><li><time>2026-09-13T16:04:12.301Z</time> <strong>compact-sender-layout: done</strong><pre>Live Web UI now uses 24px avatars and a shared 24px heading line that vertically centers avatar, name and timestamp, including headers with a separate subagent label. Messages show plain Copilot; missing historical models no longer create Unknown model labels or additional sender groups. Only the selected SDK session current model appears in the existing composer control row, hidden when unavailable; long labels truncate. Metadata-only model updates preserve the transcript DOM, geometry and drafts. No backend or extension reload was required because these are no-store Web assets.</pre></li><li><time>2026-09-13T15:44:06.336Z</time> <strong>sender-layout-validation: passed</strong><pre>Node suite: 182 passed. Chromium full suite: 115 passed; added delayed-avatar case and final 15 sender/input cases passed. WebKit: 42 relevant cases passed plus final input-copy case. Dense 100002-event/50000-tool benchmark: open 730ms, 405 mounted badges in 27 rows, 2400 cached nodes, frame P95 29.7ms, hover 0 detail requests, click 1. History benchmark: 4500 buffered events, 25 mounted items, frame P95 16.9ms. Updated server and daemon are responsive, abr extension installed/reloaded in this Copilot session. Read-only live browser showed actual SDK username, Copilot model and a loaded 32px GitHub avatar; 19 recent events carried recorded model metadata. No Copilot commands were sent; only the probe browser cookie was revoked. Other existing Copilot sessions require their own extension reload. Uncaptured historical models remain unknown; no journal backfill or deletion.</pre></li><li><time>2026-09-13T15:44:06.293Z</time> <strong>sender-layout: done</strong><pre>Deployed avatar-column sender layout, larger adjacent name/time, tool-first Copilot (Model) headers, and physical-row boundary padding (8px above/below tool runs, 6px wrapping gap). User labels use SDK GitHub identity and authenticated local avatars; Copilot uses the official MIT-licensed Octicons icon. Composer now sends on Enter, adds newlines on Shift+Enter, protects IME/repeated Enter, and has no send button or command hint. Existing sidebar, continuous section backgrounds and reading anchors are preserved.</pre></li><li><time>2026-09-13T09:46:17.417Z</time> <strong>row-geometry-delivery: done</strong><pre>Current Web assets are served live. Read-only live interaction confirmed a hidden idle sidebar thumb, no scrollbar end buttons, an 8px sender-heading inset and a reachable native scroll bottom, with no page errors or submitted commands. Targeted model, geometry, activation, mixed-history and dense-tool workflows passed; a marker animation assertion now waits for the existing transition endpoint. Final WebKit geometry/message coverage passed all eight cases. The dense 100002-event / 50000-call benchmark still passes its unchanged bound and its JSON is preserved as compact-row-performance-final.json. No backend restart, history deletion or terminal snapshot capture was introduced.</pre></li><li><time>2026-09-13T09:46:17.381Z</time> <strong>hover-only-sidebar-scrollbar: done</strong><pre>The sidebar thumb is transparent whenever the pointer is outside the sidebar, including when keyboard focus remains in the session list. Hover is inherited through a CSS variable so WebKit updates custom scrollbar parts correctly. Custom scrollbar rendering disables native end buttons and preserves the same track width; no focus-only thumb visibility remains.</pre></li><li><time>2026-09-13T09:46:17.347Z</time> <strong>compact-message-headings: done</strong><pre>Removed the 12/24px leading row spacing that placed sender headings 20-32px below section tops. Message sections now have balanced 8px top/bottom padding, without added leading gaps. Header contents align centrally, and capsule containers explicitly use flex layout. Continuous full-width backgrounds, text insets, margin-free highlights and 6px gaps between wrapped capsule rows remain intact.</pre></li><li><time>2026-09-13T09:46:17.313Z</time> <strong>row-geometry: done</strong><pre>Measured native capsule rows against their declared model and confirmed static row heights were exact. Reproduced the actual failure in forward live catch-up: the data window switched to live while painting still preserved the old anchor, leaving the final arriving tool row outside the viewport. The live-edge transition now drives both the data and visual follow states. Forward prefetch before reaching the edge still preserves the reader position. Static bottom reachability and dynamic positive/negative cases pass in Chromium and WebKit.</pre></li><li><time>2026-09-13T09:06:40.496Z</time> <strong>activation-delivery: done</strong><pre>Updated server asset routes and confirmed the live SDK conversation uses the new lifecycle and full-width layout. Eight consecutive activation frames retained identical viewport geometry, the existing healthy socket was reused, and no command was submitted. Live full-width user background, zero viewport padding, overlay message rail and text inset were confirmed with no page errors. The broad 103-workflow Chromium run passed 102 cases; the remaining old right-inset assertion was updated for the intentional overlay and passed in isolation. WebKit activation/message coverage passed all nine final cases. Node coverage passed apart from the previously observed receipt-log timing assertion, which passed on its isolated rerun without extension changes. Dense 100002-event / 50000-call workload stayed within the existing 50ms frame-P95 bound (46.3ms), with 432 mounted capsules and one click-only detail request. Existing database, SDK transport, cursor buffers, transient terminal policy and input safety were preserved.</pre></li><li><time>2026-09-13T09:06:40.458Z</time> <strong>continuous-message-canvas: done</strong><pre>Transcript viewport padding is zero. Role backgrounds extend edge to edge through physical-row spacing, without white gutters or isolated message cards. Text has a 16px leading inset and reserves space for the overlay message rail. Capsule row packing accounts for the same insets, so wrapping and virtual geometry remain exact. Selection changes only the full-width background; existing hierarchy and tool colors are retained.</pre></li><li><time>2026-09-13T09:06:40.422Z</time> <strong>quiet-session-scrollbar: done</strong><pre>The session list uses a stable thin track with a low-contrast thumb. Hover/focus raises contrast modestly without changing sidebar content width. The right user-message rail remains available and now overlays the continuous message background.</pre></li><li><time>2026-09-13T09:06:40.086Z</time> <strong>view-lifecycle-refactor: done</strong><pre>Separated document activation in WorkspaceLifecycle, transport liveness in BrowserConnection, off-flow input measurement in ComposerLayout, and scroll-anchor preservation in timeline viewport transactions. Starting an active socket is idempotent; activation probes accept only issued pong IDs and ignore suspended measurements. Real outages still disable sending, but notices no longer consume message layout space. Hidden conversation rendering pauses while bounded synchronization continues. Activation restores geometry before catch-up and preserves open task details; real page switches/sign-out still close them. Unchanged measurements no longer write live input geometry.</pre></li><li><time>2026-09-13T09:06:40.049Z</time> <strong>activation-reproduction: done</strong><pre>Reproduced two independent geometry changes on browser return: restarting an already healthy WebSocket inserted a connection notice that displaced the transcript by about 52px; remeasuring an unchanged multiline composer temporarily shrank the live textarea and clamped scrollTop by 76px. These are presentation/lifecycle ownership problems, not reordered tool data or insufficient history cache.</pre></li><li><time>2026-09-13T08:17:10.088Z</time> <strong>terminal-spacing-delivery: done</strong><pre>Deployed updated server and daemon; both listeners are responsive and existing SDK clients reconnect without extension changes. All 160 Node tests, all 96 Chromium workflows and 20 focused WebKit workflows passed. Final dense workload: 100002 events / 50000 calls, 705ms opening, 432 mounted capsules / 27 rows, 2400 cached nodes, 45.8ms frame P95, zero hover detail reads and one click read. Live authenticated herdr reads succeeded through local and central endpoints; the browser rendered the current view with no page errors. During a nine-second observation after repeated reads, neither database added a terminal snapshot or a history row for that terminal. The last snapshot sequence in each database stayed exactly at the post-shutdown baseline. No real prompt, interrupt, approval or model change was submitted, and existing journals were not deleted or compacted.</pre></li><li><time>2026-09-13T08:17:10.048Z</time> <strong>message-rhythm: done</strong><pre>Message backgrounds are square with no pseudo-element expansion. A message-bar jump changes only the selected background color: no highlight margin, size or text-position changes. Physical virtual rows now carry explicit leading gaps: new user turn 24px, first reply after user 12px, reply/tool transitions 8px, consecutive replies and wrapped capsule rows 6px. Content heights are cached separately from row gaps so prepending or wrapping preserves the same reading anchor. Tool/subagent capsules remain rounded name-only controls.</pre></li><li><time>2026-09-13T08:17:10.012Z</time> <strong>transient-terminal-web: done</strong><pre>tmux/herdr selections now open a separate live terminal view instead of replaying historical snapshots. Reads refresh only while the terminal and browser tab are visible; page/session changes cancel stale reads. Generation changes invalidate content and require explicit confirmation. Errors remain visible, permanent failures wait for manual refresh, text remains plain/sanitized, and only the active bounded view is retained in memory. Toolbar, drafts, input consent and SDK event-driven behavior remain intact.</pre></li><li><time>2026-09-13T08:17:09.973Z</time> <strong>transient-terminal-backend: done</strong><pre>Removed daemon background terminal content reads and fingerprint/snapshot publishing while preserving tmux/herdr/process discovery. New terminal.snapshot input is explicitly rejected, and pending legacy snapshots are excluded from the indexed outbox without deleting archives. Authenticated exact-generation terminal reads route server -&gt; owning daemon -&gt; verified adapter. Results use a 1s, 32-entry / 4MiB memory cache with request coalescing, eight underlying concurrent reads, bounds, timeouts and binding invalidation. No live terminal content enters events, projections, FTS, tool details or command receipts. Direct terminal reads and the legacy interactive CLI use transient output.</pre></li><li><time>2026-09-13T07:02:59.470Z</time> <strong>workspace-layout-delivery: done</strong><pre>Toolbar switching preserves the selected source, draft, input mode and reading/user-index anchors. Hidden pages continue bounded synchronization but suspend heavy rendering and speculative reads. Late history responses, resizing while hidden, early index jumps, local focus return and cached-page reuse are covered. Fixed a WebKit edge case where anchor-suppressed scroll events skipped layout/prefetch notifications; stationary events no longer reverse reading direction. All 140 Node tests passed serially. The broad Chromium run covered 86 workflows; its dense-scroll performance regression was corrected by retaining no-longer-needed prefetched pages in cache instead of rebuilding the timeline, then the dense case passed two repetitions under its unchanged 50ms P95 bound. Final targeted cache coverage and 18 WebKit workspace/history/layout workflows passed. Live read-only interaction confirmed all three toolbar pages, popup filters, borderless composer, no conversation-search requests, no command submissions and no page errors. Five SDK bindings and two working sessions were present, with the daemon using the indexed outbox. No journal history was deleted.</pre></li><li><time>2026-09-13T07:02:59.214Z</time> <strong>workspace-filters: done</strong><pre>Sidebar search, filter and refresh share one row without a Sessions/count heading. Filters use a focus-contained popup with outside-click/Escape dismissal and reset. The sidebar has a single vertical divider; the full-width composer has only a top separator and no perimeter/radius. The current user-message marker now extends six pixels left, half the earlier amount, without moving neighboring markers.</pre></li><li><time>2026-09-13T07:02:59.175Z</time> <strong>workspace-toolbar: done</strong><pre>The authenticated header is now a compact Sessions / Machines / Connect toolbar. Sessions contains the existing sidebar and conversation; Machines is a bounded read-only inventory of observed machine IDs, primary session counts and online state; Connect is intentionally empty. Dynamic target/title chrome and all conversation-search UI/state/requests were removed. The existing HTTP search API remains available. Session identity is still available in the on-demand inspector, and input remains bound to the exact confirmed generation.</pre></li><li><time>2026-09-13T06:18:02.205Z</time> <strong>running-session-visibility: done</strong><pre>Observed the daemon at 72% CPU and an authenticated/health read exceeding 15 seconds while SDK clients logged heartbeat and registration timeouts. The pending-event query had no delivery-state index and scanned the large journal repeatedly. Added a partial pending index and coalesced bounded event pumping. Targeted store/replay/lifecycle tests passed. The live daemon now uses the partial index; an empty outbox read measured 0.043ms, typical session reads were 3-6ms after startup, and 5 SDK bindings / 2 working sessions reconnected during observation. No history was removed. The journal contained 315856 events, including 307198 terminal snapshots and 142 user messages; its approximately 15GB allocation is retained data/indexes, not browser cache.</pre></li><li><time>2026-09-13T05:48:39.380Z</time> <strong>smooth-history-delivery: done</strong><pre>Updated daemon and server are responsive on 127.0.0.1:7788 and 0.0.0.0:7789; the existing extension reconnected without reinstalling or reloading it. Live authenticated requests accept 1000 user previews and 500 compact history events per page. All 79 integrated Chromium workflows passed; the 15 new history/subagent WebKit workflows, 3 WebKit virtual-layout regressions and 6 existing mobile WebKit workflows passed. Full Node regressions passed earlier; a later parallel run had one pre-existing receipt-log timing assertion failure, and its isolated rerun passed without changing extension code. Final 100002-event / 50000-call benchmark: 698ms opening, 5001 projected items, 416 mounted capsules / 26 rows, 2400 cached capsule nodes, 24.8ms frame P95, zero hover detail reads and one click read. Final metrics are preserved in the session artifact directory. No prompt, interrupt, model change or approval was sent to an existing Copilot session.</pre></li><li><time>2026-09-13T05:48:39.346Z</time> <strong>subagent-capsules: done</strong><pre>Subagent lifecycle tasks now use the shared name-only capsule renderer and wrapping tool flow. No arrow/return prefix appears on tool or subagent capsules. Hover reads only local lifecycle status/time; clicks retain the lazy task dialog, explicit ancestry and independent launch/subagent status. Reused nodes read current metadata, not stale closures. Native real-session user-message navigation opened the observed delegated subagent capsule and its task dialog with zero hover detail requests and one detail request on click.</pre></li><li><time>2026-09-13T05:48:39.311Z</time> <strong>current-message-marker: done</strong><pre>Native transcript scrollbars are hidden while wheel, touch and keyboard scrolling remain available. The current reading turn is located by binary search in the independent user index; only its marker extends left and darkens, with no change to adjacent marker positions. Current state follows actual scrolling and End navigation, remains visible in the collapsed rail, and is retained across cache-backed jumps. Existing previews, focus access and the mobile expanded list remain available.</pre></li><li><time>2026-09-13T05:48:39.276Z</time> <strong>smooth-history-cache: done</strong><pre>History now starts with 500 compact events and prefetches roughly three screens before the reading edge; sparse capsule views build a four-screen buffer. Reading/live limits are 10000/1000 events with 24/4 MiB estimated payload budgets. Twelve historical pages (8 MiB) and 512 hydrated messages (16 MiB) are cached; user-index pages hold up to 1000 previews. The DOM cache weights lightweight capsules separately, retaining up to 2400 capsules or 300 rich messages. Message heights settle before paint, hydration paints coalesce, and loading never adds a footer. Final mixed workload retained 4500 events / 1125 user messages with 23 mounted items, about 5.13 MiB estimated payload, and 16.8ms frame P95. A 350ms delayed page shifted the reading anchor by 0.344px and the composer by 0px.</pre></li><li><time>2026-09-13T05:28:49.291Z</time> <strong>smooth-history-cache: in_progress</strong><pre>Implemented 500-event pages, a 10000-event reading window, 1000-event live tail, bounded byte-aware caches and historical page reuse. Independent user-index requests now admit 1000 previews per page. Three-screen directional prefetch, four-screen sparse-flow warmup, pre-paint message measurements and coalesced hydration preserve reading anchors without a loading footer. Node regressions and 14 targeted Chromium history/performance workflows passed. Current-turn marker extension and hidden native transcript scrollbars are implemented; subagent capsule integration and final deployment are still pending.</pre></li><li><time>2026-09-13T04:09:05.504Z</time> <strong>task-dialog-delivery: done</strong><pre>Deployed daemon and server with compact-only agent metadata backfill on existing projection v9; both now use metadata marker 1. Live journals retained more than 311000 events each and all four existing browser sessions remained present. Server is responsive at 0.0.0.0:7789; the current SDK extension reconnected through daemon and server. Live read-only browser interaction opened recorded tool details with zero hover requests, one click request, no inline detail body and no page errors. Node regressions and all 63 full Chromium workflows passed before final boundary refinements; final related runs passed 18 model tests, 9 Chromium workflows and 14 WebKit workflows. Final dense benchmark: 100002 events / 50000 calls, 772ms opening, 26 rendered rows / 416 capsules, 19.7ms scroll frame P95, one detail request. No prompt, interrupt or model change was sent to a real Copilot session.</pre></li><li><time>2026-09-13T04:09:05.464Z</time> <strong>subagent-presentation: done</strong><pre>Subagent task entries show explicit public display names, descriptions, independent lifecycle state and known parent/launch relationships. Child messages identify their speaker and child tool capsules retain fixed tool colors with a branch marker. Launch receipts and parent idle events cannot complete child tasks; selection/configuration events do not imply task progress. Unknown IDs and ambiguous launches remain explicit. Identity namespaces, 4096-character metadata bounds and root/child activity isolation are covered. Updated extension installed and reloaded in the current Copilot session.</pre></li><li><time>2026-09-13T04:09:05.428Z</time> <strong>task-detail-dialog: done</strong><pre>Task and tool details now open in one focus-contained modal; the virtual timeline never expands. Details load only on click and reuse a bounded cache. Closing, switching tasks, signing out, late responses, source eviction and mobile viewports are covered. User and Copilot section backgrounds differ in both themes while preserving text alignment and the existing margin-based highlight.</pre></li><li><time>2026-09-13T03:50:46.587Z</time> <strong>subagent-presentation: in_progress</strong><pre>Frontend now indexes bounded public agent metadata, renders one lifecycle task entry per observed subagent, uses readable names for child messages and marks child tool capsules. Task dialogs distinguish subagent lifecycle status from launch-tool receipts and show only known parent relationships; missing/ambiguous launch context is not guessed. Synthetic subagent/modal workflows pass. Final collector/daemon handoff and deployment remain pending.</pre></li><li><time>2026-09-13T03:22:02.615Z</time> <strong>task-detail-dialog: in_progress</strong><pre>Tool/task capsules now open an accessible modal instead of expanding the timeline. Detail fetches remain click-driven and cached; newer lifecycle responses update only the active dialog. Focus containment, Escape/backdrop close, stale-response guards and source-capsule eviction are covered. User and Copilot messages now use separate subtle grayscale backgrounds without adding text padding. Subagent metadata integration is still in progress.</pre></li><li><time>2026-09-12T16:36:27.537Z</time> <strong>wrapped-tool-live: done</strong><pre>Updated static web assets are live at http://10.8.163.61:7789 without changing server/daemon/extension input routing. A real-session browser displayed multiple capsules per row, a 12-character timing-only hover, zero hover detail requests and one request on clicking details. It mounted 72 items in 15 rows in that observed view; no Copilot prompt or interrupt was sent.</pre></li><li><time>2026-09-12T16:36:27.531Z</time> <strong>wrapped-tool-validation: passed</strong><pre>All 57 assembled Chromium browser workflows passed, including existing mixed 100k events and the new dense 100k tool-event workload. Focused WebKit cases passed for wrapping, mouse/keyboard/touch, timing-only hover, cache eviction, anchor preservation and cancelled-prefetch navigation. All 23 Node web/model/state regressions passed.</pre></li><li><time>2026-09-12T16:36:27.526Z</time> <strong>wrapped-tool-performance: passed</strong><pre>Dense workload: 100002 events / 50000 tool calls. Opening 687 ms; 416 capsules/items in 26 visible physical rows; scrolling frame p95 17.8 ms (initial implementation 22.1 ms). Hover fetched zero tool details; first click fetched one result and reopening reused it. Optimizations include memoized name widths, typed row indexes/binary search, no resize observer per closed capsule, keyed DOM cursor reconciliation, change-only mount callbacks and viewport-aware cache limits. Seed time 20005 ms is measured separately. Timings are local synthetic workload observations, not universal guarantees.</pre></li><li><time>2026-09-12T16:36:27.522Z</time> <strong>tool-duration-hover: done</strong><pre>Hover/focus now shows only local status and elapsed time, with no argument/output rendering or detail fetch. Only the currently hovered running call has a single one-second clock. Click/Enter/tap invokes the existing full-detail API; collapsing removes the detail body DOM while keeping bounded cached data. Stable tool colors and surrounding header/sidebar/message-scrollbar/input behavior are preserved.</pre></li><li><time>2026-09-12T16:36:27.517Z</time> <strong>wrapped-tool-layout: done</strong><pre>Consecutive tool capsules now share horizontal space and wrap naturally into multiple rows; messages remain full-width chronological boundaries. The virtualizer indexes physical rows while retaining each original event/call key. Open details expand as full-width items and preserve logical open state through DOM-cache eviction within the reading window. Prepend, resize and explicit message jumps retain anchors; foreground navigation cancels stale background viewport fills.</pre></li><li><time>2026-09-11T14:16:30.167Z</time> <strong>tool-capsule-live: done</strong><pre>Static UI changes are live at http://10.8.163.61:7789. A real session showed a colored capsule, a bounded hover summary and expanded recorded details; no prompt or interrupt was sent. Local synthetic 100k scenario: open 405 ms, search 270 ms, 26 mounted rows, active-scroll p95 16.8 ms. These are workload-specific measurements, not model latency.</pre></li><li><time>2026-09-11T14:16:30.162Z</time> <strong>tool-capsule-quality: passed</strong><pre>Five dedicated tool-capsule workflows pass in both Chromium and WebKit, covering fixed colors, light/dark hover contrast &gt;=4.5, lazy loading, live status changes, scroll/hover races, keyboard and touch. Existing rendering/lifecycle/delayed-detail and layout regressions pass; 21 Node web/model/state cases pass. The 100k browser scenario passed. One filtered follow-up exceeded its 30s budget because 100k fixture cleanup consumed 27.8s; the isolated detail race passed unchanged.</pre></li><li><time>2026-09-11T14:16:30.158Z</time> <strong>tool-capsule-interaction: done</strong><pre>Hover and keyboard focus show bounded status, duration and input/output summaries without requesting full details. Click/Enter/tap expands the existing lifecycle entry and loads recorded arguments/output/errors through the established API. Closed calls do not mount full detail bodies. Completion updates preserve the same expanded node. Previews update with lifecycle changes, track visible anchors during scrolling, and clear on session changes/sign-out.</pre></li><li><time>2026-09-11T14:16:30.151Z</time> <strong>tool-capsule-presentation: done</strong><pre>Tool calls now appear as compact name-only capsules with eight muted, type-stable palette families and light/dark variants. Known tool names have assigned colors; unknown tools are mapped deterministically, independent of event order, session or status. Color remains scoped to tool badges; existing interface chrome, input modes, header, sidebar and message scrollbar are unchanged.</pre></li><li><time>2026-09-11T13:01:47.730Z</time> <strong>feedback-sidebar-quality: passed</strong><pre>Twelve focused input/layout workflows passed in both Chromium and WebKit. Related rendering, safety, responsive-header and composer regressions also passed, along with 19 existing Node web/state cases. A live authenticated browser confirmed a quiet slash prefix, feedback above the input and keyboard sidebar resizing from 268px to 278px. No command was sent to a real Copilot session. Updated static assets are live on the existing server; header, message scrollbar, input routing and WebSocket synchronization remain intact.</pre></li><li><time>2026-09-11T13:01:47.726Z</time> <strong>resizable-sidebar: done</strong><pre>Added a thin draggable sidebar separator with pointer capture, animation-frame batching, keyboard arrow/Home/End controls, double-click/Enter reset and Escape cancellation. Width is bounded to preserve conversation space, remains in the current tab across session switches, adapts to narrow/mobile drawers and keeps the header aligned. Resizing does not change the selected session or draft; open overlays receive a layout notification.</pre></li><li><time>2026-09-11T13:01:47.720Z</time> <strong>quiet-composer-feedback: done</strong><pre>Removed the generic slash-choice message, routine draft-restored text, duplicate empty-command hints and visible shortcut footer. Bare/partial supported slash input remains non-submittable but shows only its command suggestions. Necessary input validation, terminal consent, remaining-character warnings, rejection feedback and delivery receipts now share a compact, bounded panel above the composer, hidden when empty. No helper text remains under the input.</pre></li><li><time>2026-09-11T12:29:28.971Z</time> <strong>user-message-highlight-padding: done</strong><pre>Replaced active-message padding with an absolutely positioned background using negative margins (12px vertically, 16px horizontally). Message padding is again zero. A shared 16px timeline gutter contains the background without overflow; highlighted and ordinary user/assistant text use the same column. Desktop/mobile geometry regressions confirm that selection preserves text positions, wrapping and article height; scroll navigation remains unchanged.</pre></li><li><time>2026-09-11T12:20:44.565Z</time> <strong>user-message-highlight-padding: done</strong><pre>Increased padding only on the selected user-message highlight to 12px vertically and 16px horizontally, with a 6px corner radius. Ordinary message spacing, header and scrollbar styling remain unchanged. Targeted desktop/mobile Chromium and WebKit navigation checks passed, preserving scroll anchoring and preventing horizontal overflow.</pre></li><li><time>2026-09-11T12:11:39.316Z</time> <strong>signin-header: done</strong><pre>The sign-in screen now hides the header from initial render, through failed authentication and after sign-out. Authenticated workspaces retain the compact header; restored login and cross-tab revocation follow the same rule. Focused Chromium and WebKit authentication workflows passed. No input, scrollbar or transport behavior changed.</pre></li><li><time>2026-09-11T08:11:13.919Z</time> <strong>restoration-live: done</strong><pre>Updated static web assets are live at http://10.8.163.61:7789 without restarting or changing the daemon/extension. Live browser showed one 50px desktop header, a 20px right marker rail, preview to its left, 1px composer border and all three input modes. No commands were sent. Existing service authentication, sessions and transport remain unchanged.</pre></li><li><time>2026-09-11T08:11:13.914Z</time> <strong>restoration-quality: passed</strong><pre>All 41 Chromium workflows passed, including the 100k-event workload; 14 mobile/input WebKit workflows and 19 targeted Node web/state regressions also passed. Additional focused checks assert one header, the light composer, grouped right-side markers and left previews. Latest local workload: opening 504 ms, search 275 ms, 21 mounted rows, active-scroll frame p95 18.2 ms. These are synthetic local measurements.</pre></li><li><time>2026-09-11T08:11:13.910Z</time> <strong>composer-visual-restoration: done</strong><pre>Replaced the gray capsule with a plain-background composer and one subtle 1px perimeter. Mode selection, slash completion and send/interrupt controls share the lower row. Input routing, queue/immediate semantics, slash command support, generation-bound drafts, rejection recovery and WebSocket synchronization were not changed.</pre></li><li><time>2026-09-11T08:11:13.905Z</time> <strong>header-scrollbar-restoration: done</strong><pre>Restored the compact top header with session identity/status, workspace and conversation search; removed the extra left icon rail and repeated composer title. Restored the right-side 20px message scrollbar with grouped 15px-spaced user markers, left-side hover/keyboard previews and click-to-jump. The independent user index, automatic history loading and virtualization are preserved. On mobile the compact rail remains visible, with the existing touch-expanded index available from the header.</pre></li><li><time>2026-09-11T06:07:57.654Z</time> <strong>input-release-deployment: done</strong><pre>Updated daemon/server are running at 127.0.0.1:7788 and 0.0.0.0:7789. Installed the new abr-owned input helper and reloaded this Copilot extension. Live mobile WebKit rendered zero global headers and no horizontal overflow, advertised auto/enqueue/immediate and help/status/model/models, and completed a real read-only /status command through Web -&gt; server -&gt; daemon -&gt; SDK with a 189-character output. No model prompt, interruption, model switch or permission approval was sent to a real user session. Other already-running Copilot processes need their abr extension reloaded; legacy capability detection explains this in the UI. Existing queued input is not automatically re-sent or cleared.</pre></li><li><time>2026-09-11T06:07:57.649Z</time> <strong>headerless-volume-performance: passed</strong><pre>100,000-event browser workload: seed 14527 ms; opening 416 ms; search including debounce 268 ms; active-scroll p95 18 ms; 21 mounted rows. These are local synthetic measurements, not model latency or universal throughput promises.</pre></li><li><time>2026-09-11T06:07:57.646Z</time> <strong>input-delivery-validation: passed</strong><pre>Final assembled run: 113 Node regressions and 41 Chromium workflows passed, including the 100k-event workload. Fourteen input/mobile WebKit workflows passed, plus a final focused mobile-selector run. Coverage includes default idle delivery, explicit queue/immediate, concurrent interruption/steering, bounded slash output, model preflight without auto approval, mode-aware durable replay, unconfirmed model outcomes, unsupported input forms, late receipts, rejection draft safety and IME input.</pre></li><li><time>2026-09-11T06:07:57.642Z</time> <strong>headerless-workspace: done</strong><pre>Removed the global header. Left navigation/session area and right transcript/composer now use 14-15px target/body typography, surface fills and minimal separators, not complete tool/control/code frames. Search and readable user-message navigation open from the left rail. A compact target label, mode selector and slash command picker sit with the composer. Mobile rail, visual-viewport keyboard handling, touch controls and monochrome focus/tap feedback remain intact.</pre></li><li><time>2026-09-11T06:07:57.638Z</time> <strong>web-input-controls: done</strong><pre>Composer advertises Send, Queue and Send now from the exact session capabilities, with per-generation mode drafts. Slash completion uses explicit kind:slash and a bounded supported catalog: help/status/model/models (availability-dependent), never an LLM-prompt fallback. Unsupported local CLI dialogs, shell escapes, native @ expansion and attachments are explicitly rejected. Bridge queued is displayed as Dispatching; Queue accepted describes SDK admission rather than claiming input is still queued. Definitive rejections restore only untouched input, and later receipts can resolve unconfirmed delivery.</pre></li><li><time>2026-09-11T06:07:57.632Z</time> <strong>web-input-delivery: done</strong><pre>Removed unconditional enqueue from extension prompt delivery. Auto queries the public SDK processing state: idle -&gt; immediate, busy -&gt; enqueue. Explicit immediate input and interruption have a reserved control path independent of blocked ordinary prompt admission. Input-affecting modes participate in durable dedup fingerprints; legacy no-mode receipts remain final. Timeouts stay delivery_unknown and are never automatically resent. Optional native command discovery no longer delays registration or silently falls back.</pre></li><li><time>2026-09-11T05:53:26.589Z</time> <strong>web-input-controls: in_progress</strong><pre>Web composer now consumes advertised modes (auto/enqueue/immediate) and slash command metadata, sends slash commands with a distinct kind and displays bounded command output. Added keyboard completion, IME protection, per-generation mode drafts, explicit unsupported-mode blocking and late receipt reconciliation. Six input browser workflows passed against the updated API contract; final extension execution validation and deployment are still pending.</pre></li><li><time>2026-09-11T05:40:11.541Z</time> <strong>headerless-workspace: in_progress</strong><pre>Removed the global header. Left navigation/session area and right transcript/composer now use compact typography, surface fills and purposeful separators instead of complete control/tool frames. Search and user messages open directly from the left rail; selected target and mode controls sit with the composer. Six focused layout workflows pass. Input transport and slash dispatch are being corrected separately; no input fix is claimed deployed yet.</pre></li><li><time>2026-09-10T18:16:06.525Z</time> <strong>mobile-web-deployment: done</strong><pre>Updated server and daemon are running at 0.0.0.0:7789 and 127.0.0.1:7788 using existing journals. Live mobile WebKit at http://10.8.163.61:7789 rendered a 48px header with no horizontal overflow, received ready/subscribed frames, restored login after reload and revoked its isolated diagnostic cookie. No Copilot prompts or interrupts were sent. This LAN endpoint remains HTTP, not encrypted; remote HTTPS/WSS deployment needs a domain/certificate and the supplied reverse proxy configuration. Services are attached to this CLI session, not a persistent system service.</pre></li><li><time>2026-09-10T18:16:06.519Z</time> <strong>mobile-web-performance: passed</strong><pre>100,000-event Chromium workload after push/mobile changes: seed 15499 ms; opening 421 ms; search including debounce 260 ms; active-scroll frame p95 16.8 ms; 21 mounted rows. Separate idle-browser coverage observed zero recurring session API reads and selected-session changes triggering cursor catch-up. Metrics are local synthetic workload measurements, not model latency.</pre></li><li><time>2026-09-10T18:12:30.442Z</time> <strong>remote-web-deployment: done</strong><pre>Web UI remains same-origin with the server; remote hosts use HTTPS/WSS and HttpOnly cookies, without storing the API key in browser storage or URLs. Added deploy/nginx.conf.example with WebSocket upgrade headers and TLS; README documents server/daemon topology, token-file provisioning and single-owner trust. Local config keys are permission-protected, not encrypted at rest. Third-party platform connectors and an at-rest key vault are not implemented in this web-focused change.</pre></li><li><time>2026-09-10T18:12:30.438Z</time> <strong>mobile-browser-compatibility: passed</strong><pre>Final assembled run: 102 Node regressions and 33 Chromium workflows passed, including the 100k-event workload. Six mobile WebKit workflows also passed. WebKit exposed a real login rejection: no-referrer sent Origin:null on same-origin POST. API requests now use same-origin referrer policy while server Origin validation remains strict; external links keep no-referrer. Keyboard-sized viewport and mobile drawer/search/index interactions preserve drafts and reading context.</pre></li><li><time>2026-09-10T18:12:30.434Z</time> <strong>browser-push-sync: done</strong><pre>Committed store changes now produce selected-session WebSocket invalidations with 50ms coalescing and a 64KiB slow-client bound. The browser requests existing cursor pages on notifications/subscribe/reconnect, not a recurring polling timer. Inventory heartbeats and duplicate events remain silent. In-flight notification races, reconnect recovery, command receipts and cookie revocation are covered; socket frames contain no event bodies or keys.</pre></li><li><time>2026-09-10T18:12:30.428Z</time> <strong>mobile-web-workspace: done</strong><pre>One 48px mobile header now holds session title, Working/status, workspace path, session drawer, in-place search, user-message index and workspace controls. Theme, sign-out, transport and latency details are on demand. At 390x844 the conversation retains 729px and the composer uses 67px. Input grows within bounds and follows mobile visual viewport/safe areas. Touch controls are at least 44px; no colored tap highlights or focus outlines.</pre></li><li><time>2026-09-10T17:55:08.139Z</time> <strong>mobile-layout-measurements: in_progress</strong><pre>Isolated mobile layout review with a simulated connection channel: at widths 360, 390, 430 and 768px and height 844px, header measured 48px, composer 67px and timeline 729px, with no horizontal overflow. At a 400px keyboard-sized viewport the send control stayed within the viewport and timeline retained 237px. Touch review found and removed native blue tap highlights. Real push-channel integration is still pending, not claimed by these layout measurements.</pre></li><li><time>2026-09-10T17:53:27.975Z</time> <strong>mobile-web-workspace: in_progress</strong><pre>Applying the established monochrome design constraints to one compact header: session title/status/workspace, in-place mobile search, touch-sized user-message index and on-demand connection controls. Composer is one line with bounded growth and visual-viewport keyboard handling. Browser push integration is in progress; remote HTTPS/WSS proxy example documents key handling without claiming encryption at rest. No platform connector implementation is included.</pre></li><li><time>2026-09-07T08:41:00.570Z</time> <strong>high-volume-deployment: done</strong><pre>Final daemon/server build is running on 127.0.0.1:7788 and 0.0.0.0:7789; abr-owned official extension updated and reloaded. Existing ~54k event journals, including ~694 MiB of terminal snapshots, were retained and indexed. Live browser at http://10.8.163.61:7789 restored login after reload, displayed actual WebSocket RTT (2 ms in the observed run), searched without replacing the transcript and signed out its diagnostic cookie. No prompt or interrupt was sent to existing Copilot sessions. Services remain attached to this CLI session, not installed as permanent system services.</pre></li><li><time>2026-09-07T08:41:00.566Z</time> <strong>browser-volume-performance: passed</strong><pre>Separate 100,000-event browser workload: fixture seeding 14860 ms; sign-in/session opening 312 ms; search including debounce 245 ms; active-scroll frame p95 18.9 ms; 20 mounted conversation rows. Main DOM remains bounded to 100 rows and user indicators to 60 while 1,000+ user messages are indexed and continue updating. Different payload mix from the backend benchmark; results are machine-specific. All 27 assembled Chromium workflows and 91 Node regressions passed.</pre></li><li><time>2026-09-07T08:41:00.562Z</time> <strong>event-storage-performance: done</strong><pre>100,000 synthetic events, Node v22.23.2, 80 warmed samples. Bulk ingestion 30610.33 ms (3266.87 events/s), versus the earlier 116365.7 ms manual-posting implementation: 3.80x faster. FTS5 trigram candidates retain exact literal verification; short/common queries use scoped scans. Duplicate replay skips reprojection. Public API paths strip private content; search snippets preserve case and late Unicode matches. Projection upgrades retain raw journals, recovered details and browser sessions. Final p95 storage timings (ms): {&quot;history-tail-compact&quot;:3.12,&quot;history-tail-full&quot;:4.78,&quot;history-after-compact&quot;:3.57,&quot;user-index-tail&quot;:1.85,&quot;search-literal&quot;:0.85,&quot;search-chinese&quot;:1.36,&quot;search-short-fallback&quot;:2.57,&quot;tool-detail&quot;:0.5,&quot;sync-live&quot;:7.1}. Compact page bytes 118338, full 328866. These are local storage timings, not network/model latency.</pre></li><li><time>2026-09-07T08:41:00.558Z</time> <strong>historical-tool-recovery: done</strong><pre>The deployed server recovered genuine input/output for an actual early metadata-only tool call: 29 argument characters and 37 output characters, without printing their contents. Recovery uses the current SDK binding across reconnects, caches under historical scope and preserves raw event order. Journal reads remain opt-in, bounded and read-only; unavailable/unrecorded content is not fabricated.</pre></li><li><time>2026-09-07T08:41:00.552Z</time> <strong>performance-data-flow: done</strong><pre>Separated live synchronization, bounded reading window, continuously paged user-message index and query-revision-guarded search results. Searching/clearing preserves the transcript and scroll anchor. Removed count/warning and previous/next/pause/latest controls. Variable-height virtualization, bounded detail queues/caches and explicit retry states replace large DOM/transcript redraws. Public progress and response labels do not expose private reasoning.</pre></li><li><time>2026-09-07T07:54:22.732Z</time> <strong>performance-ui-cleanup: done</strong><pre>Obsolete count/warning and navigation controls are removed. Search, background synchronization, marker updates, long-message retries and delayed tool lifecycle hydration have separate race guards. Public progress and responses are visually distinct; private reasoning is not exported.</pre></li><li><time>2026-09-07T07:53:44.861Z</time> <strong>historical-tool-recovery: in_progress</strong><pre>Read-only native recovery returned genuine arguments and output for an actual early metadata-only call (29 and 37 characters; no content printed). Fixed recovery RPCs to use the current SDK binding while retaining the original cache generation. Final API deployment is pending.</pre></li><li><time>2026-09-07T07:45:26.301Z</time> <strong>performance-data-flow: in_progress</strong><pre>Removed obsolete event-count, insecure-context warning, previous/next and pause/latest controls. Conversation browsing, live synchronization, user-message index and search results now have separate state; virtualized lists and lazy detail hydration are integrated. Targeted browser workflows pass; large-dataset ingestion and final deployment are still being tuned.</pre></li><li><time>2026-09-07T05:27:55.568Z</time> <strong>websocket-status: done</strong><pre>The header now uses a small green dot only when API and browser WebSocket are healthy. Hover/focus shows measured ping/pong RTT, not an HTTP estimate. The live all-interface deployment restored login after reload, reported actual WebSocket latency and revoked the diagnostic session on sign-out without sending agent input.</pre></li><li><time>2026-09-07T05:27:55.530Z</time> <strong>compact-header-navigation: done</strong><pre>Removed Load earlier events and duplicate Latest controls. Upward scrolling loads history automatically; Show latest clearly resumes following. Search/navigation share the title row. User indicators are grouped and reveal a left-side hover/focus preview. Theme is icon-only; Sign in/Sign out replaces Lock console.</pre></li><li><time>2026-09-07T05:27:55.485Z</time> <strong>persistent-web-login: done</strong><pre>Browser login now uses a 30-day opaque HttpOnly SameSite=Strict session cookie; only hashes/expiry/credential fingerprints are stored server-side. Refresh and new tabs restore authentication. Sign out revokes the session. Raw bearer tokens are not saved in browser storage; Origin checks protect cookie-based mutations and browser WebSockets.</pre></li><li><time>2026-09-06T19:19:56.807Z</time> <strong>navigation-quality: passed</strong><pre>Browser coverage includes auto-loading/scroll anchoring, jumps beyond the loaded window, scrollbar marker positions, empty/rich/attachment messages, per-turn headings, subagent exclusion, safe generation changes and mobile behavior. The live 0.0.0.0:7789 deployment rendered real history and jumped to a real user message without sending an agent prompt.</pre></li><li><time>2026-09-06T19:19:56.769Z</time> <strong>conversation-presentation: done</strong><pre>Assistant headings are grouped per user turn, while inline tools retain their details. Fixed duplicate DOM nodes during history prepend. Options is removed, conversation search is visible directly, Working uses a monochrome badge, and focus outlines remain disabled.</pre></li><li><time>2026-09-06T19:19:56.734Z</time> <strong>conversation-navigation: done</strong><pre>Added thin monochrome scrollbars, loaded-user-message markers, previous/next user-message navigation with indexed historical lookup, and automatic older-history loading with preserved scroll position. Same SDK conversation history spans extension reconnections; terminal histories and command routing remain generation-safe.</pre></li><li><time>2026-09-06T19:19:56.697Z</time> <strong>message-normalization: done</strong><pre>An initial native-log sample contained 595 assistant records, 550 without public text; these included tool-request and non-display envelopes. The collector now skips empty display messages, and a shared public-content decoder handles text blocks and attachment-only messages without reading reasoning or encrypted fields. Legacy empty records are filtered during display.</pre></li><li><time>2026-09-06T18:11:10.581Z</time> <strong>focus-policy: done</strong><pre>All application focus outlines are explicitly reset to zero, including browser-default widths. Keyboard focus uses internal background/text changes instead. Black/white styling, no left accent bars, compact titles and existing control safety remain intact.</pre></li><li><time>2026-09-06T18:11:10.544Z</time> <strong>tool-details: done</strong><pre>Enabled the explicit private tool-detail setting and reloaded the official extension. New calls capture bounded arguments, text output and errors with best-effort credential redaction; binary results and internal reasoning are excluded. Actual SDK tool input/output appeared in the live browser. Older stored records are not automatically backfilled.</pre></li><li><time>2026-09-06T18:11:10.508Z</time> <strong>unified-timeline: done</strong><pre>Removed the four duplicate view tabs. One timeline shows messages, tool calls, terminal snapshots and session events. Tool start/completion merge into one stable entry; opening details hides redundant previews. Conversation content uses the available width with small side padding.</pre></li><li><time>2026-09-06T17:30:22.949Z</time> <strong>ui-quality: passed</strong><pre>Thirteen Chromium workflows pass, including measured achromatic colors, no left accent/shadow decorations, focus outline at most 1px, title height at most 26px, and header height at most 40px on desktop/mobile. The existing all-interface deployment renders actual sessions without sending agent input.</pre></li><li><time>2026-09-06T17:30:22.908Z</time> <strong>monochrome-interface: done</strong><pre>Applied the explicit user constraints: black/white/gray only, no left accent bars or decorative route lines, no shadows/glowing outlines, and compact single-line headings. Removed the overview, source badges, permanent inspector, duplicated target labels and normal-state counters. Filters, timeline tools and technical details are available on demand.</pre></li><li><time>2026-09-06T17:08:31.266Z</time> <strong>design-quality: passed</strong><pre>Twelve Chromium workflows pass, including self-hosted font loading, readable line measure, dark-theme contrast, mobile layouts, inspector keyboard containment, generation-safe drafts and source-view switching. Existing API integration and UI model cases also pass. Deployment remains authenticated on 0.0.0.0:7789.</pre></li><li><time>2026-09-06T17:08:31.232Z</time> <strong>design-critique: done</strong><pre>Screenshot review removed redundant route decoration and avatar pills, flattened decorative gradients/shadows, corrected the timeline rule tiling, improved text contrast and added explicit modal focus containment. Primary observations collapse lower-level views of one process without merging distinct logical sessions or changing the selected target.</pre></li><li><time>2026-09-06T17:08:31.199Z</time> <strong>skill-guided-design: done</strong><pre>Applied Anthropic official frontend-design from the installed project SKILL.md (the running skill-tool registry remained stale). The pass followed palette/type/layout planning, anti-template critique, implementation and screenshot review. Result: a route-based abr identity, IBM Plex typography, registry/conversation/inspector layout, and no generic KPI card row.</pre></li><li><time>2026-09-06T16:50:15.042Z</time> <strong>skill-guided-design: in_progress</strong><pre>Anthropic official frontend-design and its Apache license are installed in .github/skills/frontend-design. A fresh design context is reworking the visual direction; local IBM Plex font assets and conservative primary-source grouping are prepared without changing command routing.</pre></li><li><time>2026-09-06T16:28:16.562Z</time> <strong>ui-quality: passed</strong><pre>Targeted API/model regressions and ten isolated Chromium workflows pass, including dark-theme contrast, long-session bounds, stale-generation safety, offline recovery and unconfirmed delivery. The updated live server also rendered an actual Copilot conversation successfully without sending any prompt or interruption.</pre></li><li><time>2026-09-06T16:28:16.524Z</time> <strong>operations-console: done</strong><pre>UI upgraded to an operations console with searchable/filterable session sources, accurate observed status, generation-bound drafts, interruption confirmation, sanitized Markdown, code copying, keyboard/mobile navigation and light/dark themes. History opens at the tail, supports backward paging and view/generation filters, and keeps at most 500 timeline entries in the browser.</pre></li><li><time>2026-09-06T15:45:17.732Z</time> <strong>delivery: done</strong><pre>Requested commands delivered: extension, tmux, herdr, daemon, server, connect and web. Canonical herdr only. Server: http://127.0.0.1:7789; daemon: 127.0.0.1:7788. Services are attached to this CLI session, not installed as permanent system services. Remote approvals, third-party messaging adapters and multi-tenant authorization are not implemented.</pre></li><li><time>2026-09-06T15:45:17.695Z</time> <strong>documentation: done</strong><pre>README includes installation, all CLI commands, security boundaries, single-owner scope, event-buffer limits and remaining features.</pre></li><li><time>2026-09-06T15:45:17.661Z</time> <strong>reliability: done</strong><pre>Private configuration, authenticated transport, generation guards, durable daemon/server journals, deduplication, delivery-unknown handling and safe default terminal input are implemented.</pre></li><li><time>2026-09-06T15:45:17.625Z</time> <strong>typecheck: passed</strong><pre>Final TypeScript build succeeded.</pre></li><li><time>2026-09-06T15:45:17.581Z</time> <strong>automated-tests: passed</strong><pre>Final assembled run: 52 tests passed, zero failures. Includes imported-host bootstrapping, real HTTP/WebSocket services with fake Copilot fixtures, reconnect persistence, terminal safety and web assertions.</pre></li><li><time>2026-09-06T15:45:17.545Z</time> <strong>live-extension: passed</strong><pre>Actual Copilot registration and event capture succeeded; the extension also reconnected after the real daemon restarted. No prompt or interrupt was sent to any existing user session. Prompt/interrupt behavior is covered by protocol/runtime fixtures.</pre></li><li><time>2026-09-06T15:45:17.508Z</time> <strong>extension: done</strong><pre>Official user extension is installed and ready. The actual current Copilot session registered through the real SDK, and assistant/tool events reached the server. An imported-entrypoint regression was found and fixed after the timed observation window.</pre></li><li><time>2026-09-06T15:43:11.635Z</time> <strong>live-extension: in_progress</strong><pre>Actual reload exposed an entrypoint bug: Copilot imports extensions through a bootstrap, so a direct-execution guard skipped registration. The entrypoint is now separated from the testable runtime, with an import-bootstrap regression case; live integration continues after the timed observation window.</pre></li><li><time>2026-09-06T15:40:18.483Z</time> <strong>extension: in_progress</strong><pre>Official extension handoff complete; safe installer and runtime integration fixtures pass. Installing the user-scoped extension for an actual foreground-session registration next.</pre></li><li><time>2026-09-06T15:40:18.445Z</time> <strong>terminal-adapters: done</strong><pre>Actual installed tmux and herdr discovery commands succeeded: zero tmux Copilot panes and ten herdr Copilot panes found. No terminal input was sent; terminal control remains opt-in.</pre></li><li><time>2026-09-06T15:39:34.763Z</time> <strong>observation: done</strong><pre>The requested 15:09:20–15:39:20 UTC observation window is complete and recurring checks have stopped. The assembled suite passes and local services are responsive. Live extension installation/registration is a separate final integration step and is not yet claimed.</pre></li><li><time>2026-09-06T15:39:20.003Z</time> <strong>monitor: done</strong><pre>Thirty-minute observation window completed. Component-specific entries record delivered functionality and remaining limitations.</pre></li><li><time>2026-09-06T15:37:57.210Z</time> <strong>web: passed</strong><pre>Browser assets are served successfully with CSP; syntax and static interface checks pass. Accepted prompt receipts no longer trigger unbounded status polling.</pre></li><li><time>2026-09-06T15:37:53.880Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:37:53.878Z</time> <strong>automated-tests: passed</strong><pre>nested workers
+  ---
+  duration_ms: 6.737295
+  type: &#39;test&#39;
+  ...
+# Subtest: Copilot identification checks executable/entry point, not arbitrary arguments
+ok 2 - Copilot identification checks executable/entry point, not arbitrary arguments
+  ---
+  duration_ms: 0.766448
+  type: &#39;test&#39;
+  ...
+# Subtest: Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+ok 3 - Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+  ---
+  duration_ms: 46.09068
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+ok 4 - tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+  ---
+  duration_ms: 3.054383
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux does not trust foreground names or enumerate arbitrary shells
+ok 5 - tmux does not trust foreground names or enumerate arbitrary shells
+  ---
+  duration_ms: 0.430528
+  type: &#39;test&#39;
+  ...
+# Subtest: unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+ok 6 - unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+  ---
+  duration_ms: 2.412829
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux and Herdr input are disabled by default, even if caller changes capabilities
+ok 7 - tmux and Herdr input are disabled by default, even if caller changes capabilities
+  ---
+  duration_ms: 6.53197
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+ok 8 - tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+  ---
+  duration_ms: 1.362778
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal input rejects controls, oversized prompts, and forged target identities
+ok 9 - terminal input rejects controls, oversized prompts, and forged target identities
+  ---
+  duration_ms: 2.611502
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+ok 10 - tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+  ---
+  duration_ms: 2.790117
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux rechecks after staging text and removes only its own buffer on stale target
+ok 11 - tmux rechecks after staging text and removes only its own buffer on stale target
+  ---
+  duration_ms: 0.625715
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux does not send Enter after Copilot exits during paste delivery
+ok 12 - tmux does not send Enter after Copilot exits during paste delivery
+  ---
+  duration_ms: 0.701236
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal discovery excludes sockets not owned by the authorized user
+ok 13 - terminal discovery excludes sockets not owned by the authorized user
+  ---
+  duration_ms: 1.680545
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr accepts alphanumeric public pane IDs without losing session scoping
+ok 14 - Herdr accepts alphanumeric public pane IDs without losing session scoping
+  ---
+  duration_ms: 1.122567
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+ok 15 - Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+  ---
+  duration_ms: 2.50947
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr uses only visible reads and one literal send_input with Enter in the named session
+ok 16 - Herdr uses only visible reads and one literal send_input with Enter in the named session
+  ---
+  duration_ms: 2.931402
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+ok 17 - Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+  ---
+  duration_ms: 5.049849
+  type: &#39;test&#39;
+  ...
+# Subtest: socket replacement invalidates discovered terminal sessions
+ok 18 - socket replacement invalidates discovered terminal sessions
+  ---
+  duration_ms: 1.14519
+  type: &#39;test&#39;
+  ...
+# Subtest: async execFile passes arguments literally and bounds failing commands without leaking argv
+ok 19 - async execFile passes arguments literally and bounds failing commands without leaking argv
+  ---
+  duration_ms: 125.469391
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr JSON socket transport frames literal newlines and handles incomplete responses
+ok 20 - Herdr JSON socket transport frames literal newlines and handles incomplete responses
+  ---
+  duration_ms: 5.929969
+  type: &#39;test&#39;
+  ...
+# Subtest: initialization preserves identities and protects credentials
+ok 21 - initialization preserves identities and protects credentials
+  ---
+  duration_ms: 13.344466
+  type: &#39;test&#39;
+  ...
+# Subtest: missing configuration gives an actionable error
+ok 22 - missing configuration gives an actionable error
+  ---
+  duration_ms: 1.963605
+  type: &#39;test&#39;
+  ...
+# Subtest: configuration refuses group/world-readable credentials
+ok 23 - configuration refuses group/world-readable credentials
+  ---
+  duration_ms: 2.278136
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal client does not execute event control sequences
+ok 24 - terminal client does not execute event control sequences
+  ---
+  duration_ms: 1.410236
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection never guesses among ambiguous matches
+ok 25 - session selection never guesses among ambiguous matches
+  ---
+  duration_ms: 0.619292
+  type: &#39;test&#39;
+  ...
+# (node:1997032) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: installer is idempotent, respects scope/home, protects modifications and removes only its file
+ok 26 - installer is idempotent, respects scope/home, protects modifications and removes only its file
+  ---
+  duration_ms: 69.274284
+  type: &#39;test&#39;
+  ...
+# Subtest: installer refuses symlinked managed files and directories
+ok 27 - installer refuses symlinked managed files and directories
+  ---
+  duration_ms: 7.692939
+  type: &#39;test&#39;
+  ...
+# Subtest: runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+ok 28 - runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+  ---
+  duration_ms: 16.590049
+  type: &#39;test&#39;
+  ...
+# Subtest: native WebSocket registers foreground identity and forwards only allowlisted public event data
+ok 29 - native WebSocket registers foreground identity and forwards only allowlisted public event data
+  ---
+  duration_ms: 64.944848
+  type: &#39;test&#39;
+  ...
+# Subtest: commands preserve prompts, validate targets, deduplicate and persist private receipts
+ok 30 - commands preserve prompts, validate targets, deduplicate and persist private receipts
+  ---
+  duration_ms: 183.151416
+  type: &#39;test&#39;
+  ...
+# Subtest: registration derives the session&#39;s own cwd and title from public SDK metadata
+ok 31 - registration derives the session&#39;s own cwd and title from public SDK metadata
+  ---
+  duration_ms: 51.276914
+  type: &#39;test&#39;
+  ...
+# Subtest: incoming commands are serialized and uncertain deliveries are never retried after restart
+ok 32 - incoming commands are serialized and uncertain deliveries are never retried after restart
+  ---
+  duration_ms: 321.906097
+  type: &#39;test&#39;
+  ...
+# Subtest: a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+ok 33 - a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+  ---
+  duration_ms: 103.523889
+  type: &#39;test&#39;
+  ...
+# Subtest: reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+ok 34 - reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+  ---
+  duration_ms: 148.613721
+  type: &#39;test&#39;
+  ...
+# Subtest: event buffering is bounded and lost events produce an explicit overflow report
+ok 35 - event buffering is bounded and lost events produce an explicit overflow report
+  ---
+  duration_ms: 48.675215
+  type: &#39;test&#39;
+  ...
+# Subtest: missing heartbeat replies trigger reconnect, while policy closure stops it
+ok 36 - missing heartbeat replies trigger reconnect, while policy closure stops it
+  ---
+  duration_ms: 187.772615
+  type: &#39;test&#39;
+  ...
+# Subtest: shutdown is forwarded and stops reconnecting without aborting Copilot
+ok 37 - shutdown is forwarded and stops reconnecting without aborting Copilot
+  ---
+  duration_ms: 105.851974
+  type: &#39;test&#39;
+  ...
+# Subtest: official runtime interoperates with the actual daemon and client using a fake Copilot session
+ok 38 - official runtime interoperates with the actual daemon and client using a fake Copilot session
+  ---
+  duration_ms: 270.419648
+  type: &#39;test&#39;
+  ...
+# (node:1997038) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+ok 39 - authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+  ---
+  duration_ms: 497.318187
+  type: &#39;test&#39;
+  ...
+# Subtest: read-only registrations do not acquire input capabilities
+ok 40 - read-only registrations do not acquire input capabilities
+  ---
+  duration_ms: 163.288445
+  type: &#39;test&#39;
+  ...
+# Subtest: untrusted WebSocket registrations and cross-origin control are rejected
+ok 41 - untrusted WebSocket registrations and cross-origin control are rejected
+  ---
+  duration_ms: 84.605871
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets have restrictive security headers and APIs reject invalid input
+ok 42 - web assets have restrictive security headers and APIs reject invalid input
+  ---
+  duration_ms: 96.703953
+  type: &#39;test&#39;
+  ...
+# Subtest: offline events and command receipts replay after the central server restarts
+ok 43 - offline events and command receipts replay after the central server restarts
+  ---
+  duration_ms: 825.386658
+  type: &#39;test&#39;
+  ...
+# (node:1997047) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: event persistence deduplicates IDs and provides stable pagination
+ok 44 - event persistence deduplicates IDs and provides stable pagination
+  ---
+  duration_ms: 5.568091
+  type: &#39;test&#39;
+  ...
+# Subtest: command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+ok 45 - command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+  ---
+  duration_ms: 3.730952
+  type: &#39;test&#39;
+  ...
+# Subtest: remote clients require TLS and reject credentials embedded in URLs
+ok 46 - remote clients require TLS and reject credentials embedded in URLs
+  ---
+  duration_ms: 0.342433
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets are same-origin and compatible with strict script/style CSP
+ok 47 - web assets are same-origin and compatible with strict script/style CSP
+  ---
+  duration_ms: 1.493593
+  type: &#39;test&#39;
+  ...
+# Subtest: credentials stay in memory and server errors are not reflected
+ok 48 - credentials stay in memory and server errors are not reflected
+  ---
+  duration_ms: 0.55385
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection and commands are explicitly generation-bound
+ok 49 - session selection and commands are explicitly generation-bound
+  ---
+  duration_ms: 0.227597
+  type: &#39;test&#39;
+  ...
+# Subtest: polling uses cancellable sequential pages and status reconciliation
+ok 50 - polling uses cancellable sequential pages and status reconciliation
+  ---
+  duration_ms: 0.45316
+  type: &#39;test&#39;
+  ...
+# Subtest: UI includes accessible input, history, safety notices and responsive themes
+ok 51 - UI includes accessible input, history, safety notices and responsive themes
+  ---
+  duration_ms: 0.315963
+  type: &#39;test&#39;
+  ...
+1..51
+# tests 51
+# suites 0
+# pass 51
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1866.407191
+</pre></li><li><time>2026-09-06T15:37:49.024Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:37:08.015Z</time> <strong>connect: done</strong><pre>CLI list/connect/web commands are assembled; explicit targets, per-command receipts and remote TLS requirements are implemented.</pre></li><li><time>2026-09-06T15:37:07.977Z</time> <strong>daemon-server: done</strong><pre>Local abr server and official-extension-first daemon are running and responding to health requests; web assets are served with restrictive CSP. Upstream registration is operational, with no live Copilot session claimed yet.</pre></li><li><time>2026-09-06T15:36:04.634Z</time> <strong>integration: passed</strong><pre>All 48 assembled tests passed and browser JavaScript parses. Real Copilot registration has not yet been performed; service startup is next.</pre></li><li><time>2026-09-06T15:35:46.320Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:35:46.318Z</time> <strong>automated-tests: passed</strong><pre>d workers
+  ---
+  duration_ms: 7.153714
+  type: &#39;test&#39;
+  ...
+# Subtest: Copilot identification checks executable/entry point, not arbitrary arguments
+ok 2 - Copilot identification checks executable/entry point, not arbitrary arguments
+  ---
+  duration_ms: 0.781616
+  type: &#39;test&#39;
+  ...
+# Subtest: Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+ok 3 - Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+  ---
+  duration_ms: 46.929534
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+ok 4 - tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+  ---
+  duration_ms: 3.100539
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux does not trust foreground names or enumerate arbitrary shells
+ok 5 - tmux does not trust foreground names or enumerate arbitrary shells
+  ---
+  duration_ms: 0.540965
+  type: &#39;test&#39;
+  ...
+# Subtest: unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+ok 6 - unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+  ---
+  duration_ms: 2.517343
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux and Herdr input are disabled by default, even if caller changes capabilities
+ok 7 - tmux and Herdr input are disabled by default, even if caller changes capabilities
+  ---
+  duration_ms: 6.318527
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+ok 8 - tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+  ---
+  duration_ms: 1.246649
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal input rejects controls, oversized prompts, and forged target identities
+ok 9 - terminal input rejects controls, oversized prompts, and forged target identities
+  ---
+  duration_ms: 2.974131
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+ok 10 - tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+  ---
+  duration_ms: 3.191359
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux rechecks after staging text and removes only its own buffer on stale target
+ok 11 - tmux rechecks after staging text and removes only its own buffer on stale target
+  ---
+  duration_ms: 0.663465
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux does not send Enter after Copilot exits during paste delivery
+ok 12 - tmux does not send Enter after Copilot exits during paste delivery
+  ---
+  duration_ms: 0.673223
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal discovery excludes sockets not owned by the authorized user
+ok 13 - terminal discovery excludes sockets not owned by the authorized user
+  ---
+  duration_ms: 1.661097
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr accepts alphanumeric public pane IDs without losing session scoping
+ok 14 - Herdr accepts alphanumeric public pane IDs without losing session scoping
+  ---
+  duration_ms: 1.218867
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+ok 15 - Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+  ---
+  duration_ms: 2.428307
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr uses only visible reads and one literal send_input with Enter in the named session
+ok 16 - Herdr uses only visible reads and one literal send_input with Enter in the named session
+  ---
+  duration_ms: 2.843907
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+ok 17 - Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+  ---
+  duration_ms: 4.823011
+  type: &#39;test&#39;
+  ...
+# Subtest: socket replacement invalidates discovered terminal sessions
+ok 18 - socket replacement invalidates discovered terminal sessions
+  ---
+  duration_ms: 1.194713
+  type: &#39;test&#39;
+  ...
+# Subtest: async execFile passes arguments literally and bounds failing commands without leaking argv
+ok 19 - async execFile passes arguments literally and bounds failing commands without leaking argv
+  ---
+  duration_ms: 126.263735
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr JSON socket transport frames literal newlines and handles incomplete responses
+ok 20 - Herdr JSON socket transport frames literal newlines and handles incomplete responses
+  ---
+  duration_ms: 6.084241
+  type: &#39;test&#39;
+  ...
+# Subtest: initialization preserves identities and protects credentials
+ok 21 - initialization preserves identities and protects credentials
+  ---
+  duration_ms: 13.531842
+  type: &#39;test&#39;
+  ...
+# Subtest: missing configuration gives an actionable error
+ok 22 - missing configuration gives an actionable error
+  ---
+  duration_ms: 5.706318
+  type: &#39;test&#39;
+  ...
+# Subtest: configuration refuses group/world-readable credentials
+ok 23 - configuration refuses group/world-readable credentials
+  ---
+  duration_ms: 3.422523
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal client does not execute event control sequences
+ok 24 - terminal client does not execute event control sequences
+  ---
+  duration_ms: 1.45498
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection never guesses among ambiguous matches
+ok 25 - session selection never guesses among ambiguous matches
+  ---
+  duration_ms: 0.651131
+  type: &#39;test&#39;
+  ...
+# (node:1996028) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: installer is idempotent, respects scope/home, protects modifications and removes only its file
+ok 26 - installer is idempotent, respects scope/home, protects modifications and removes only its file
+  ---
+  duration_ms: 58.810974
+  type: &#39;test&#39;
+  ...
+# Subtest: installer refuses symlinked managed files and directories
+ok 27 - installer refuses symlinked managed files and directories
+  ---
+  duration_ms: 8.204586
+  type: &#39;test&#39;
+  ...
+# Subtest: runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+ok 28 - runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+  ---
+  duration_ms: 15.093684
+  type: &#39;test&#39;
+  ...
+# Subtest: native WebSocket registers foreground identity and forwards only allowlisted public event data
+ok 29 - native WebSocket registers foreground identity and forwards only allowlisted public event data
+  ---
+  duration_ms: 62.342726
+  type: &#39;test&#39;
+  ...
+# Subtest: commands preserve prompts, validate targets, deduplicate and persist private receipts
+ok 30 - commands preserve prompts, validate targets, deduplicate and persist private receipts
+  ---
+  duration_ms: 191.780011
+  type: &#39;test&#39;
+  ...
+# Subtest: registration derives the session&#39;s own cwd and title from public SDK metadata
+ok 31 - registration derives the session&#39;s own cwd and title from public SDK metadata
+  ---
+  duration_ms: 51.804336
+  type: &#39;test&#39;
+  ...
+# Subtest: incoming commands are serialized and uncertain deliveries are never retried after restart
+ok 32 - incoming commands are serialized and uncertain deliveries are never retried after restart
+  ---
+  duration_ms: 276.045628
+  type: &#39;test&#39;
+  ...
+# Subtest: a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+ok 33 - a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+  ---
+  duration_ms: 101.596484
+  type: &#39;test&#39;
+  ...
+# Subtest: reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+ok 34 - reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+  ---
+  duration_ms: 139.004325
+  type: &#39;test&#39;
+  ...
+# Subtest: event buffering is bounded and lost events produce an explicit overflow report
+ok 35 - event buffering is bounded and lost events produce an explicit overflow report
+  ---
+  duration_ms: 46.116835
+  type: &#39;test&#39;
+  ...
+# Subtest: missing heartbeat replies trigger reconnect, while policy closure stops it
+ok 36 - missing heartbeat replies trigger reconnect, while policy closure stops it
+  ---
+  duration_ms: 187.959055
+  type: &#39;test&#39;
+  ...
+# Subtest: shutdown is forwarded and stops reconnecting without aborting Copilot
+ok 37 - shutdown is forwarded and stops reconnecting without aborting Copilot
+  ---
+  duration_ms: 104.992293
+  type: &#39;test&#39;
+  ...
+# Subtest: official runtime interoperates with the actual daemon and client using a fake Copilot session
+ok 38 - official runtime interoperates with the actual daemon and client using a fake Copilot session
+  ---
+  duration_ms: 288.622648
+  type: &#39;test&#39;
+  ...
+# (node:1996034) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+ok 39 - authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+  ---
+  duration_ms: 616.072603
+  type: &#39;test&#39;
+  ...
+# Subtest: read-only registrations do not acquire input capabilities
+ok 40 - read-only registrations do not acquire input capabilities
+  ---
+  duration_ms: 104.901383
+  type: &#39;test&#39;
+  ...
+# Subtest: untrusted WebSocket registrations and cross-origin control are rejected
+ok 41 - untrusted WebSocket registrations and cross-origin control are rejected
+  ---
+  duration_ms: 82.512295
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets have restrictive security headers and APIs reject invalid input
+ok 42 - web assets have restrictive security headers and APIs reject invalid input
+  ---
+  duration_ms: 149.389088
+  type: &#39;test&#39;
+  ...
+# Subtest: offline events and command receipts replay after the central server restarts
+ok 43 - offline events and command receipts replay after the central server restarts
+  ---
+  duration_ms: 797.462476
+  type: &#39;test&#39;
+  ...
+# (node:1996041) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: event persistence deduplicates IDs and provides stable pagination
+ok 44 - event persistence deduplicates IDs and provides stable pagination
+  ---
+  duration_ms: 5.684668
+  type: &#39;test&#39;
+  ...
+# Subtest: command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+ok 45 - command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+  ---
+  duration_ms: 2.842894
+  type: &#39;test&#39;
+  ...
+# Subtest: remote clients require TLS and reject credentials embedded in URLs
+ok 46 - remote clients require TLS and reject credentials embedded in URLs
+  ---
+  duration_ms: 0.376196
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets are same-origin and compatible with strict script/style CSP
+ok 47 - web assets are same-origin and compatible with strict script/style CSP
+  ---
+  duration_ms: 1.39099
+  type: &#39;test&#39;
+  ...
+# Subtest: credentials stay in memory and server errors are not reflected
+ok 48 - credentials stay in memory and server errors are not reflected
+  ---
+  duration_ms: 0.531818
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection and commands are explicitly generation-bound
+ok 49 - session selection and commands are explicitly generation-bound
+  ---
+  duration_ms: 0.224622
+  type: &#39;test&#39;
+  ...
+# Subtest: polling uses cancellable sequential pages and status reconciliation
+ok 50 - polling uses cancellable sequential pages and status reconciliation
+  ---
+  duration_ms: 0.377358
+  type: &#39;test&#39;
+  ...
+# Subtest: UI includes accessible input, history, safety notices and responsive themes
+ok 51 - UI includes accessible input, history, safety notices and responsive themes
+  ---
+  duration_ms: 0.334358
+  type: &#39;test&#39;
+  ...
+1..51
+# tests 51
+# suites 0
+# pass 51
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1972.573511
+</pre></li><li><time>2026-09-06T15:35:41.294Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:35:02.922Z</time> <strong>web: done</strong><pre>Authenticated browser UI delivered: explicit session binding, generation guards, event history, capability-gated controls, delivery receipts, safe DOM rendering and memory-only credentials.</pre></li><li><time>2026-09-06T15:33:38.536Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:33:38.534Z</time> <strong>automated-tests: failed</strong><pre>
+&gt; agent-bridge@0.1.0 test
+&gt; npm run build &amp;&amp; node --test dist/test/*.test.js
+
+
+&gt; agent-bridge@0.1.0 build
+&gt; tsc
+
+TAP version 13
+# Subtest: process discovery includes standalone bash Copilot but not shells, MCP or nested workers
+ok 1 - process discovery includes standalone bash Copilot but not shells, MCP or nested workers
+  ---
+  duration_ms: 6.594721
+  type: &#39;test&#39;
+  ...
+# Subtest: Copilot identification checks executable/entry point, not arbitrary arguments
+ok 2 - Copilot identification checks executable/entry point, not arbitrary arguments
+  ---
+  duration_ms: 0.747834
+  type: &#39;test&#39;
+  ...
+# Subtest: Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+not ok 3 - Linux /proc fixtures restrict UID, redact argv, and bind generation to boot/start time
+  ---
+  duration_ms: 40.969778
+  type: &#39;test&#39;
+  location: &#39;/home/hangxingwei/projects/abr/dist/test/adapters.test.js:149:1&#39;
+  failureType: &#39;testCodeFailure&#39;
+  error: |-
+    Expected &quot;actual&quot; to be strictly unequal to:
+    
+    &#39;d142d2778bf63a12e070c0e026a55890a6f8c704382000f3d78093cb6bb0e8b7&#39;
+  code: &#39;ERR_ASSERTION&#39;
+  name: &#39;AssertionError&#39;
+  expected: &#39;d142d2778bf63a12e070c0e026a55890a6f8c704382000f3d78093cb6bb0e8b7&#39;
+  actual: &#39;d142d2778bf63a12e070c0e026a55890a6f8c704382000f3d78093cb6bb0e8b7&#39;
+  operator: &#39;notStrictEqual&#39;
+  stack: |-
+    TestContext.&lt;anonymous&gt; (file:///home/hangxingwei/projects/abr/dist/test/adapters.test.js:172:16)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+ok 4 - tmux discovery scopes duplicate pane IDs by default/configured socket and uses stable generations
+  ---
+  duration_ms: 3.191011
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux does not trust foreground names or enumerate arbitrary shells
+ok 5 - tmux does not trust foreground names or enumerate arbitrary shells
+  ---
+  duration_ms: 0.368983
+  type: &#39;test&#39;
+  ...
+# Subtest: unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+ok 6 - unavailable terminal binaries raise actionable errors; an absent tmux server is empty
+  ---
+  duration_ms: 2.356634
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux and Herdr input are disabled by default, even if caller changes capabilities
+ok 7 - tmux and Herdr input are disabled by default, even if caller changes capabilities
+  ---
+  duration_ms: 5.972824
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+ok 8 - tmux literal input uses a private stdin buffer, preserves newlines, and submits separately
+  ---
+  duration_ms: 1.48629
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal input rejects controls, oversized prompts, and forged target identities
+ok 9 - terminal input rejects controls, oversized prompts, and forged target identities
+  ---
+  duration_ms: 3.122141
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+ok 10 - tmux refuses reused PIDs, exited Copilot, switched foreground, mode and synchronized input
+  ---
+  duration_ms: 2.643403
+  type: &#39;test&#39;
+  ...
+# Subtest: tmux rechecks after staging text and removes only its own buffer on stale target
+ok 11 - tmux rechecks after staging text and removes only its own buffer on stale target
+  ---
+  duration_ms: 0.706076
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+ok 12 - Herdr parses scoped snapshots and verifies foreground PIDs despite absent TTY metadata
+  ---
+  duration_ms: 4.83674
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr uses only visible reads and one literal send_input with Enter in the named session
+ok 13 - Herdr uses only visible reads and one literal send_input with Enter in the named session
+  ---
+  duration_ms: 4.18698
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+ok 14 - Herdr rejects stale or unowned foreground processes and malformed/error/wrong-pane API replies
+  ---
+  duration_ms: 6.218675
+  type: &#39;test&#39;
+  ...
+# Subtest: socket replacement invalidates discovered terminal sessions
+ok 15 - socket replacement invalidates discovered terminal sessions
+  ---
+  duration_ms: 1.042808
+  type: &#39;test&#39;
+  ...
+# Subtest: async execFile passes arguments literally and bounds failing commands without leaking argv
+ok 16 - async execFile passes arguments literally and bounds failing commands without leaking argv
+  ---
+  duration_ms: 127.689846
+  type: &#39;test&#39;
+  ...
+# Subtest: Herdr JSON socket transport frames literal newlines and handles incomplete responses
+ok 17 - Herdr JSON socket transport frames literal newlines and handles incomplete responses
+  ---
+  duration_ms: 8.216896
+  type: &#39;test&#39;
+  ...
+# Subtest: initialization preserves identities and protects credentials
+ok 18 - initialization preserves identities and protects credentials
+  ---
+  duration_ms: 13.889387
+  type: &#39;test&#39;
+  ...
+# Subtest: missing configuration gives an actionable error
+ok 19 - missing configuration gives an actionable error
+  ---
+  duration_ms: 1.771586
+  type: &#39;test&#39;
+  ...
+# Subtest: configuration refuses group/world-readable credentials
+ok 20 - configuration refuses group/world-readable credentials
+  ---
+  duration_ms: 2.11493
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal client does not execute event control sequences
+ok 21 - terminal client does not execute event control sequences
+  ---
+  duration_ms: 1.452066
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection never guesses among ambiguous matches
+ok 22 - session selection never guesses among ambiguous matches
+  ---
+  duration_ms: 0.586341
+  type: &#39;test&#39;
+  ...
+# (node:1994072) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: installer is idempotent, respects scope/home, protects modifications and removes only its file
+ok 23 - installer is idempotent, respects scope/home, protects modifications and removes only its file
+  ---
+  duration_ms: 64.550511
+  type: &#39;test&#39;
+  ...
+# Subtest: installer refuses symlinked managed files and directories
+ok 24 - installer refuses symlinked managed files and directories
+  ---
+  duration_ms: 8.649468
+  type: &#39;test&#39;
+  ...
+# Subtest: runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+ok 25 - runtime config validates credentials, private permissions and IPv6 endpoints without dependencies
+  ---
+  duration_ms: 14.754976
+  type: &#39;test&#39;
+  ...
+# Subtest: native WebSocket registers foreground identity and forwards only allowlisted public event data
+ok 26 - native WebSocket registers foreground identity and forwards only allowlisted public event data
+  ---
+  duration_ms: 64.69945
+  type: &#39;test&#39;
+  ...
+# Subtest: commands preserve prompts, validate targets, deduplicate and persist private receipts
+ok 27 - commands preserve prompts, validate targets, deduplicate and persist private receipts
+  ---
+  duration_ms: 147.937389
+  type: &#39;test&#39;
+  ...
+# Subtest: incoming commands are serialized and uncertain deliveries are never retried after restart
+ok 28 - incoming commands are serialized and uncertain deliveries are never retried after restart
+  ---
+  duration_ms: 261.61362
+  type: &#39;test&#39;
+  ...
+# Subtest: a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+ok 29 - a persisted in-flight claim survives a lost SDK response and prevents restart redelivery
+  ---
+  duration_ms: 107.099388
+  type: &#39;test&#39;
+  ...
+# Subtest: reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+ok 30 - reconnect re-registers the same generation and replays unacknowledged events and receipts, not tasks
+  ---
+  duration_ms: 141.99659
+  type: &#39;test&#39;
+  ...
+# Subtest: event buffering is bounded and lost events produce an explicit overflow report
+ok 31 - event buffering is bounded and lost events produce an explicit overflow report
+  ---
+  duration_ms: 48.751889
+  type: &#39;test&#39;
+  ...
+# Subtest: shutdown is forwarded and stops reconnecting without aborting Copilot
+ok 32 - shutdown is forwarded and stops reconnecting without aborting Copilot
+  ---
+  duration_ms: 108.406813
+  type: &#39;test&#39;
+  ...
+# Subtest: official runtime interoperates with the actual daemon and client using a fake Copilot session
+ok 33 - official runtime interoperates with the actual daemon and client using a fake Copilot session
+  ---
+  duration_ms: 814.125387
+  type: &#39;test&#39;
+  ...
+# (node:1994078) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+ok 34 - authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+  ---
+  duration_ms: 521.17507
+  type: &#39;test&#39;
+  ...
+# Subtest: read-only registrations do not acquire input capabilities
+ok 35 - read-only registrations do not acquire input capabilities
+  ---
+  duration_ms: 111.041615
+  type: &#39;test&#39;
+  ...
+# Subtest: untrusted WebSocket registrations and cross-origin control are rejected
+ok 36 - untrusted WebSocket registrations and cross-origin control are rejected
+  ---
+  duration_ms: 89.643004
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets have restrictive security headers and APIs reject invalid input
+ok 37 - web assets have restrictive security headers and APIs reject invalid input
+  ---
+  duration_ms: 103.400418
+  type: &#39;test&#39;
+  ...
+# Subtest: offline events and command receipts replay after the central server restarts
+ok 38 - offline events and command receipts replay after the central server restarts
+  ---
+  duration_ms: 1328.768121
+  type: &#39;test&#39;
+  ...
+# (node:1994084) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: event persistence deduplicates IDs and provides stable pagination
+ok 39 - event persistence deduplicates IDs and provides stable pagination
+  ---
+  duration_ms: 5.743092
+  type: &#39;test&#39;
+  ...
+# Subtest: command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+ok 40 - command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+  ---
+  duration_ms: 2.932205
+  type: &#39;test&#39;
+  ...
+# Subtest: remote clients require TLS and reject credentials embedded in URLs
+ok 41 - remote clients require TLS and reject credentials embedded in URLs
+  ---
+  duration_ms: 1.925806
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets are same-origin and compatible with strict script/style CSP
+ok 42 - web assets are same-origin and compatible with strict script/style CSP
+  ---
+  duration_ms: 1.471232
+  type: &#39;test&#39;
+  ...
+# Subtest: credentials stay in memory and server errors are not reflected
+ok 43 - credentials stay in memory and server errors are not reflected
+  ---
+  duration_ms: 0.534704
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection and commands are explicitly generation-bound
+ok 44 - session selection and commands are explicitly generation-bound
+  ---
+  duration_ms: 0.227818
+  type: &#39;test&#39;
+  ...
+# Subtest: polling uses cancellable sequential pages and status reconciliation
+ok 45 - polling uses cancellable sequential pages and status reconciliation
+  ---
+  duration_ms: 0.380464
+  type: &#39;test&#39;
+  ...
+# Subtest: UI includes accessible input, history, safety notices and responsive themes
+ok 46 - UI includes accessible input, history, safety notices and responsive themes
+  ---
+  duration_ms: 0.339237
+  type: &#39;test&#39;
+  ...
+1..46
+# tests 46
+# suites 0
+# pass 45
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2360.328106
+</pre></li><li><time>2026-09-06T15:33:32.953Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:31:30.039Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:31:30.038Z</time> <strong>automated-tests: passed</strong><pre>
+&gt; agent-bridge@0.1.0 test
+&gt; npm run build &amp;&amp; node --test dist/test/*.test.js
+
+
+&gt; agent-bridge@0.1.0 build
+&gt; tsc
+
+TAP version 13
+# Subtest: initialization preserves identities and protects credentials
+ok 1 - initialization preserves identities and protects credentials
+  ---
+  duration_ms: 13.068769
+  type: &#39;test&#39;
+  ...
+# Subtest: missing configuration gives an actionable error
+ok 2 - missing configuration gives an actionable error
+  ---
+  duration_ms: 1.761838
+  type: &#39;test&#39;
+  ...
+# Subtest: configuration refuses group/world-readable credentials
+ok 3 - configuration refuses group/world-readable credentials
+  ---
+  duration_ms: 2.331196
+  type: &#39;test&#39;
+  ...
+# Subtest: terminal client does not execute event control sequences
+ok 4 - terminal client does not execute event control sequences
+  ---
+  duration_ms: 1.41688
+  type: &#39;test&#39;
+  ...
+# Subtest: session selection never guesses among ambiguous matches
+ok 5 - session selection never guesses among ambiguous matches
+  ---
+  duration_ms: 0.585449
+  type: &#39;test&#39;
+  ...
+# (node:1992556) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+ok 6 - authenticated extension -&gt; daemon -&gt; server -&gt; client round trip, deduplication and lifecycle safety
+  ---
+  duration_ms: 463.26406
+  type: &#39;test&#39;
+  ...
+# Subtest: read-only registrations do not acquire input capabilities
+ok 7 - read-only registrations do not acquire input capabilities
+  ---
+  duration_ms: 109.906226
+  type: &#39;test&#39;
+  ...
+# Subtest: untrusted WebSocket registrations and cross-origin control are rejected
+ok 8 - untrusted WebSocket registrations and cross-origin control are rejected
+  ---
+  duration_ms: 74.566487
+  type: &#39;test&#39;
+  ...
+# Subtest: web assets have restrictive security headers and APIs reject invalid input
+ok 9 - web assets have restrictive security headers and APIs reject invalid input
+  ---
+  duration_ms: 92.247279
+  type: &#39;test&#39;
+  ...
+# Subtest: offline events and command receipts replay after the central server restarts
+ok 10 - offline events and command receipts replay after the central server restarts
+  ---
+  duration_ms: 782.797234
+  type: &#39;test&#39;
+  ...
+# (node:1992558) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: event persistence deduplicates IDs and provides stable pagination
+ok 11 - event persistence deduplicates IDs and provides stable pagination
+  ---
+  duration_ms: 5.483655
+  type: &#39;test&#39;
+  ...
+# Subtest: command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+ok 12 - command IDs cannot be reused for different work; restart does not retry ambiguous delivery
+  ---
+  duration_ms: 3.844477
+  type: &#39;test&#39;
+  ...
+# Subtest: remote clients require TLS and reject credentials embedded in URLs
+ok 13 - remote clients require TLS and reject credentials embedded in URLs
+  ---
+  duration_ms: 0.344337
+  type: &#39;test&#39;
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1708.803058
+</pre></li><li><time>2026-09-06T15:31:25.543Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:29:23.069Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:29:23.067Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(12,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(13,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:27:20.611Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:27:20.609Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(12,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(13,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:25:38.509Z</time> <strong>observation: in_progress</strong><pre>Mid-window review: core protocol fixtures are passing; full-build status is sampled separately. Live Copilot registration is still pending extension handoff and will not be inferred from fixtures.</pre></li><li><time>2026-09-06T15:25:18.244Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:25:18.211Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(13,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(14,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:23:42.545Z</time> <strong>core-protocol: passed</strong><pre>Updated core regression fixtures cover API authentication, read-only capability enforcement, port-conflict safety, disconnect receipts, terminal escaping, generation guards and durable reconnect replay.</pre></li><li><time>2026-09-06T15:23:15.961Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:23:15.959Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(13,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(14,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:21:46.704Z</time> <strong>connect: in_progress</strong><pre>Interactive CLI supports explicit session selection, queued message receipts, event streaming, interruption and terminal-control-character sanitization.</pre></li><li><time>2026-09-06T15:21:46.673Z</time> <strong>foundation: done</strong><pre>Shared runtime-validated protocol, private configuration, SQLite journals and reusable authenticated transport are implemented.</pre></li><li><time>2026-09-06T15:21:13.808Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:21:13.806Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(11,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(12,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+src/config.ts(27,11): error TS2304: Cannot find name &#39;requirePrivate&#39;.
+src/config.ts(28,11): error TS2304: Cannot find name &#39;requirePrivate&#39;.
+src/config.ts(40,9): error TS2304: Cannot find name &#39;requirePrivate&#39;.
+</pre></li><li><time>2026-09-06T15:20:12.584Z</time> <strong>web: in_progress</strong><pre>Authenticated same-origin browser UI is being implemented in parallel.</pre></li><li><time>2026-09-06T15:20:12.552Z</time> <strong>terminal-adapters: in_progress</strong><pre>tmux, herdr and authorized-user process discovery adapters are being implemented in parallel.</pre></li><li><time>2026-09-06T15:20:12.519Z</time> <strong>extension: in_progress</strong><pre>Official extension and safe installer are being implemented in parallel.</pre></li><li><time>2026-09-06T15:20:12.486Z</time> <strong>naming: done</strong><pre>Per clarification, herdr is the only supported spelling; no herder alias is provided.</pre></li><li><time>2026-09-06T15:19:11.853Z</time> <strong>core-protocol: passed</strong><pre>Core fixture coverage passed: authenticated full round trip, idempotency, stale generation rejection, disconnect safety, config permissions, offline event replay and receipt recovery. These are protocol fixtures, not live Copilot executions.</pre></li><li><time>2026-09-06T15:19:11.655Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:19:11.654Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(11,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(12,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:19:07.918Z</time> <strong>documentation: in_progress</strong><pre>README documents actual CLI usage, single-owner authorization, TLS requirements, read-only terminal defaults and unsupported platform/approval features.</pre></li><li><time>2026-09-06T15:18:16.038Z</time> <strong>reliability: in_progress</strong><pre>Added idempotent command handling, ambiguous-delivery states, receipt deadlines, event collision checks and generation-based routing guards.</pre></li><li><time>2026-09-06T15:17:29.707Z</time> <strong>integration: in_progress</strong><pre>CLI subcommands, interactive connect, persistent routing and protocol integration tests added. Web and adapter implementations remain under active development.</pre></li><li><time>2026-09-06T15:17:09.549Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:17:09.547Z</time> <strong>typecheck: failed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+src/cli.ts(11,68): error TS2307: Cannot find module &#39;./extension.js&#39; or its corresponding type declarations.
+src/cli.ts(12,59): error TS2307: Cannot find module &#39;./adapters/index.js&#39; or its corresponding type declarations.
+</pre></li><li><time>2026-09-06T15:15:07.384Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:15:07.383Z</time> <strong>automated-tests: passed</strong><pre>
+&gt; agent-bridge@0.1.0 test
+&gt; npm run build &amp;&amp; node --test dist/test/*.test.js
+
+
+&gt; agent-bridge@0.1.0 build
+&gt; tsc
+
+TAP version 13
+1..0
+# tests 0
+# suites 0
+# pass 0
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 7.381762
+</pre></li><li><time>2026-09-06T15:15:05.627Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:14:36.569Z</time> <strong>daemon-server: in_progress</strong><pre>Authenticated HTTP APIs, SQLite history, extension WebSocket registration, daemon upstream routing and reconnect implemented; integration tests are next.</pre></li><li><time>2026-09-06T15:13:04.147Z</time> <strong>monitor: in_progress</strong><pre>Progress sampled. Any reported failure reflects the working tree at this timestamp.</pre></li><li><time>2026-09-06T15:13:04.146Z</time> <strong>automated-tests: passed</strong><pre>
+&gt; agent-bridge@0.1.0 test
+&gt; npm run build &amp;&amp; node --test dist/test/*.test.js
+
+
+&gt; agent-bridge@0.1.0 build
+&gt; tsc
+
+TAP version 13
+1..0
+# tests 0
+# suites 0
+# pass 0
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 7.342251
+</pre></li><li><time>2026-09-06T15:13:02.601Z</time> <strong>typecheck: passed</strong><pre>
+&gt; agent-bridge@0.1.0 check
+&gt; tsc --noEmit
+
+</pre></li><li><time>2026-09-06T15:13:01.219Z</time> <strong>monitor: in_progress</strong><pre>Thirty-minute observation started; compilation and existing tests are sampled every two minutes.</pre></li><li><time>2026-09-06T15:11:52.487Z</time> <strong>foundation: in_progress</strong><pre>TypeScript project, validated protocol and local configuration created; implementation is in progress.</pre></li></ol></html>

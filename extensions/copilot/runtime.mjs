@@ -1,0 +1,745 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { isIP } from "node:net";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { isUserMessage } from "./message-content.mjs";
+import { detailSnapshot } from "./tool-details.mjs";
+import { agentFields, eventData, metadata } from "./event-data.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput } from "./input.mjs";
+
+const uuid = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
+const statuses = new Set(["accepted", "completed", "rejected", "delivery_unknown"]);
+const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const text = (value, maximum) => typeof value === "string" && value.length > 0 && value.length <= maximum;
+const missing = (error) => error?.code === "ENOENT";
+const describe = (error) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+const stderr = (message) => process.stderr.write(`[abr] ${message.replace(/[\r\n]/g, " ")}\n`);
+
+async function privatePath(path, directory) {
+  const info = await lstat(path);
+  if (directory ? !info.isDirectory() : !info.isFile()) {
+    throw new Error(`Expected a non-linked abr ${directory ? "directory" : "file"}: ${path}`);
+  }
+  if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
+    throw new Error(`abr requires private permissions on ${path}; use ${directory ? "0700" : "0600"}`);
+  }
+  if (process.getuid && info.uid !== process.getuid()) throw new Error(`abr path must be owned by the current user: ${path}`);
+  return info;
+}
+
+export function daemonUrl(endpoint) {
+  let host = endpoint.host;
+  if (!text(host, 253)) throw new Error("Invalid abr daemon host");
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host.includes(":")) {
+    if (isIP(host) !== 6) throw new Error("Invalid abr IPv6 host");
+    host = `[${host}]`;
+  } else if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host)) {
+    throw new Error("Invalid abr daemon host");
+  }
+  if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) {
+    throw new Error("Invalid abr daemon port");
+  }
+  return new URL(`ws://${host}:${endpoint.port}/bridge/extension`).href;
+}
+
+export async function readExtensionConfig(home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr")) {
+  if (!text(home, 4096)) throw new Error("ABR_HOME must not be empty");
+  try {
+    await privatePath(home, true);
+    const path = join(home, "config.json");
+    if ((await privatePath(path, false)).size > 65536) throw new Error("abr configuration is too large");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    if (!object(config) || config.version !== 1 || typeof config.machineId !== "string" || !uuid.test(config.machineId)) {
+      throw new Error("Invalid abr configuration version or machineId");
+    }
+    for (const name of ["daemon", "server"]) {
+      const endpoint = config[name];
+      if (!object(endpoint) || typeof endpoint.token !== "string" || !/^[a-f0-9]{64}$/.test(endpoint.token)) {
+        throw new Error(`Invalid abr ${name} configuration`);
+      }
+      daemonUrl(endpoint);
+    }
+    return config;
+  } catch (error) {
+    if (missing(error)) throw new Error("abr is not initialized. Run `abr init` first.");
+    // Do not include JSON parser errors: they can contain credential fragments.
+    if (error instanceof SyntaxError) throw new Error("Invalid JSON in abr configuration");
+    throw error;
+  }
+}
+
+async function writeReceipt(directory, path, record, exclusive) {
+  const temporary = join(directory, `.receipt-${randomUUID()}.tmp`);
+  const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  try {
+    try {
+      await file.writeFile(`${JSON.stringify(record)}\n`);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    if (exclusive) await link(temporary, path);
+    else await rename(temporary, path);
+    if (process.platform !== "win32") {
+      const dir = await open(directory, constants.O_RDONLY);
+      try { await dir.sync(); } finally { await dir.close(); }
+    }
+  } finally {
+    await unlink(temporary).catch((error) => { if (!missing(error)) throw error; });
+  }
+}
+
+async function readReceipt(path) {
+  try {
+    if ((await privatePath(path, false)).size > 131072) throw new Error("Oversized abr command receipt");
+    const record = JSON.parse(await readFile(path, "utf8"));
+    if (!object(record) || record.version !== 1 || !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
+        !object(record.result) || !uuid.test(record.result.commandId) || !statuses.has(record.result.status) ||
+        !text(record.result.sessionId, 512) || !text(record.result.generation, 128) ||
+        (record.result.error !== undefined && (typeof record.result.error !== "string" || record.result.error.length > 4096)) ||
+        (record.result.output !== undefined && (typeof record.result.output !== "string" || record.result.output.length > 8192)) ||
+        (record.result.mode !== undefined && !["auto", "enqueue", "immediate"].includes(record.result.mode))) {
+      throw new Error("Invalid abr command receipt; refusing to retry");
+    }
+    return record;
+  } catch (error) {
+    if (missing(error)) return undefined;
+    if (error instanceof SyntaxError) throw new Error("Corrupt abr command receipt; refusing to retry");
+    throw error;
+  }
+}
+
+function publicUser(status) {
+  if (!object(status) || status.isAuthenticated !== true || !text(status.login, 128) ||
+      !/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i.test(status.login)) return undefined;
+  const user = { login: status.login };
+  if (text(status.host, 1024)) {
+    try {
+      const url = new URL(status.host.includes("://") ? status.host : `https://${status.host}`);
+      if (url.protocol === "https:" && !url.username && !url.password && !url.port &&
+          url.pathname === "/" && !url.search && !url.hash &&
+          text(url.hostname, 253) && /^[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i.test(url.hostname)) user.host = url.hostname;
+    } catch {}
+  }
+  return user;
+}
+
+export async function startBridge({
+  session,
+  home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr"),
+  cwd,
+  title,
+  log = stderr,
+  reconnectMinMs = 500,
+  reconnectMaxMs = 30000,
+  heartbeatMs = 15000,
+  handshakeMs = 10000,
+  shutdownGraceMs = 250,
+  maxPendingEvents = 512,
+  maxPendingBytes = 2 * 1024 * 1024,
+  maxCommands = 4096,
+  maxQueuedCommands = 128,
+  commandTimeoutMs = 20000,
+  metadataTimeoutMs = 3000,
+}) {
+  if (typeof globalThis.WebSocket !== "function") throw new Error("abr requires Node.js 22 with native WebSocket support");
+  const config = await readExtensionConfig(home);
+  const secrets = [config.daemon.token, config.server.token, process.env.ABR_DAEMON_TOKEN, process.env.ABR_SERVER_TOKEN]
+    .filter((value) => typeof value === "string" && value.length >= 8);
+  const toolContexts = new Map();
+  const agentContexts = new Map();
+  const activeTurns = new Map();
+  const modelNames = new Map();
+  const metadataWarnings = new Set();
+  const failedMetadata = new Set();
+  function metadataWarning(key, reason) {
+    if (metadataWarnings.has(key)) return;
+    metadataWarnings.add(key);
+    log(`Copilot public metadata ${key}: ${reason}; unavailable fields remain absent`);
+  }
+  if (!Number.isSafeInteger(metadataTimeoutMs) || metadataTimeoutMs <= 0) throw new Error("Invalid abr metadata timeout");
+  async function readMetadata(owner, method, label) {
+    if (failedMetadata.has(label)) return undefined;
+    if (typeof owner?.[method] !== "function") {
+      metadataWarning(label, "SDK API unsupported");
+      return undefined;
+    }
+    let timer;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => owner[method]()),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), metadataTimeoutMs); }),
+      ]);
+    } catch {
+      // SDK errors can contain authentication details; never serialize them.
+      metadataWarning(label, "SDK read failed or timed out");
+      failedMetadata.add(label);
+      return undefined;
+    } finally { clearTimeout(timer); }
+  }
+  let snapshot = await readMetadata(session.rpc?.metadata, "snapshot", "metadata.snapshot");
+  if (snapshot && (!object(snapshot) || snapshot.sessionId !== session.sessionId ||
+      typeof snapshot.workingDirectory !== "string" || snapshot.workingDirectory.length > 4096)) {
+    metadataWarning("metadata.snapshot", "SDK returned invalid or mismatched session metadata");
+    snapshot = undefined;
+  }
+  function publicModel(value) {
+    return typeof value === "string" && value.trim() ? detailSnapshot(value.trim(), secrets).text.trim().slice(0, 512) || undefined : undefined;
+  }
+  function modelMetadata(value) {
+    const model = publicModel(value);
+    return model ? { model, ...(modelNames.has(model) ? { modelName: modelNames.get(model) } : {}) } : {};
+  }
+  cwd ??= snapshot?.workingDirectory ?? process.cwd();
+  title = [title, snapshot?.workspace?.id === session.sessionId ? snapshot.workspace.name : undefined,
+    snapshot?.initialName, snapshot?.summary, `Copilot: ${basename(cwd) || session.sessionId}`]
+    .find((value) => typeof value === "string" && value.trim());
+  title = detailSnapshot(title, secrets).text.trim().slice(0, 512);
+  if (!text(session.sessionId, 256) || typeof cwd !== "string" || cwd.length > 4096) throw new Error("Invalid Copilot session identity or cwd");
+  for (const value of [reconnectMinMs, reconnectMaxMs, heartbeatMs, handshakeMs, maxPendingEvents, maxPendingBytes, maxCommands, maxQueuedCommands, commandTimeoutMs]) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Invalid abr bridge limit");
+  }
+  if (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs < 0) throw new Error("Invalid abr shutdown grace period");
+  const generation = randomUUID();
+  const deadlines = new Set();
+  async function deadline(work) {
+    let timer;
+    const controller = new AbortController();
+    deadlines.add(controller);
+    try {
+      return await Promise.race([
+        work(controller.signal),
+        new Promise((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+          timer = setTimeout(() => controller.abort(new Error("Copilot input request timed out; delivery is unconfirmed")), commandTimeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      deadlines.delete(controller);
+    }
+  }
+  const inputs = await inputCapabilities(session);
+  const registration = {
+    nativeSessionId: session.sessionId, generation, cwd, pid: process.ppid, title: String(title).slice(0, 512),
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: inputs }, activity: "unknown",
+  };
+  const receiptsRoot = join(home, "copilot-commands");
+  await mkdir(receiptsRoot, { mode: 0o700, recursive: true });
+  await privatePath(receiptsRoot, true);
+  const directory = join(receiptsRoot, createHash("sha256").update(session.sessionId).digest("hex"));
+  await mkdir(directory, { mode: 0o700, recursive: true });
+  await privatePath(directory, true);
+  const pending = new Map();
+  const sent = new Set();
+  const results = new Map();
+  const commandIds = new Set();
+  const activeCommands = new Map();
+  let pendingBytes = 0;
+  let droppedEvents = 0;
+  let sessionId;
+  let socket;
+  let ready = false;
+  let stopped = false;
+  let closing;
+  let retry;
+  let handshake;
+  let heartbeat;
+  let lastReceived = 0;
+  let retryDelay = reconnectMinMs;
+  let commandChain = Promise.resolve();
+  let queuedCommands = 0;
+  let controlCommands = 0;
+  let persistenceFailed = false;
+  let modelRevision = 0;
+  let authRead;
+  let authRefreshRequested = false;
+
+  function currentMetadata() {
+    return {
+      ...(registration.user ? { user: registration.user } : {}),
+      ...modelMetadata(registration.model),
+    };
+  }
+
+  function publishMetadata() {
+    if (ready && !stopped) send({ type: "session-metadata", sessionId, generation, metadata: currentMetadata() });
+  }
+
+  function setRootModel(model) {
+    delete registration.model;
+    delete registration.modelName;
+    Object.assign(registration, modelMetadata(model));
+    modelRevision++;
+    publishMetadata();
+  }
+
+  function refreshUser() {
+    if (authRead) { authRefreshRequested = true; return authRead; }
+    authRead = readMetadata(session.rpc?.gitHubAuth, "getStatus", "gitHubAuth.getStatus").then((status) => {
+      if (stopped) return;
+      const user = publicUser(status);
+      if (!user) metadataWarning("gitHubAuth.identity", "authenticated login not supplied");
+      const changed = JSON.stringify(registration.user) !== JSON.stringify(user);
+      delete registration.user;
+      if (user) registration.user = user;
+      if (changed) publishMetadata();
+    }).finally(() => {
+      authRead = undefined;
+      if (authRefreshRequested && !stopped) {
+        authRefreshRequested = false;
+        void refreshUser();
+      }
+    });
+    return authRead;
+  }
+
+  function send(frame) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    try {
+      socket.send(JSON.stringify(frame));
+      return true;
+    } catch (error) {
+      log(`Daemon send failed: ${describe(error)}`);
+      socket.close();
+      return false;
+    }
+  }
+
+  function makeEvent(type, data, timestamp = new Date().toISOString()) {
+    return { id: randomUUID(), generation, type, timestamp, data };
+  }
+
+  function remember(event) {
+    const bytes = Buffer.byteLength(JSON.stringify(event)) + 1024;
+    if (pending.size >= maxPendingEvents || pendingBytes + bytes > maxPendingBytes) return false;
+    pending.set(event.id, { event, bytes });
+    pendingBytes += bytes;
+    return true;
+  }
+
+  function flush() {
+    if (!ready) return;
+    if (droppedEvents) {
+      const overflow = makeEvent("session.error", {
+        errorType: "abr.event_overflow", droppedEvents,
+      });
+      if (remember(overflow)) droppedEvents = 0;
+    }
+    for (const { event } of pending.values()) {
+      if (sent.has(event.id)) continue;
+      if (socket.bufferedAmount > 1024 * 1024) break;
+      if (!send({ type: "event", event: { ...event, sessionId } })) break;
+      sent.add(event.id);
+    }
+  }
+
+  function enqueue(type, data, timestamp) {
+    if (!remember(makeEvent(type, data, timestamp))) {
+      if (!droppedEvents) log("Activity hint buffer overflow; native history remains authoritative");
+      droppedEvents++;
+    }
+    flush();
+  }
+
+  function resultFor(command, status, error) {
+    return {
+      commandId: command.id, sessionId: command.sessionId, generation: command.generation, status,
+      ...(error ? { error: error.slice(0, 4096) } : {}),
+      ...(command.kind === "prompt" && ["auto", "enqueue", "immediate"].includes(command.mode) ? { mode: command.mode } : {}),
+    };
+  }
+
+  function deliverResult(result, retain = true) {
+    if (retain) results.set(result.commandId.toLowerCase(), result);
+    if (ready) send({ type: "result", result });
+  }
+
+  async function handleCommand(command) {
+    if (command.sessionId !== sessionId || command.generation !== generation || stopped) {
+      deliverResult(resultFor(command, "rejected", stopped ? "Extension is stopping" : "Invalid command input or stale session/generation"), false);
+      return;
+    }
+    let parsedSlash;
+    try { parsedSlash = validateInput(command, inputs); }
+    catch (error) {
+      if (!(error instanceof InputRejected)) throw error;
+      deliverResult(resultFor(command, "rejected", describe(error)), false);
+      return;
+    }
+    const path = join(directory, `${command.id.toLowerCase()}.json`);
+    const fingerprint = createHash("sha256").update(JSON.stringify([
+      command.sessionId, command.kind, command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
+    ])).digest("hex");
+    const matchesFingerprint = (record) => record.fingerprint === fingerprint ||
+      // Old no-mode receipts remain final across upgrades; never re-send them.
+      (command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
+        command.sessionId, command.kind, command.text ?? null,
+      ])).digest("hex"));
+    const duplicate = await readReceipt(path);
+    if (duplicate) {
+      if (duplicate.result.commandId.toLowerCase() !== command.id.toLowerCase()) throw new Error("Command receipt ID mismatch");
+      if (matchesFingerprint(duplicate)) {
+        deliverResult({ ...duplicate.result, commandId: command.id, sessionId, generation });
+      } else {
+        deliverResult(resultFor(command, "rejected", "Command ID was already used with different input"), false);
+      }
+      return;
+    }
+    if (persistenceFailed) {
+      deliverResult(resultFor(command, "rejected", "Command receipt storage is unavailable or full; no task was sent"), false);
+      return;
+    }
+    // Claim the ID durably before entering Copilot. A crash here must never cause a resend.
+    const uncertain = resultFor(command, "delivery_unknown", "Delivery started but acceptance is unconfirmed; not automatically retried");
+    try {
+      await writeReceipt(directory, path, { version: 1, fingerprint, result: uncertain }, true);
+    } catch (error) {
+      if (error?.code === "EEXIST") {
+        const existing = await readReceipt(path);
+        if (!existing) throw new Error("Command receipt disappeared; refusing to send");
+        if (existing.result.commandId.toLowerCase() !== command.id.toLowerCase()) throw new Error("Command receipt ID mismatch");
+        if (matchesFingerprint(existing)) {
+          deliverResult({ ...existing.result, commandId: command.id, sessionId, generation });
+        } else {
+          deliverResult(resultFor(command, "rejected", "Command ID was already used with different input"), false);
+        }
+        return;
+      }
+      persistenceFailed = true;
+      log(`Cannot persist command claim: ${describe(error)}`);
+      deliverResult(resultFor(command, "rejected", "Could not persist command ID; no task was sent"));
+      return;
+    }
+    let result;
+    let deliveryMode;
+    try {
+      result = await deadline(async (signal) => {
+        if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
+        if (command.kind === "prompt") {
+          deliveryMode = await promptMode(session, command.mode, registration.activity);
+          signal.throwIfAborted();
+          if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
+          await session.send({ prompt: command.text, mode: deliveryMode });
+          return { ...resultFor(command, "accepted"), mode: deliveryMode };
+        }
+        if (command.kind === "slash") {
+          const outcome = await dispatchSlash(session, parsedSlash, inputs, registration.activity);
+          return { ...resultFor(command, outcome.status), output: detailSnapshot(outcome.output, secrets).text.slice(0, 8192) };
+        }
+        await session.abort();
+        return resultFor(command, "completed");
+      });
+    } catch (error) {
+      result = error instanceof InputRejected
+        ? resultFor(command, "rejected", describe(error))
+        : resultFor(command, "delivery_unknown", "Copilot delivery could not be confirmed; not automatically retried");
+      if (deliveryMode) result.mode = deliveryMode;
+      log(result.error);
+    }
+    try {
+      await writeReceipt(directory, path, { version: 1, fingerprint, result }, false);
+    } catch (error) {
+      persistenceFailed = true;
+      log(`Cannot persist command receipt: ${describe(error)}`);
+      result = resultFor(command, "delivery_unknown", "Delivery receipt could not be persisted; not automatically retried");
+    }
+    deliverResult(result);
+  }
+
+  function receive(raw) {
+    if (typeof raw !== "string" || Buffer.byteLength(raw) > 1024 * 1024) throw new Error("Invalid daemon frame");
+    let frame;
+    try { frame = JSON.parse(raw); } catch { throw new Error("Invalid daemon JSON"); }
+    if (!object(frame)) throw new Error("Invalid daemon message");
+    if (frame.type === "registered") {
+      if (ready || !text(frame.sessionId, 512) || (sessionId && sessionId !== frame.sessionId)) throw new Error("Invalid registered session");
+      sessionId = frame.sessionId;
+      ready = true;
+      retryDelay = reconnectMinMs;
+      clearTimeout(handshake);
+      publishMetadata();
+      for (const result of results.values()) send({ type: "result", result });
+      flush();
+    } else if (frame.type === "ack") {
+      if (!ready || !text(frame.eventId, 128)) throw new Error("Invalid event acknowledgement");
+      const entry = pending.get(frame.eventId);
+      if (entry) {
+        pendingBytes -= entry.bytes;
+        pending.delete(frame.eventId);
+        sent.delete(frame.eventId);
+      }
+      flush();
+    } else if (frame.type === "command") {
+      const command = frame.command;
+      if (!ready || !object(command) || typeof command.id !== "string" || !uuid.test(command.id) ||
+          !text(command.sessionId, 512) || !text(command.generation, 128)) throw new Error("Invalid command target or ID");
+      const id = command.id.toLowerCase();
+      const signature = JSON.stringify([command.sessionId, command.generation, command.kind, command.text ?? null, command.mode ?? null]);
+      if (activeCommands.has(id)) {
+        if (activeCommands.get(id) !== signature) {
+          deliverResult(resultFor(command, "rejected", "Command ID is already in flight with different input"), false);
+        }
+        return;
+      }
+      const control = command.kind === "interrupt" || (command.kind === "prompt" && command.mode === "immediate");
+      if (control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) {
+        deliverResult(resultFor(command, "rejected", "Command queue capacity reached; no task was sent"), false);
+        log("Command queue capacity reached; refusing additional commands");
+        return;
+      }
+      if (!commandIds.has(id)) {
+        if (commandIds.size >= maxCommands + (control ? 64 : 0)) {
+          deliverResult(resultFor(command, "rejected", "Command queue/receipt capacity reached; no task was sent"), false);
+          log("Command capacity reached; refusing new IDs");
+          return;
+        }
+        commandIds.add(id);
+      }
+      if (control) controlCommands++;
+      else queuedCommands++;
+      activeCommands.set(id, signature);
+      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command)).catch((error) => {
+        persistenceFailed = true;
+        log(`Command failed closed: ${describe(error)}`);
+        deliverResult(resultFor(command, "delivery_unknown", "Command receipt could not be read; refusing to retry"));
+      }).finally(() => {
+        if (control) controlCommands--;
+        else queuedCommands--;
+        activeCommands.delete(id);
+      });
+      if (!control) commandChain = work;
+    } else if (frame.type === "error") {
+      throw new Error(`Daemon rejected bridge traffic: ${typeof frame.error === "string" ? frame.error.slice(0, 1000) : "unknown error"}`);
+    } else if (frame.type !== "heartbeat" || !ready) {
+      throw new Error("Unexpected daemon message");
+    }
+  }
+
+  function reconnect() {
+    if (stopped || retry) return;
+    retry = setTimeout(() => { retry = undefined; connect(); }, retryDelay + Math.floor(Math.random() * retryDelay * 0.2));
+    retryDelay = Math.min(retryDelay * 2, reconnectMaxMs);
+  }
+
+  function connect() {
+    if (stopped) return;
+    ready = false;
+    sent.clear();
+    const current = new WebSocket(daemonUrl(config.daemon), ["abr", `abr-token.${config.daemon.token}`]);
+    socket = current;
+    let reported = false;
+    handshake = setTimeout(() => {
+      if (socket === current && !ready) {
+        log("Daemon registration timed out");
+        current.close();
+      }
+    }, handshakeMs);
+    current.addEventListener("open", () => {
+      if (socket !== current || stopped) { current.close(); return; }
+      lastReceived = Date.now();
+      send({ type: "register", session: registration });
+      heartbeat = setInterval(() => {
+        if (!ready) return;
+        if (Date.now() - lastReceived > heartbeatMs * 3) {
+          log("Daemon heartbeat timed out");
+          current.close();
+          return;
+        }
+        send({ type: "heartbeat" });
+        flush();
+      }, heartbeatMs);
+    });
+    current.addEventListener("message", (event) => {
+      if (socket !== current) return;
+      lastReceived = Date.now();
+      try { receive(event.data); } catch (error) {
+        log(`Daemon protocol error: ${describe(error)}`);
+        current.close(1008, "Invalid daemon message");
+      }
+    });
+    current.addEventListener("error", () => {
+      if (!reported && !stopped) log("Daemon WebSocket connection failed; reconnecting with backoff");
+      reported = true;
+    });
+    current.addEventListener("close", (event) => {
+      if (socket !== current) return;
+      ready = false;
+      clearTimeout(handshake);
+      clearInterval(heartbeat);
+      if (event.code === 1008 || event.reason === "Replaced") {
+        log("Daemon closed this extension registration; bridge stopped");
+        void stop();
+      } else reconnect();
+    });
+  }
+
+  const unsubscribe = session.on((event) => {
+    if (stopped) return;
+    if (!object(event) || !object(event.data)) return;
+    if (event.agentId !== undefined && (!text(event.agentId, 256) || !event.agentId.trim())) {
+      log("Invalid sub-agent identifier; event omitted instead of attributing it to the root session");
+      return;
+    }
+    const rootEvent = event.agentId === undefined && event.data.parentToolCallId === undefined;
+    if (rootEvent && event.type === "session.info" && event.data.infoType === "authentication") {
+      void refreshUser();
+      return;
+    }
+    const turnKey = rootEvent ? "" : event.agentId;
+    if (event.type === "assistant.turn_start") {
+      if (turnKey === undefined || !text(event.data.turnId, 256)) return;
+      if (activeTurns.size >= 512) activeTurns.delete(activeTurns.keys().next().value);
+      const model = publicModel(event.data.model) ?? (rootEvent ? registration.model : agentContexts.get(event.agentId)?.model);
+      activeTurns.set(turnKey, { ...modelMetadata(model), turnId: event.data.turnId });
+      return;
+    }
+    if (event.type === "assistant.turn_end") {
+      if (activeTurns.get(turnKey)?.turnId === event.data.turnId) activeTurns.delete(turnKey);
+      return;
+    }
+    const data = eventData(event, secrets, true);
+    if (data === undefined) return;
+    if (event.data.parentToolCallId !== undefined) {
+      if (!text(event.data.parentToolCallId, 256) || !event.data.parentToolCallId.trim()) {
+        log("Invalid parent tool identifier; event omitted instead of attributing it to the root session");
+        return;
+      }
+      data.parentToolCallId = event.data.parentToolCallId;
+    }
+    // The SDK stamps the subject child's ID here, even when the parent session emits the lifecycle event.
+    if (["subagent.started", "subagent.configured", "session.model_change"].includes(event.type) && event.agentId !== undefined) {
+      const context = { ...agentContexts.get(event.agentId) };
+      for (const field of agentFields) if (data[field] !== undefined) context[field] = data[field];
+      if (data.toolCallId !== undefined) context.parentToolCallId = data.toolCallId;
+      const model = publicModel(event.type === "session.model_change" ? event.data.newModel : data.model);
+      if (model) {
+        delete context.modelName;
+        Object.assign(context, modelMetadata(model));
+      }
+      if (!agentContexts.has(event.agentId) && agentContexts.size >= 512) {
+        agentContexts.delete(agentContexts.keys().next().value);
+        log("Sub-agent metadata buffer full; older agents may be displayed without names");
+      }
+      agentContexts.set(event.agentId, context);
+    }
+    const agentContext = agentContexts.get(event.agentId);
+    if (agentContext) {
+      const inherited = { ...agentContext };
+      delete inherited.model;
+      delete inherited.modelName;
+      if (event.type.startsWith("subagent.")) delete inherited.parentToolCallId;
+      Object.assign(data, { ...inherited, ...data });
+    }
+    if (event.type === "session.model_change") {
+      const model = publicModel(event.data.newModel);
+      if (rootEvent) setRootModel(model);
+      Object.assign(data, modelMetadata(model));
+      for (const field of ["newModel", "previousModel"]) {
+        const value = publicModel(data[field]);
+        if (value) data[field] = value;
+        else delete data[field];
+      }
+    }
+    const senderEvent = ["user.message", "assistant.message", "tool.execution_start", "tool.execution_complete"].includes(event.type);
+    if (senderEvent) {
+      if (rootEvent && registration.user && (event.type !== "user.message" || isUserMessage(event))) data.user = { ...registration.user };
+      const turn = turnKey === undefined ? undefined : activeTurns.get(turnKey);
+      const fallback = event.type !== "user.message" && turn ? turn.model : rootEvent ? registration.model : agentContext?.model;
+      const explicitModel = event.type === "user.message" ? undefined : publicModel(event.data.model);
+      Object.assign(data, modelMetadata(explicitModel ?? fallback));
+    } else if (data.model) Object.assign(data, modelMetadata(data.model));
+    if (event.type === "tool.execution_start" || event.type === "tool.execution_complete") {
+      const key = JSON.stringify([event.agentId ?? "", event.agentId === undefined ? event.data.parentToolCallId ?? "" : "", event.data.toolCallId]);
+      if (event.type === "tool.execution_start") {
+        data.startedAt = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
+          ? new Date(event.timestamp).toISOString() : new Date().toISOString();
+        if (toolContexts.size >= 512) {
+          toolContexts.delete(toolContexts.keys().next().value);
+          log("Tool context buffer full; an older tool may finish without its starting details");
+        }
+        toolContexts.set(key, { ...data });
+      } else {
+        const context = toolContexts.get(key);
+        toolContexts.delete(key);
+        if (context) {
+          if (event.data.model === undefined) {
+            delete data.model;
+            delete data.modelName;
+          }
+          if (context.user) data.user = context.user;
+          Object.assign(data, { ...context, ...data });
+        }
+        if (typeof data.toolName !== "string" && object(event.data.toolDescription)) {
+          Object.assign(data, metadata(event.data.toolDescription, ["name"]));
+          if (typeof data.name === "string") { data.toolName = data.name; delete data.name; }
+        }
+      }
+      if (senderEvent) {
+        delete data.modelName;
+        Object.assign(data, modelMetadata(data.model));
+      }
+    }
+    if (text(event.agentId, 256)) data.agentId = event.agentId;
+    if (text(event.id, 128)) data.nativeEventId = event.id;
+    if (rootEvent && event.type === "session.title_changed" && typeof data.title === "string") registration.title = data.title.slice(0, 512);
+    const activities = {
+      "user.message": "running", "tool.execution_start": "running", "permission.requested": "waiting_permission",
+      "user_input.requested": "waiting_input", "session.idle": "idle", "session.error": "unknown",
+    };
+    if (rootEvent && activities[event.type]) registration.activity = activities[event.type];
+    const timestamp = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
+      ? new Date(event.timestamp).toISOString() : new Date().toISOString();
+    enqueue(event.type, data, timestamp);
+    if (rootEvent && event.type === "session.shutdown") void stop(false);
+  });
+
+  function stop(emitDetach = true) {
+    if (closing) return closing;
+    stopped = true;
+    for (const controller of deadlines) controller.abort(new Error("Extension stopped before input acceptance was confirmed"));
+    unsubscribe();
+    activeTurns.clear();
+    clearTimeout(retry);
+    clearTimeout(handshake);
+    clearInterval(heartbeat);
+    if (emitDetach) enqueue("bridge.detached", { reason: "extension_stop" });
+    closing = new Promise((resolveStop) => {
+      setTimeout(() => {
+        ready = false;
+        if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Extension stopped");
+        resolveStop();
+      }, shutdownGraceMs);
+    });
+    return closing;
+  }
+
+  const initialModelRevision = modelRevision;
+  await Promise.all([
+    refreshUser(),
+    readMetadata(session.rpc?.model, "getCurrent", "model.getCurrent").then((current) => {
+      if (modelRevision !== initialModelRevision || stopped) return;
+      const model = publicModel(current?.modelId) ?? publicModel(snapshot?.selectedModel);
+      if (!model) metadataWarning("model.identity", "selected model not supplied");
+      setRootModel(model);
+    }),
+    readMetadata(session.rpc?.model, "list", "model.list").then((catalog) => {
+      if (!Array.isArray(catalog?.list)) {
+        metadataWarning("model.list", "model catalog not supplied");
+        return;
+      }
+      for (const item of catalog.list.slice(0, 256)) {
+        if (!object(item)) continue;
+        const id = publicModel(item.id);
+        const name = publicModel(item.name);
+        if (id && name) modelNames.set(id, name);
+      }
+      if (registration.model) Object.assign(registration, modelMetadata(registration.model));
+    }),
+  ]);
+  if (!stopped) connect();
+  return { generation, registration, stop };
+}

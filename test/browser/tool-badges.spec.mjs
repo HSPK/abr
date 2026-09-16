@@ -1,0 +1,209 @@
+import { test, expect } from "@playwright/test";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+
+const names = ["view", "bash", "glob", "apply_patch", "task", "rg", "web_fetch", "web_search", "view"];
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBeTruthy();
+  return response.json();
+}
+async function login(page, count = names.length) {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  if (count === null) await expect(page.locator(".tool-call").first()).toBeVisible();
+  else await expect(page.locator(".tool-call")).toHaveCount(count);
+}
+test.beforeEach(async ({ request }) => { await control(request, "reset", { toolBadges: names }); });
+
+test("tool calls use name-only capsules with stable, readable colors in both themes", async ({ page }, info) => {
+  await login(page);
+  await expect(page.locator(".tool-call .tool-body")).toHaveCount(0);
+  const initial = await page.locator(".tool-call").evaluateAll((cards) => cards.map((card) => card.dataset.toolColor));
+  expect(new Set(initial).size).toBe(8);
+  expect(initial[0]).toBe(initial[8]);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    for (let index = 0; index < names.length; index++) {
+      const badge = page.locator(".tool-badge").nth(index);
+      await expect(badge).toHaveText(names[index]);
+      await badge.hover();
+      const appearance = await badge.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        const luminance = (value) => {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = value; context.fillRect(0, 0, 1, 1);
+          const rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+            const c = channel / 255;
+            return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+          });
+          return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+        };
+        const foreground = luminance(style.color), background = luminance(style.backgroundColor);
+        const bounds = element.getBoundingClientRect();
+        return {
+          ratio: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05),
+          width: bounds.width, height: bounds.height, radius: parseFloat(style.borderRadius),
+          outline: style.outlineWidth, border: style.borderTopWidth,
+        };
+      });
+      expect(appearance.ratio).toBeGreaterThanOrEqual(4.5);
+      expect(appearance.width).toBeLessThan(180);
+      expect(appearance.height).toBeLessThanOrEqual(32);
+      expect(appearance.radius).toBeGreaterThanOrEqual(appearance.height / 2);
+      expect(appearance.outline).toBe("0px");
+      expect(appearance.border).toBe("0px");
+    }
+    await page.locator("#sessions-tab").hover();
+    await expect(page.locator("#tool-preview")).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`tool-capsules-${theme}.png`) });
+    expect(await page.locator(".tool-call").evaluateAll((cards) => cards.map((card) => card.dataset.toolColor))).toEqual(initial);
+  }
+});
+
+test("consecutive capsules wrap across rows without merging identities or crossing message boundaries", async ({ page, request }, info) => {
+  await control(request, "reset", { toolBadges: Array.from({ length: 24 }, (_, index) => names[index % names.length]) });
+  await login(page, 24);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const rows = () => page.locator(".tool-badge").evaluateAll((badges) => new Set(badges.map((badge) => Math.round(badge.getBoundingClientRect().top))).size);
+  await expect.poll(rows).toBeGreaterThan(1);
+  const wideRows = await rows();
+  expect(wideRows).toBeLessThan(24);
+  const first = page.locator('.tool-call[data-tool-call-id="badge-0"]');
+  await first.evaluate((element) => { element.dataset.preserved = "yes"; });
+  await page.setViewportSize({ width: 900, height: 1000 });
+  await page.getByRole("separator", { name: "Resize sidebar" }).press("End");
+  await expect.poll(rows).toBeGreaterThan(wideRows);
+  await expect(first).toHaveAttribute("data-preserved", "yes");
+  await expect(page.locator(".tool-call .tool-body")).toHaveCount(0);
+  const boundaries = await page.evaluate(() => ({
+    user: document.querySelector(".event.user").getBoundingClientRect().bottom,
+    first: document.querySelector(".tool-badge").getBoundingClientRect().top,
+    last: Math.max(...[...document.querySelectorAll(".tool-badge")].map((element) => element.getBoundingClientRect().bottom)),
+    response: document.querySelector(".event.assistant").getBoundingClientRect().top,
+    overflow: document.querySelector("#events").scrollWidth > document.querySelector("#events").clientWidth,
+  }));
+  expect(boundaries.first).toBeGreaterThanOrEqual(boundaries.user);
+  expect(boundaries.response).toBeGreaterThanOrEqual(boundaries.last);
+  expect(boundaries.overflow).toBe(false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(rows).toBeGreaterThan(wideRows);
+  expect(await page.locator(".tool-call").evaluateAll((items) => new Set(items.map((item) => item.dataset.entryKey)).size)).toBe(24);
+  await page.screenshot({ path: info.outputPath("wrapped-capsules-mobile.png") });
+});
+
+test("hover shows only local timing without fetching details; clicking opens the recorded call", async ({ page }, info) => {
+  const requests = [];
+  page.on("request", (request) => { if (request.url().includes("/tool-calls/")) requests.push(request.url()); });
+  await login(page);
+  const tool = page.locator('.tool-call[data-tool-call-id="badge-1"]');
+  await tool.locator(".tool-badge").hover();
+  await expect(page.locator("#tool-preview")).toBeVisible();
+  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Completed");
+  await expect(page.locator("#tool-preview .tool-duration")).toHaveText(/\d+ (ms|s)/);
+  await expect(page.locator("#tool-preview")).not.toContainText("Completed output for bash");
+  await expect(page.locator("#tool-preview")).not.toContainText("Inspect bash");
+  await expect(tool.locator(".tool-body")).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+  await page.screenshot({ path: info.outputPath("tool-hover.png") });
+  await tool.locator(".tool-badge").click();
+  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-preview")).toBeHidden();
+  await expect(page.locator('#tool-dialog [data-tool-field="arguments"]')).toContainText("src/fixture-1.ts");
+  await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Completed output for bash");
+  expect(requests).toHaveLength(1);
+  await page.screenshot({ path: info.outputPath("tool-details.png") });
+  await page.locator("#tool-dialog-close").click();
+  await expect(page.locator(".tool-body")).toHaveCount(0);
+  await tool.locator(".tool-badge").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  expect(requests).toHaveLength(1);
+});
+
+test("explicit message jumps supersede background filling of a wrapped tail", async ({ page, request }) => {
+  await control(request, "reset", { denseTools: 2000 });
+  let release;
+  let intercepted = false;
+  await page.route("**/events?**", async (route) => {
+    if (intercepted || !new URL(route.request().url()).searchParams.has("before")) { await route.continue(); return; }
+    intercepted = true;
+    const response = await route.fetch();
+    await new Promise((resolve) => { release = resolve; });
+    await route.fulfill({ response });
+  });
+  try {
+    await login(page, null);
+    await expect.poll(() => typeof release).toBe("function");
+    await page.getByRole("button", { name: /Jump to user message: Dense tool workload start/ }).click();
+    await expect(page.locator(".user-anchor-active")).toContainText("Dense tool workload start");
+    await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-rows"))).toBeGreaterThan(20);
+    let previous = -1, stable = 0;
+    await expect.poll(async () => {
+      const count = Number(await page.locator("#events").getAttribute("data-total-items"));
+      stable = count === previous ? stable + 1 : 0;
+      previous = count;
+      return stable;
+    }, { intervals: [50] }).toBeGreaterThanOrEqual(2);
+    const count = await page.locator("#events").getAttribute("data-total-items");
+    release();
+    release = undefined;
+    await page.waitForTimeout(150);
+    await expect(page.locator(".user-anchor-active")).toContainText("Dense tool workload start");
+    expect(await page.locator("#events").getAttribute("data-total-items")).toBe(count);
+  } finally { release?.(); }
+});
+
+test("tool previews track lifecycle changes and are cleared on session selection", async ({ page, request }) => {
+  await login(page);
+  await control(request, "events", { type: "tool.execution_start", data: { toolCallId: "live-badge", toolName: "view", arguments: "Read current content" } });
+  const tool = page.locator('.tool-call[data-tool-call-id="live-badge"]');
+  await expect(tool).toHaveCount(1);
+  const color = await tool.getAttribute("data-tool-color");
+  await page.keyboard.press("Tab");
+  await tool.locator(".tool-badge").focus();
+  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Running");
+  const elapsed = await page.locator("#tool-preview .tool-duration").textContent();
+  await expect(page.locator("#tool-preview .tool-duration")).not.toHaveText(elapsed);
+  await control(request, "events", { type: "tool.execution_complete", data: { toolCallId: "live-badge", success: false, error: "Updated failure" } });
+  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Failed");
+  await expect(page.locator("#tool-preview")).not.toContainText("Updated failure");
+  await expect(tool).toHaveAttribute("data-tool-color", color);
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.locator("#tool-preview")).toBeHidden();
+  expect(await page.locator("#tool-preview").textContent()).toBe("");
+});
+
+test("scrolling a capsule into view does not immediately dismiss its hover preview", async ({ page, request }) => {
+  await control(request, "reset", { toolBadges: Array.from({ length: 160 }, (_, index) => names[index % names.length]) });
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await login(page, null);
+  await page.locator("#events").hover();
+  await page.mouse.wheel(0, -10000);
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "163");
+  await page.mouse.wheel(0, -10000);
+  await expect.poll(() => page.locator("#events").evaluate((element) => element.scrollTop)).toBe(0);
+  await page.locator(".tool-badge").last().hover();
+  await expect(page.locator("#tool-preview")).toBeVisible();
+  await expect(page.locator("#tool-preview .tool-duration")).toHaveText(/\d+ (ms|s)/);
+  await page.waitForTimeout(200);
+  await expect(page.locator("#tool-preview")).toBeVisible();
+});
+
+test.describe("touch tool calls", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("a capsule opens details directly without relying on hover", async ({ page }) => {
+    await login(page);
+    const tool = page.locator('.tool-call[data-tool-call-id="badge-2"]');
+    const badge = tool.locator(".tool-badge");
+    expect(await badge.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    await badge.tap();
+    await expect(page.locator('#tool-dialog [data-tool-field="error"]')).toHaveText("ErrorFixture failure");
+    await expect(page.locator("#tool-preview")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+});

@@ -1,0 +1,256 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanText, filterSessions, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, toolColor, mergeToolView } from "../../web/model.js";
+import { OrderedWindow } from "../../web/timeline-state.js";
+
+const session = (id, changes = {}) => ({
+  id, title: id, nativeSessionId: id, machineId: "machine-a", generation: "g", cwd: "/workspace/payments",
+  adapter: "extension", pid: 100, connected: true, activity: "idle",
+  capabilities: { read: true, prompt: true, terminal: false, interrupt: true }, ...changes,
+});
+const entry = (sequence, type = "assistant.message") => ({ sequence, event: { type, data: { content: `event ${sequence}` } } });
+
+test("machine inventory counts primary observations without inferring daemon connectivity", () => {
+  const inventory = [
+    session("sdk"), session("terminal", { adapter: "herdr" }),
+    session("archive", { connected: false }),
+    session("other", { machineId: "machine-b", connected: false }),
+  ];
+  assert.deepEqual(groupMachines(inventory), [
+    { id: "machine-a", sessions: 2, connectedSessions: 1, connected: false },
+    { id: "machine-b", sessions: 1, connectedSessions: 0, connected: false },
+  ]);
+  assert.equal(inventory.length, 4);
+});
+
+test("legacy terminal snapshots are not presented as conversation messages", () => {
+  assert.deepEqual(projectTimeline([entry(1, "terminal.snapshot")]), []);
+});
+
+test("tool pill colors are stable by tool identity, not call order or lifecycle status", () => {
+  const names = ["view", "bash", "glob", "apply_patch", "task", "rg", "web_fetch", "web_search"];
+  assert.equal(new Set(names.map(toolColor)).size, 8);
+  assert.equal(toolColor(" VIEW "), toolColor("functions.view"));
+  const custom = "mcp__github__search_code";
+  const first = toolColor(custom);
+  for (const name of [...names, "another-tool", "constructor"]) toolColor(name);
+  assert.equal(toolColor(custom), first);
+  assert.ok(["blue", "sage", "plum", "amber", "rose", "teal", "slate", "sand"].includes(first));
+});
+
+test("tool error previews imply failure even when old events omit success", () => {
+  const rows = projectTimeline([{ sequence: 1, event: {
+    id: "error-only", sessionId: "s", generation: "g", type: "tool.execution_complete",
+    timestamp: new Date().toISOString(), data: { toolCallId: "error-call", toolName: "view", errorPreview: "Not found" },
+  } }]);
+  assert.equal(rows[0].tool.status, "Failed");
+});
+
+test("modal metadata resolves a completed tool without guessing from a partial reading window", () => {
+  const view = mergeToolView({ status: "Running", startedAt: "2026-01-01T00:00:00.000Z" }, {
+    endedAt: "2026-01-01T00:00:02.000Z", success: true, output: "Recorded output",
+  });
+  assert.equal(view.status, "Completed");
+  assert.equal(view.durationMs, 2000);
+  assert.equal(view.output, "Recorded output");
+});
+
+test("speaker transitions identify subagents without repeating the same speaker through tool calls", () => {
+  const make = (sequence, type, data) => ({
+    sequence, event: { id: `speaker-${sequence}`, sessionId: "s", generation: "g", type, timestamp: new Date().toISOString(), data },
+  });
+  const messages = projectTimeline([
+    make(1, "user.message", { content: "Start" }),
+    make(2, "assistant.message", { content: "Starting the task" }),
+    make(3, "assistant.message", { content: "Agent update", agentId: "worker" }),
+    make(4, "tool.execution_start", { toolCallId: "child-call", toolName: "view", agentId: "worker" }),
+    make(5, "assistant.message", { content: "Another agent update", agentId: "worker" }),
+    make(6, "assistant.message", { content: "Root response" }),
+  ]).filter((item) => item.event.type === "assistant.message");
+  assert.deepEqual(messages.map((item) => item.showAssistantHeader), [true, true, false, true]);
+});
+
+test("operator filtering combines query, source, machine and observed status without mutating input", () => {
+  const sessions = [
+    session("offline", { connected: false, activity: "running" }),
+    session("working", { activity: "running", pid: 421 }),
+    session("attention", { activity: "waiting_permission", adapter: "herdr" }),
+    session("other", { machineId: "machine-b" }),
+  ];
+  assert.deepEqual(filterSessions(sessions).map((item) => item.id), ["attention", "working", "other", "offline"]);
+  assert.deepEqual(filterSessions(sessions, { query: "payments 421", source: "extension", machine: "machine-a", status: "working" }).map((item) => item.id), ["working"]);
+  assert.deepEqual(filterSessions(sessions, { status: "offline" }).map((item) => item.id), ["offline"]);
+  assert.equal(sessions[0].id, "offline");
+  assert.deepEqual(summarize(sessions), { total: 4, connected: 3, working: 1, attention: 1, offline: 1, machines: 2, readonly: 0 });
+});
+
+test("session inventory projections retain canonical filtering, ordering and source precedence", () => {
+  const sessions = [
+    session("sdk", { activity: "running", pid: 421 }),
+    session("sdk-child", { pid: 421 }),
+    session("terminal", { adapter: "herdr", pid: 421, activity: "waiting_permission" }),
+    session("archived-terminal", { adapter: "herdr", pid: 421, connected: false }),
+    session("other-machine", { machineId: "machine-b", activity: "waiting_input" }),
+    session("unknown-process", { adapter: "process", pid: undefined }),
+  ];
+  const inventory = new SessionInventory(sessions);
+  assert.deepEqual(inventory.machines, ["machine-a", "machine-b"]);
+  for (const showSecondary of [false, true]) {
+    const candidates = showSecondary ? sessions : primarySessions(sessions);
+    assert.deepEqual(inventory.view(showSecondary).counts, summarize(candidates));
+    for (const query of ["", "  PAYMENTS 421 ", "sdk", "machine-b", "no match"]) {
+      for (const status of ["all", "working", "attention", "offline"]) {
+        for (const source of ["all", "extension", "herdr", "process"]) {
+          for (const machine of ["all", "machine-a", "machine-b"]) {
+            const options = { query, status, source, machine };
+            assert.deepEqual(inventory.filter(options, showSecondary), filterSessions(candidates, options));
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(sessions.map((item) => item.id), ["sdk", "sdk-child", "terminal", "archived-terminal", "other-machine", "unknown-process"]);
+});
+
+test("session inventory reuses projections and search text until its snapshot is replaced", () => {
+  let titleReads = 0;
+  const original = session("sdk");
+  Object.defineProperty(original, "title", { enumerable: true, get() { titleReads++; return "Original title"; } });
+  const inventory = new SessionInventory([original]);
+  const reads = titleReads;
+  const view = inventory.view();
+  for (let iteration = 0; iteration < 10; iteration++) {
+    assert.equal(inventory.view(), view);
+    assert.deepEqual(inventory.filter({ query: "original payments" }), [original]);
+    assert.deepEqual(inventory.filter({ query: "" }), [original]);
+    assert.deepEqual(inventory.filter({ query: "missing" }), []);
+  }
+  assert.equal(titleReads, reads);
+
+  const updated = session("sdk", { title: "Renamed title", machineId: "machine-b", activity: "waiting_permission", pid: 999 });
+  const replacement = new SessionInventory([updated]);
+  assert.deepEqual(replacement.filter({ query: "original" }), []);
+  assert.deepEqual(replacement.filter({ query: "renamed 999", status: "attention", machine: "machine-b" }), [updated]);
+  assert.deepEqual(replacement.machines, ["machine-b"]);
+  assert.equal(replacement.view().counts.attention, 1);
+  const cleared = new SessionInventory();
+  assert.deepEqual(cleared.filter(), []);
+  assert.deepEqual(cleared.machines, []);
+  assert.equal(cleared.view().counts.total, 0);
+});
+
+test("the live event window remains bounded and deduplicated across forward and backward paging", () => {
+  const EVENT_LIMIT = 500;
+  const window = new OrderedWindow(EVENT_LIMIT);
+  window.merge(Array.from({ length: 1200 }, (_, i) => entry(i + 1)));
+  assert.equal(window.entries.length, EVENT_LIMIT);
+  assert.equal(window.oldest, 701);
+  window.merge([entry(1200), entry(1201)]);
+  assert.equal(window.entries.length, EVENT_LIMIT);
+  assert.equal(window.oldest, 702);
+  window.merge(Array.from({ length: 100 }, (_, i) => entry(602 + i)), "older");
+  assert.equal(window.entries.length, EVENT_LIMIT);
+  assert.equal(window.oldest, 602);
+  assert.equal(window.entries.at(-1).sequence, 1101);
+  window.clear();
+  assert.equal(window.oldest, null);
+});
+
+test("event filtering and text cleanup preserve safe text without terminal commands or credentials", () => {
+  assert.equal(eventMatches(entry(1), "event 1"), true);
+  assert.equal(eventMatches(entry(1, "tool.execution_start"), "tool.execution"), true);
+  assert.equal(eventMatches(entry(1, "terminal.snapshot"), "not present"), false);
+  assert.equal(cleanText("\x1b[31mhello\x1b[0m secret", "secret"), "hello [redacted]");
+  assert.equal(cleanText("<script>literal text</script>"), "<script>literal text</script>");
+});
+
+test("one timeline merges a tool lifecycle while retaining its details and distinct calls", () => {
+  const make = (sequence, type, data, generation = "g") => ({
+    sequence, event: {
+      id: `event-${sequence}`, sessionId: "s", generation, type,
+      timestamp: new Date(1000 * sequence).toISOString(), data,
+    },
+  });
+  const start = make(1, "tool.execution_start", { toolCallId: "call-1", toolName: "bash", arguments: '{"command":"npm test"}' });
+  const running = projectTimeline([start]);
+  const complete = make(3, "tool.execution_complete", { toolCallId: "call-1", success: true, output: "Passed" });
+  const rows = projectTimeline([start, make(2, "assistant.message", { content: "Checking tests" }), complete]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].key, running[0].key);
+  assert.notEqual(rows[0].revision, running[0].revision);
+  assert.equal(rows[0].tool.status, "Completed");
+  assert.equal(rows[0].tool.toolName, "bash");
+  assert.equal(rows[0].tool.durationMs, 2000);
+  assert.equal(rows[0].tool.output, "Passed");
+  assert.equal(eventMatches(rows[0], "npm test"), true);
+  assert.equal(projectTimeline([start, make(2, "tool.execution_complete", { toolCallId: "call-2", success: false })]).length, 2);
+  assert.equal(projectTimeline([start, make(2, "tool.execution_complete", { toolCallId: "call-1", success: false }, "other-generation")]).length, 2);
+  assert.equal(projectTimeline([complete])[0].tool.status, "Completed");
+  assert.equal(projectTimeline([start, make(2, "tool.execution_complete", { toolCallId: "call-1", success: true }, "new-connection")], { mergeConnectionGenerations: true }).length, 1);
+});
+
+test("public message normalization rejects empty/internal envelopes and preserves visible content", () => {
+  assert.equal(messageText({ content: "", reasoningText: "private", encryptedContent: "private", toolRequests: [{ name: "bash" }] }), "");
+  assert.equal(messageText({ content: [
+    { type: "text", text: "Hello " }, { type: "reasoning", text: "private" },
+    { type: "output_text", text: "world" },
+  ] }), "Hello world");
+  assert.equal(messageText({ content: "", attachments: [{ path: "/private/file", type: "file" }] }), "1 attachment");
+  assert.equal(isUserMessage({ type: "user.message", data: { source: "agent-worker" } }), false);
+  assert.equal(isUserMessage({ type: "user.message", data: { isAutopilotContinuation: true } }), false);
+  assert.equal(isUserMessage({ type: "user.message", data: { agentId: "worker-1" } }), false);
+});
+
+test("one user turn gets one assistant heading even with tool envelopes and multiple text chunks", () => {
+  const make = (sequence, type, data) => ({ sequence, event: { id: `e${sequence}`, sessionId: "s", generation: "g", type, timestamp: new Date().toISOString(), data } });
+  const projected = projectTimeline([
+    make(1, "user.message", { content: "Start" }),
+    make(2, "assistant.message", { content: "", toolRequests: [{ toolCallId: "t" }] }),
+    make(3, "assistant.message", { content: "First text." }),
+    make(4, "tool.execution_start", { toolCallId: "t", toolName: "bash" }),
+    make(5, "assistant.message", { content: "Second text." }),
+    make(6, "user.message", { content: "Continue" }),
+    make(7, "assistant.message", { content: "Next turn." }),
+  ]);
+  const assistant = projected.filter((entry) => entry.event.type === "assistant.message");
+  assert.deepEqual(assistant.map((entry) => entry.showAssistantHeader), [true, false, true]);
+  assert.equal(projected.some((entry) => entry.sequence === 2), false);
+});
+
+test("public progress and response phases never substitute private reasoning text", () => {
+  const make = (sequence, type, data) => ({ sequence, event: { id: `p${sequence}`, sessionId: "s", generation: "g", type, timestamp: new Date().toISOString(), data } });
+  const items = projectTimeline([
+    make(1, "user.message", { content: "Do the work" }),
+    make(2, "assistant.message", { content: "Checking the implementation.", phase: "commentary" }),
+    make(3, "assistant.message", { content: "private", phase: "analysis" }),
+    make(4, "tool.execution_start", { toolName: "view", toolCallId: "t" }),
+    make(5, "assistant.message", { content: "The implementation is ready.", phase: "final", reasoningText: "not public" }),
+    make(6, "session.idle", {}),
+  ]);
+  const messages = items.filter((item) => item.event.type === "assistant.message");
+  assert.deepEqual(messages.map((item) => item.messagePhase), ["progress", "response"]);
+  assert.equal(messages.some((item) => item.messageText.includes("private")), false);
+  assert.equal(eventMatches(messages[1], "not public"), false);
+});
+
+test("primary observations prefer the SDK without conflating machines or archived generations", () => {
+  const source = session("copilot-sdk");
+  const inventory = [
+    session("raw-process", { adapter: "process" }),
+    session("herdr-pane", { adapter: "herdr" }),
+    source,
+    session("other-machine", { machineId: "machine-b", adapter: "process" }),
+    session("archived-generation", { connected: false }),
+    session("unmapped", { pid: undefined }),
+  ];
+  const primary = primarySessions(inventory);
+  assert.equal(primary.length, 4);
+  assert.ok(primary.includes(source));
+  assert.ok(primary.some((item) => item.id === "other-machine"));
+  assert.ok(primary.some((item) => item.id === "archived-generation"));
+  assert.ok(primary.some((item) => item.id === "unmapped"));
+  assert.equal(inventory.length, 6);
+  const multiple = primarySessions([...inventory, session("second-sdk-session")]);
+  assert.equal(multiple.length, 5);
+  assert.ok(multiple.some((item) => item.id === "second-sdk-session"));
+});

@@ -1,0 +1,251 @@
+import { randomUUID } from "node:crypto";
+import WebSocket from "ws";
+import { z } from "zod";
+import { eventSchema, historyQuerySchema, toolDetailsSchema, type HistoryReadResult, type Session } from "./protocol.js";
+import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
+import { sendWire } from "./transport.js";
+
+const HISTORY_TIMEOUT_MS = 30000;
+const sequence = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const entry = z.object({ sequence: sequence.min(1), event: eventSchema }).strict();
+const page = z.object({
+  cursor: sequence, oldestCursor: sequence.min(1).nullable(),
+  highWatermark: sequence, hasEarlier: z.boolean(), hasMore: z.boolean(),
+});
+const events = page.extend({ events: z.array(entry).max(500) }).strict();
+const users = page.extend({
+  messages: z.array(z.object({
+    sequence: sequence.min(1), id: z.string().min(1).max(128),
+    sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
+    timestamp: z.string().datetime(), preview: z.string().max(4096),
+  }).strict()).max(1000),
+}).strict();
+const tools = z.object({
+  status: z.enum(["found", "missing", "unavailable"]), tool: toolDetailsSchema.nullable(),
+  error: z.string().max(4096).optional(),
+}).strict();
+const sync = z.object({ events, users, search: events.optional(), highWatermark: sequence }).strict();
+
+export function historyBinding(session: Session): string {
+  return JSON.stringify([session.id, session.machineId, session.nativeSessionId, session.adapter, session.generation]);
+}
+
+export function historySession(session: Session | undefined): Session {
+  if (!session) throw new HistorySourceError("Session is not known", 404);
+  if (session.adapter !== "extension") throw new HistorySourceError("Native history is only available for Copilot extension sessions", 409);
+  return session;
+}
+
+export function validateHistoryReply(session: Session, query: HistoryQuery, value: unknown): HistoryReply {
+  try {
+    if (Buffer.byteLength(JSON.stringify(value)) > HISTORY_REPLY_BUDGET) throw new Error("Oversize reply");
+    const outer = z.object({ historyEpoch: z.string().min(1).max(256), data: z.unknown() }).strict().parse(value);
+    if (query.historyEpoch !== undefined && query.historyEpoch !== outer.historyEpoch) {
+      throw new HistorySourceError("Native history changed; reset history cursors", 409, "history_changed");
+    }
+    if ("options" in query && query.options.generation !== undefined &&
+        query.options.generation !== `native:${outer.historyEpoch}`) {
+      throw new HistorySourceError("Requested generation does not map to this native history epoch", 409, "history_changed");
+    }
+    const schema = query.operation === "event" ? entry : query.operation === "tool-details" ? tools :
+      query.operation === "user-messages" ? users : query.operation === "sync" ? sync : events;
+    const data = schema.parse(outer.data);
+    const checkEvents = (list: z.infer<typeof events>): void => {
+      if (list.events.length > (("options" in query && query.options.limit) || 500)) throw new Error("Reply exceeds requested page");
+      let previous = 0;
+      for (const item of list.events) {
+        if (item.event.sessionId !== session.id || item.sequence <= previous || item.sequence > list.highWatermark) throw new Error("History target or ordering mismatch");
+        if ("options" in query && query.options.generation !== undefined && item.event.generation !== query.options.generation) {
+          throw new Error("History generation filter mismatch");
+        }
+        previous = item.sequence;
+      }
+      if (list.cursor < previous || list.cursor > list.highWatermark && list.events.length > 0) throw new Error("Invalid history cursor");
+      if (list.oldestCursor !== (list.events[0]?.sequence ?? null)) throw new Error("Invalid oldest history cursor");
+    };
+    const checkUsers = (list: z.infer<typeof users>): void => {
+      if (list.messages.length > (("options" in query && query.options.limit) || 1000)) throw new Error("Reply exceeds requested page");
+      let previous = 0;
+      for (const item of list.messages) {
+        if (item.sessionId !== session.id || item.sequence <= previous || item.sequence > list.highWatermark) throw new Error("User history target or ordering mismatch");
+        if ("options" in query && query.options.generation !== undefined && item.generation !== query.options.generation) {
+          throw new Error("User history generation filter mismatch");
+        }
+        previous = item.sequence;
+      }
+      if (list.cursor < previous || list.cursor > list.highWatermark && list.messages.length > 0 ||
+          list.oldestCursor !== (list.messages[0]?.sequence ?? null)) throw new Error("Invalid user history cursor");
+    };
+    if ("event" in data && (data.event.sessionId !== session.id || query.operation !== "event" || data.event.id !== query.eventId)) throw new Error("Event target mismatch");
+    if ("events" in data) {
+      if (Array.isArray(data.events)) checkEvents(data as z.infer<typeof events>);
+      else {
+        const result = data as z.infer<typeof sync>;
+        checkEvents(result.events); checkUsers(result.users);
+        if (result.search) checkEvents(result.search);
+        if (result.events.highWatermark > result.highWatermark || result.users.highWatermark > result.highWatermark ||
+            result.search && result.search.highWatermark > result.highWatermark) throw new Error("Invalid sync watermark");
+      }
+    }
+    if ("messages" in data) checkUsers(data);
+    if ("tool" in data) {
+      if (data.status === "found" && !data.tool || data.status === "missing" && data.tool) throw new Error("Invalid tool status");
+      if (data.tool && (query.operation !== "tool-details" || data.tool.toolCallId !== query.toolCallId ||
+          query.agentId !== undefined && data.tool.agentId !== query.agentId)) throw new Error("Tool target mismatch");
+    }
+    return { historyEpoch: outer.historyEpoch, data: data as HistoryReply["data"] };
+  } catch (error) {
+    if (error instanceof HistorySourceError) throw error;
+    throw new HistorySourceError("Invalid native history response", 502);
+  }
+}
+
+export function historyFailure(error: unknown): HistorySourceError {
+  return error instanceof HistorySourceError ? error : new HistorySourceError("Native history read failed", 502);
+}
+
+function parseQuery(input: HistoryQuery): HistoryQuery {
+  const query = historyQuerySchema.parse(input);
+  if ("options" in query && query.options.generation !== undefined && !query.options.generation.startsWith("native:")) {
+    throw new HistorySourceError("Bridge generations cannot be mapped onto native history", 409, "history_changed");
+  }
+  return query;
+}
+
+interface PendingRead {
+  socket: WebSocket;
+  session: Session;
+  binding: string;
+  query: HistoryQuery;
+  finish(error?: HistorySourceError, reply?: HistoryReply): void;
+}
+
+export class HistoryProxy {
+  private readonly pending = new Map<string, PendingRead>();
+  private readonly coalesced = new Map<string, Promise<HistoryReply>>();
+  private callers = 0;
+  private closed = false;
+
+  constructor(
+    private readonly session: (id: string) => Session | undefined,
+    private readonly owner: (machineId: string) => WebSocket | undefined,
+    private readonly timeoutMs = HISTORY_TIMEOUT_MS,
+  ) {}
+
+  readonly read: HistoryRead = async (target, input) => {
+    if (this.closed) throw new HistorySourceError("Server is shutting down", 409);
+    if (this.callers >= 128) throw new HistorySourceError("Too many history readers", 429, "history_busy");
+    const query = parseQuery(input);
+    const session = historySession(this.session(target.id));
+    if (historyBinding(session) !== historyBinding(target)) throw new HistorySourceError("History binding changed", 409, "history_changed");
+    const socket = this.owner(session.machineId);
+    if (!socket || socket.readyState !== WebSocket.OPEN) throw new HistorySourceError("Machine is offline; native history is unavailable", 409);
+    const binding = historyBinding(session);
+    const key = JSON.stringify([binding, query]);
+    this.callers++;
+    try {
+      let promise = this.coalesced.get(key);
+      if (!promise) {
+        if (this.pending.size >= 32) throw new HistorySourceError("Too many concurrent history reads", 429, "history_busy");
+        const requestId = randomUUID();
+        promise = new Promise<HistoryReply>((resolve, reject) => {
+          const timer = setTimeout(() => finish(new HistorySourceError("Timed out reading native history", 504)), this.timeoutMs);
+          const finish = (error?: HistorySourceError, reply?: HistoryReply): void => {
+            clearTimeout(timer);
+            this.pending.delete(requestId);
+            if (error) reject(error);
+            else if (reply) resolve(reply);
+          };
+          this.pending.set(requestId, { socket, session, binding, query, finish });
+          if (!sendWire(socket, { type: "history-read-request", requestId, sessionId: session.id, generation: session.generation, query })) {
+            finish(new HistorySourceError("Machine disconnected during history read", 409));
+          }
+        }).finally(() => { if (this.coalesced.get(key) === promise) this.coalesced.delete(key); });
+        this.coalesced.set(key, promise);
+      }
+      const reply = await promise;
+      const current = historySession(this.session(session.id));
+      if (this.owner(current.machineId) !== socket || socket.readyState !== WebSocket.OPEN) throw new HistorySourceError("Machine disconnected during history read", 409);
+      if (historyBinding(current) !== binding) throw new HistorySourceError("History binding changed", 409, "history_changed");
+      return reply;
+    } finally { this.callers--; }
+  };
+
+  receive(socket: WebSocket, result: HistoryReadResult): void {
+    const waiter = this.pending.get(result.requestId);
+    if (!waiter) return;
+    if (waiter.socket !== socket || this.owner(waiter.session.machineId) !== socket ||
+        result.sessionId !== waiter.session.id || result.generation !== waiter.session.generation ||
+        result.operation !== waiter.query.operation) {
+      throw new Error("History result ownership or operation mismatch");
+    }
+    const current = this.session(waiter.session.id);
+    if (!current || historyBinding(current) !== waiter.binding) {
+      waiter.finish(new HistorySourceError("History binding changed", 409, "history_changed"));
+    } else if (result.status === "error") {
+      const status = result.code === "history_changed" ? 409 : result.httpStatus;
+      waiter.finish(new HistorySourceError(result.error, status, result.code));
+    } else {
+      try { waiter.finish(undefined, validateHistoryReply(current, waiter.query, result.reply)); }
+      catch (error) { waiter.finish(historyFailure(error)); }
+    }
+  }
+
+  invalidate(socket: WebSocket, sessionId?: string, changed = false): void {
+    for (const waiter of this.pending.values()) {
+      if (waiter.socket === socket && (sessionId === undefined || sessionId === waiter.session.id)) {
+        waiter.finish(new HistorySourceError(changed ? "History binding changed" : "Machine disconnected or was replaced", 409,
+          changed ? "history_changed" : "history_unavailable"));
+      }
+    }
+    this.coalesced.clear();
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const waiter of this.pending.values()) waiter.finish(new HistorySourceError("Server is shutting down", 409));
+    this.coalesced.clear();
+  }
+}
+
+/** Only in-flight reads are retained. Timed-out work still occupies its slot until it actually settles. */
+export class BoundedHistoryReader {
+  private readonly pending = new Map<string, { promise: Promise<HistoryReply>; cancel(): void }>();
+  private callers = 0;
+  private closed = false;
+
+  constructor(private readonly provider: HistoryRead, private readonly timeoutMs = HISTORY_TIMEOUT_MS) {}
+
+  readonly read: HistoryRead = async (session, query) => {
+    if (this.closed) throw new HistorySourceError("History reader is shutting down", 409);
+    if (this.callers >= 128) throw new HistorySourceError("Too many history readers", 429, "history_busy");
+    historySession(session);
+    const validated = parseQuery(query);
+    const key = JSON.stringify([historyBinding(session), validated]);
+    this.callers++;
+    try {
+      let pending = this.pending.get(key);
+      if (!pending) {
+        if (this.pending.size >= 8) throw new HistorySourceError("Too many concurrent history reads", 429, "history_busy");
+        let cancel!: () => void;
+        let timer: NodeJS.Timeout;
+        const unavailable = new Promise<never>((_resolve, reject) => {
+          cancel = () => { clearTimeout(timer); reject(new HistorySourceError("History reader is shutting down", 409)); };
+          timer = setTimeout(() => reject(new HistorySourceError("Timed out reading native history", 504)), this.timeoutMs);
+        });
+        const work = Promise.resolve().then(() => this.provider(session, validated))
+          .then((reply) => validateHistoryReply(session, validated, reply));
+        const promise = Promise.race([work, unavailable]);
+        pending = { promise, cancel };
+        this.pending.set(key, pending);
+        void work.catch(() => {}).finally(() => { clearTimeout(timer); this.pending.delete(key); });
+      }
+      return await pending.promise;
+    } finally { this.callers--; }
+  };
+
+  close(): void {
+    this.closed = true;
+    for (const pending of this.pending.values()) pending.cancel();
+  }
+}
