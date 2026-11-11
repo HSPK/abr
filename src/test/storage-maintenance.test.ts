@@ -11,6 +11,7 @@ import { BridgeStore } from "../store.js";
 import { compactStorage } from "../storage-maintenance.js";
 import { commandResult, existingCommand } from "../commands.js";
 import type { Command, Session } from "../protocol.js";
+import type { ConnectionDelivery } from "../connection-delivery.js";
 
 const makeSession = (): Session => {
   const machineId = randomUUID();
@@ -32,14 +33,18 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   const target = makeSession();
   const pending: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "pending instruction" };
   const settled: Command = { ...pending, id: randomUUID(), text: "settled instruction must not be retained" };
+  const connectionDelivery: ConnectionDelivery = { id: randomUUID(), connector: "teams", connectionRevision: randomUUID(),
+    target: target.id, createdAt: new Date().toISOString(), status: "sent" };
   for (const name of ["server.sqlite", "daemon.sqlite"]) {
     const path = join(home, name);
     const legacy = new BridgeStore(path);
     legacy.putSession(target);
+    legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
     legacy.registerMachine(target.machineId, "fixture-host");
     legacy.disconnectMachine(target.machineId);
     legacy.addCommand(pending, commandResult(pending, "queued"));
     legacy.addCommand(settled, commandResult(settled, "accepted"));
+    legacy.claimConnectionDelivery("a".repeat(64), connectionDelivery);
     legacy.addEvents(Array.from({ length: 32 }, (_, index) => ({
       id: randomUUID(), sessionId: target.id, generation: target.generation,
       type: index % 2 ? "assistant.message" : "terminal.snapshot", timestamp: new Date().toISOString(),
@@ -56,14 +61,16 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   assert.equal(results.length, 2);
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
-    assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1 });
+    assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, connection_deliveries: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
     assert.deepEqual(current.getSession(target.id), target);
+    assert.deepEqual(current.annotations()[target.id], { name: "Project label", tags: ["work"], revision: 1 });
     assert.equal(current.machines()[0]?.hostname, "fixture-host");
     assert.equal(existingCommand(current, settled)?.status, "accepted");
     assert.equal(existingCommand(current, pending)?.status, "queued");
+    assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });
     assert.throws(() => existingCommand(current, { ...settled, text: "different content" }), /different content/);
     current.close();
     const db = new DatabaseSync(path, { readOnly: true });

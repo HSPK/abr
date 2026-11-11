@@ -8,6 +8,7 @@ async function login(page) {
   await page.locator("#connect").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator(".tool-badge").click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
 }
 test.beforeEach(async ({ request }) => {
   for (const [action, data] of [
@@ -26,9 +27,9 @@ for (const viewport of [{ width: 844, height: 390 }, { width: 1024, height: 390 
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await login(page);
       const field = page.locator('#tool-dialog [data-tool-field="output"]');
-      const expand = field.getByRole("button", { name: "Expand output", exact: true });
-      expect((await expand.boundingBox()).height).toBeGreaterThanOrEqual(44);
-      await expand.tap();
+      const find = field.getByRole("button", { name: "Find in output", exact: true });
+      expect((await find.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await find.tap();
       await page.locator("#tool-find-input").fill("line");
       await page.locator("#tool-find-next").tap();
       await expect(page.locator("#tool-find-count")).toHaveText("2 / 120");
@@ -47,11 +48,11 @@ for (const viewport of [{ width: 844, height: 390 }, { width: 1024, height: 390 
       }
       await expect(page.locator("#tool-find-input")).toHaveCSS("font-size", "16px");
       const pre = field.locator("pre");
-      expect(await pre.evaluate(element => element.clientHeight)).toBeGreaterThanOrEqual(viewport.height <= 500 ? 120 : 400);
+      expect(await pre.evaluate(element => element.clientHeight)).toBeGreaterThanOrEqual(viewport.height <= 500 ? 120 : 200);
       await expect(page.locator("#tool-dialog")).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("touch-reading-controls.png"), fullPage: true });
-      await page.locator("#tool-dialog-restore").tap();
+      await page.locator("#tool-find-close").tap();
       await expect(field.locator("pre")).toHaveText(output);
       await page.locator("#tool-dialog-close").tap();
       await expect(page.locator("#tool-dialog")).toBeHidden();
@@ -62,7 +63,7 @@ for (const viewport of [{ width: 844, height: 390 }, { width: 1024, height: 390 
 test("fine-pointer desktop detail controls keep their compact sizing", async ({ page }) => {
   await login(page);
   const field = page.locator('#tool-dialog [data-tool-field="output"]');
-  await field.getByRole("button", { name: "Expand output", exact: true }).click();
+  await field.getByRole("button", { name: "Find in output", exact: true }).click();
   expect((await field.getByRole("button", { name: "Copy output", exact: true }).boundingBox()).height).toBe(28);
   await expect(page.locator("#tool-find-input")).toHaveCSS("font-size", "14px");
 });

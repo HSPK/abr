@@ -21,8 +21,9 @@ async function login(page) {
 
 async function openOutput(page, id = "badge-0") {
   await page.locator(`.tool-call[data-tool-call-id="${id}"] .tool-badge`).click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator(`#tool-dialog [data-tool-field="output"] pre`)).not.toBeEmpty();
-  await page.getByRole("button", { name: "Expand output", exact: true }).click();
+  await page.getByRole("button", { name: "Find in output", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Find in output", exact: true })).toBeVisible();
 }
 
@@ -140,7 +141,7 @@ test("dense field matches create only one highlight and navigation reuses it wit
   expect(reads).toBe(before);
 });
 
-test("find state survives live field replacement but clears on All fields and task changes", async ({ page, request }, info) => {
+test("find state survives live field replacement but clears on closing search and task changes", async ({ page, request }, info) => {
   let defer = false, release;
   await page.route("**/tool-calls/badge-0?**", async (route) => {
     const response = await route.fetch();
@@ -177,11 +178,11 @@ test("find state survives live field replacement but clears on All fields and ta
     await expect(pre.locator("mark")).toBeInViewport({ ratio: 1 });
     expect(await find.evaluate((element) => element === window.savedFieldFind)).toBe(true);
     await expect(find).toBeFocused();
-    await page.getByRole("button", { name: "Show all tool fields", exact: true }).click();
+    await page.getByRole("button", { name: "Close tool search", exact: true }).click();
     await expect(page.locator("#tool-dialog-find")).toBeHidden();
     await expect(find).toHaveValue("");
     await expect(pre.locator("mark")).toHaveCount(0);
-    await page.getByRole("button", { name: "Expand output", exact: true }).click();
+    await page.getByRole("button", { name: "Find in output", exact: true }).click();
     await find.fill("ERR_RETRY_LIMIT");
     await page.locator("#tool-dialog-close").click();
     await openOutput(page, "badge-1");

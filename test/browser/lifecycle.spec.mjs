@@ -14,12 +14,12 @@ async function login(page) {
   await expect(page.locator("#events .event.user")).toBeVisible();
 }
 async function inspect(page, width = 1440) {
-  if (width < 820) await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#inspector-toggle").click();
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
 }
 
 for (const width of [1440, 390]) {
-  test(`routine lifecycle belongs in session details rather than chat at ${width}px`, async ({ page, request }, info) => {
+  test(`routine lifecycle stays in native history without cluttering Info at ${width}px`, async ({ page, request }, info) => {
     await control(request, "reset");
     for (const [type, data] of [
       ["session.idle", {}],
@@ -38,12 +38,8 @@ for (const width of [1440, 390]) {
     let historyReads = 0;
     page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/events")) historyReads++; });
     await inspect(page, width);
-    await expect(page.locator("#session-activity-list li")).toHaveCount(6);
-    await expect(page.locator("#session-activity-list strong")).toHaveText([
-      "Copilot session ended", "Extension disconnected", "Extension disconnected", "Model changed", "Session renamed", "Turn finished",
-    ]);
-    await expect(page.locator("#session-activity")).toContainText("Copilot may still be running");
-    await expect(page.locator("#session-activity")).toContainText("From loaded history.");
+    await expect(page.locator("#session-activity")).toHaveCount(0);
+    await expect(page.locator("#session-inspector")).not.toContainText("From loaded history.");
     expect(historyReads).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("session-lifecycle-details.png") });
@@ -72,11 +68,10 @@ test("unexpected shutdowns, errors and permissions remain actionable without raw
   await expect(page.locator("#events")).toContainText("Subagent ended unexpectedly");
   await expect(page.locator("#events")).not.toContainText("session.shutdown");
   await inspect(page);
-  await expect(page.locator("#session-activity-list li")).toHaveCount(2);
-  await expect(page.locator("#session-activity-list")).not.toContainText("Child failure");
+  await expect(page.locator("#session-activity")).toHaveCount(0);
 });
 
-test("session activity updates only the open inspector, stays bounded and clears across sessions", async ({ page, request }) => {
+test("live activity does not recreate the removed Info activity section", async ({ page, request }) => {
   await control(request, "reset");
   await login(page);
   await control(request, "events", { count: 30, type: "session.idle" });
@@ -85,16 +80,16 @@ test("session activity updates only the open inspector, stays bounded and clears
   await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-synced-through"))).toBeGreaterThanOrEqual(history.highWatermark);
   await expect(page.locator("#session-activity-list li")).toHaveCount(0);
   await inspect(page);
-  await expect(page.locator("#session-activity-list li")).toHaveCount(12);
+  await expect(page.locator("#session-activity")).toHaveCount(0);
   await control(request, "events", { type: "bridge.detached", data: { reason: "extension_stop" } });
-  await expect(page.locator("#session-activity-list strong").first()).toHaveText("Extension disconnected");
-  await expect(page.locator("#session-activity-list li")).toHaveCount(12);
+  await expect(page.locator("#session-activity")).toHaveCount(0);
   await page.locator("#inspector-close").click();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#session-activity-list li")).toHaveCount(0);
   await inspect(page);
-  await expect(page.locator("#session-activity-empty")).toBeVisible();
+  await expect(page.locator("#session-activity")).toHaveCount(0);
   await page.locator("#inspector-close").click();
+  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#session-activity-list li")).toHaveCount(0);

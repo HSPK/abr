@@ -1,0 +1,5 @@
+.message-media-content { grid-column: 2; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.message-picture { margin: 0; min-width: 0; }
+.message-picture a { display: block; width: fit-content; max-width: 100%; }
+.message-picture img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; object-fit: contain; border-radius: 8px; }
+.message-picture-placeholder { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 160px; max-width: 360px; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 12px; }

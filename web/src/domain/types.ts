@@ -1,0 +1,170 @@
+import type { Session as ProtocolSession, Machine as ProtocolMachine } from "../../../src/protocol.ts";
+
+export type Session = ProtocolSession & {
+  nativeTitle?: string;
+  tags?: string[];
+  machineName?: string;
+  annotationRevision?: number;
+  unread?: boolean;
+  manualUnread?: boolean;
+};
+export type Machine = ProtocolMachine;
+export type MachineGroup = Machine & { sessions: number; connectedSessions: number };
+export interface SessionFilters {
+  query?: string;
+  status?: string;
+  source?: string;
+  machine?: string;
+  tag?: string;
+}
+export interface SessionIndicatorInput {
+  draftState?: string;
+  statusTone: string;
+  status: string;
+}
+export interface ProjectSession { cwd: string; machineId: string; machineName?: string }
+export interface ProjectGroup<T extends ProjectSession> {
+  id: string;
+  path: string;
+  label: string;
+  machine: string | undefined;
+  machineId: string;
+  sessions: T[];
+  fullPath: boolean;
+}
+
+export interface EventData extends Record<string, unknown> {
+  agentId?: string;
+  agentName?: string;
+  agentDisplayName?: string;
+  agentDescription?: string;
+  parentId?: string;
+  parentToolCallId?: string;
+  toolCallId?: string;
+  toolName?: string;
+  mcpToolName?: string;
+  model?: string;
+  modelName?: string;
+  newModel?: string;
+  agentType?: string;
+  executionMode?: string;
+  contextTier?: string;
+  reasoningEffort?: string;
+  phase?: string;
+  startedAt?: string;
+  endedAt?: string;
+  durationMs?: number;
+  success?: boolean;
+  error?: string;
+  errorPreview?: string;
+  output?: string;
+  outputPreview?: string;
+  arguments?: string;
+  argumentsPreview?: string;
+  hasError?: boolean;
+  status?: string;
+  contentTruncated?: boolean;
+  fullContentLength?: number;
+  truncated?: boolean;
+  detailsCaptured?: boolean;
+  detailsTruncated?: boolean;
+  detailsRedacted?: boolean;
+  user?: Session["user"];
+}
+export interface BridgeEvent {
+  id: string;
+  sessionId: string;
+  generation: string;
+  type: string;
+  timestamp: string;
+  data: EventData;
+}
+export interface TimelineEntry {
+  sequence: number;
+  event: BridgeEvent;
+}
+export interface Speaker {
+  name: string;
+  kind: "user" | "copilot";
+  avatar?: string;
+  agentId?: string;
+}
+export interface AgentRecord {
+  key: string;
+  scope: string;
+  id?: string;
+  state: string;
+  version: number;
+  fields: Record<string, number>;
+  stateSequence: number;
+  startSequence?: number;
+  signature?: string;
+  label: string;
+  name?: string;
+  displayName?: string;
+  description?: string;
+  parentId?: string;
+  toolCallId?: string;
+  model?: string;
+  agentType?: string;
+  executionMode?: string;
+  contextTier?: string;
+  reasoningEffort?: string;
+  multiTurn?: boolean;
+  resumable?: boolean;
+  startedAt?: string;
+  endedAt?: string;
+  durationMs?: number;
+  error?: string;
+}
+export interface ToolView extends EventData {
+  status?: string;
+  detailError?: string;
+  detailLoading?: boolean;
+}
+export interface TimelineItem extends TimelineEntry {
+  localStatus?: string;
+  localCommandId?: string;
+  key: string;
+  revision: string;
+  sequences?: number[];
+  tool?: ToolView;
+  start?: TimelineEntry | null;
+  completion?: TimelineEntry | null;
+  agentTask?: AgentRecord;
+  ownerAgent?: AgentRecord;
+  spawnedAgents?: AgentRecord[];
+  launchTool?: TimelineItem;
+  speaker?: Speaker;
+  speakerHeader?: boolean;
+  showAssistantHeader?: boolean;
+  isUserMessage?: boolean;
+  messageText?: string;
+  messagePhase?: string;
+  messageDetailLoaded?: boolean;
+  detailError?: string;
+  toolRevision?: string;
+  sourceRevision?: string;
+  highlightRevision?: string;
+  activeAnchor?: boolean;
+}
+export interface ConversationItem {
+  isUserMessage?: boolean;
+  tool?: unknown;
+  agentTask?: unknown;
+  speakerHeader?: boolean;
+  showAssistantHeader?: boolean;
+  event?: { type: string };
+}
+export interface UserMessage {
+  id: string;
+  sessionId: string;
+  sequence: number;
+  preview: string;
+  timestamp?: string;
+  generation?: string;
+}
+export interface UserMessageItem extends UserMessage {
+  key: string;
+  revision: string;
+}

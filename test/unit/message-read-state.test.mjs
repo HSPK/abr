@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { messageReadState } from "../../web/model.js";
+import { messageReadState } from "../../web/src/domain/model.ts";
 
 const entry = (data, other = {}) => ({ event: { data }, ...other });
 

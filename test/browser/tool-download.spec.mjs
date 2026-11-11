@@ -21,6 +21,7 @@ async function login(page) {
 
 async function openCall(page, id = "badge-0") {
   await page.locator(`.tool-call[data-tool-call-id="${id}"] .tool-badge`).click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"] pre')).toContainText(id === "badge-0" ? "UTF-8: caf\u00e9 \u4fdd\u5b58\u5185\u5bb9" : "Completed output for view");
 }
 
@@ -41,8 +42,8 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       await openCall(page);
       const dialog = page.locator("#tool-dialog");
-      await expect(dialog.getByRole("button", { name: /^Save .* as text$/ })).toHaveCount(0);
-      await dialog.getByRole("button", { name: "Expand output", exact: true }).click();
+      await expect(dialog.getByRole("button", { name: /^Save .* as text$/ })).toHaveCount(3);
+      await dialog.getByRole("button", { name: "Find in output", exact: true }).click();
       const section = dialog.locator('[data-tool-field="output"]');
       const pre = section.locator("pre");
       await page.locator("#tool-find-input").fill("Result 4");
@@ -76,7 +77,7 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#theme-toggle").click();
       await page.keyboard.press("Escape");
       await openCall(page);
-      await dialog.getByRole("button", { name: "Expand output", exact: true }).click();
+      await dialog.getByRole("button", { name: "Find in output", exact: true }).click();
       await expect(save).toBeVisible();
       await page.screenshot({ path: info.outputPath("field-save-dark.png") });
     });
@@ -88,7 +89,7 @@ test("all recorded field types and a different call receive their own text filen
   await openCall(page);
   const dialog = page.locator("#tool-dialog");
   for (const field of ["arguments", "output", "error"]) {
-    await dialog.getByRole("button", { name: `Expand ${field}`, exact: true }).click();
+    await dialog.getByRole("button", { name: `Find in ${field}`, exact: true }).click();
     const displayed = await dialog.locator(`[data-tool-field="${field}"] pre`).textContent();
     const pending = page.waitForEvent("download");
     await dialog.getByRole("button", { name: `Save ${field} as text`, exact: true }).click();
@@ -97,11 +98,11 @@ test("all recorded field types and a different call receive their own text filen
     const path = info.outputPath(`${field}.txt`);
     await download.saveAs(path);
     expect(await readFile(path, "utf8")).toBe(displayed);
-    await dialog.getByRole("button", { name: "Show all tool fields", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close tool search", exact: true }).click();
   }
   await page.locator("#tool-dialog-close").click();
   await openCall(page, "badge-1");
-  await dialog.getByRole("button", { name: "Expand output", exact: true }).click();
+  await dialog.getByRole("button", { name: "Find in output", exact: true }).click();
   const pending = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Save output as text", exact: true }).click();
   const download = await pending;
@@ -114,7 +115,7 @@ test("all recorded field types and a different call receive their own text filen
 test("downloads retain the click-time snapshot after close and release their temporary URL", async ({ page, request }, info) => {
   await login(page);
   await openCall(page);
-  await page.getByRole("button", { name: "Expand output", exact: true }).click();
+  await page.getByRole("button", { name: "Find in output", exact: true }).click();
   const displayed = await page.locator('#tool-dialog [data-tool-field="output"] pre').textContent();
   await page.evaluate(() => {
     const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
@@ -140,14 +141,14 @@ test("downloads retain the click-time snapshot after close and release their tem
   expect(await readFile(path, "utf8")).toBe(displayed);
   expect(await page.evaluate(() => window.fieldDownloadTypes)).toEqual(["text/plain;charset=utf-8"]);
   await expect.poll(() => page.evaluate(() => window.fieldDownloadUrls.size)).toBe(0);
-  await expect(page.locator("#tool-dialog-body")).toBeEmpty();
+  await expect(page.locator("#tool-dialog-body")).toHaveCount(0);
 });
 
 test("browser preparation errors remain explicit and leave Copy available", async ({ page, context }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page);
   await openCall(page);
-  await page.getByRole("button", { name: "Expand output", exact: true }).click();
+  await page.getByRole("button", { name: "Find in output", exact: true }).click();
   const section = page.locator('#tool-dialog [data-tool-field="output"]');
   const displayed = await section.locator("pre").textContent();
   await page.evaluate(() => {

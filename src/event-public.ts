@@ -1,6 +1,8 @@
 import { eventSchema, sessionUserSchema, toolDetailsSchema, type BridgeEvent, type ToolDetails } from "./protocol.js";
 import { messageContent as canonicalMessageContent, messageText as canonicalMessageText, isUserMessage } from "../extensions/copilot/message-content.mjs";
 import { detailSnapshot } from "../extensions/copilot/tool-details.mjs";
+import { normalizeCitations } from "../extensions/copilot/citations.mjs";
+import { messageImages } from "../extensions/copilot/message-images.mjs";
 
 const MESSAGE_CONTENT_LIMIT = 2048;
 const PREVIEW_LIMIT = 240;
@@ -81,7 +83,15 @@ export function compactPublicEvent(event: BridgeEvent, knownMessageText?: string
   if (isMessage(event)) {
     const text = isPrivateMessage(event) ? "" : knownMessageText ?? messageText(data);
     const compactData = safeRecord();
-    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, "source", "phase", "messageId", "turnId", "attachmentCount", "isAutopilotContinuation"]);
+    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, "source", "phase", "messageId", "turnId", "attachmentCount", "isAutopilotContinuation", "contentRedacted"]);
+    if (event.type === "user.message" && !isPrivateMessage(event)) {
+      const images = messageImages(data);
+      if (images.length) compactData.images = images;
+    }
+    if (event.type === "assistant.message" && !isPrivateMessage(event)) {
+      const citations = normalizeCitations(data.citations, value => detailSnapshot(value).text);
+      if (citations) compactData.citations = citations;
+    }
     boundAgentMetadata(compactData);
     boundSenderMetadata(compactData);
     compactData.content = text.slice(0, MESSAGE_CONTENT_LIMIT);
@@ -248,7 +258,10 @@ function toolStatus(event: BridgeEvent, tool: ToolDetails | null): string | null
 }
 
 function sanitizeEventData(event: BridgeEvent): unknown {
-  const sanitized = sanitizeValue(event.data);
+  const sanitized = sanitizeValue(isMessage(event) ? {
+    ...event.data,
+    citations: event.type === "assistant.message" ? normalizeCitations(event.data.citations, value => detailSnapshot(value).text) : undefined,
+  } : event.data);
   if (!record(sanitized)) return {};
   boundAgentMetadata(sanitized);
   boundSenderMetadata(sanitized);

@@ -1,0 +1,47 @@
+import { For, Show } from "solid-js";
+import { Button, Icon } from "../../components/index.tsx";
+import type { MachineRow } from "../../app/state.ts";
+import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { MachineActions } from "./types.ts";
+
+export type MachineInfo = Extract<WorkspaceReply, { operation: "info" }>;
+function uptime(seconds: number | undefined) {
+  if (seconds === undefined) return "—";
+  const hours = Math.floor(seconds / 3600), days = Math.floor(hours / 24);
+  return days ? `${days}d ${hours % 24}h` : hours ? `${hours}h` : `${Math.floor(seconds / 60)}m`;
+}
+export function MachineOverview(props: {
+  machine: MachineRow; info: MachineInfo | undefined; loading: boolean; error: string;
+  actions: MachineActions; restore(terminal: MachineInfo["terminals"][number]): void; stop(id: string): void;
+}) {
+  return <>
+    <dl class="machine-summary machine-overview-grid" aria-label="Machine summary">
+      <div><dt>Machine</dt><dd>{props.machine.hostname || "Unnamed machine"}</dd></div>
+      <div><dt>Sessions</dt><dd><span>{props.machine.sessions.toLocaleString()} total / {props.machine.connectedSessions.toLocaleString()} connected</span>
+        <Button class="button text-button machine-browse" aria-label={`View sessions on machine ${props.machine.id}`}
+          onClick={() => props.actions.browseMachine(props.machine.id)}>View sessions<Icon name="arrow" /></Button></dd></div>
+      <div><dt>System</dt><dd>{props.info ? `${props.info.platform} / ${props.info.arch}` : "—"}</dd></div>
+      <div><dt>Uptime</dt><dd>{uptime(props.info?.uptimeSeconds)}</dd></div>
+      <div><dt>Last contact</dt><dd><time dateTime={props.machine.lastSeenAt}>{props.machine.contact}</time></dd></div>
+      <div><dt>Shell</dt><dd><code>{props.info?.shell || "—"}</code></dd></div>
+      <div><dt>Browse root</dt><dd><code>{props.info?.root || "—"}</code></dd></div>
+      <div><dt>Machine ID</dt><dd><code>{props.machine.id}</code>
+        <Button class="button icon-button overview-copy" aria-label={`Copy machine ID ${props.machine.id}`} title="Copy ID"
+          onClick={() => props.actions.copy(props.machine.id, "Machine ID copied")}><Icon name="copy" /></Button></dd></div>
+    </dl>
+    <Show when={props.info?.terminals.length}><div class="machine-overview-section machine-open-terminals">
+      <div class="machine-section-heading"><h3>Terminals</h3></div>
+      <For each={props.info?.terminals}>{terminal => <div class="machine-terminal-entry">
+        <Button class="button text-button" aria-label={`Open terminal ${terminal.id.slice(0, 8)}`} title={terminal.id} onClick={() => props.restore(terminal)}>
+          <Icon name="terminal" /><span>Terminal</span>
+        </Button>
+        <span class="terminal-entry-path" title={terminal.cwd}>{terminal.cwd}</span>
+        <span class="field-help">{terminal.exited ? "Exited" : "Running"}</span>
+        <Button class="button icon-button" aria-label={`Close terminal ${terminal.id.slice(0, 8)}`} onClick={() => props.stop(terminal.id)}><Icon name="close" /></Button>
+      </div>}</For>
+    </div></Show>
+    <Show when={props.loading}><p class="field-help" role="status">Reading machine details…</p></Show>
+    <Show when={props.error}><p class="machine-error" role="alert">{props.error}</p></Show>
+    <p id="machines-help" class="visually-hidden">Online means the daemon is connected, independently of its sessions.</p>
+  </>;
+}

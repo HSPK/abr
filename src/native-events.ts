@@ -1,4 +1,4 @@
-import { agentFields, eventData, metadata, textSnapshot } from "../extensions/copilot/event-data.mjs";
+import { agentFields, eventData, metadata, taskCompletionMessage, textSnapshot } from "../extensions/copilot/event-data.mjs";
 import { publicEvent } from "./event-public.js";
 import type { BridgeEvent } from "./protocol.js";
 import type { NativeMessageInfo } from "./native-json.js";
@@ -18,7 +18,17 @@ export class NativeEventMapper {
 
   constructor(private readonly sessionId: string, private readonly generation: string, private readonly secrets: readonly string[] = []) {}
 
+  fork(): NativeEventMapper {
+    const copy = new NativeEventMapper(this.sessionId, this.generation, this.secrets);
+    copy.rootModel = this.rootModel;
+    for (const [key, value] of this.agents) copy.agents.set(key, { ...value });
+    for (const [key, value] of this.turns) copy.turns.set(key, { ...value });
+    for (const [key, value] of this.tools) copy.tools.set(key, { ...value });
+    return copy;
+  }
+
   map(raw: unknown, messageInfo?: NativeMessageInfo): BridgeEvent | undefined {
+    raw = taskCompletionMessage(raw);
     if (!object(raw) || !object(raw.data) || typeof raw.type !== "string") return undefined;
     const source = raw.data;
     if ((raw.agentId !== undefined && !identifier(raw.agentId)) ||
@@ -80,13 +90,16 @@ export class NativeEventMapper {
     if (typeof source.modelName === "string" && selectedModel) data.modelName = textSnapshot(source.modelName, this.secrets, 512).text;
     if (object(source.user)) data.user = metadata(source.user, ["login", "displayName", "host"], this.secrets);
     if (raw.type === "tool.execution_start" && identifier(source.toolCallId)) {
-      this.set(this.tools, toolKey, metadata(data, ["toolName", "model", "modelName"], this.secrets));
+      this.set(this.tools, toolKey, metadata(data, ["toolName", "model", "modelName", "mcpServerName", "mcpToolName"], this.secrets));
     }
     if (raw.type === "tool.execution_complete") {
       this.tools.delete(toolKey);
       if (tool?.toolName && !data.toolName) data.toolName = tool.toolName;
       if (tool?.modelName && tool.model === data.model && !data.modelName) data.modelName = tool.modelName;
     }
+    if ((raw.type === "tool.execution_start" || raw.type === "tool.execution_complete") && data.toolName === "task_complete" &&
+        !source.mcpServerName && !source.mcpToolName && !tool?.mcpServerName && !tool?.mcpToolName &&
+        source.success !== false && source.error === undefined) return undefined;
     data.nativeEventId = raw.id;
     return publicEvent({
       id: raw.id, sessionId: this.sessionId, generation: this.generation,

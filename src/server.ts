@@ -8,13 +8,23 @@ import { closeServer, createHttpService, HttpError, listen } from "./http.js";
 import { commandResult, existingCommand, validateTarget } from "./commands.js";
 import { authorized, parseWire, sendWire } from "./transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session, type TerminalContent } from "./protocol.js";
-import { type HistoryRead } from "./history-source.js";
+import { HistorySourceError, type HistoryRead } from "./history-source.js";
 import { BoundedHistoryReader, HistoryProxy, historyBinding } from "./history-rpc.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { BrowserSync } from "./browser-sync.js";
 import { plainTerminalText, terminalBinding, validateTerminalSession } from "./terminal-read.js";
+import { InteractionProxy, type InteractionRead } from "./interaction-rpc.js";
+import { MachineWorkspaceProxy } from "./machine-workspace-rpc.js";
+import { MachineTerminalRelay } from "./machine-terminal-relay.js";
+import type { WorkspaceCall } from "./machine-workspace-protocol.js";
+import { TeamsConnector } from "./teams-connector.js";
+import type { TeamsTransport } from "./teams-client.js";
+import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams-accounts.js";
 
 export interface ServiceOptions {
+  teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
+  teamsIntervalMs?: number;
+  teamsAccountRead?: TeamsAccountRead;
   host: string;
   port: number;
   token: string;
@@ -22,6 +32,9 @@ export interface ServiceOptions {
   allowRemote?: boolean;
   historyRead?: HistoryRead;
   historyTimeoutMs?: number;
+  interactionRead?: InteractionRead;
+  inspectionRead?: InspectionRead;
+  workspaceCall?: WorkspaceCall;
 }
 export interface RunningService {
   server: Server;
@@ -48,20 +61,61 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   await mkdir(options.home, { recursive: true, mode: 0o700 });
   const store = new BridgeStore(join(options.home, "server.sqlite"), { history: false });
   const daemons = new Map<string, WebSocket>();
+  const navigationDaemons = new WeakSet<WebSocket>();
+  const imageDaemons = new WeakSet<WebSocket>();
+  const workspaceDaemons = new WeakSet<WebSocket>();
+  const fileToolDaemons = new WeakSet<WebSocket>();
+  const backgroundSessionDaemons = new WeakSet<WebSocket>();
+  const forkSessionDaemons = new WeakSet<WebSocket>();
+  const terminalDaemons = new WeakSet<WebSocket>();
+  const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
   const historyProxy = new HistoryProxy((id) => store.getSession(id), (machine) => daemons.get(machine), options.historyTimeoutMs);
+  const interactionProxy = new InteractionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
+  const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
   const injectedHistory = options.historyRead ? new BoundedHistoryReader(options.historyRead, options.historyTimeoutMs) : undefined;
   const terminalWaiters = new Map<string, TerminalWaiter>();
   const coalescedTerminals = new Map<string, Promise<TerminalContent>>();
   let terminalCallers = 0;
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
   const browserAuth = new WebAuth(options.token, store);
+  const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
   const browserSync = new BrowserSync(browserWss, store, browserAuth);
+  const historyRead: HistoryRead = injectedHistory?.read ?? (async (session, query) => {
+      const socket = daemons.get(session.machineId);
+      if (query.operation === "image" && socket && !imageDaemons.has(socket)) throw new HistorySourceError("Update the owning daemon to view images", 409);
+      if ((query.operation === "user-overview" || query.operation === "user-window") &&
+          socket && !navigationDaemons.has(socket)) {
+        throw new HistorySourceError("Update the owning daemon to use message navigation", 409);
+      }
+      return historyProxy.read(session, query);
+    });
+  const teamsAccounts = new TeamsAccountReader(options.teamsAccountRead);
+  const teams = new TeamsConnector({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
+    ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
+    ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
   const server = createHttpService({
-    token: options.token, store, submit, historyRead: injectedHistory?.read ?? historyProxy.read,
-    terminal, name: "abr-server", web: true,
+    token: options.token, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
+    terminal, interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
+    workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
+      const daemon = daemons.get(machineId);
+      if (query.operation === "session-fork" && (!daemon || !forkSessionDaemons.has(daemon))) {
+        throw new HttpError(409, "Update the owning daemon for independent session forks.");
+      }
+      if (["session-capabilities", "session-open", "session-launch-settings"].includes(query.operation) &&
+          daemon?.readyState === WebSocket.OPEN && !backgroundSessionDaemons.has(daemon)) {
+        if (query.operation === "session-capabilities") return { operation: query.operation, available: false, reason: "Update the owning daemon for background sessions." };
+        throw new HttpError(409, "Update the owning daemon for background sessions.");
+      }
+      if (["file-capabilities", "file-document", "file-window", "asset", "search", "search-cancel"].includes(query.operation) &&
+          daemon?.readyState === WebSocket.OPEN && !fileToolDaemons.has(daemon)) {
+        if (query.operation === "file-capabilities") return { operation: query.operation, search: false, assets: false, lineWindows: false };
+        throw new HttpError(409, "Update the owning daemon to use file search and preview assets");
+      }
+      return machineWorkspace.call(machineId, query);
+    }), name: "abr-server", web: true,
   });
 
   async function terminal(sessionId: string, generation: string): Promise<TerminalContent> {
@@ -140,7 +194,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   }
 
   server.on("upgrade", (request, socket, head) => {
-    if (request.url === "/bridge/browser") {
+    if (request.url === "/bridge/browser" || request.url === "/bridge/machine-terminal") {
       try {
         browserAuth.authenticate(request, { requireOrigin: true });
       } catch (error) {
@@ -149,7 +203,8 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
         socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : status === 401 ? "Unauthorized" : "Internal Server Error"}\r\nConnection: close\r\n\r\n`);
         return;
       }
-      browserWss.handleUpgrade(request, socket, head, (connection) => browserWss.emit("connection", connection, request));
+      const target = request.url === "/bridge/browser" ? browserWss : machineTerminals.wss;
+      target.handleUpgrade(request, socket, head, (connection) => target.emit("connection", connection, request));
       return;
     }
     if (request.url !== "/bridge/daemon" || request.headers.origin || !authorized(request, options.token)) {
@@ -173,8 +228,26 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           if (previous) {
             invalidateTerminalReads(previous, "Machine inventory or connection changed during terminal read");
             historyProxy.invalidate(previous);
+            interactionProxy.invalidate(previous);
+            inspectionProxy.invalidate(previous);
+            machineWorkspace.invalidate(previous);
+            machineTerminals.invalidate(previous);
           }
           daemons.set(machineId, socket);
+          if (message.historyCapabilities?.userNavigation) navigationDaemons.add(socket);
+          else navigationDaemons.delete(socket);
+          if (message.historyCapabilities?.images) imageDaemons.add(socket);
+          else imageDaemons.delete(socket);
+          if (message.workspace && message.workspaceVersion === 2) workspaceDaemons.add(socket);
+          else workspaceDaemons.delete(socket);
+          if (message.fileTools) fileToolDaemons.add(socket);
+          else fileToolDaemons.delete(socket);
+          if (message.backgroundSessions) backgroundSessionDaemons.add(socket);
+          else backgroundSessionDaemons.delete(socket);
+          if (message.forkSessions) forkSessionDaemons.add(socket);
+          else forkSessionDaemons.delete(socket);
+          if (message.terminalStream) terminalDaemons.add(socket);
+          else terminalDaemons.delete(socket);
           sessionsBySocket.set(socket, machineId);
           if (previous && previous !== socket) previous.close(1000, "Replaced by a new connection");
           store.registerMachine(machineId, message.hostname);
@@ -184,7 +257,12 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "terminal-read-result") {
+        if (message.type === "machine-terminal-output") {
+          machineTerminals.receive(socket, message);
+          return;
+        } else if (message.type === "machine-workspace-result") {
+          machineWorkspace.receive(socket, message);
+        } else if (message.type === "terminal-read-result") {
           const waiter = terminalWaiters.get(message.requestId);
           if (!waiter) return;
           if (waiter.socket !== socket || waiter.sessionId !== message.sessionId || waiter.generation !== message.generation) {
@@ -203,6 +281,10 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           }
         } else if (message.type === "history-read-result") {
           historyProxy.receive(socket, message);
+        } else if (message.type === "interaction-read-result") {
+          interactionProxy.receive(socket, message);
+        } else if (message.type === "session-inspection-result") {
+          inspectionProxy.receive(socket, message);
         } else if (message.type === "session") {
           checkSession(message.session, machineId);
           const previous = store.getSession(message.session.id);
@@ -212,6 +294,10 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           if (!previous || historyBinding(previous) !== historyBinding(message.session)) {
             historyProxy.invalidate(socket, message.session.id, true);
           }
+          if (!previous || !message.session.connected || historyBinding(previous) !== historyBinding(message.session)) {
+            interactionProxy.invalidate(socket, message.session.id);
+            inspectionProxy.invalidate(socket, message.session.id);
+          }
           store.putSession(message.session);
         } else if (message.type === "history-changed") {
           const session = store.getSession(message.sessionId);
@@ -220,7 +306,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           store.notifyHistoryChanged(session.id);
         } else if (message.type === "event") {
           if (message.event.type === "terminal.snapshot") {
-            sendWire(socket, { type: "error", error: "terminal.snapshot recording is disabled; use on-demand terminal reads" });
+            sendWire(socket, { type: "error", error: "terminal.snapshot recording is disabled; only extension history is available" });
             socket.close(1008, "terminal.snapshot recording is disabled");
             return;
           }
@@ -257,6 +343,10 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       clearTimeout(registrationTimeout);
       invalidateTerminalReads(socket, "Machine disconnected during terminal read");
       historyProxy.invalidate(socket);
+      interactionProxy.invalidate(socket);
+      inspectionProxy.invalidate(socket);
+      machineWorkspace.invalidate(socket);
+      machineTerminals.invalidate(socket);
       const machineId = sessionsBySocket.get(socket);
       sessionsBySocket.delete(socket);
       if (machineId && daemons.get(machineId) === socket) {
@@ -269,15 +359,23 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   });
   const heartbeat = heartbeatSockets(wss);
   const browserHeartbeat = heartbeatSockets(browserWss, (socket) => browserSync.authenticate(socket));
+  const terminalHeartbeat = heartbeatSockets(machineTerminals.wss, socket => machineTerminals.authenticate(socket));
   try {
     await listen(server, options.host, options.port);
     store.offline();
     store.recoverPending();
   } catch (error) {
+    teamsAccounts.close();
+    await teams.close();
     clearInterval(heartbeat);
     clearInterval(browserHeartbeat);
+    clearInterval(terminalHeartbeat);
+    await machineTerminals.close();
     browserSync.close();
     historyProxy.close();
+    interactionProxy.close();
+    inspectionProxy.close();
+    machineWorkspace.invalidate();
     injectedHistory?.close();
     wss.close();
     browserWss.close();
@@ -288,10 +386,17 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   return {
     server, store,
     async close() {
+      teamsAccounts.close();
+      await teams.close();
+      machineWorkspace.invalidate();
       clearInterval(heartbeat);
       clearInterval(browserHeartbeat);
+      clearInterval(terminalHeartbeat);
+      await machineTerminals.close();
       browserSync.close();
       historyProxy.close();
+      interactionProxy.close();
+      inspectionProxy.close();
       injectedHistory?.close();
       for (const waiter of terminalWaiters.values()) waiter.finish(new HttpError(409, "Server is shutting down"));
       coalescedTerminals.clear();
@@ -322,3 +427,5 @@ export function heartbeatSockets(wss: WebSocketServer, active: (socket: WebSocke
     }
   }, 20000);
 }
+import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
+import { InspectionProxy, type InspectionRead } from "./session-inspection-rpc.js";

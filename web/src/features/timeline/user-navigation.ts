@@ -1,0 +1,651 @@
+import { userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/navigation-protocol.ts";
+import type { TimelineController } from "./controller.ts";
+import { isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
+import { RequestFailure } from "../../shared/request.ts";
+import {
+  navigationView as view, setNavigationView as setView, resetNavigationView,
+  navigationBuckets, ordinalAtPosition, NAVIGATION_PAGE_SIZE,
+  type NavigationEntry, type UserOverview, type UserWindow, type UserNavigationActions,
+} from "./navigation-model.ts";
+
+type Overview = UserOverview & { window?: UserWindow };
+const date = new Intl.DateTimeFormat(undefined, {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+});
+const item = (entry: NavigationEntry): UserMessageItem => ({
+  ...entry, key: `user:${entry.id}`, revision: JSON.stringify([entry.id, entry.ordinal, entry.preview]),
+});
+type WindowJob = { offset: number; q: string; ordinal?: number; commit: boolean; show: boolean; intent: number; preserve?: boolean };
+type Drag = { id: number; top: number; height: number; total: number; start: number; moved: boolean };
+
+export class UserNavigation implements UserNavigationActions {
+  private readonly timeline: TimelineController;
+  private overview: Overview | null = null;
+  private deferredOverview: Overview | null = null;
+  private readonly overviewCache = new Map<string, Overview>();
+  private readonly windows = new Map<string, UserWindow>();
+  private source = "";
+  private version = 0;
+  private intent = 0;
+  private pendingOverview = false;
+  private pendingWindow: WindowJob | null = null;
+  private running = false;
+  private readAbort: AbortController | null = null;
+  private overviewTimer: ReturnType<typeof setTimeout> | undefined;
+  private previewTimer: ReturnType<typeof setTimeout> | undefined;
+  private hideTimer: ReturnType<typeof setTimeout> | undefined;
+  private searchTimer: ReturnType<typeof setTimeout> | undefined;
+  private pointerFrame = 0;
+  private pointerY = 0;
+  private previewY = 0;
+  private drag: Drag | null = null;
+  private layoutCapacity = 0;
+  private layoutOverview: UserOverview | null = null;
+  private panelTop: number | null = null;
+  private indexing = false;
+  private progressTimer: ReturnType<typeof setTimeout> | undefined;
+  private scannedThrough = 0;
+  private progressKey = "";
+
+  constructor(timeline: TimelineController) {
+    this.timeline = timeline;
+    new ResizeObserver(() => {
+      if (this.drag && Math.abs(this.track.clientHeight - this.drag.height) > 1) this.pointerCancel();
+      this.layout();
+    }).observe(this.track);
+    for (const event of ["resize", "scroll"]) window.visualViewport?.addEventListener(event, () => this.position());
+    window.addEventListener("resize", () => this.position());
+    document.addEventListener("abr:layout", () => this.position());
+  }
+  private get track() { return this.timeline.ui["user-overview"]; }
+  private get panel() { return this.timeline.ui["user-index-panel"]; }
+  private key(offset: number, q: string) { return JSON.stringify([offset, q]); }
+  private offset(ordinal: number) { return Math.floor((ordinal - 1) / NAVIGATION_PAGE_SIZE) * NAVIGATION_PAGE_SIZE; }
+  private active(version: number) { return version === this.version && this.timeline.visible && Boolean(this.timeline.session); }
+
+  clear(keepCache = false) {
+    this.version++;
+    this.intent++;
+    this.readAbort?.abort();
+    this.readAbort = null;
+    this.running = this.pendingOverview = false;
+    this.pendingWindow = null;
+    clearTimeout(this.overviewTimer); clearTimeout(this.previewTimer); clearTimeout(this.searchTimer);
+    this.overviewTimer = undefined;
+    cancelAnimationFrame(this.pointerFrame); this.pointerFrame = 0;
+    const pointer = this.drag?.id;
+    this.drag = null;
+    if (pointer !== undefined && this.track.hasPointerCapture(pointer)) this.track.releasePointerCapture(pointer);
+    this.source = "";
+    this.overview = this.deferredOverview = null;
+    this.layoutCapacity = 0; this.layoutOverview = null;
+    this.panelTop = null;
+    this.windows.clear();
+    clearTimeout(this.progressTimer);
+    this.indexing = false;
+    this.scannedThrough = 0;
+    this.progressKey = "";
+    if (!keepCache) this.overviewCache.clear();
+    this.hidePreview();
+    resetNavigationView();
+    this.timeline.ui["user-index-empty"].textContent = "Loading messages…";
+  }
+
+  suspend() {
+    this.intent++;
+    this.pendingWindow = null;
+    this.pendingOverview = false;
+    clearTimeout(this.overviewTimer); clearTimeout(this.previewTimer); clearTimeout(this.searchTimer);
+    this.overviewTimer = undefined;
+    clearTimeout(this.progressTimer);
+    this.indexing = false;
+    this.readAbort?.abort();
+    this.pointerCancel();
+    this.hidePreview();
+  }
+
+  refresh() {
+    const t = this.timeline;
+    if (!t.visible || !t.session || !t.historyEpoch || !t.usersBooted) return;
+    const source = JSON.stringify([t.session.id, t.historyEpoch]);
+    if (source !== this.source) {
+      this.source = source;
+      this.windows.clear();
+      this.overview = this.overviewCache.get(source) ?? null;
+      if (this.overview) this.publishOverview(this.overview);
+    }
+    const newUsers = Boolean(this.overview && t.latestUserSequence > this.overview.highWatermark);
+    if (newUsers) this.windows.clear();
+    if (this.localComplete()) {
+      const users = t.users.entries;
+      const count = Math.min(48, users.length);
+      const samples = Array.from({ length: count }, (_, index) => {
+        const position = count <= 1 ? 0 : Math.floor(index * (users.length - 1) / (count - 1));
+        const entry = users[position]!;
+        return { ...entry, ordinal: position + 1, timestamp: entry.timestamp!, generation: entry.generation! };
+      });
+      this.publishOverview({ total: users.length, highWatermark: t.userCursor, samples });
+      this.pendingOverview = false;
+      clearTimeout(this.overviewTimer); this.overviewTimer = undefined;
+      if (view.open && !view.query) this.showLocalWindow(view.offset);
+      else if (view.open && newUsers) this.queueWindow({ offset: view.offset, q: view.query.trim(), show: true, commit: false, intent: this.intent, preserve: true });
+    } else if (!this.overview || t.latestUserSequence > this.overview.highWatermark) {
+      this.windows.clear();
+      this.scheduleOverview();
+    }
+    this.layout();
+    if (view.open && !this.overview) this.showRecent();
+  }
+
+  scheduleOverview() {
+    const t = this.timeline;
+    if (!t.visible || !t.session || !t.historyEpoch || t.sourceUnavailable ||
+        this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
+    if (this.pendingOverview) { void this.pump(); return; }
+    if (this.overviewTimer !== undefined || this.indexing) return;
+    this.overviewTimer = setTimeout(() => {
+      this.overviewTimer = undefined;
+      if (!t.visible || !t.session || !t.historyEpoch || t.sourceUnavailable || this.indexing ||
+          this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
+      this.pendingOverview = true;
+      void this.pump();
+    }, this.overview ? 350 : 0);
+  }
+
+  private cacheWindow(window: UserWindow, q = "") {
+    const key = this.key(window.offset, q);
+    this.windows.delete(key);
+    this.windows.set(key, window);
+    while (this.windows.size > 8) this.windows.delete(this.windows.keys().next().value!);
+  }
+
+  private publishOverview(overview: Overview) {
+    if (this.drag) { this.deferredOverview = overview; return; }
+    this.overview = overview;
+    if (overview.window) this.cacheWindow(overview.window);
+    this.overviewCache.delete(this.source);
+    this.overviewCache.set(this.source, overview);
+    while (this.overviewCache.size > 8) this.overviewCache.delete(this.overviewCache.keys().next().value!);
+    setView("total", overview.total);
+    this.layout();
+  }
+
+  setCurrent(sequence: number | undefined) {
+    const moved = sequence !== view.currentSequence;
+    setView("currentSequence", sequence ?? null);
+    if (moved) for (const [index, entry] of this.timeline.userList.items.entries()) {
+      const element = this.timeline.userList.cache.get(entry.key)?.element;
+      if (!element) continue;
+      if (this.isCurrent(entry, index)) {
+        if (!element.hasAttribute("aria-current")) element.setAttribute("aria-current", "location");
+      } else element.removeAttribute("aria-current");
+    }
+  }
+
+  private currentOrdinal() {
+    const sequence = view.currentSequence;
+    const users = this.timeline.users.entries;
+    if (this.overview?.samples.at(-1)?.sequence === this.timeline.users.newest) {
+      const index = users.findIndex(entry => entry.id === this.timeline.currentUser?.id);
+      if (index >= 0) return this.overview.total - users.length + index + 1;
+    }
+    for (const window of this.windows.values()) {
+      const current = window.entries.find(entry => entry.sequence === sequence);
+      if (current) return current.ordinal;
+    }
+    const bucket = view.buckets.find(entry => sequence !== null && entry.entry.sequence <= sequence && sequence < entry.nextSequence);
+    return bucket?.start ?? this.overview?.total ?? 1;
+  }
+
+  layout() {
+    if (!this.timeline.visible) return;
+    if (this.drag) { this.position(); return; }
+    const total = this.overview?.total ?? Math.min(48, this.timeline.users.entries.length);
+    const height = `${Math.max(44, Math.min(576, total * 12))}px`;
+    const rail = this.timeline.ui["user-message-rail"];
+    if (rail.style.getPropertyValue("--user-overview-height") !== height) rail.style.setProperty("--user-overview-height", height);
+    const capacity = Math.max(2, Math.floor(this.track.clientHeight / 12));
+    if (!this.drag && this.overview && (capacity !== this.layoutCapacity || this.layoutOverview !== this.overview)) {
+      this.layoutCapacity = capacity; this.layoutOverview = this.overview;
+      setView("buckets", navigationBuckets(this.overview, capacity));
+    }
+    this.position();
+  }
+
+  setOpen(open: boolean, focus = true) {
+    const t = this.timeline;
+    const next = Boolean(open && t.visible && t.session?.adapter === "extension");
+    const changed = next !== t.indexOpen;
+    const targetOrdinal = next ? view.previewOrdinal ?? this.currentOrdinal() : 1;
+    t.indexOpen = next;
+    setView("open", next);
+    t.ui["user-message-rail"].classList.toggle("is-open", next);
+    t.ui["user-index-toggle"].setAttribute("aria-expanded", String(next));
+    t.userList.setVisible(next && t.visible);
+    this.hidePreview();
+    if (!next) {
+      this.intent++;
+      this.pendingWindow = null;
+      clearTimeout(this.searchTimer);
+      if (!this.overview) this.scheduleOverview();
+      setView("loading", this.running || this.indexing);
+      if (t.visible && this.panel.contains(document.activeElement)) this.track.focus({ preventScroll: true });
+      return;
+    }
+    if (changed) {
+      this.panelTop = null;
+      setView({ query: "", error: "", offset: 0 });
+      const ordinal = targetOrdinal;
+      this.showRecent();
+      if (this.overview) this.queueWindow({ offset: this.offset(Math.max(1, ordinal)), q: "", ordinal, show: true, commit: false, intent: ++this.intent });
+      else {
+        setView("loading", true);
+        if (!this.running && !this.indexing) this.pendingOverview = true;
+        void this.pump();
+      }
+    }
+    requestAnimationFrame(() => {
+      if (!t.visible || !t.indexOpen) return;
+      this.position();
+      t.userList.requestLayout();
+      if (focus) t.ui["user-index-search"].focus({ preventScroll: true });
+    });
+  }
+
+  private showRecent() {
+    const available = this.timeline.users.entries.length ? this.timeline.users.entries :
+      this.timeline.window.entries.filter(entry => isUserMessage(entry.event)).map(({ event, sequence }) => ({
+        sequence, id: event.id, sessionId: event.sessionId, generation: event.generation, timestamp: event.timestamp,
+        preview: messageText(event.data).replace(/\s+/g, " ").trim().slice(0, 240), key: `user:${event.id}`, revision: event.id,
+      }));
+    const entries = available.slice(-NAVIGATION_PAGE_SIZE);
+    this.timeline.userList.setItems(entries, { follow: false });
+    this.timeline.ui["user-index-empty"].textContent = this.timeline.rangedHistory || this.indexing ? "Indexing messages…" : "Loading messages…";
+    setView({ first: null, last: null, offset: 0, matched: null, hasMore: false });
+  }
+
+  private showLocalWindow(offset: number) {
+    const t = this.timeline;
+    if (!this.localComplete() || view.query) return false;
+    const entries = t.users.entries.slice(offset, offset + NAVIGATION_PAGE_SIZE).map((entry, index) => ({
+      ...entry, ordinal: offset + index + 1, timestamp: entry.timestamp!, generation: entry.generation!,
+    }));
+    this.applyWindow({ offset, q: "", show: true, commit: false, intent: this.intent, preserve: true }, {
+      offset, entries, total: t.users.entries.length, matched: t.users.entries.length,
+      highWatermark: t.userCursor, hasMore: offset + entries.length < t.users.entries.length,
+    });
+    return true;
+  }
+
+  private queueWindow(job: WindowJob) {
+    const cached = this.windows.get(this.key(job.offset, job.q));
+    if (cached) { this.applyWindow(job, cached); return; }
+    const local = this.localWindow(job);
+    if (local) { this.applyWindow(job, local); return; }
+    if (job.show) {
+      this.timeline.ui["user-index-empty"].textContent = job.q ? "Searching…" : "Loading messages…";
+      setView("loading", true);
+    }
+    this.pendingWindow = job;
+    void this.pump();
+  }
+
+  private localComplete() {
+    const t = this.timeline;
+    return t.usersBooted && !t.usersEarlier && t.users.entries.every(entry =>
+      entry.timestamp && Number.isFinite(Date.parse(entry.timestamp)) && entry.generation);
+  }
+
+  private localWindow(job: WindowJob): UserWindow | undefined {
+    if (job.q) return;
+    const t = this.timeline, overview = this.overview;
+    let entries: NavigationEntry[], total: number, highWatermark: number;
+    if (this.localComplete()) {
+      total = t.users.entries.length; highWatermark = t.userCursor;
+      entries = t.users.entries.slice(job.offset, job.offset + NAVIGATION_PAGE_SIZE).map((entry, index) => ({
+        ...entry, ordinal: job.offset + index + 1, timestamp: entry.timestamp!, generation: entry.generation!,
+      }));
+    } else if (overview && t.latestUserSequence <= overview.highWatermark &&
+        overview.total === overview.samples.length && overview.samples.every((entry, index) => entry.ordinal === index + 1)) {
+      total = overview.total; highWatermark = overview.highWatermark;
+      entries = overview.samples.slice(job.offset, job.offset + NAVIGATION_PAGE_SIZE);
+    } else if (overview && t.usersBooted && t.userCursor >= overview.highWatermark && t.latestUserSequence <= overview.highWatermark &&
+        t.users.newest === overview.samples.at(-1)?.sequence && t.users.entries.length <= overview.total &&
+        job.offset >= overview.total - t.users.entries.length && job.offset < overview.total &&
+        t.users.entries.every(entry => entry.timestamp && Number.isFinite(Date.parse(entry.timestamp)) && entry.generation)) {
+      total = overview.total; highWatermark = overview.highWatermark;
+      const start = total - t.users.entries.length;
+      entries = t.users.entries.slice(job.offset - start, job.offset - start + NAVIGATION_PAGE_SIZE).map((entry, index) => ({
+        ...entry, ordinal: job.offset + index + 1, timestamp: entry.timestamp!, generation: entry.generation!,
+      }));
+    } else return;
+    return { offset: job.offset, entries, total, matched: total, highWatermark, hasMore: job.offset + entries.length < total };
+  }
+
+  private validate(entries: NavigationEntry[], total: number, highWatermark: number, epoch: string) {
+    if (epoch !== this.timeline.historyEpoch) throw Object.assign(new Error("Native history changed"), { code: "history_changed" });
+    let ordinal = 0, sequence = 0;
+    for (const entry of entries) {
+      if (entry.sessionId !== this.timeline.session?.id || entry.ordinal <= ordinal || entry.ordinal > total ||
+          entry.sequence <= sequence || entry.sequence > highWatermark) throw new Error("Invalid message navigation response");
+      ordinal = entry.ordinal; sequence = entry.sequence;
+    }
+  }
+
+  private async pump() {
+    const t = this.timeline;
+    if (this.running || !t.visible || !t.historyEpoch || t.sourceUnavailable) return;
+    this.running = true;
+    const version = this.version;
+    try {
+      while (this.active(version) && (this.pendingWindow || this.pendingOverview)) {
+        const job = this.pendingWindow;
+        if (job) this.pendingWindow = null;
+        else this.pendingOverview = false;
+        const cached = job ? this.windows.get(this.key(job.offset, job.q)) : undefined;
+        if (job && cached) { this.applyWindow(job, cached); continue; }
+        const local = job ? this.localWindow(job) : undefined;
+        if (job && local) { this.applyWindow(job, local); continue; }
+        this.readAbort = new AbortController();
+        const signal = AbortSignal.any([t.contextController.signal, this.readAbort.signal]);
+        setView({ loading: true, error: "" });
+        try {
+          if (job) {
+            const suffix = `user-window?offset=${job.offset}&limit=${NAVIGATION_PAGE_SIZE}${job.q ? `&q=${encodeURIComponent(job.q)}` : ""}`;
+            const result = windowSchema.parse(await t.request(t.path(suffix), { signal }));
+            if (!this.active(version)) return;
+            this.validate(result.entries, result.total, result.highWatermark, result.historyEpoch);
+            if (result.complete === false) { this.resumeIndex(version, result.scannedThrough, job); break; }
+            this.indexing = false;
+            if (result.offset !== job.offset || result.entries.length > NAVIGATION_PAGE_SIZE || result.matched > result.total ||
+                result.hasMore !== (result.offset + result.entries.length < result.matched)) throw new Error("Invalid message range");
+            this.cacheWindow(result, job.q);
+            if (!this.overview || result.total !== this.overview.total) this.pendingOverview = true;
+            this.applyWindow(job, result);
+            this.scheduleOverview();
+          } else {
+            const result = overviewSchema.parse(await t.request(t.path("user-overview?includeWindow=true"), { signal }));
+            if (!this.active(version)) return;
+            this.validate(result.samples, result.total, result.highWatermark, result.historyEpoch);
+            if (result.window) {
+              const window = result.window;
+              this.validate(window.entries, window.total, window.highWatermark, result.historyEpoch);
+              if (result.complete === false || window.complete === false || window.total !== result.total ||
+                  window.highWatermark !== result.highWatermark || window.matched !== result.total ||
+                  window.offset !== Math.floor(Math.max(0, result.total - 1) / NAVIGATION_PAGE_SIZE) * NAVIGATION_PAGE_SIZE ||
+                  window.entries.length !== result.total - window.offset || window.hasMore ||
+                  window.entries.some((entry, index) => entry.ordinal !== window.offset + index + 1)) throw new Error("Invalid bundled message window");
+            }
+            if (result.complete === false) { this.resumeIndex(version, result.scannedThrough); break; }
+            this.indexing = false;
+            if (result.total ? result.samples[0]?.ordinal !== 1 || result.samples.at(-1)?.ordinal !== result.total : result.samples.length) throw new Error("Incomplete message overview");
+            const firstOverview = this.overview === null;
+            this.publishOverview(result);
+            this.scheduleOverview();
+            if (view.open && !this.pendingWindow) this.pendingWindow = {
+              offset: firstOverview ? this.offset(Math.max(1, view.previewOrdinal ?? this.currentOrdinal())) : view.offset, q: view.query,
+              show: true, commit: false, intent: this.intent, preserve: !firstOverview || t.userList.interacting,
+            };
+          }
+        } catch (error) {
+          if (!this.active(version) || signal.aborted) return;
+          this.indexing = false;
+          if (error instanceof RequestFailure && error.kind === "auth" ||
+              typeof error === "object" && error !== null && "code" in error && error.code === "history_changed") {
+            t.onError(error);
+            return;
+          }
+          if (job ? job.intent !== this.intent : this.pendingWindow) continue;
+          setView("error", "Message index unavailable.");
+          t.ui["user-index-empty"].textContent = "Message index unavailable.";
+          if (!view.open && job?.commit) {
+            t.ui["user-preview-text"].textContent = "Index unavailable. Try again.";
+            t.ui["user-message-preview"].hidden = false;
+            this.position();
+          }
+          this.pendingWindow = null; this.pendingOverview = false;
+        }
+      }
+    } finally {
+      if (version === this.version) {
+        this.running = false; this.readAbort = null; setView("loading", this.indexing);
+        if (this.active(version) && (this.pendingWindow || this.pendingOverview)) void this.pump();
+      }
+    }
+  }
+
+  private resumeIndex(version: number, scannedThrough: number | undefined, job?: WindowJob) {
+    this.indexing = true;
+    const key = job ? this.key(job.offset, job.q) : "overview";
+    const advancing = scannedThrough !== undefined && (key !== this.progressKey || scannedThrough > this.scannedThrough);
+    this.progressKey = key;
+    if (scannedThrough !== undefined) this.scannedThrough = scannedThrough;
+    this.timeline.ui["user-index-empty"].textContent = job?.q ? "Searching…" : "Indexing messages…";
+    clearTimeout(this.progressTimer);
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = undefined;
+      if (!this.active(version) || !this.indexing) return;
+      if (job && job.intent !== this.intent) {
+        this.indexing = false;
+        setView("loading", false);
+        this.scheduleOverview();
+        return;
+      }
+      if (job) this.pendingWindow = job; else this.pendingOverview = true;
+      void this.pump();
+    }, advancing ? 0 : 100);
+  }
+
+  private applyWindow(job: WindowJob, result: UserWindow) {
+    if (job.intent !== this.intent) return;
+    if (job.show && view.open && job.q === view.query.trim()) {
+      setView({ offset: result.offset, matched: result.matched, first: result.entries[0]?.ordinal ?? null,
+        last: result.entries.at(-1)?.ordinal ?? null, hasMore: result.hasMore, error: "" });
+      this.timeline.ui["user-index-empty"].textContent = result.entries.length ? "Loading messages…" :
+        job.q ? "No matching questions." : result.total === 0 ? "No user messages." : "No messages in this range.";
+      this.timeline.userList.setItems(result.entries.map(item), job.preserve ? { follow: false } : {
+        follow: false, anchor: result.entries[0] ? { key: `user:${result.entries[0].id}`, offset: 0 } : null,
+      });
+      if (!this.running) setView("loading", false);
+      if (job.ordinal) {
+        const selected = result.entries.find(entry => entry.ordinal === job.ordinal);
+        if (selected) this.timeline.userList.reveal(`user:${selected.id}`, { interrupt: false });
+      }
+      this.position();
+    }
+    const selected = result.entries.find(entry => entry.ordinal === job.ordinal);
+    if (selected && job.ordinal === view.previewOrdinal && !view.open) this.preview(selected);
+    if (selected && job.commit) this.choose(selected.sequence);
+  }
+
+  search(value: string) {
+    const q = value.slice(0, 256);
+    setView({ query: q, offset: 0, matched: null, first: null, last: null, hasMore: false, error: "" });
+    this.timeline.userList.setItems([], { follow: false });
+    this.timeline.ui["user-index-empty"].textContent = "Searching…";
+    clearTimeout(this.searchTimer);
+    const intent = ++this.intent;
+    this.pendingWindow = null;
+    this.searchTimer = setTimeout(() => this.queueWindow({ offset: 0, q: q.trim(), show: true, commit: false, intent }), 250);
+  }
+
+  page(direction: -1 | 1) {
+    if (view.loading) return;
+    const offset = Math.max(0, view.offset + direction * NAVIGATION_PAGE_SIZE);
+    this.queueWindow({ offset, q: view.query.trim(), show: true, commit: false, intent: ++this.intent });
+  }
+  retry() {
+    if (!this.overview) { this.pendingOverview = true; void this.pump(); }
+    else this.queueWindow({ offset: view.offset, q: view.query.trim(), show: view.open, commit: false, intent: ++this.intent, preserve: true });
+  }
+
+  private entry(ordinal: number) {
+    const sampled = this.overview?.samples.find(entry => entry.ordinal === ordinal);
+    if (sampled) return sampled;
+    return this.windows.get(this.key(this.offset(ordinal), ""))?.entries.find(entry => entry.ordinal === ordinal);
+  }
+  private preview(entry?: NavigationEntry, locating = false) {
+    if (!this.timeline.visible || view.open) return;
+    clearTimeout(this.hideTimer);
+    const ui = this.timeline.ui;
+    ui["user-preview-time"].textContent = `#${view.previewOrdinal ?? entry?.ordinal ?? ""}${entry ? ` · ${date.format(new Date(entry.timestamp))}` : ""}`;
+    ui["user-preview-text"].textContent = entry?.preview ?? (locating ? "Locating question…" : view.dragging ? "Release to jump" : "Loading preview…");
+    ui["user-message-preview"].hidden = false;
+    this.position();
+  }
+  private previewOrdinal(ordinal: number, fetch = true) {
+    if (ordinal !== view.previewOrdinal) { this.intent++; this.pendingWindow = null; }
+    setView("previewOrdinal", ordinal);
+    const entry = this.entry(ordinal);
+    this.preview(entry);
+    clearTimeout(this.previewTimer);
+    if (!entry && fetch) {
+      const intent = this.intent;
+      this.previewTimer = setTimeout(() => this.queueWindow({
+        offset: this.offset(ordinal), q: "", ordinal, show: false, commit: false, intent,
+      }), 180);
+    }
+  }
+  private confirm(ordinal: number) {
+    clearTimeout(this.previewTimer);
+    const entry = this.entry(ordinal);
+    if (entry) { this.choose(entry.sequence); return; }
+    this.preview(undefined, true);
+    this.queueWindow({ offset: this.offset(ordinal), q: "", ordinal, show: false, commit: true, intent: ++this.intent });
+  }
+
+  pointerDown(event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0) return;
+    if (!this.overview) { event.preventDefault(); this.setOpen(true); return; }
+    if (!this.overview.total) return;
+    event.preventDefault();
+    if (view.open) this.setOpen(false, false);
+    this.track.focus({ preventScroll: true });
+    const rect = this.track.getBoundingClientRect();
+    this.drag = { id: event.pointerId, top: rect.top, height: rect.height, total: this.overview.total, start: event.clientY, moved: false };
+    this.track.setPointerCapture(event.pointerId);
+    setView("dragging", true);
+    this.previewY = event.clientY;
+    this.previewOrdinal(ordinalAtPosition(event.clientY, rect.top, rect.height, this.overview.total), false);
+  }
+  pointerMove(event: PointerEvent) {
+    if (!this.overview?.total || event.pointerType === "touch" && !this.drag) return;
+    this.pointerY = event.clientY;
+    if (this.drag) this.drag.moved ||= Math.abs(event.clientY - this.drag.start) > 4;
+    if (this.pointerFrame) return;
+    this.pointerFrame = requestAnimationFrame(() => {
+      this.pointerFrame = 0;
+      const rect = this.drag ?? this.track.getBoundingClientRect();
+      const total = this.drag?.total ?? this.overview?.total ?? 0;
+      if (!total) return;
+      this.previewY = this.pointerY;
+      this.previewOrdinal(ordinalAtPosition(this.pointerY, rect.top, rect.height, total));
+    });
+  }
+  pointerUp(event: PointerEvent) {
+    const drag = this.drag;
+    if (!drag || drag.id !== event.pointerId) return;
+    cancelAnimationFrame(this.pointerFrame); this.pointerFrame = 0;
+    const ordinal = ordinalAtPosition(event.clientY, drag.top, drag.height, drag.total);
+    this.drag = null;
+    if (this.track.hasPointerCapture(event.pointerId)) this.track.releasePointerCapture(event.pointerId);
+    setView({ dragging: false, previewOrdinal: ordinal });
+    if (drag.moved || drag.total <= view.buckets.length) this.confirm(ordinal);
+    else this.setOpen(true);
+    if (this.deferredOverview) { const next = this.deferredOverview; this.deferredOverview = null; this.publishOverview(next); }
+  }
+  pointerCancel() {
+    if (!this.drag) return;
+    const id = this.drag.id;
+    this.drag = null;
+    if (this.track.hasPointerCapture(id)) this.track.releasePointerCapture(id);
+    this.intent++; this.pendingWindow = null;
+    cancelAnimationFrame(this.pointerFrame); this.pointerFrame = 0;
+    setView("dragging", false);
+    this.hidePreview();
+    if (this.deferredOverview) { const next = this.deferredOverview; this.deferredOverview = null; this.publishOverview(next); }
+  }
+  pointerLeave() { if (!this.drag) this.hideTimer = setTimeout(() => this.hidePreview(), 140); }
+  keyDown(event: KeyboardEvent) {
+    const total = this.overview?.total;
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this.intent++; this.pendingWindow = null; this.hidePreview(); return; }
+    if (!total && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.setOpen(true); return; }
+    if (!total) return;
+    const current = view.previewOrdinal ?? this.currentOrdinal();
+    let ordinal = current;
+    if (event.key === "ArrowUp") ordinal--;
+    else if (event.key === "ArrowDown") ordinal++;
+    else if (event.key === "PageUp") ordinal -= Math.max(1, Math.floor(total / 20));
+    else if (event.key === "PageDown") ordinal += Math.max(1, Math.floor(total / 20));
+    else if (event.key === "Home") ordinal = 1;
+    else if (event.key === "End") ordinal = total;
+    else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.confirm(current); return; }
+    else return;
+    event.preventDefault();
+    this.previewY = this.track.getBoundingClientRect().top + this.track.clientHeight * (ordinal - 1) / Math.max(1, total - 1);
+    this.previewOrdinal(Math.max(1, Math.min(total, ordinal)));
+  }
+
+  choose(sequence: number) {
+    this.setOpen(false, false);
+    this.hidePreview();
+    void this.timeline.jump(sequence);
+  }
+
+  renderMarker(entry: UserMessageItem, existing: HTMLElement | null) {
+    const ordinal = "ordinal" in entry && typeof entry.ordinal === "number" ? `#${entry.ordinal} · ` : "";
+    const timestamp = entry.timestamp && Number.isFinite(Date.parse(entry.timestamp)) ? date.format(new Date(entry.timestamp)) : "Time unavailable";
+    const marker = this.timeline.render.marker({ ...entry, time: { label: ordinal + timestamp, ...(entry.timestamp ? { dateTime: entry.timestamp } : {}) } }, existing, {
+      jump: sequence => this.choose(sequence), preview: () => {}, hide: () => {},
+    });
+    if (this.isCurrent(entry)) marker.setAttribute("aria-current", "location");
+    else marker.removeAttribute("aria-current");
+    return marker;
+  }
+
+  private isCurrent(entry: UserMessageItem, position?: number) {
+    const sequence = view.currentSequence;
+    if (sequence === null || entry.sequence > sequence) return false;
+    if (entry.sequence === sequence || entry.id === this.timeline.currentUser?.id) return true;
+    const rows = this.timeline.userList.items;
+    const index = position ?? rows.findIndex(row => row.id === entry.id);
+    const next = index < 0 ? undefined : rows[index + 1];
+    return "ordinal" in entry && typeof entry.ordinal === "number" &&
+      (entry.ordinal === this.overview?.total || Boolean(next && "ordinal" in next &&
+        next.ordinal === entry.ordinal + 1 && sequence < next.sequence));
+  }
+
+  position() {
+    if (!this.timeline.visible) return;
+    const preview = this.timeline.ui["user-message-preview"];
+    if (!view.open && preview.hidden) return;
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0, bottom = top + (viewport?.height ?? innerHeight);
+    const rect = this.track.getBoundingClientRect();
+    if (view.open) {
+      const history = this.timeline.ui.events.getBoundingClientRect();
+      const chrome = [".user-index-heading", ".user-index-search", ".user-index-paging", ".navigation-error"]
+        .reduce((height, selector) => height + (this.panel.querySelector<HTMLElement>(selector)?.offsetHeight ?? 0), 0);
+      const rows = this.timeline.userList.items.length || (view.matched === null && (view.loading || view.query) ? 4 : 1);
+      const height = Math.min(420, bottom - top - 16, Math.max(140, history.height - 16), Math.max(140, chrome + rows * 78));
+      const lower = Math.min(bottom - 8, Math.max(history.bottom - 8, top + height + 8));
+      this.panel.style.setProperty("--user-index-height", `${height}px`);
+      this.panel.style.left = `${Math.max(8, Math.min(rect.left - this.panel.offsetWidth - 8, innerWidth - this.panel.offsetWidth - 8))}px`;
+      this.panelTop = Math.max(top + 8, Math.min(this.panelTop ?? (this.previewY || rect.top), lower - height));
+      this.panel.style.top = `${this.panelTop}px`;
+    }
+    if (!preview.hidden) {
+      const width = Math.min(320, Math.max(120, rect.left - 16));
+      preview.style.width = `${width}px`;
+      preview.style.left = `${Math.max(8, rect.left - width - 8)}px`;
+      preview.style.top = `${Math.max(top + 8, Math.min((this.previewY || rect.top) - 24, bottom - preview.offsetHeight - 8))}px`;
+    }
+  }
+  hidePreview() {
+    clearTimeout(this.hideTimer); clearTimeout(this.previewTimer);
+    this.timeline.ui["user-message-preview"].hidden = true;
+    this.timeline.ui["user-preview-text"].textContent = "";
+    this.timeline.ui["user-preview-time"].textContent = "";
+    setView("previewOrdinal", null);
+  }
+}

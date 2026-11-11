@@ -4,9 +4,10 @@ import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 const title = "Long recorded workspace title ".repeat(12);
 const cwd = "/workspace/" + "deeply-nested-directory/".repeat(70) + "project";
 async function openInspector(page) {
-  if (page.viewportSize().width <= 820) await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#inspector-toggle").click();
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
+  await page.locator("#inspector-dialog").evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 }
 test.beforeEach(async ({ request }) => {
   for (const [action, data] of [["reset", {}], ["session", { id: PAYMENTS, patch: { title, cwd } }]]) {
@@ -29,7 +30,6 @@ for (const viewport of [{ width: 1440, height: 800 }, { width: 390, height: 844 
       const top = (await close.boundingBox()).y;
       await expect(page.locator("#inspector-session-title")).toHaveText(title.trim());
       await expect(page.locator("#target-path")).toHaveText(cwd);
-      await page.locator(".identity-details > summary").click();
       await page.locator("#copy-session").click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAYMENTS);
       expect(await page.locator("#session-inspector").evaluate(element => element.scrollTop)).toBeGreaterThan(0);

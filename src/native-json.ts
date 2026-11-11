@@ -38,8 +38,10 @@ export class NativeJsonLimitError extends Error {}
 
 type Mode = "discard" | "root" | "data" | "scalar" | "detail" | "redacted" | "result" |
   "error" | "user" | "tool-description" | "permission" | "content" | "text-value" | "text-object" |
-  "tag" | "identifier" | "phase" | "private-type" | "attachments";
-interface Slot { mode: Mode; limit: number; contentDepth: number; detailDepth: number }
+  "tag" | "identifier" | "phase" | "private-type" | "attachments" | "attachment" | "binary";
+type CitationMode = "citations" | "citation-sources" | "citation-source" | "citation-spans" | "citation-span" | "citation-refs" | "citation-ref" | "citation-value";
+interface Slot { mode: Mode | CitationMode; limit: number; contentDepth: number; detailDepth: number; attachmentIndex?: number }
+export interface NativeBinaryRead { maxChars: number; attachmentIndex?: number }
 interface TextInfo { prefix: string; length: number; attachments: number; hasText: boolean }
 interface Built {
   value: unknown;
@@ -59,6 +61,7 @@ interface Frame {
   type: unknown;
   text?: TextInfo;
   message?: TextInfo;
+  taskSummary?: TextInfo;
   attachments: number;
   keys?: Set<string>;
   keySensitive?: boolean;
@@ -84,7 +87,9 @@ const dataFields = new Set([
   "requestId", "resolvedByHook", "permissionRequest", "aborted", "errorType", "errorCode", "message",
   "statusCode", "shutdownType", "errorReason", "title", "newModel", "previousModel", "model", "selectedModel",
   "modelName", "user", "agentId", "agentName", "agentDisplayName", "agentDescription", "parentId",
-  "agentType", "executionMode", "resumable", "multiTurn", "contextTier", "reasoningEffort", "cancelled", "durationMs",
+  "agentType", "executionMode", "resumable", "multiTurn", "contextTier", "reasoningEffort", "cancelled", "durationMs", "citations",
+  "assetId", "mimeType", "byteLength", "type", "data",
+  "parentAgentTaskId", "summary",
 ]);
 const identifiers = new Set(["agentId", "parentId", "parentToolCallId", "toolCallId"]);
 const names = new Set(["model", "selectedModel", "newModel", "previousModel", "modelName", "toolName",
@@ -141,11 +146,14 @@ class NativeRecordBuilder {
   private scalar: Scalar | undefined;
   private result: unknown;
   private message: NativeMessageInfo | undefined;
+  private taskSummary: NativeMessageInfo | undefined;
   private truncated = false;
   private redacted = false;
+  private citationChars = 0;
   private readonly lookahead: number;
 
-  constructor(private readonly details: boolean, private readonly secrets: readonly string[], private readonly build: boolean) {
+  constructor(private readonly details: boolean, private readonly secrets: readonly string[], private readonly build: boolean,
+    private readonly binary?: NativeBinaryRead) {
     this.lookahead = Math.max(512, ...secrets.map((secret) => secret.length));
   }
 
@@ -156,7 +164,7 @@ class NativeRecordBuilder {
         if (this.frames.length >= NATIVE_JSON_MAX_DEPTH) throw new NativeJsonLimitError("Native JSON nesting limit exceeded");
         const slot = this.slot();
         const kind = token.name === "startArray" ? "array" : "object";
-        const keep = !["discard", "redacted", "content", "text-value", "text-object", "attachments"].includes(slot.mode);
+        const keep = !["discard", "redacted", "content", "text-value", "text-object"].includes(slot.mode);
         this.frames.push({
           slot, kind, value: keep ? kind === "array" ? [] : Object.create(null) as Record<string, unknown> : undefined,
           key: "", keyLength: 0, count: 0, summary: emptyText(), type: undefined, attachments: 0,
@@ -200,7 +208,7 @@ class NativeRecordBuilder {
             : /analysis|thinking|reasoning/i.test(next);
           scalar.policyTail = next.slice(-32);
         }
-        const rawTag = ["identifier", "tag", "phase", "private-type"].includes(scalar.slot.mode);
+        const rawTag = ["identifier", "tag", "phase", "private-type", "binary"].includes(scalar.slot.mode);
         const limit = scalar.kind === "key" ? 257 : scalar.kind === "number" ? 0 :
           scalar.slot.limit + (scalar.slot.limit && !rawTag ? this.lookahead + 1 : 0);
         if (scalar.prefix.length < limit) scalar.prefix += token.value.slice(0, limit - scalar.prefix.length);
@@ -229,6 +237,7 @@ class NativeRecordBuilder {
           : scalar.prefix;
         if (scalar.slot.mode === "redacted") value = "[redacted]";
         else if (scalar.slot.mode === "discard") value = undefined;
+        else if (scalar.slot.mode === "binary" && scalar.length > scalar.slot.limit) value = undefined;
         else if (scalar.slot.mode === "phase" && (scalar.private || /[^a-z](analysis|thinking|reasoning)$/i.test(
           (scalar.length === scalar.policyTail?.length ? " " : "") + (scalar.policyTail ?? ""),
         ))) value = "analysis";
@@ -250,9 +259,10 @@ class NativeRecordBuilder {
   }
 
   finish(): ParsedNativeRecord {
+    const message = object(this.result) && this.result.type === "session.task_complete" ? this.taskSummary : this.message;
     return {
       event: this.result,
-      ...(this.message ? { message: this.message } : {}),
+      ...(message ? { message } : {}),
       ...(this.truncated ? { detailsTruncated: true } : {}),
       ...(this.redacted ? { detailsRedacted: true } : {}),
     };
@@ -267,7 +277,7 @@ class NativeRecordBuilder {
     };
     return count(this.result) + (this.scalar?.prefix.length ?? 0) + (this.scalar?.number?.retainedChars() ?? 0) + this.frames.reduce((sum, frame) =>
       sum + count(frame.value) + frame.key.length + frame.summary.prefix.length +
-        (frame.text?.prefix.length ?? 0) + (frame.message?.prefix.length ?? 0) +
+        (frame.text?.prefix.length ?? 0) + (frame.message?.prefix.length ?? 0) + (frame.taskSummary?.prefix.length ?? 0) +
         [...(frame.keys ?? [])].reduce((total, key) => total + key.length, 0), 0);
   }
 
@@ -277,7 +287,7 @@ class NativeRecordBuilder {
     if (!parent) return { ...discard(), mode: "root" };
     const key = parent.key;
     const mode = parent.slot.mode;
-    const scalar = (limit = 4096, next: Mode = "scalar"): Slot => ({ ...discard(), mode: next, limit });
+    const scalar = (limit = 4096, next: Mode | CitationMode = "scalar"): Slot => ({ ...discard(), mode: next, limit });
     if (mode === "discard" || mode === "redacted" || parent.keyLength > 256) return discard();
     if (mode === "content") {
       if (parent.kind === "array") return parent.slot.contentDepth >= 4 ? discard() :
@@ -287,7 +297,13 @@ class NativeRecordBuilder {
       return discard();
     }
     if (mode === "text-value" || mode === "text-object") return key === "value" ? { ...parent.slot, mode: "text-object" } : discard();
-    if (mode === "attachments" || mode === "scalar" || mode === "tag" || mode === "identifier" || mode === "phase" || mode === "private-type") return discard();
+    if (mode === "attachments") return parent.kind === "array" && parent.count < 16
+      ? { ...scalar(0, "attachment"), attachmentIndex: parent.count } : discard();
+    if (mode === "attachment") {
+      if (key === "data") return this.binary && this.binary.attachmentIndex === parent.slot.attachmentIndex ? scalar(this.binary.maxChars, "binary") : discard();
+      return ["type", "mimeType", "displayName", "assetId", "byteLength", "omittedReason"].includes(key) ? scalar(256) : discard();
+    }
+    if (mode === "scalar" || mode === "binary" || mode === "tag" || mode === "identifier" || mode === "phase" || mode === "private-type") return discard();
     if (mode === "root") {
       if (key === "data") return scalar(0, "data");
       if (["id", "type", "timestamp"].includes(key)) return scalar(129, "identifier");
@@ -296,7 +312,13 @@ class NativeRecordBuilder {
     }
     if (mode === "data") {
       if (!dataFields.has(key)) return discard();
-      if (key === "content") return scalar(messageLimit, "content");
+      if (key === "data") return this.binary && this.binary.attachmentIndex === undefined ? scalar(this.binary.maxChars, "binary") : discard();
+      if (key === "citations") {
+        this.citationChars = 0;
+        if (object(parent.value)) delete parent.value.citations;
+        return scalar(0, "citations");
+      }
+      if (key === "content" || key === "summary") return scalar(messageLimit, "content");
       if (key === "phase") return scalar(129, "phase");
       if (key === "attachments") return scalar(0, "attachments");
       if (key === "arguments") {
@@ -310,6 +332,19 @@ class NativeRecordBuilder {
       if (key === "permissionRequest") return scalar(0, "permission");
       return scalar(identifiers.has(key) ? 257 : names.has(key) ? 512 : 4096, identifiers.has(key) ? "identifier" : "scalar");
     }
+    if (mode === "citations") return parent.kind !== "object" ? discard() :
+      key === "sources" ? scalar(0, "citation-sources") : key === "spans" ? scalar(0, "citation-spans") : discard();
+    if (mode === "citation-sources") return parent.kind === "array" && parent.count < 32 ? scalar(0, "citation-source") : discard();
+    if (mode === "citation-spans") return parent.kind === "array" && parent.count < 64 ? scalar(0, "citation-span") : discard();
+    if (mode === "citation-refs") return parent.kind === "array" && parent.count < 8 ? scalar(0, "citation-ref") : discard();
+    if (mode === "citation-span" && parent.kind === "object") return key === "references" ? scalar(0, "citation-refs") :
+      ["startIndex", "endIndex"].includes(key) ? scalar(0) : discard();
+    if ((mode === "citation-source" || mode === "citation-ref") && parent.kind === "object") {
+      const limit = mode === "citation-ref" ? key === "sourceId" ? 256 : 0 :
+        key === "id" ? 256 : key === "url" ? 4096 : key === "title" ? 512 : key === "path" ? 1024 : key === "provider" ? 64 : 0;
+      return limit && this.citationChars + limit <= 32768 ? scalar(limit, "citation-value") : discard();
+    }
+    if (mode === "citation-value") return discard();
     if (mode === "result") return key === "content" || key === "detailedContent" ? scalar(toolLimit, "content") : discard();
     if (mode === "error") return key === "message" && this.details ? scalar(toolLimit) : discard();
     if (mode === "user") return ["login", "displayName", "host"].includes(key) ? scalar(1024) : discard();
@@ -358,7 +393,7 @@ class NativeRecordBuilder {
       this.redacted = true;
       return { kind: frame.kind, value: undefined };
     }
-    if (mode === "attachments") return { kind: frame.kind, value: undefined, count: frame.kind === "array" ? frame.count : 0 };
+    if (mode === "attachments") return { kind: frame.kind, value: frame.value, count: frame.kind === "array" ? frame.count : 0 };
     if (mode === "content") {
       let text = frame.summary;
       if (frame.kind === "object") text = textTypes.has(String(frame.type)) ? frame.text ?? emptyText() :
@@ -378,6 +413,12 @@ class NativeRecordBuilder {
         redacted: false,
         hasText: frame.message.hasText,
       } : undefined;
+      this.taskSummary = frame.taskSummary ? {
+        sourceLength: frame.taskSummary.length,
+        truncated: frame.taskSummary.length > frame.taskSummary.prefix.length,
+        redacted: false,
+        hasText: frame.taskSummary.hasText,
+      } : undefined;
     }
     return { kind: frame.kind, value: frame.value };
   }
@@ -396,16 +437,28 @@ class NativeRecordBuilder {
     } else if (frame.slot.mode === "data" && key === "content" && object(frame.value)) {
       frame.message = built.text ?? emptyText();
       frame.value.content = frame.message.prefix;
+    } else if (frame.slot.mode === "data" && key === "summary" && object(frame.value)) {
+      if (built.kind === "string" && built.text) frame.taskSummary = built.text;
+      else delete frame.taskSummary;
+      frame.value.summary = frame.taskSummary?.prefix;
     } else if (frame.slot.mode === "data" && key === "attachments") {
       frame.attachments = built.count ?? 0;
+      if (object(frame.value) && Array.isArray(built.value)) frame.value.attachments = built.value;
     } else if (slot.mode !== "discard" && frame.value !== undefined) {
       let value = built.value;
+      if (slot.mode === "citation-value") {
+        if (built.kind !== "string" || (built.text?.length ?? 0) > slot.limit) value = undefined;
+        else {
+          this.citationChars += (value as string).length;
+          if (["id", "sourceId", "url"].includes(key) && textSnapshot(value as string, this.secrets, slot.limit).redacted) value = undefined;
+        }
+      }
       if (frame.slot.mode === "result" && built.text) {
         const snapshot = textSnapshot(built.text.prefix, this.secrets, toolLimit);
         this.truncated ||= snapshot.truncated || built.text.length > built.text.prefix.length;
         this.redacted ||= snapshot.redacted;
         value = built.kind === "string" ? snapshot.text : [{ type: "text", text: snapshot.text }];
-      } else if (typeof value === "string" && !["content", "tag", "identifier", "phase", "private-type"].includes(slot.mode)) {
+      } else if (typeof value === "string" && !["content", "tag", "identifier", "phase", "private-type", "binary"].includes(slot.mode)) {
         const snapshot = textSnapshot(value, this.secrets, slot.limit || 4096);
         if (this.details && (["detail", "error", "result"].includes(frame.slot.mode) || ["detail", "error", "result"].includes(slot.mode))) {
           this.truncated ||= snapshot.truncated || (built.text?.length ?? 0) > value.length;
@@ -445,6 +498,7 @@ export class NativeRecordDecoder {
     private readonly build: boolean,
     private readonly details: boolean,
     private readonly secrets: readonly string[],
+    private readonly binary?: NativeBinaryRead,
   ) {}
 
   footprint(): NativeJsonFootprint {
@@ -460,7 +514,7 @@ export class NativeRecordDecoder {
       return;
     }
     if (!this.stream) {
-      this.builder = new NativeRecordBuilder(this.details, this.secrets, this.build);
+      this.builder = new NativeRecordBuilder(this.details, this.secrets, this.build, this.binary);
       this.decoder = new TextDecoder("utf-8", { fatal: true });
       this.stream = parser.asStream({ packValues: false, streamValues: true, writableHighWaterMark: NATIVE_JSON_CHUNK_BYTES });
       this.stream.on("data", (token: Token) => {

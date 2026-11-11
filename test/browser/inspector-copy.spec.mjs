@@ -6,14 +6,10 @@ async function control(request, action, data = {}) {
   expect(response.ok()).toBe(true);
 }
 async function openInspector(page) {
-  if (page.viewportSize().width <= 820) await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#inspector-toggle").click();
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
-}
-async function identity(page) {
-  if (!(await page.locator(".identity-details").evaluate(element => element.open))) {
-    await page.locator(".identity-details > summary").click();
-  }
+  await page.locator("#inspector-dialog").evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 }
 async function login(page) {
   await page.goto("/");
@@ -39,7 +35,6 @@ for (const width of [1440, 844, 390, 320]) {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(cwd);
       await expect(page.locator("#workspace-copy-feedback")).toHaveText("Workspace path copied");
       await expect(page.locator("#toast")).toBeHidden();
-      await identity(page);
       await page.locator("#copy-session").click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAYMENTS);
       await expect(page.locator("#session-copy-feedback")).toHaveText("Session ID copied");
@@ -54,9 +49,12 @@ for (const width of [1440, 844, 390, 320]) {
 
 test("clipboard denial is inside the inspector and absent workspace data has no copy action", async ({ page, request }) => {
   await login(page);
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-    writeText: async () => { throw new DOMException("Synthetic denial", "NotAllowedError"); },
-  } }));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async () => { throw new DOMException("Synthetic denial", "NotAllowedError"); },
+    } });
+    document.execCommand = () => false;
+  });
   await page.locator("#copy-workspace").click();
   await expect(page.locator("#workspace-copy-feedback")).toContainText("Clipboard access was denied");
   await expect(page.locator("#toast")).toBeHidden();
@@ -68,7 +66,6 @@ test("clipboard denial is inside the inspector and absent workspace data has no 
 
 test("late copy feedback cannot cross close/reopen or a changed workspace binding", async ({ page, request }) => {
   await login(page);
-  await identity(page);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: () => new Promise(resolve => { window.finishInspectorCopy = resolve; }),
   } }));
@@ -87,7 +84,6 @@ test("late copy feedback cannot cross close/reopen or a changed workspace bindin
 
 test("a newer copy owns the feedback when clipboard completions arrive late", async ({ page }) => {
   await login(page);
-  await identity(page);
   await page.evaluate(() => {
     window.inspectorCopies = [];
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {

@@ -3,10 +3,13 @@ import type { JoinedSession } from "./runtime.mjs";
 
 type InputCapabilities = NonNullable<Registration["capabilities"]["input"]>;
 export class InputRejected extends Error {}
+export function modelReasoningOptions(model: unknown): { supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string };
 export function promptSyntaxError(text: string): string | undefined;
-export function inputCapabilities(session: JoinedSession): Promise<InputCapabilities>;
+export function visibleSlashCommands<T extends { name: string }>(commands: T[]): T[];
+export function responseIdentity(command: Extract<Command, { kind: "respond" }>): unknown[];
+export function inputCapabilities(session: JoinedSession, timeoutMs?: number): Promise<InputCapabilities>;
 export function validateInput(command: Command, capabilities: InputCapabilities): { name: string; input: string } | undefined;
 export function promptMode(session: JoinedSession, requested: InputMode | undefined, activity: string): Promise<"enqueue" | "immediate">;
 export function dispatchSlash(
-  session: JoinedSession, parsed: { name: string; input: string }, capabilities: InputCapabilities, activity: string,
+  session: JoinedSession, parsed: { name: string; input: string }, capabilities: InputCapabilities, activity: string, signal?: AbortSignal,
 ): Promise<{ status: "accepted" | "completed"; output: string }>;

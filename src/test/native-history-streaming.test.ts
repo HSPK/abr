@@ -58,6 +58,25 @@ async function fixture(context: TestContext, secrets: string[] = []) {
   return { home, directory, path, reader, session, enableDetails() { details = true; } };
 }
 
+test("large late-header task summaries retain message hydration, redaction and bounded length metadata", async context => {
+  const f = await fixture(context, ["completion-secret"]);
+  const id = randomUUID(), prefix = "## Result completion-secret ";
+  await appendParts(f.path, ['{"data":{"summary":"', prefix, { unit: "x", repeat: MiB },
+    '","success":true,"content":"Unrelated content"}', headers(id, "session.task_complete")]);
+  const page = (await f.reader.read(f.session, { operation: "history", options: { compact: true } })).data as HistoryPage;
+  assert.equal(page.events.length, 1);
+  const message = page.events[0]!.event;
+  assert.equal(message.type, "assistant.message");
+  assert.equal(message.data.contentTruncated, true);
+  assert.equal(message.data.fullContentLength, prefix.length + MiB);
+  assert.match(String(message.data.content), /^## Result \[redacted\]/);
+  assert.equal(message.data.contentRedacted, true);
+  const full = (await f.reader.read(f.session, { operation: "event", eventId: id })).data as StoredEvent;
+  assert.equal(String(full.event.data.content).length, 65536);
+  assert.equal(full.event.data.fullContentLength, prefix.length + MiB);
+  assert.doesNotMatch(JSON.stringify(full), /completion-secret|Unrelated content/);
+});
+
 test("10MiB/24MiB late-header records preserve every history surface and bounded gated tool details", async (context) => {
   const f = await fixture(context);
   const before = event("user.message", { content: "Visible request before the large records" });
@@ -79,12 +98,22 @@ test("10MiB/24MiB late-header records preserve every history surface and bounded
   assert.ok(completeBytes > 23 * MiB);
   const original = await stat(f.path);
   const reply = await f.reader.read(f.session, { operation: "history", options: { compact: true } });
-  const page = reply.data as HistoryPage;
+  let page = reply.data as HistoryPage;
+  const collected = [...page.events];
+  for (let reads = 0; page.hasMore; reads++) {
+    assert.ok(reads < 10);
+    const previous = page.cursor;
+    page = (await f.reader.read(f.session, { operation: "history", historyEpoch: reply.historyEpoch,
+      options: { compact: true, after: previous } })).data as HistoryPage;
+    assert.ok(page.cursor > previous);
+    collected.push(...page.events);
+  }
+  page = { ...page, events: collected };
   const ids = [before.id, startId, completeId, after.id];
   assert.deepEqual(page.events.map((item) => item.event.id), ids);
   assert.deepEqual(page.events.map((item) => item.sequence), [1, firstBytes + 1, firstBytes + startBytes + 1, firstBytes + startBytes + completeBytes + 1]);
   assert.equal(page.hasMore, false);
-  assert.equal(page.highWatermark, page.events.at(-1)?.sequence);
+  assert.equal(page.highWatermark, original.size);
   assert.equal(page.events[2]?.event.data.toolName, "fixture-bash");
   assert.doesNotMatch(JSON.stringify(reply), /never-display-binary|payload/);
   assert.ok(Buffer.byteLength(JSON.stringify(reply)) < HISTORY_REPLY_BUDGET);
@@ -340,7 +369,7 @@ test("private late tool roles, malformed streamed JSON and structural limits fai
   assert.match(detail.tool?.arguments ?? "", /safe/);
   assert.equal(detail.tool?.detailsRedacted, true);
   await appendParts(f.path, ['{"unknown":"', { unit: "m", repeat: 9 * MiB }, '",invalid}\n']);
-  await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), (error) => {
+  await assert.rejects(f.reader.read(f.session, { operation: "history", options: { tail: true } }), (error) => {
     assert.ok(error instanceof HistorySourceError);
     assert.equal(error.code, "history_unavailable");
     assert.doesNotMatch(error.message, /private-instruction|",invalid/);
@@ -416,7 +445,7 @@ test("four readers stream 24MiB values under a constrained heap without full-rec
   assert.ok(measured.rssGrowth < 96 * MiB);
   assert.ok(measured.stats.maxBufferedRecordBytes <= NATIVE_JSON_BUFFER_BYTES);
   assert.ok(measured.stats.maxRetainedRecordChars < 256 * 1024);
-  assert.ok(measured.stats.streamedRecords >= 5);
+  assert.equal(measured.stats.streamedRecords, 4);
   context.diagnostic(`Streaming footprint: heap=${Math.ceil(measured.peakHeap / MiB)}MiB, external growth=${Math.ceil(measured.externalGrowth / MiB)}MiB, RSS growth=${Math.ceil(measured.rssGrowth / MiB)}MiB`);
   assert.deepEqual(await readdir(f.directory), ["events.jsonl"]);
 });

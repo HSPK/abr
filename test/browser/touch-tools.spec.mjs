@@ -20,6 +20,8 @@ async function geometry(page) {
         badges[index].height - parseFloat(wrapper.style.paddingTop) - parseFloat(wrapper.style.paddingBottom)))),
       tail: viewport.getBoundingClientRect().bottom - badges.at(-1).bottom,
       bottom: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
+      oldest: Number(viewport.dataset.oldestSequence),
     };
   });
 }
@@ -29,21 +31,29 @@ test.beforeEach(async ({ request }) => {
   expect(response.ok()).toBe(true);
 });
 
-for (const viewport of [{ width: 844, height: 390 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 844 }]) {
+for (const viewport of [{ width: 1440, height: 1000 }, { width: 844, height: 390 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 844 }]) {
   test.describe(`touch tool geometry at ${viewport.width}px`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
-    test("short and long capsule targets remain touch-sized with exact wrapping and reachable tail", async ({ page }, info) => {
+    test("short and long capsules keep desktop sizing with exact wrapping and reachable tail", async ({ page }, info) => {
       await login(page);
-      await expect.poll(async () => (await geometry(page)).height).toBe(44);
+      await expect.poll(async () => (await geometry(page)).height).toBe(28);
+      await expect.poll(async () => {
+        const current = await geometry(page);
+        return current.scrollable ? Math.abs(current.tail - 32) < 1 : current.oldest === 1 && current.tail >= 31;
+      }).toBe(true);
       const before = await geometry(page);
-      expect(before.width).toBeGreaterThanOrEqual(44);
+      expect(before.width).toBeLessThan(44);
       expect(before.error).toBeLessThan(1);
-      expect(Math.abs(before.tail - 36)).toBeLessThan(1);
+      if (before.scrollable) expect(Math.abs(before.tail - 32)).toBeLessThan(1);
+      else expect(before.tail).toBeGreaterThanOrEqual(31);
       expect(before.bottom).toBeLessThanOrEqual(1);
       await page.locator("#events .tool-badge").last().tap();
       await expect(page.locator("#tool-dialog")).toBeVisible();
       await page.locator("#tool-dialog-close").click();
-      await expect.poll(async () => Math.abs((await geometry(page)).tail - 36)).toBeLessThan(1);
+      await expect.poll(async () => {
+        const current = await geometry(page);
+        return current.scrollable ? Math.abs(current.tail - 32) < 1 : current.tail >= 31;
+      }).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("touch-capsules.png"), fullPage: true });
     });
@@ -56,7 +66,25 @@ test("fine-pointer desktop keeps compact capsule geometry", async ({ page }) => 
   expect((await geometry(page)).width).toBeLessThan(44);
 });
 
-test("input capability changes remeasure capsules without losing the visible reading anchor", async ({ page, context }) => {
+test("touch capability and screen density do not change the same desktop capsule", async ({ browser }) => {
+  const measurements = [];
+  for (const options of [{ hasTouch: false, deviceScaleFactor: 1 }, { hasTouch: true, deviceScaleFactor: 1 }, { hasTouch: true, deviceScaleFactor: 2 }]) {
+    const context = await browser.newContext({ baseURL: "http://127.0.0.1:18789", viewport: { width: 1440, height: 1000 }, ...options });
+    try {
+      const page = await context.newPage();
+      await login(page);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      measurements.push(await page.locator('.tool-call[data-tool-call-id="dense-319"] .tool-badge').evaluate(element => {
+        const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
+        return { width: rect.width, height: rect.height, font: style.font, padding: style.padding };
+      }));
+    } finally { await context.close(); }
+  }
+  expect(measurements[1]).toEqual(measurements[0]);
+  expect(measurements[2]).toEqual(measurements[0]);
+});
+
+test("input capability changes do not enlarge capsules or move the visible reading anchor", async ({ page, context }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await login(page);
   const viewport = page.locator("#events");
@@ -72,7 +100,7 @@ test("input capability changes remeasure capsules without losing the visible rea
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(true);
   const tool = page.locator(`.tool-call[data-tool-call-id="${anchor.id}"]`);
-  await expect(tool.locator(".tool-badge")).toHaveCSS("min-height", "44px");
+  await expect(tool.locator(".tool-badge")).toHaveCSS("min-height", "28px");
   await expect.poll(() => tool.evaluate((element, previous) =>
     Math.abs(element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top - previous), anchor.offset)).toBeLessThan(1);
   expect((await geometry(page)).error).toBeLessThan(1);

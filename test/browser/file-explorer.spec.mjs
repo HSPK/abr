@@ -1,0 +1,262 @@
+import { test, expect } from "@playwright/test";
+import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
+import { newMachineTab, openMachine } from "./panels.mjs";
+
+async function login(page) {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#message").fill("Preserved during file browsing");
+  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
+  await newMachineTab(page, "files");
+  await expect(page.getByRole("treeitem", { name: "src", exact: true })).toBeVisible();
+}
+test.beforeEach(async ({ request }) => {
+  const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
+  expect(response.ok()).toBe(true);
+});
+test("nested directory expansion retains row identity and geometry when earlier siblings change", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await login(page);
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  const src = page.getByRole("treeitem", { name: "src", exact: true });
+  await src.click();
+  await page.getByRole("treeitem", { name: "nested", exact: true }).click();
+  await page.getByRole("treeitem", { name: "deeper", exact: true }).click();
+  await expect(page.getByRole("treeitem", { name: "leaf.txt", exact: true })).toBeVisible();
+  const leafId = await page.getByRole("treeitem", { name: "leaf.txt", exact: true }).getAttribute("id");
+  for (let count = 0; count < 3; count++) {
+    await page.getByRole("treeitem", { name: "assets", exact: true }).click();
+    await expect(page.getByRole("treeitem", { name: "colors.css", exact: true })).toBeVisible();
+    await expect(page.getByRole("treeitem", { name: "leaf.txt", exact: true })).toHaveAttribute("id", leafId);
+    await page.getByRole("treeitem", { name: "assets", exact: true }).click();
+    await src.click();
+    await expect(page.getByRole("treeitem", { name: "leaf.txt", exact: true })).toHaveCount(0);
+    await src.click();
+    await expect(page.getByRole("treeitem", { name: "leaf.txt", exact: true })).toBeVisible();
+  }
+  const boxes = await tree.getByRole("treeitem").evaluateAll(items => items.map(item => ({
+    top: item.getBoundingClientRect().top, height: item.getBoundingClientRect().height, id: item.id,
+  })));
+  expect(new Set(boxes.map(box => box.id)).size).toBe(boxes.length);
+  for (let index = 1; index < boxes.length; index++) expect(boxes[index].top - boxes[index - 1].top).toBe(28);
+  await page.getByRole("treeitem", { name: "leaf.txt", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("Deep file preview");
+  expect(errors).toEqual([]);
+});
+for (const width of [1440, 390]) test(`lazy tree and rg results open the exact source line at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript(() => {
+    window.__styleViolations = [];
+    document.addEventListener("securitypolicyviolation", event => {
+      if (event.effectiveDirective.startsWith("style-src")) window.__styleViolations.push(event.blockedURI);
+    });
+  });
+  await login(page);
+  await expect(page.locator(".file-table")).toHaveCount(0);
+  const folder = page.getByRole("treeitem", { name: "src", exact: true });
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("treeitem", { name: "note.txt", exact: true })).toBeVisible();
+  await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("Nested file preview");
+  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  await page.getByRole("button", { name: "Search files", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search file contents" }).fill("rg-target-needle");
+  await expect(page.getByRole("button", { name: "Run file search" })).toBeEnabled();
+  await page.getByRole("button", { name: "Run file search" }).click();
+  await expect(page.locator(".file-search-hit")).toHaveCount(1);
+  await expect(page.locator(".file-search-hit")).toContainText("1234");
+  await page.locator(".file-search-hit").click();
+  await expect(page.locator(".cm-activeLine")).toContainText("rg-target-needle");
+  await expect(page.locator(".cm-activeLineGutter")).toHaveText("1234");
+  await page.screenshot({ path: info.outputPath("tree-rg-source.png"), fullPage: true });
+  await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+  expect(await page.evaluate(() => window.__styleViolations)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("large trees virtualize rows, paginate with the keyboard and defer hidden directory reads", async ({ page }) => {
+  await login(page);
+  const offsets = [];
+  let original;
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "directory") return route.continue();
+    original ??= await (await route.fetch()).json();
+    const offset = query.offset ?? 0;
+    offsets.push(offset);
+    const entries = Array.from({ length: Math.min(200, 480 - offset) }, (_, index) => {
+      const name = `file-${String(index + offset).padStart(4, "0")}.txt`;
+      return { name, path: `${original.path}/${name}`, kind: "file", size: 10, modified: null };
+    });
+    await route.fulfill({ json: { ...original, total: 480, offset, entries, nextOffset: offset + entries.length < 480 ? offset + entries.length : null } });
+  });
+  await page.getByRole("button", { name: "Refresh files", exact: true }).click();
+  await expect.poll(() => offsets.length).toBe(1);
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  for (const offset of [200, 400]) {
+    await tree.press("End");
+    const more = page.getByRole("treeitem", { name: "Load more", exact: true });
+    await expect(more).toBeVisible();
+    await expect(more).toHaveAttribute("aria-selected", "true");
+    await tree.press("Enter");
+    await expect.poll(() => offsets.includes(offset)).toBe(true);
+  }
+  await tree.press("End");
+  await expect(page.getByRole("treeitem", { name: "file-0479.txt", exact: true })).toBeVisible();
+  expect(await page.getByRole("treeitem").count()).toBeLessThan(80);
+  await tree.press("Home");
+  await expect.poll(() => tree.evaluate(element => Boolean(document.getElementById(element.getAttribute("aria-activedescendant"))))).toBe(true);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByLabel("Show hidden files").check();
+  await page.waitForTimeout(100);
+  expect(offsets).toEqual([0, 200, 400]);
+  await page.getByRole("tab", { name: "文件浏览", exact: true }).click();
+  await expect.poll(() => offsets.length).toBe(4);
+});
+
+test("changing the explorer root invalidates an outstanding file response", async ({ page }) => {
+  await login(page);
+  let release, started = false;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "file-document" || !query.path.endsWith("/README.txt")) return route.continue();
+    const response = await route.fetch();
+    started = true;
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+    await expect.poll(() => started).toBe(true);
+    const path = page.getByRole("textbox", { name: "Workspace folder", exact: true });
+    await path.fill(`${await path.inputValue()}/src`);
+    await path.press("Enter");
+    await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
+    await expect(page.locator(".cm-content")).toContainText("Nested file preview");
+    release();
+    await expect(page.locator(".file-document-name")).toHaveText("note.txt");
+    await expect(page.locator(".cm-content")).not.toContainText("Machine workspace fixture");
+  } finally { release(); }
+});
+
+for (const width of [1440, 390, 320]) test(`folder context root, path entry and back forward home navigation at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), root = await path.inputValue();
+  await expect(page.getByRole("button", { name: "Open folder", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Back folder", exact: true })).toBeDisabled();
+  await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Set as top-level folder", exact: true }).click();
+  await expect(path).toHaveValue(`${root}/src`);
+  await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("treeitem", { name: "nested", exact: true })).toBeVisible();
+  await path.fill(`${root}/src/nested`);
+  await path.press("Enter");
+  await expect(page.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back folder", exact: true }).click();
+  await expect(path).toHaveValue(`${root}/src`);
+  await page.getByRole("button", { name: "Forward folder", exact: true }).click();
+  await expect(path).toHaveValue(`${root}/src/nested`);
+  await path.fill(`${root}/does-not-exist`);
+  await path.press("Enter");
+  await expect(page.locator(".machine-files [role=alert]")).toBeVisible();
+  await expect(page.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
+  await path.press("Escape");
+  await expect(path).toHaveValue(`${root}/src/nested`);
+  await page.getByRole("button", { name: "Home folder", exact: true }).click();
+  await expect(path).toHaveValue(root);
+  await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back folder", exact: true }).click();
+  await expect(path).toHaveValue(`${root}/src/nested`);
+  await path.fill(`${root}/assets`);
+  await path.press("Enter");
+  await expect(page.getByRole("treeitem", { name: "logo.svg", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Forward folder", exact: true })).toBeDisabled();
+  for (const name of ["Back folder", "Forward folder", "Refresh files", "Home folder", "Search files"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
+  }
+  await page.screenshot({ path: info.outputPath("folder-navigation.png"), fullPage: true, animations: "disabled" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("latest root choice wins and failed navigation cannot overwrite root history", async ({ page }) => {
+  await login(page);
+  const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), root = await path.inputValue();
+  let release, started = false;
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "directory" || query.path !== `${root}/src`) return route.continue();
+    const response = await route.fetch(); started = true;
+    await new Promise(resolve => { release = resolve; });
+    await route.fulfill({ response });
+  });
+  try {
+    await path.fill(`${root}/src`); await path.press("Enter");
+    await expect.poll(() => started).toBe(true);
+    await page.getByRole("treeitem", { name: "assets", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Set as top-level folder", exact: true }).click();
+    await expect(path).toHaveValue(`${root}/assets`);
+    release();
+    await expect(page.getByRole("treeitem", { name: "colors.css", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Back folder", exact: true }).click();
+    await expect(path).toHaveValue(root);
+  } finally { release?.(); }
+});
+
+test("file tree and machine inventory resize independently with pointer and keyboard", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const machine = page.getByRole("separator", { name: "Resize machine list", exact: true });
+  const tree = page.getByRole("separator", { name: "Resize file tree", exact: true });
+  const sidebar = page.locator("#machine-panel"), explorer = page.getByRole("complementary", { name: "Explorer sidebar" });
+  const machineWidth = (await sidebar.boundingBox()).width, treeWidth = (await explorer.boundingBox()).width;
+  await machine.focus(); await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await sidebar.boundingBox()).width).toBe(machineWidth + 50);
+  expect((await explorer.boundingBox()).width).toBe(treeWidth);
+  const grip = await tree.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2); await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 60, grip.y + grip.height / 2); await page.mouse.up();
+  await expect.poll(async () => (await explorer.boundingBox()).width).toBe(treeWidth + 60);
+  expect((await sidebar.boundingBox()).width).toBe(machineWidth + 50);
+  await tree.focus(); await page.keyboard.press("ArrowLeft");
+  await expect.poll(async () => (await explorer.boundingBox()).width).toBe(treeWidth + 50);
+  await page.getByRole("treeitem", { name: "src", exact: true }).click();
+  await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("Nested file preview");
+  await page.screenshot({ path: info.outputPath("resizable-workspace.png"), fullPage: true, animations: "disabled" });
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.machinePanelWidth)).toBe(machineWidth + 50);
+  await page.reload();
+  await expect(page.locator("#machines-page")).toBeVisible();
+  await expect.poll(async () => (await sidebar.boundingBox()).width).toBe(machineWidth + 50);
+});
+
+for (const width of [1440, 390]) test(`HTML and Markdown previews load local resources but execute no scripts at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  let remoteRequests = 0;
+  await page.route("https://example.invalid/**", route => { remoteRequests++; return route.abort(); });
+  await login(page);
+  await page.getByRole("treeitem", { name: "report.html", exact: true }).click();
+  const preview = page.frameLocator('iframe[title="Rendered file preview"]');
+  await expect(preview.getByRole("heading", { name: "Static report" })).toBeVisible();
+  await expect(preview.locator("#report-title")).toHaveCSS("color", "rgb(24, 90, 160)");
+  await expect.poll(() => preview.locator("#local-logo").evaluate(img => img.complete && img.naturalWidth === 20)).toBe(true);
+  await expect(preview.locator("script")).toHaveCount(0);
+  expect(await preview.locator("body").evaluate(() => window.previewScriptRan)).toBeUndefined();
+  expect(remoteRequests).toBe(0);
+  await page.screenshot({ path: info.outputPath("html-preview.png"), fullPage: true });
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("window.previewScriptRan=true");
+  if (width < 820) await page.getByRole("button", { name: "Back to files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await expect(preview.getByRole("heading", { name: "Preview guide" })).toBeVisible();
+  await expect(preview.locator("strong")).toHaveText("Markdown works");
+  await expect.poll(() => preview.getByRole("img", { name: "Local logo" }).evaluate(img => img.complete && img.naturalWidth === 20)).toBe(true);
+  await page.screenshot({ path: info.outputPath("markdown-preview.png"), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -43,7 +43,7 @@ test("incomplete slash input has suggestions but no redundant hint or footer mes
   await expect(page.locator("#composer-feedback")).toBeHidden();
 });
 
-test("necessary input feedback and receipts live only in a small panel above the composer", async ({ page }, info) => {
+test("only necessary input feedback occupies space above the composer", async ({ page }, info) => {
   await login(page);
   await page.locator("#message").fill("/unsupported");
   await expect(page.locator("#composer-feedback")).toBeVisible();
@@ -59,12 +59,7 @@ test("necessary input feedback and receipts live only in a small panel above the
   await page.locator("#message").fill("Deliver this input.");
   await expect(page.locator("#composer-feedback")).toBeHidden();
   await page.locator("#message").press("Enter");
-  await expect(page.locator("#composer-feedback #delivery-panel")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("");
-  expect(await feedbackAboveInput()).toBe(true);
-  await page.locator("#delivery-panel > summary").click();
-  await expect(page.locator(".command .badge")).toHaveText("Accepted");
-  await page.locator("#clear-deliveries").click();
   await expect(page.locator("#composer-feedback")).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("#message").fill("!native command");
@@ -84,7 +79,7 @@ test("sidebar drag resizing keeps the pane divider aligned and preserves the sel
   await page.mouse.up();
   await expect.poll(() => sidebarWidth(page)).toBe(initial + 120);
   await expect(grip).toHaveAttribute("aria-valuenow", String(initial + 120));
-  expect(await page.evaluate(() => Math.abs(document.querySelector("#workspace").getBoundingClientRect().left - document.querySelector("#session-panel").getBoundingClientRect().right))).toBeLessThan(1);
+  expect(await page.evaluate(() => document.querySelector("#workspace").getBoundingClientRect().left - document.querySelector("#session-panel").getBoundingClientRect().right)).toBe(12);
   await expect(page.locator("#message")).toHaveValue("Keep this exact draft");
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toHaveText("Payments API");
   await page.screenshot({ path: info.outputPath("resized-sidebar.png") });
@@ -118,16 +113,16 @@ test("sidebar keyboard bounds, drag cancellation and narrow screens never overfl
   await expect(page.locator("html")).not.toHaveClass(/sidebar-resizing/);
   await grip.press("End");
   await page.setViewportSize({ width: 900, height: 800 });
-  await expect.poll(() => sidebarWidth(page)).toBe(420);
+  await expect.poll(() => sidebarWidth(page)).toBe(320);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect.poll(() => sidebarWidth(page)).toBe(480);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#sidebar-toggle").click();
+  await page.locator("#sessions-tab").click();
   await grip.focus();
   await grip.press("Home");
   await expect.poll(() => sidebarWidth(page)).toBe(200);
   await grip.press("End");
-  await expect.poll(() => sidebarWidth(page)).toBe(346);
+  await expect.poll(() => sidebarWidth(page)).toBe(378);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

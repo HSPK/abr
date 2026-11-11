@@ -45,6 +45,7 @@ function parseBrowserMessage(data: string): BrowserMessage {
 }
 
 export class BrowserSync {
+  invalidateInventory(): void { this.changed({ type: "sessions" }); }
   private readonly clients = new Map<WebSocket, BrowserClient>();
   private readonly closing = new Map<WebSocket, NodeJS.Timeout>();
   private readonly unsubscribe: () => void;

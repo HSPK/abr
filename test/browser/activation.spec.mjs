@@ -51,28 +51,25 @@ test("returning to a visible page does not reconnect a healthy socket or reflow 
 });
 
 test("remeasuring an unchanged multiline composer cannot clamp the transcript scroll position", async ({ page, request }, info) => {
-  await openConversation(page, request);
+  await openConversation(page, request, { denseTools: 0, history: 100 });
+  await expect.poll(() => page.locator("#events").evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   const samples = await page.evaluate(async () => {
-    const { WorkspaceLayout } = await import("/workspace.js");
-    const original = WorkspaceLayout.prototype.resizeComposer;
     const samples = [];
-    WorkspaceLayout.prototype.resizeComposer = function (...args) {
+    for (let iteration = 0; iteration < 3; iteration++) {
       const events = document.querySelector("#events"), input = document.querySelector("#message");
       const before = { top: events.scrollTop, height: input.getBoundingClientRect().height };
-      const result = original.apply(this, args);
-      samples.push({ before, after: { top: events.scrollTop, height: input.getBoundingClientRect().height } });
-      return result;
-    };
-    try {
+      const historyBefore = { oldest: events.dataset.oldestSequence, count: events.dataset.bufferedEvents };
       window.dispatchEvent(new Event("resize"));
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
-      return samples;
-    } finally { WorkspaceLayout.prototype.resizeComposer = original; }
+      samples.push({ before, after: { top: events.scrollTop, height: input.getBoundingClientRect().height },
+        historyBefore, historyAfter: { oldest: events.dataset.oldestSequence, count: events.dataset.bufferedEvents } });
+    }
+    return samples;
   });
   await info.attach("composer-measurement", { body: JSON.stringify(samples), contentType: "application/json" });
   expect(samples.length).toBeGreaterThan(0);
-  for (const sample of samples) expect(sample.after).toEqual(sample.before);
+  for (const sample of samples) expect(sample.after, JSON.stringify(sample)).toEqual(sample.before);
 });
 
 test("hidden conversations keep syncing without rendering and restore their anchor after a resize", async ({ page, request }) => {
@@ -111,7 +108,7 @@ test("hidden conversations keep syncing without rendering and restore their anch
   await expect(page.locator("#events")).toContainText("Live while the browser is hidden");
 });
 
-test("real connection warnings do not consume conversation layout space", async ({ page, request }) => {
+test("connection recovery uses the status dot without consuming conversation layout space", async ({ page, request }) => {
   await openConversation(page, request);
   const geometry = () => page.locator("#events").evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -119,7 +116,8 @@ test("real connection warnings do not consume conversation layout space", async 
   });
   const before = await geometry();
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-  await expect(page.locator("#connection-notice")).toBeVisible();
+  await expect(page.locator("#connection-notice")).toHaveCount(0);
+  await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
   expect(await geometry()).toEqual(before);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
 });
@@ -155,19 +153,20 @@ test("backgrounding retains an open task dialog and refreshes its result on acti
   await event("tool.execution_start", { toolCallId: "activation-task", toolName: "view", arguments: "Pending input", detailsCaptured: true });
   const badge = page.locator('.tool-call[data-tool-call-id="activation-task"] .tool-badge');
   await badge.click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="arguments"]')).toContainText("Pending input");
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   await event("tool.execution_complete", { toolCallId: "activation-task", success: true, output: "Result completed in background", detailsCaptured: true });
   await expect(page.locator("#tool-dialog")).not.toContainText("Result completed in background");
   await page.evaluate(() => {
     delete document.visibilityState;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Result completed in background");
   await page.locator("#tool-dialog-close").click();
   await expect(page.locator("#tool-dialog")).toBeHidden();

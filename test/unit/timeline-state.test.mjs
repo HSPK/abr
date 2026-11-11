@@ -1,9 +1,71 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { OrderedWindow, BoundedCache, pageCursor, packRows, estimatedBytes } from "../../web/timeline-state.js";
-import { commandId, supportsSecureIds } from "../../web/command-id.js";
-import { conversationGap, conversationAfter } from "../../web/model.js";
+import { OrderedWindow, BoundedCache, pageCursor, packRows, estimatedBytes } from "../../web/src/features/timeline/state.ts";
+import { commandId, supportsSecureIds } from "../../web/src/shared/command-id.ts";
+import { conversationGap, conversationAfter } from "../../web/src/domain/model.ts";
+import { TimelineController } from "../../web/src/features/timeline/controller.ts";
+import { cancelHistory, fillViewport } from "../../web/src/features/timeline/history.ts";
+
+test("cancelling prefetch allows the same short reading window to fill again", () => {
+  const previous = globalThis.requestAnimationFrame;
+  const frames = [];
+  globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
+  try {
+    let reads = 0;
+    const request = new AbortController();
+    const timeline = {
+      visible: true, sourceUnavailable: false, restoringView: false, publication: { active: false },
+      list: { overscrolling: false, following: true }, ui: { events: { clientHeight: 600 } },
+      session: { id: "session" }, booted: true, windowReady: true, loading: false, filling: false,
+      window: { entries: [{ sequence: 10 }], oldest: 10, newest: 10 }, version: 1, mainTail: true,
+      historyPages: { peek: () => undefined }, historyPath: () => "/older", needsHistory: () => true,
+      loadHistory: async () => { reads++; }, historyController: request,
+    };
+    fillViewport.call(timeline);
+    frames.shift()();
+    assert.equal(reads, 1);
+    cancelHistory.call(timeline);
+    assert.equal(request.signal.aborted, true);
+    fillViewport.call(timeline);
+    frames.shift()();
+    assert.equal(reads, 2);
+  } finally {
+    if (previous === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = previous;
+  }
+});
+
+test("history response validation rejects malformed entries and preserves exact binding scope", () => {
+  const controller = Object.create(TimelineController.prototype);
+  controller.session = { id: "session", generation: "current", adapter: "tmux" };
+  controller.historyEpoch = null;
+  controller.ui = { "history-source-notice": { hidden: false } };
+  controller.lifecycle = new OrderedWindow();
+  const observed = [];
+  controller.outbox = { observe: entries => observed.push(...entries) };
+  const event = { id: "event", sessionId: "session", generation: "current", type: "assistant.message", data: { content: "Visible text" } };
+  const page = { events: [{ sequence: 1, event }], hasMore: false, hasEarlier: false, cursor: 1, historyEpoch: "source-a" };
+  assert.equal(controller.validatePage(page), page);
+  assert.equal(controller.historyEpoch, "source-a");
+  assert.throws(() => controller.validatePage({ ...page, events: [null] }), /Invalid timeline event/);
+  assert.throws(() => controller.validatePage({ ...page, events: [{ sequence: 1, event: { ...event, generation: "old" } }] }), /Invalid timeline event/);
+  assert.throws(() => controller.validatePage({ ...page, historyEpoch: "source-b" }), { code: "history_changed" });
+  controller.session.adapter = "extension";
+  assert.doesNotThrow(() => controller.validatePage({ ...page, events: [{ sequence: 1, event: { ...event, generation: "old" } }] }));
+  assert.equal(observed.length, 2, "Only validated pages reach pending-message reconciliation");
+});
+
+test("user index response validation rejects malformed entries before marker projection", () => {
+  const controller = Object.create(TimelineController.prototype);
+  controller.session = { id: "session" };
+  controller.historyEpoch = null;
+  controller.ui = { "history-source-notice": { hidden: false } };
+  const page = { messages: [{ id: "message", sequence: 4, sessionId: "session", preview: "Question" }], hasMore: false, cursor: 4 };
+  assert.equal(controller.validateUsers(page).messages[0].key, "user:message");
+  assert.throws(() => controller.validateUsers({ ...page, messages: [null] }), /Invalid user-message entry/);
+  assert.throws(() => controller.validateUsers({ ...page, messages: [{ ...page.messages[0], sessionId: "other" }] }), /Invalid user-message entry/);
+});
 
 test("flow rows pack consecutive capsules and keep messages as chronological full-width boundaries", () => {
   const items = [
@@ -35,9 +97,9 @@ test("message rhythm adds one gap per physical row, including wrapped capsule ro
   const tool = { tool: {}, event: { type: "tool.execution_start", data: {} }, width: 70, height: 28 };
   const items = [user, assistant, tool, tool, tool, assistant, { ...assistant, height: 50 }, user];
   const layout = packRows(items, 150, (item) => item.width, (item) => item.height, 6, conversationGap, { start: 0, end: 0 }, conversationAfter);
-  assert.deepEqual(layout.rows.map((row) => row.gap), [0, 0, 12, 10, 0, 0, 0]);
-  assert.deepEqual(layout.rows.map((row) => row.after), [0, 0, 0, 12, 0, 0, 0]);
-  assert.deepEqual(layout.prefix, [0, 60, 160, 200, 250, 350, 400, 460]);
+  assert.deepEqual(layout.rows.map((row) => row.gap), [0, 0, 0, 6, 0, 0, 0]);
+  assert.deepEqual(layout.rows.map((row) => row.after), [0, 0, 0, 0, 0, 12, 0]);
+  assert.deepEqual(layout.prefix, [0, 60, 160, 188, 222, 322, 384, 444]);
   assert.deepEqual(layout.rows.map((row) => [row.start, row.end]), [[0, 1], [1, 2], [2, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
 });
 
@@ -49,15 +111,17 @@ test("capsule rows reserve text insets without narrowing full-width message sect
   assert.equal(packRows([{ width: 300 }], 200, (item) => item.width, () => 28, 6, () => 0, { start: 16, end: 46 }).widths[0], 138);
 });
 
-test("tool-run spacing balances visible continuation edges without changing tails or sender boundaries", () => {
+test("tool runs stay compact within a turn and reserve space before the next human turn", () => {
   const tool = { tool: {} };
   const continuation = { event: { type: "assistant.message" }, showAssistantHeader: false };
-  assert.equal(conversationGap(tool, continuation) + 8, 20);
-  assert.equal(conversationAfter(tool, continuation) + 4, 20);
-  assert.equal(conversationAfter(tool, { ...continuation, showAssistantHeader: true }), 12);
-  assert.equal(conversationAfter(tool, { ...continuation, speakerHeader: true }), 12);
-  assert.equal(conversationAfter(tool, { event: { type: "user.message" }, showAssistantHeader: false }), 12);
-  assert.equal(conversationAfter(tool, undefined), 12);
+  assert.equal(conversationGap(tool, continuation) + 8, 8);
+  assert.equal(conversationAfter(tool, continuation), 8);
+  assert.equal(conversationAfter(tool, { ...continuation, showAssistantHeader: true }), 0);
+  assert.equal(conversationAfter(tool, { ...continuation, speakerHeader: true }), 0);
+  assert.equal(conversationAfter(tool, { event: { type: "user.message" }, showAssistantHeader: false }), 0);
+  assert.equal(conversationAfter(tool, { isUserMessage: true, event: { type: "user.message" } }), 12);
+  assert.equal(conversationAfter(continuation, { isUserMessage: true, event: { type: "user.message" } }), 12);
+  assert.equal(conversationAfter(tool, undefined), 8);
   assert.equal(conversationAfter(tool, tool), 0);
 });
 

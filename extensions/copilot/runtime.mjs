@@ -4,10 +4,21 @@ import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/prom
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { isUserMessage } from "./message-content.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
-import { agentFields, eventData, metadata } from "./event-data.mjs";
-import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput } from "./input.mjs";
+import { agentFields, eventData, metadata, taskCompletionMessage } from "./event-data.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput, responseIdentity, modelReasoningOptions } from "./input.mjs";
+import { createInteractions } from "./interactions.mjs";
+import { createInteractionReads } from "./interaction-reads.mjs";
+import { createInspectionReads } from "./session-inspection.mjs";
+import extensionManifest from "./version.json" with { type: "json" };
+import { imageIdentity, MAX_COMMAND_BYTES, MAX_PENDING_INPUT_BYTES } from "./image-input.mjs";
+
+if (typeof extensionManifest.version !== "string" || extensionManifest.version.length > 64 ||
+    !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(extensionManifest.version)) {
+  throw new Error("Invalid abr extension version");
+}
 
 const uuid = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 const statuses = new Set(["accepted", "completed", "rejected", "delivery_unknown"]);
@@ -161,7 +172,7 @@ export async function startBridge({
     log(`Copilot public metadata ${key}: ${reason}; unavailable fields remain absent`);
   }
   if (!Number.isSafeInteger(metadataTimeoutMs) || metadataTimeoutMs <= 0) throw new Error("Invalid abr metadata timeout");
-  async function readMetadata(owner, method, label) {
+  async function readMetadata(owner, method, label, ...args) {
     if (failedMetadata.has(label)) return undefined;
     if (typeof owner?.[method] !== "function") {
       metadataWarning(label, "SDK API unsupported");
@@ -170,7 +181,7 @@ export async function startBridge({
     let timer;
     try {
       return await Promise.race([
-        Promise.resolve().then(() => owner[method]()),
+        Promise.resolve().then(() => owner[method](...args)),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), metadataTimeoutMs); }),
       ]);
     } catch {
@@ -222,10 +233,11 @@ export async function startBridge({
       deadlines.delete(controller);
     }
   }
-  const inputs = await inputCapabilities(session);
+  const inputs = await inputCapabilities(session, metadataTimeoutMs);
   const registration = {
+    extensionVersion: extensionManifest.version,
     nativeSessionId: session.sessionId, generation, cwd, pid: process.ppid, title: String(title).slice(0, 512),
-    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: inputs }, activity: "unknown",
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: inputs }, activity: "unknown", usage: {},
   };
   const receiptsRoot = join(home, "copilot-commands");
   await mkdir(receiptsRoot, { mode: 0o700, recursive: true });
@@ -252,16 +264,42 @@ export async function startBridge({
   let retryDelay = reconnectMinMs;
   let commandChain = Promise.resolve();
   let queuedCommands = 0;
+  let queuedInputBytes = 0;
+  let retainedImageBytes = 0;
   let controlCommands = 0;
   let persistenceFailed = false;
   let modelRevision = 0;
   let authRead;
   let authRefreshRequested = false;
+  let interactionUpdateQueued = false;
+  const interactions = createInteractions({
+    session, secrets, log,
+    onChange: () => {
+      if (interactionUpdateQueued || stopped) return;
+      interactionUpdateQueued = true;
+      queueMicrotask(() => {
+        interactionUpdateQueued = false;
+        if (stopped) return;
+        registration.pendingInteractions = interactions.pendingCount;
+        publishMetadata();
+        if (ready) send({ type: "history-changed", sessionId, generation });
+      });
+    },
+  });
+  registration.capabilities.interactions = interactions.supported;
+  registration.pendingInteractions = interactions.pendingCount;
+  const interactionReads = createInteractionReads(() => interactions.snapshot(), { timeoutMs: metadataTimeoutMs });
+  const inspectionReads = createInspectionReads(session, secrets, metadataTimeoutMs);
+  if (inspectionReads.kinds.length) registration.capabilities.inspection = inspectionReads.kinds;
 
   function currentMetadata() {
     return {
+      activity: registration.activity, pendingInteractions: interactions.pendingCount,
       ...(registration.user ? { user: registration.user } : {}),
       ...modelMetadata(registration.model),
+      ...(registration.reasoningEffort ? { reasoningEffort: registration.reasoningEffort } : {}),
+      ...(registration.models ? { models: registration.models } : {}),
+      usage: registration.usage,
     };
   }
 
@@ -269,7 +307,12 @@ export async function startBridge({
     if (ready && !stopped) send({ type: "session-metadata", sessionId, generation, metadata: currentMetadata() });
   }
 
-  function setRootModel(model) {
+  function setRootModel(model, effort, updateEffort = false) {
+    if (registration.model && registration.model !== model) { delete registration.usage.context; delete registration.reasoningEffort; }
+    if (updateEffort) {
+      if (typeof effort === "string" && /^[a-z0-9_-]{1,64}$/i.test(effort)) registration.reasoningEffort = effort;
+      else delete registration.reasoningEffort;
+    }
     delete registration.model;
     delete registration.modelName;
     Object.assign(registration, modelMetadata(model));
@@ -371,12 +414,14 @@ export async function startBridge({
       return;
     }
     const path = join(directory, `${command.id.toLowerCase()}.json`);
-    const fingerprint = createHash("sha256").update(JSON.stringify([
-      command.sessionId, command.kind, command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
-    ])).digest("hex");
+    const identity = [
+      command.sessionId, command.kind, command.kind === "respond" ? [command.generation, ...responseIdentity(command)] : command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
+    ];
+    if (command.attachments?.length) identity.push(imageIdentity(command.attachments));
+    const fingerprint = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const matchesFingerprint = (record) => record.fingerprint === fingerprint ||
       // Old no-mode receipts remain final across upgrades; never re-send them.
-      (command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
+      (!command.attachments?.length && command.kind !== "respond" && command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
         command.sessionId, command.kind, command.text ?? null,
       ])).digest("hex"));
     const duplicate = await readReceipt(path);
@@ -416,24 +461,53 @@ export async function startBridge({
     }
     let result;
     let deliveryMode;
+    let slashExecution;
+    let imageOperationPending = false;
+    let imageHold = 0;
     try {
       result = await deadline(async (signal) => {
         if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
+        if (command.kind === "respond") {
+          signal.throwIfAborted();
+          const outcome = await interactions.respond(command);
+          return { ...resultFor(command, outcome.status), ...(outcome.output ? { output: detailSnapshot(outcome.output, secrets).text.slice(0, 8192) } : {}) };
+        }
         if (command.kind === "prompt") {
           deliveryMode = await promptMode(session, command.mode, registration.activity);
           signal.throwIfAborted();
           if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
-          await session.send({ prompt: command.text, mode: deliveryMode });
-          return { ...resultFor(command, "accepted"), mode: deliveryMode };
+          if (command.attachments?.length && registration.models?.find(model => model.id === registration.model)?.supportsImages === false) {
+            throw new InputRejected("The selected model does not support images");
+          }
+          let messageId;
+          imageOperationPending = Boolean(command.attachments?.length);
+          try {
+            messageId = await session.send({ prompt: command.text, mode: deliveryMode,
+              ...(command.attachments?.length ? { attachments: command.attachments.map(image => ({
+                type: "blob", data: image.data, mimeType: image.mimeType, ...(image.name ? { displayName: image.name } : {}),
+              })) } : {}) });
+          } finally {
+            imageOperationPending = false;
+            retainedImageBytes -= imageHold;
+            imageHold = 0;
+          }
+          return { ...resultFor(command, "accepted"), mode: deliveryMode,
+            ...(text(messageId, 256) ? { messageId } : {}) };
         }
         if (command.kind === "slash") {
-          const outcome = await dispatchSlash(session, parsedSlash, inputs, registration.activity);
-          return { ...resultFor(command, outcome.status), output: detailSnapshot(outcome.output, secrets).text.slice(0, 8192) };
+          slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal).then(outcome =>
+            ({ ...resultFor(command, outcome.status), output: detailSnapshot(stripVTControlCharacters(outcome.output), secrets).text.slice(0, 8192) }));
+          return await slashExecution;
         }
         await session.abort();
         return resultFor(command, "completed");
       });
     } catch (error) {
+      if (imageOperationPending) {
+        // A delivery timeout does not release the SDK's outstanding image payload.
+        imageHold = Buffer.byteLength(JSON.stringify(command.attachments));
+        retainedImageBytes += imageHold;
+      }
       result = error instanceof InputRejected
         ? resultFor(command, "rejected", describe(error))
         : resultFor(command, "delivery_unknown", "Copilot delivery could not be confirmed; not automatically retried");
@@ -448,10 +522,23 @@ export async function startBridge({
       result = resultFor(command, "delivery_unknown", "Delivery receipt could not be persisted; not automatically retried");
     }
     deliverResult(result);
+    if (slashExecution && result.status === "delivery_unknown" && !persistenceFailed) {
+      // Compaction can outlast the delivery deadline. Settle its original claim, never invoke it again.
+      void slashExecution.then(async outcome => {
+        if (stopped || persistenceFailed) return;
+        try {
+          await writeReceipt(directory, path, { version: 1, fingerprint, result: outcome }, false);
+          deliverResult(outcome);
+        } catch {
+          persistenceFailed = true;
+          log("Cannot persist late slash-command receipt; delivery remains unconfirmed");
+        }
+      }, () => {});
+    }
   }
 
   function receive(raw) {
-    if (typeof raw !== "string" || Buffer.byteLength(raw) > 1024 * 1024) throw new Error("Invalid daemon frame");
+    if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_COMMAND_BYTES) throw new Error("Invalid daemon frame");
     let frame;
     try { frame = JSON.parse(raw); } catch { throw new Error("Invalid daemon JSON"); }
     if (!object(frame)) throw new Error("Invalid daemon message");
@@ -473,20 +560,37 @@ export async function startBridge({
         sent.delete(frame.eventId);
       }
       flush();
+    } else if (frame.type === "interaction-read-request") {
+      if (!ready || !uuid.test(frame.requestId) || frame.sessionId !== sessionId || frame.generation !== generation) throw new Error("Invalid interaction read target");
+      const owner = socket;
+      interactionReads.read(frame, result => { if (!stopped && ready && socket === owner) send(result); });
+    } else if (frame.type === "session-inspection-request") {
+      if (!ready || !uuid.test(frame.requestId) || frame.sessionId !== sessionId || frame.generation !== generation ||
+          !inspectionReads.kinds.includes(frame.kind)) throw new Error("Invalid session inspection target");
+      const owner = socket;
+      inspectionReads.read(frame, result => { if (!stopped && ready && socket === owner) send(result); });
     } else if (frame.type === "command") {
       const command = frame.command;
       if (!ready || !object(command) || typeof command.id !== "string" || !uuid.test(command.id) ||
           !text(command.sessionId, 512) || !text(command.generation, 128)) throw new Error("Invalid command target or ID");
       const id = command.id.toLowerCase();
-      const signature = JSON.stringify([command.sessionId, command.generation, command.kind, command.text ?? null, command.mode ?? null]);
+      try { validateInput(command, inputs); }
+      catch (error) {
+        deliverResult(resultFor(command, "rejected", describe(error)), false);
+        return;
+      }
+      const signature = createHash("sha256").update(JSON.stringify([command.sessionId, command.generation, command.kind, command.kind === "respond" ? responseIdentity(command) : command.text ?? null, command.mode ?? null, imageIdentity(command.attachments)])).digest("hex");
       if (activeCommands.has(id)) {
         if (activeCommands.get(id) !== signature) {
           deliverResult(resultFor(command, "rejected", "Command ID is already in flight with different input"), false);
         }
         return;
       }
-      const control = command.kind === "interrupt" || (command.kind === "prompt" && command.mode === "immediate");
-      if (control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) {
+      const control = command.kind === "interrupt" || command.kind === "respond" || (command.kind === "prompt" && command.mode === "immediate");
+      const inputBytes = Buffer.byteLength(raw);
+      const needsInputBudget = command.kind === "prompt" || command.kind === "slash";
+      if ((control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) ||
+          needsInputBudget && queuedInputBytes + retainedImageBytes + inputBytes > MAX_PENDING_INPUT_BYTES) {
         deliverResult(resultFor(command, "rejected", "Command queue capacity reached; no task was sent"), false);
         log("Command queue capacity reached; refusing additional commands");
         return;
@@ -502,6 +606,7 @@ export async function startBridge({
       if (control) controlCommands++;
       else queuedCommands++;
       activeCommands.set(id, signature);
+      queuedInputBytes += inputBytes;
       const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command)).catch((error) => {
         persistenceFailed = true;
         log(`Command failed closed: ${describe(error)}`);
@@ -510,6 +615,7 @@ export async function startBridge({
         if (control) controlCommands--;
         else queuedCommands--;
         activeCommands.delete(id);
+        queuedInputBytes -= inputBytes;
       });
       if (!control) commandChain = work;
     } else if (frame.type === "error") {
@@ -534,7 +640,7 @@ export async function startBridge({
     let reported = false;
     handshake = setTimeout(() => {
       if (socket === current && !ready) {
-        log("Daemon registration timed out");
+        log(`Daemon registration timed out (no acknowledgement within ${handshakeMs}ms)`);
         current.close();
       }
     }, handshakeMs);
@@ -545,7 +651,7 @@ export async function startBridge({
       heartbeat = setInterval(() => {
         if (!ready) return;
         if (Date.now() - lastReceived > heartbeatMs * 3) {
-          log("Daemon heartbeat timed out");
+          log(`Daemon heartbeat timed out (no daemon message for ${Date.now() - lastReceived}ms)`);
           current.close();
           return;
         }
@@ -558,7 +664,7 @@ export async function startBridge({
       lastReceived = Date.now();
       try { receive(event.data); } catch (error) {
         log(`Daemon protocol error: ${describe(error)}`);
-        current.close(1008, "Invalid daemon message");
+        current.close(3008, "Invalid daemon message");
       }
     });
     current.addEventListener("error", () => {
@@ -567,26 +673,76 @@ export async function startBridge({
     });
     current.addEventListener("close", (event) => {
       if (socket !== current) return;
+      const registrationTimeout = !ready && event.code === 1008 && event.reason === "Registration required";
       ready = false;
       clearTimeout(handshake);
       clearInterval(heartbeat);
-      if (event.code === 1008 || event.reason === "Replaced") {
-        log("Daemon closed this extension registration; bridge stopped");
+      const closure = `code ${event.code}, reason ${JSON.stringify(event.reason.slice(0, 123))}`;
+      if ((event.code === 1008 && !registrationTimeout) || event.reason === "Replaced") {
+        log(`Daemon closed this extension registration; bridge stopped (${closure})`);
         void stop();
-      } else reconnect();
+      } else {
+        if (!stopped) log(`Daemon connection closed; reconnecting with backoff (${closure})`);
+        reconnect();
+      }
     });
   }
 
   const unsubscribe = session.on((event) => {
     if (stopped) return;
+    event = taskCompletionMessage(event);
     if (!object(event) || !object(event.data)) return;
     if (event.agentId !== undefined && (!text(event.agentId, 256) || !event.agentId.trim())) {
       log("Invalid sub-agent identifier; event omitted instead of attributing it to the root session");
       return;
     }
     const rootEvent = event.agentId === undefined && event.data.parentToolCallId === undefined;
+    if (interactions.observe(event)) {
+      if (rootEvent) {
+        if (event.type === "permission.requested" && event.data.resolvedByHook !== true) registration.activity = "waiting_permission";
+        else if (["user_input.requested", "elicitation.requested"].includes(event.type)) registration.activity = "waiting_input";
+        else if (event.type.endsWith(".completed") && ["waiting_input", "waiting_permission"].includes(registration.activity)) registration.activity = "unknown";
+      }
+    }
+    if (event.type === "permission.requested" && event.data.resolvedByHook === true) return;
+    if (["session.usage_info", "assistant.usage"].includes(event.type)) {
+      if (!rootEvent) return;
+      const reportedAt = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
+        ? new Date(event.timestamp).toISOString() : new Date().toISOString();
+      const validCount = value => Number.isSafeInteger(value) && value >= 0;
+      if (event.type === "session.usage_info") {
+        const { currentTokens, tokenLimit } = event.data;
+        if (!validCount(currentTokens) || !validCount(tokenLimit) || tokenLimit === 0) {
+          metadataWarning(event.type, "invalid context counters");
+          return;
+        }
+        registration.usage.context = { currentTokens, tokenLimit, reportedAt };
+      } else {
+        const counts = {};
+        for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
+          if (event.data[key] === undefined) continue;
+          if (!validCount(event.data[key])) { metadataWarning(event.type, "invalid token counters"); return; }
+          counts[key] = event.data[key];
+        }
+        const duration = event.data.duration;
+        const durationMs = typeof duration === "number" && Number.isFinite(duration) && duration >= 0 && duration <= Number.MAX_SAFE_INTEGER ? duration : undefined;
+        if (duration !== undefined && durationMs === undefined) metadataWarning(`${event.type}.duration`, "invalid request duration");
+        if (!Object.keys(counts).length && durationMs === undefined) return;
+        const model = publicModel(event.data.model);
+        registration.usage.lastCall = { ...counts, ...(model ? { model } : {}), ...(durationMs === undefined ? {} : { durationMs }), reportedAt };
+      }
+      publishMetadata();
+      return;
+    }
     if (rootEvent && event.type === "session.info" && event.data.infoType === "authentication") {
       void refreshUser();
+      return;
+    }
+    if (event.type === "assistant.idle") {
+      if (rootEvent && interactions.pendingCount === 0) {
+        registration.activity = "idle";
+        publishMetadata();
+      }
       return;
     }
     const turnKey = rootEvent ? "" : event.agentId;
@@ -595,6 +751,10 @@ export async function startBridge({
       if (activeTurns.size >= 512) activeTurns.delete(activeTurns.keys().next().value);
       const model = publicModel(event.data.model) ?? (rootEvent ? registration.model : agentContexts.get(event.agentId)?.model);
       activeTurns.set(turnKey, { ...modelMetadata(model), turnId: event.data.turnId });
+      if (rootEvent) {
+        registration.activity = "running";
+        publishMetadata();
+      }
       return;
     }
     if (event.type === "assistant.turn_end") {
@@ -636,7 +796,7 @@ export async function startBridge({
     }
     if (event.type === "session.model_change") {
       const model = publicModel(event.data.newModel);
-      if (rootEvent) setRootModel(model);
+      if (rootEvent) setRootModel(model, event.data.reasoningEffort, Object.hasOwn(event.data, "reasoningEffort"));
       Object.assign(data, modelMetadata(model));
       for (const field of ["newModel", "previousModel"]) {
         const value = publicModel(data[field]);
@@ -702,6 +862,9 @@ export async function startBridge({
     stopped = true;
     for (const controller of deadlines) controller.abort(new Error("Extension stopped before input acceptance was confirmed"));
     unsubscribe();
+    interactionReads.close();
+    inspectionReads.close();
+    interactions.close();
     activeTurns.clear();
     clearTimeout(retry);
     clearTimeout(handshake);
@@ -724,22 +887,38 @@ export async function startBridge({
       if (modelRevision !== initialModelRevision || stopped) return;
       const model = publicModel(current?.modelId) ?? publicModel(snapshot?.selectedModel);
       if (!model) metadataWarning("model.identity", "selected model not supplied");
-      setRootModel(model);
+      setRootModel(model, current?.reasoningEffort, true);
     }),
     readMetadata(session.rpc?.model, "list", "model.list").then((catalog) => {
       if (!Array.isArray(catalog?.list)) {
         metadataWarning("model.list", "model catalog not supplied");
         return;
       }
+      const options = new Map();
       for (const item of catalog.list.slice(0, 256)) {
         if (!object(item)) continue;
         const id = publicModel(item.id);
         const name = publicModel(item.name);
-        if (id && name) modelNames.set(id, name);
+        if (id) {
+          modelNames.set(id, name ?? id);
+          options.set(id, { id, name: name ?? id, ...modelReasoningOptions(item),
+            ...(typeof item.capabilities?.supports?.vision === "boolean" ? { supportsImages: item.capabilities.supports.vision } : {}) });
+        }
       }
+      registration.models = [...options.values()].slice(0, 128);
       if (registration.model) Object.assign(registration, modelMetadata(registration.model));
     }),
   ]);
+  if (!stopped && !registration.usage.context) {
+    const revision = modelRevision;
+    const result = await readMetadata(session.rpc?.metadata, "contextInfo", "metadata.contextInfo", { promptTokenLimit: 0, outputTokenLimit: 0 });
+    if (!stopped && revision === modelRevision && !registration.usage.context && result?.contextInfo != null) {
+      const { totalTokens, limit } = result.contextInfo;
+      if (Number.isSafeInteger(totalTokens) && totalTokens >= 0 && Number.isSafeInteger(limit) && limit > 0) {
+        registration.usage.context = { currentTokens: totalTokens, tokenLimit: limit, reportedAt: new Date().toISOString() };
+      } else metadataWarning("metadata.contextInfo", "invalid context counters");
+    }
+  }
   if (!stopped) connect();
   return { generation, registration, stop };
 }

@@ -8,8 +8,8 @@ async function login(page) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft until logout is confirmed.");
 }
-async function signout(page, mobile) {
-  if (mobile) await page.locator("#workspace-menu-toggle").click();
+async function signout(page) {
+  if (!await page.locator("#disconnect").isVisible()) await page.locator("#workspace-menu-toggle").click();
   await page.locator("#disconnect").click();
 }
 test.beforeEach(async ({ request }) => {
@@ -20,7 +20,7 @@ test.beforeEach(async ({ request }) => {
 for (const width of [1440, 390]) {
   test.describe(`sign-out feedback at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
-    for (const workspace of ["sessions", "machines", "connect"]) {
+    for (const workspace of ["sessions", "machines"]) {
       test(`unconfirmed sign-out remains visible on ${workspace} and retries only on request`, async ({ page, request }, info) => {
         await login(page);
         let calls = 0, release;
@@ -36,7 +36,7 @@ for (const width of [1440, 390]) {
         });
         try {
           await page.locator(`#${workspace}-tab`).click();
-          await signout(page, width <= 820);
+          await signout(page);
           const notice = page.locator("#signout-notice");
           await expect(notice).toBeVisible();
           await expect(notice).toContainText("may still be signed in");
@@ -68,20 +68,18 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("connection and sign-out warnings stack without overlap on a narrow screen", async ({ page }, info) => {
+test("reconnecting stays in the dot while a failed sign-out remains explicit", async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await login(page);
   await page.route("**/api/sessions", route => route.abort("failed"));
-  await page.locator("#sidebar-toggle").click();
+  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#refresh").click();
-  await expect(page.locator("#connection-notice")).toBeVisible();
+  await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
   await page.locator("#machines-tab").click();
   await page.route("**/api/auth/logout", route => route.abort("failed"));
-  await signout(page, true);
+  await signout(page);
   await expect(page.locator("#signout-notice")).toBeVisible();
-  const connection = await page.locator("#connection-notice").boundingBox();
-  const signoutBox = await page.locator("#signout-notice").boundingBox();
-  expect(connection.y + connection.height).toBeLessThan(signoutBox.y);
+  await expect(page.locator("#connection-notice")).toHaveCount(0);
   await expect(page.locator("#signout-retry")).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("stacked-account-connection-warnings.png"), fullPage: true });
@@ -99,14 +97,14 @@ test("late failed logout cannot restore a warning after another tab revokes the 
     await route.fulfill({ status: 503, json: { error: "Late synthetic failure" } });
   });
   try {
-    await page.locator("#connect-tab").click();
-    await signout(page, false);
+    await page.locator("#machines-tab").click();
+    await signout(page);
     await started;
     await expect(page.locator("#disconnect")).toHaveText("Signing out\u2026");
     const other = await context.newPage();
     await other.goto("/");
     await expect(other.locator("#app")).toBeVisible();
-    await other.locator("#disconnect").click();
+    await signout(other);
     await expect(page.locator("#auth-screen")).toBeVisible();
     release();
     await expect(page.locator("#signout-notice")).toBeHidden();
@@ -123,7 +121,7 @@ for (const width of [1440, 390, 320]) {
       requests++;
       return route.fulfill({ status: 503, json: { error: "Synthetic failure" } });
     });
-    await signout(page, width <= 820);
+    await signout(page);
     await expect(page.locator("#signout-notice")).toBeVisible();
     if (width > 820) {
       await page.locator("#workspace-menu-toggle").click();
@@ -131,13 +129,13 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("menu-above-notice.png"), fullPage: true });
       await page.keyboard.press("Escape");
     } else {
-      await page.locator("#sidebar-toggle").click();
+      await page.locator("#sessions-tab").click();
       await page.locator("#filter-toggle").click();
       await page.locator('[data-status="working"]').click();
       await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
       await page.screenshot({ path: info.outputPath("filters-above-notice.png"), fullPage: true });
       await page.keyboard.press("Escape");
-      await page.locator("#sidebar-toggle").click();
+      await page.locator("#sessions-tab").click();
       await page.locator("#workspace-menu-toggle").click();
       await page.locator("#user-index-toggle").click();
       await page.locator("#user-index-close").click();

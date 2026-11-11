@@ -45,13 +45,14 @@ async function startIsolated(context: TestContext, token: string): Promise<{ hom
   return { home, service, base: origin(service.server) };
 }
 
-async function login(base: string, token: string, requestOrigin = base): Promise<{ header: string; value: string; expiresAt: string }> {
+async function login(base: string, token: string, requestOrigin = base): Promise<{ header: string; value: string; expiresAt: string; pageStateScope: string }> {
   const response = await fetch(`${base}/api/auth/login`, { method: "POST", headers: authHeaders(token, requestOrigin) });
   assert.equal(response.status, 200);
-  const body = await response.json() as { authenticated: boolean; expiresAt: string };
+  const body = await response.json() as { authenticated: boolean; expiresAt: string; pageStateScope: string };
   assert.equal(body.authenticated, true);
   assert.equal(typeof body.expiresAt, "string");
-  return { ...cookieFrom(response), expiresAt: body.expiresAt };
+  assert.match(body.pageStateScope, /^[a-f0-9]{64}$/);
+  return { ...cookieFrom(response), expiresAt: body.expiresAt, pageStateScope: body.pageStateScope };
 }
 
 function addFixtureSession(service: RunningService, token: string): string {
@@ -76,6 +77,41 @@ async function websocketError(url: string, headers: Record<string, string>): Pro
   return error;
 }
 
+test("tab and pinned icons are public image assets before browser authentication", async context => {
+  const { base } = await startIsolated(context, "f".repeat(64));
+  const response = await fetch(base);
+  const html = await response.text();
+  assert.match(html, /rel="icon"[^>]+type="image\/png"[^>]+sizes="32x32"/);
+  assert.match(html, /rel="mask-icon"/);
+  const icons = [...html.matchAll(/<link\b[^>]*rel="(?:icon|mask-icon)"[^>]*href="([^"]+)"/g)].map(match => match[1]!);
+  assert.equal(icons.length, 3);
+  for (const path of [...icons, "/favicon.ico"]) {
+    const icon = await fetch(new URL(path, base));
+    assert.equal(icon.status, 200, path);
+    assert.equal(icon.headers.get("set-cookie"), null);
+    const bytes = Buffer.from(await icon.arrayBuffer());
+    if (path.endsWith(".png")) {
+      assert.equal(icon.headers.get("content-type"), "image/png");
+      assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+      assert.equal(bytes.readUInt32BE(16), 32);
+      assert.equal(bytes.readUInt32BE(20), 32);
+    } else if (path.endsWith(".ico")) {
+      assert.equal(icon.headers.get("content-type"), "image/x-icon");
+      assert.equal(bytes.readUInt16LE(2), 1);
+      assert.equal(bytes.readUInt16LE(4), 3);
+      for (let index = 0; index < 3; index++) {
+        const offset = bytes.readUInt32LE(6 + index * 16 + 12);
+        assert.equal(bytes.toString("ascii", offset + 1, offset + 4), "PNG");
+      }
+    } else {
+      assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+      assert.match(bytes.toString(), /stroke="#000"/);
+      assert.doesNotMatch(bytes.toString(), /<style|<script|@media/);
+    }
+  }
+  assert.equal((await fetch(`${base}/api/sessions`)).status, 401);
+});
+
 test("login issues a persistent HttpOnly cookie and API JSON redacts the bearer token", async (context) => {
   const token = "a".repeat(64);
   const { service, base } = await startIsolated(context, token);
@@ -84,6 +120,7 @@ test("login issues a persistent HttpOnly cookie and API JSON redacts the bearer 
     id: randomUUID(), sessionId, generation: "generation", type: "assistant.message",
     timestamp: new Date().toISOString(), data: { content: `history ${token}` },
   });
+
   const httpsOrigin = base.replace("http:", "https:");
 
   const loginResponse = await fetch(`${base}/api/auth/login`, { method: "POST", headers: authHeaders(token, httpsOrigin) });
@@ -110,6 +147,31 @@ test("login issues a persistent HttpOnly cookie and API JSON redacts the bearer 
   assert.match(historyText, /\[redacted\]/);
 });
 
+test("terminal renderer styles are isolated without relaxing the main application's CSP", async context => {
+  const { base } = await startIsolated(context, "n".repeat(64));
+  const main = await fetch(base);
+  const policy = main.headers.get("content-security-policy")!;
+  const nonce = /<meta name="abr-style-nonce" content="([a-zA-Z0-9+/=]+)">/.exec(await main.text())?.[1];
+  assert.ok(nonce);
+  assert.ok(policy.includes(`style-src 'self' 'nonce-${nonce}';`));
+  assert.match(policy, /script-src 'self';/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+  const surface = await fetch(`${base}/terminal-surface`);
+  assert.equal(surface.status, 200);
+  const terminalPolicy = surface.headers.get("content-security-policy")!;
+  assert.match(terminalPolicy, /style-src 'self' 'unsafe-inline';/);
+  assert.match(terminalPolicy, /script-src 'self';/);
+  assert.match(terminalPolicy, /connect-src 'none';/);
+  assert.match(terminalPolicy, /frame-ancestors 'self';/);
+  assert.doesNotMatch(terminalPolicy, /unsafe-eval/);
+  const preview = await fetch(`${base}/file-preview-surface`);
+  assert.equal(preview.status, 200);
+  const previewPolicy = preview.headers.get("content-security-policy")!;
+  assert.match(previewPolicy, /script-src 'none';/);
+  assert.match(previewPolicy, /connect-src 'none';/);
+  assert.match(previewPolicy, /sandbox allow-same-origin/);
+});
+
 test("browser sessions persist across server restart", async (context) => {
   const token = "b".repeat(64);
   const home = await mkdtemp(join(tmpdir(), "abr-web-auth-restart-"));
@@ -127,7 +189,11 @@ test("browser sessions persist across server restart", async (context) => {
   closed = false;
   const session = await fetch(`${origin(service.server)}/api/auth/session`, { headers: { cookie: cookieHeader(cookie.value) } });
   assert.equal(session.status, 200);
-  assert.equal((await session.json() as { authenticated: boolean }).authenticated, true);
+  const restored = await session.json() as { authenticated: boolean; pageStateScope: string };
+  assert.equal(restored.authenticated, true);
+  assert.equal(restored.pageStateScope, cookie.pageStateScope);
+  assert.notEqual(cookie.pageStateScope, cookie.value);
+  assert.equal((await fetch(`${origin(service.server)}/api/sessions`, { headers: { cookie: cookieHeader(cookie.pageStateScope) } })).status, 401);
 });
 
 test("expiration, revocation and token rotation invalidate browser sessions", async (context) => {

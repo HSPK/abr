@@ -1,0 +1,117 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import WebSocket from "ws";
+import { MachineWorkspace } from "../machine-workspace.js";
+import { startServer } from "../server.js";
+
+async function fixture(context: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "abr-file-tools-"));
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => { workspace.close(); await rm(root, { recursive: true, force: true }); });
+  return { root, workspace };
+}
+test("ripgrep searches text with correct Unicode columns, ignores, case and glob semantics", async context => {
+  const { root, workspace } = await fixture(context);
+  await writeFile(join(root, "notes.md"), "Header\n中文 Needle here\n");
+  await writeFile(join(root, "code.ts"), "const needle = 1;\n");
+  await writeFile(join(root, "ignored.txt"), "needle\n");
+  await writeFile(join(root, ".gitignore"), "ignored.txt\n");
+  await writeFile(join(root, ".hidden"), "needle\n");
+  const reply = await workspace.run({ operation: "search", id: randomUUID(), query: "needle" });
+  if (reply.operation !== "search") assert.fail("Expected search");
+  assert.equal(reply.matches.length, 2);
+  const unicode = reply.matches.find(match => match.path.endsWith("notes.md"))!;
+  assert.equal(unicode.line, 2); assert.equal(unicode.column, 4);
+  assert.equal(unicode.preview.slice(unicode.matchStart, unicode.matchEnd), "Needle");
+  const cases = await workspace.run({ operation: "search", id: randomUUID(), query: "Needle", caseSensitive: true, glob: "*.md" });
+  if (cases.operation !== "search") assert.fail("Expected search");
+  assert.equal(cases.matches.length, 1);
+  const regex = await workspace.run({ operation: "search", id: randomUUID(), query: "need.e", regex: true, glob: "*.ts" });
+  if (regex.operation !== "search") assert.fail("Expected search");
+  assert.equal(regex.matches.length, 1);
+  await assert.rejects(workspace.run({ operation: "search", id: randomUUID(), query: "[", regex: true }), /regex|unclosed|pattern/i);
+});
+test("search cancellation and result limits remain bounded and allow the next search", async context => {
+  const { root, workspace } = await fixture(context);
+  await writeFile(join(root, "many.txt"), "needle\n".repeat(1000));
+  const id = randomUUID();
+  const pending = workspace.run({ operation: "search", id, query: "needle" });
+  await workspace.run({ operation: "search-cancel", id });
+  const cancelled = await pending;
+  assert.equal(cancelled.operation, "search");
+  if (cancelled.operation === "search") assert.equal(cancelled.cancelled, true);
+  const limited = await workspace.run({ operation: "search", id: randomUUID(), query: "needle" });
+  if (limited.operation !== "search") assert.fail("Expected search");
+  assert.equal(limited.matches.length, 200); assert.equal(limited.truncated, true);
+  await writeFile(join(root, "long.txt"), "x".repeat(90000) + "needle\n");
+  const long = await workspace.run({ operation: "search", id: randomUUID(), query: "needle", glob: "long.txt" });
+  if (long.operation !== "search") assert.fail("Expected search");
+  assert.equal(long.matches.length, 0); assert.match(long.notice!, /omitted/);
+  for (let index = 0; index < 4100; index++) await workspace.run({ operation: "search-cancel", id: randomUUID() });
+  const next = await workspace.run({ operation: "search", id: randomUUID(), query: "absent", glob: "many.txt" });
+  if (next.operation !== "search") assert.fail("Expected search");
+  assert.equal(next.cancelled, false);
+  assert.deepEqual(next.matches, []);
+});
+test("line windows include the exact requested line, including after long preceding lines", async context => {
+  const { root, workspace } = await fixture(context);
+  await writeFile(join(root, "large.txt"), "x".repeat(70000) + "\nneedle target\n" + "tail\n".repeat(100));
+  const reply = await workspace.run({ operation: "file-window", path: "large.txt", line: 2 });
+  if (reply.operation !== "file-window") assert.fail("Expected line window");
+  assert.equal(reply.startLine, 2);
+  assert.ok(reply.content.startsWith("needle target\n"));
+  assert.ok(reply.truncated);
+  const full = await workspace.run({ operation: "file-document", path: "large.txt" });
+  if (full.operation !== "file-document") assert.fail("Expected document");
+  assert.ok(full.content.length > 65536); assert.equal(full.truncated, false);
+  await assert.rejects(workspace.run({ operation: "file-window", path: "large.txt", line: 10000 }), /line is outside/);
+  await writeFile(join(root, "quoted.txt"), '"'.repeat(300000));
+  const bounded = await workspace.run({ operation: "file-document", path: "quoted.txt" });
+  if (bounded.operation !== "file-document") assert.fail("Expected document");
+  assert.ok(bounded.truncated);
+  assert.ok(bounded.content.length <= 262144);
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded.content)) <= 480 * 1024);
+});
+test("static assets are scoped to the chosen folder and only permit bounded image, font and stylesheet files", async context => {
+  const { root, workspace } = await fixture(context);
+  await mkdir(join(root, "project", "reports"), { recursive: true });
+  await writeFile(join(root, "project", "reports", "page.html"), "<h1>Preview</h1>");
+  await writeFile(join(root, "project", "style.css"), "body{color:red}");
+  await writeFile(join(root, "outside.css"), "body{color:blue}");
+  await writeFile(join(root, "project", "app.js"), "window.example = true");
+  const query = { operation: "asset" as const, root: join(root, "project"), base: join(root, "project", "reports", "page.html"), url: "../style.css" };
+  const asset = await workspace.run(query);
+  if (asset.operation !== "asset") assert.fail("Expected asset");
+  assert.equal(asset.mime, "text/css");
+  assert.equal(Buffer.from(asset.data, "base64").toString(), "body{color:red}");
+  await assert.rejects(workspace.run({ ...query, url: "../../outside.css" }), /outside the selected folder/);
+  await assert.rejects(workspace.run({ ...query, url: "https://example.invalid/style.css" }), /Remote preview assets/);
+  await assert.rejects(workspace.run({ ...query, url: "../app.js" }), /not a static preview asset/);
+});
+test("new file tools are negotiated without sending unsupported operations to a v2 daemon", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-v2-files-")), token = "v2-file-tools-test-token-only-not-a-secret";
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home: root });
+  const address = service.server.address(); assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`, machineId = randomUUID();
+  const socket = new WebSocket(`${origin.replace("http:", "ws:")}/bridge/daemon`, { headers: { authorization: `Bearer ${token}` } });
+  context.after(async () => { socket.terminate(); await service.close(); await rm(root, { recursive: true, force: true }); });
+  await once(socket, "open");
+  const messages: { type: string }[] = [];
+  socket.on("message", data => messages.push(JSON.parse(data.toString())));
+  socket.send(JSON.stringify({ type: "snapshot", machineId, sessions: [], workspace: true, workspaceVersion: 2 }));
+  const registered = once(socket, "message"); socket.send(JSON.stringify({ type: "heartbeat" })); await registered;
+  const post = (body: object) => fetch(`${origin}/api/machines/${machineId}/workspace`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const capabilities = await post({ operation: "file-capabilities" });
+  assert.equal(capabilities.status, 200);
+  assert.equal((await capabilities.json() as { search: boolean }).search, false);
+  assert.equal((await post({ operation: "search", id: randomUUID(), query: "needle" })).status, 409);
+  assert.equal(messages.some(message => message.type === "machine-workspace-request"), false);
+  assert.equal(socket.readyState, WebSocket.OPEN);
+});

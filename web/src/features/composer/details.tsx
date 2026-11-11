@@ -1,0 +1,147 @@
+import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
+import { Popover } from "@kobalte/core/popover";
+import { Button, Icon, Notice } from "../../components/index.tsx";
+import { view } from "../../app/state.ts";
+import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
+import type { ApplicationActions } from "../../app/contracts.ts";
+import { formatClock, formatDuration, outputRate } from "../../shared/format.ts";
+import { QuotaUsage } from "../session-tools/quota.tsx";
+import { ContextComposition, showUsagePage } from "./context-details.tsx";
+
+export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
+  const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
+  const currentEffort = () => view.controls.reasoningEffort ??
+    (currentModel()?.supportedReasoningEfforts?.length ? "—" : null);
+  return <For each={["model", "usage"] as const}>{kind =>
+    <Popover open={view.composerPanel === kind} modal={false} preventScroll={false} placement="top-start" gutter={8}
+      onOpenChange={open => {
+        if (open) kind === "model" ? props.actions().openModel() : props.actions().toggleUsage();
+        else if (view.composerPanel === kind) props.actions().closeComposerPanel();
+      }}>
+      <Popover.Trigger id={kind === "model" ? "model-settings" : "usage-toggle"}
+        class={`button ${kind === "model" ? "composer-model-button" : "usage-toggle composer-meta-control"}`}
+        disabled={kind === "model" && view.composerPanel !== "model" && (!view.controls.modelEnabled || !view.controls.canChangeModel)}
+        aria-label={kind === "model" ? "Change model" : "Context and token usage"}>
+        <Show when={kind === "model"} fallback={<>
+          <span class="context-meter" aria-hidden="true" data-known={contextPercent() !== null}
+            style={{ "--context-fill": `${Math.min(100, contextPercent() ?? 0)}%` }} />
+          <span class="usage-label">{contextPercent() === null ? "Usage" : `${contextPercent()}%`}</span>
+        </>}>
+          <span id="composer-model" class="composer-model" aria-label="Current model">{view.controls.model || "Model"}</span>
+          <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
+        </Show>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content id="composer-details" class={`composer-popover ${kind === "model" ? "model-popover" : ""}`} aria-label={kind === "model" ? "Model selection" : "Context and usage"}
+          onCloseAutoFocus={event => {
+            const focused = document.activeElement;
+            if (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".composer-popover")) event.preventDefault();
+          }}>
+          <Popover.Arrow class="composer-popover-arrow" />
+          <div class="composer-popover-scroll">
+            <Show when={kind === "model"} fallback={
+              <Show when={view.usagePage === "context"} fallback={<UsageDetails actions={props.actions} />}>
+                <ContextComposition actions={props.actions} />
+              </Show>
+            }><ModelChoices actions={props.actions} /></Show>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover>
+  }</For>;
+}
+
+function ModelChoices(props: { actions: () => ApplicationActions }) {
+  let manualModel: HTMLInputElement | undefined;
+  const [selected, setSelected] = createSignal(view.controls.modelId ?? "");
+  const [effort, setEffort] = createSignal<string | null>(view.controls.reasoningEffort ?? null);
+  const effortGroup = createUniqueId();
+  const model = createMemo(() => view.controls.models.find(item => item.id === selected()));
+  const efforts = () => model()?.supportedReasoningEfforts ?? [];
+  function apply() {
+    props.actions().applyModel(view.controls.models.length ? selected() : manualModel?.value ?? "", efforts().length ? effort() : undefined);
+  }
+  return <>
+        <div class="model-picker-grid">
+        <section class="model-picker-list"><h3>Model</h3>
+        <Show when={view.controls.models.length} fallback={
+          <div class="manual-model">
+            <label class="visually-hidden" for="model-id">Model ID</label>
+            <input id="model-id" autocomplete="off" maxLength={256} placeholder="Model ID" disabled={!view.controls.modelEnabled}
+              ref={element => { manualModel = element; element.value = view.controls.modelId ?? ""; }}
+              onKeyDown={event => {
+                if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); apply(); }
+              }} />
+          </div>
+        }>
+          <div class="model-options" role="group" aria-label="Available models">
+            <For each={view.controls.models}>{model => <Button class="button model-option"
+              aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
+              onClick={() => { setSelected(model.id); setEffort(model.id === view.controls.modelId ? view.controls.reasoningEffort ?? null : null); }}>{model.name}</Button>}</For>
+          </div>
+        </Show>
+        </section>
+        <Show when={efforts().length}>
+          <div class="reasoning-options" role="radiogroup" aria-label="Reasoning effort">
+            <h3>Effort</h3>
+            <div class="reasoning-choices">
+              <label class="effort-option" data-selected={effort() === null}>
+                <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === null} aria-label="Model default" onChange={() => setEffort(null)} />
+                <span class="effort-default" aria-hidden="true">–</span><span>Default</span><span class="effort-check" aria-hidden="true">✓</span>
+              </label>
+              <For each={efforts()}>{(level, index) => <label class="effort-option" data-effort-rank={Math.min(index(), 4)} data-selected={effort() === level}>
+                <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === level} aria-label={level} onChange={() => setEffort(level)} />
+                <span class="effort-scale" aria-hidden="true"><For each={[1, 2, 3, 4, 5]}>{bar =>
+                  <span style={{ height: `${3 + bar * 2}px` }} data-active={level !== "none" && bar <= Math.ceil((index() + 1) / efforts().length * 5)} />
+                }</For></span>
+                <span class="effort-label">{level}</span><span class="effort-check" aria-hidden="true">✓</span>
+              </label>}</For>
+            </div>
+          </div>
+        </Show>
+        </div>
+        <Notice id="model-error" class="notice danger" alert />
+        <div class="model-apply"><Button class="button secondary" aria-label="Use model" disabled={!view.controls.modelEnabled} onClick={apply}>Apply</Button></div>
+  </>;
+}
+
+function UsageDetails(props: { actions: () => ApplicationActions }) {
+  return <div class="usage-details">
+    <section><h3 class="usage-heading">Context window
+      <span class="usage-context-actions">
+        <Show when={view.usage?.context?.reportedAt}>{time => <time class="usage-updated" dateTime={time()} aria-label={`Context reported ${reportTime(time())}`}>{formatClock(time())}</time>}</Show>
+        <Button id="usage-context-open" class="button icon-button usage-context-arrow" aria-label="View context composition" disabled={!view.selected}
+          onClick={() => showUsagePage("context")}><Icon name="forward" /></Button>
+      </span>
+    </h3>
+      <Show when={view.usage?.context} fallback={<p class="field-help">Context size has not been reported.</p>}>{context => <>
+        <div class="context-bar" role="meter" aria-label="Context window used" aria-valuenow={context().currentTokens} aria-valuemin={0} aria-valuemax={Math.max(context().tokenLimit, context().currentTokens)}>
+          <span style={{ width: `${Math.min(100, contextPercent() ?? 0)}%` }} />
+        </div>
+        <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens</p>
+      </>}</Show>
+    </section>
+    <QuotaUsage actions={props.actions} />
+    <section><h3 aria-label={`Latest model call${view.usage?.lastCall ? `, reported ${reportTime(view.usage.lastCall.reportedAt)}` : ""}`}>Latest call</h3>
+      <Show when={view.usage?.lastCall} fallback={<p class="field-help">Token usage has not been reported.</p>}>{call => <>
+        <Show when={call().model && call().model !== view.controls.modelId}><p class="field-help usage-model">{call().model}</p></Show>
+        <dl class="usage-counts">
+          <dt>Time / speed</dt><dd class="usage-timing"><span aria-label="Request duration">{formatDuration(call().durationMs) || "—"}</span>
+            <span class="usage-unit" aria-hidden="true"> · </span>
+            <span aria-label="Average output speed">{outputRate(call().outputTokens, call().durationMs) || "—"}</span>
+          </dd>
+          <dt>Tokens</dt><dd aria-label={`Input ${tokenCount(call().inputTokens)}, output ${tokenCount(call().outputTokens)}`}>
+            {call().inputTokens === undefined ? "—" : tokenCount(call().inputTokens)} <span class="usage-unit">in</span>
+            {" / "}{call().outputTokens === undefined ? "—" : tokenCount(call().outputTokens)} <span class="usage-unit">out</span>
+          </dd>
+          <Show when={call().cacheReadTokens !== undefined || call().cacheWriteTokens !== undefined}>
+            <dt>Cache</dt><dd aria-label={`Cache read ${tokenCount(call().cacheReadTokens)}, cache write ${tokenCount(call().cacheWriteTokens)}`}>
+              {call().cacheReadTokens === undefined ? "—" : tokenCount(call().cacheReadTokens)} <span class="usage-unit">read</span>
+              {" / "}{call().cacheWriteTokens === undefined ? "—" : tokenCount(call().cacheWriteTokens)} <span class="usage-unit">write</span>
+            </dd>
+          </Show>
+        </dl>
+      </>}</Show>
+    </section>
+  </div>;
+}

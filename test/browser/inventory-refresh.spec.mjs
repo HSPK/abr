@@ -22,7 +22,6 @@ for (const width of [1440, 390]) {
       test(`${surface} shows shared pending state and clears it after the inventory arrives`, async ({ page }, info) => {
         await login(page);
         if (surface === "machines") await page.locator("#machines-tab").click();
-        else if (width <= 820) await page.locator("#sidebar-toggle").click();
         let release, calls = 0;
         const held = new Promise(resolve => { release = resolve; });
         await page.route("**/api/sessions", async route => {
@@ -32,14 +31,13 @@ for (const width of [1440, 390]) {
           await route.fulfill({ response });
         });
         try {
-          const button = page.locator(surface === "sessions" ? "#refresh" : "#machine-refresh");
+          const button = page.locator("#refresh");
           await button.click();
           await expect.poll(() => calls).toBe(1);
           await expect(button).toHaveAttribute("aria-label", `Refreshing ${surface}`);
-          for (const selector of ["#refresh", "#machine-refresh"]) {
-            await expect(page.locator(selector)).toHaveAttribute("aria-busy", "true");
-            await expect(page.locator(selector)).toBeDisabled();
-          }
+          await expect(button).toHaveAttribute("aria-busy", "true");
+          await expect(button).toBeDisabled();
+          await expect(page.locator("#machine-refresh")).toHaveCount(0);
           await page.screenshot({ path: info.outputPath("pending-refresh.png"), fullPage: true });
           release();
           await expect(button).toHaveAttribute("aria-busy", "false");
@@ -119,7 +117,7 @@ test("failed inventory reads release manual state and reduced-motion keeps nonan
     await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "true");
     await expect(page.locator("#refresh svg")).toHaveCSS("animation-name", "none");
     release();
-    await expect(page.locator("#connection-notice")).toBeVisible();
+    await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
     await expect(page.locator("#refresh")).toBeEnabled();
     await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "false");
     await expect(page.locator("#message")).toHaveValue("Keep this draft during refresh.");

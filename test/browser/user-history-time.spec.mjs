@@ -3,12 +3,13 @@ import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
 const times = ["2026-09-14T08:30:15.000Z", "2026-09-15T10:00:05.000Z", "2026-09-15T10:00:40.000Z"];
 test.use({ locale: "en-US", timezoneId: "UTC" });
-async function login(page) {
+async function login(page, incomplete = false) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  await expect(page.locator(".message-marker")).toHaveCount(3);
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", /[1-9]/);
+  if (!incomplete) await expect(page.locator(".overview-marker")).toHaveCount(3);
 }
 async function openIndex(page) {
   await page.locator("#workspace-menu-toggle").click();
@@ -33,7 +34,7 @@ for (const width of [390, 320]) {
       await openIndex(page);
       await expect(page.locator(".marker-preview")).toHaveText(["Continue", "Continue", "Continue"]);
       await expect(page.locator(".marker-time")).toHaveText([
-        "09/14/2026, 08:30:15", "09/15/2026, 10:00:05", "09/15/2026, 10:00:40",
+        "#1 · 09/14/2026, 08:30:15", "#2 · 09/15/2026, 10:00:05", "#3 · 09/15/2026, 10:00:40",
       ]);
       expect(new Set(await page.locator(".message-marker").evaluateAll(items => items.map(item => item.getAttribute("aria-label")))).size).toBe(3);
       for (const marker of await page.locator(".message-marker").all()) {
@@ -51,27 +52,28 @@ for (const width of [390, 320]) {
   });
 }
 
-test("compact desktop markers retain geometry and expose recorded time in their preview", async ({ page }) => {
+test("compact overview exposes exact recorded time before keyboard confirmation", async ({ page }) => {
   await login(page);
-  const marker = page.locator(".message-marker").nth(1);
-  await expect(marker.locator(".marker-time")).toBeHidden();
-  expect((await marker.boundingBox()).height).toBe(12);
-  await marker.hover();
-  await expect(page.locator("#user-preview-time")).toHaveText("09/15/2026, 10:00:05");
+  const track = page.locator("#user-overview");
+  await track.focus();
+  await track.press("Home");
+  await track.press("ArrowDown");
+  await expect(page.locator("#user-preview-time")).toHaveText("#2 · 09/15/2026, 10:00:05");
   await expect(page.locator("#user-preview-text")).toHaveText("Continue");
-  await marker.click();
+  await track.press("Enter");
   await expect(page.locator(".user-anchor-active time")).toHaveAttribute("datetime", times[1]);
 });
 
 test("missing timestamp metadata is explicit rather than an invented date", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.route("**/user-messages?**", async route => {
+  await page.route("**/bootstrap?**", async route => {
     const response = await route.fetch();
     const data = await response.json();
-    data.messages[0].timestamp = null;
+    data.users.messages[0].timestamp = null;
     await route.fulfill({ response, json: data });
   });
-  await login(page);
+  await page.route("**/user-overview?**", route => route.fulfill({ status: 503, json: { error: "Index unavailable" } }));
+  await login(page, true);
   await openIndex(page);
   await expect(page.locator(".marker-time").first()).toHaveText("Time unavailable");
   await expect(page.locator(".marker-time").first()).not.toHaveAttribute("datetime");

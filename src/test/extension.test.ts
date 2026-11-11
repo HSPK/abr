@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
 import { initialize, setToolDetailCapture } from "../config.js";
 import { AbrClient } from "../client.js";
 import { startDaemon } from "../daemon.js";
@@ -44,6 +44,171 @@ class FakeSession implements JoinedSession {
   }
 }
 
+test("root usage snapshots and the model catalog stay bounded and survive reconnect without journaling", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: {
+      getCurrent: async () => ({ modelId: "model-a" }),
+      list: async () => ({ list: [{ id: "model-a", name: "Model A" }, { id: "model-b" }] }),
+    } };
+  });
+  assert.deepEqual(f.bridge.registration.models, [{ id: "model-a", name: "Model A" }, { id: "model-b", name: "model-b" }]);
+  assert.deepEqual(f.bridge.registration.usage, {});
+  f.session.emit("session.usage_info", { currentTokens: 32000, tokenLimit: 100000 });
+  f.session.emit("assistant.usage", { model: "model-a", inputTokens: 1200, outputTokens: 0, cacheReadTokens: 800, duration: 2500, privateData: "never-forward" });
+  await until(() => f.frames.filter(({ frame }) => frame.type === "session-metadata").length, count => count >= 2);
+  const snapshot = structuredClone(f.bridge.registration.usage);
+  assert.equal(snapshot?.context?.currentTokens, 32000);
+  assert.equal(snapshot?.lastCall?.outputTokens, 0);
+  assert.equal(snapshot?.lastCall?.cacheWriteTokens, undefined);
+  assert.equal(snapshot?.lastCall?.durationMs, 2500);
+  f.session.emit("session.usage_info", { currentTokens: 999, tokenLimit: 1000 }, "child");
+  f.session.emit("assistant.usage", { inputTokens: 999, parentToolCallId: "child-tool" });
+  f.session.emit("session.usage_info", { currentTokens: -1, tokenLimit: 1000 });
+  f.session.emit("assistant.usage", { outputTokens: NaN });
+  assert.deepEqual(f.bridge.registration.usage, snapshot);
+  assert.ok(f.logs.some(message => message.includes("invalid context counters")));
+  assert.ok(f.logs.some(message => message.includes("invalid token counters")));
+  f.connections.at(-1)?.close();
+  await until(() => f.frames.filter(({ frame }) => frame.type === "register"), frames => frames.length === 2);
+  const registration = f.frames.flatMap(({ frame }) => frame.type === "register" ? [frame.session] : []).at(-1);
+  assert.deepEqual(registration?.usage, snapshot);
+  assert.doesNotMatch(JSON.stringify(f.frames.map(({ frame }) => frame)), /never-forward/);
+  assert.equal(f.frames.some(({ frame }) => frame.type === "event" && frame.event.type.includes("usage")), false);
+  f.session.emit("session.model_change", { newModel: "model-b" });
+  assert.equal(f.bridge.registration.usage?.context, undefined);
+  assert.deepEqual(f.bridge.registration.usage?.lastCall, snapshot?.lastCall);
+  f.session.emit("assistant.usage", { outputTokens: 50, duration: -1 });
+  assert.equal(f.bridge.registration.usage?.lastCall?.outputTokens, 50);
+  assert.equal(f.bridge.registration.usage?.lastCall?.durationMs, undefined);
+  assert.ok(f.logs.some(message => message.includes("invalid request duration")));
+});
+
+test("initial context reads use the reported display limit and never overwrite a newer usage event", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { contextInfo: async options => {
+      assert.deepEqual(options, { promptTokenLimit: 0, outputTokenLimit: 0 });
+      return { contextInfo: { totalTokens: 12345, limit: 128000 } };
+    } } };
+  });
+  assert.equal(f.bridge.registration.usage?.context?.currentTokens, 12345);
+  assert.equal(f.bridge.registration.usage?.context?.tokenLimit, 128000);
+  const racing = await fixture(context, {}, session => {
+    session.rpc = { metadata: { contextInfo: async () => {
+      session.emit("session.usage_info", { currentTokens: 20000, tokenLimit: 200000 });
+      return { contextInfo: { totalTokens: 10000, limit: 100000 } };
+    } } };
+  });
+  assert.equal(racing.bridge.registration.usage?.context?.currentTokens, 20000);
+  assert.equal(racing.bridge.registration.usage?.context?.tokenLimit, 200000);
+});
+
+test("ask_user forms without an object type advertise attention and dispatch typed native responses", async context => {
+  const responses: unknown[] = [];
+  const f = await fixture(context, {}, session => {
+    session.rpc = { ui: { handlePendingElicitation: async value => {
+      responses.push(value);
+      return { success: true };
+    } } };
+  });
+  f.session.emit("elicitation.requested", {
+    requestId: "ask-user-form", message: "Choose the configuration",
+    requestedSchema: { properties: {
+      new_worktree: { type: "boolean", title: "Use a separate worktree", default: true },
+      installation: { type: "string", oneOf: [
+        { const: "preinstalled", title: "Preinstalled image" }, { const: "native", title: "Native install" },
+      ], default: "preinstalled" },
+      version: { type: "string", default: "2.1.198" },
+    } },
+  });
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" &&
+    frame.metadata.pendingInteractions === 1 && frame.metadata.activity === "waiting_input"), Boolean);
+  const sessionId = `${f.config.machineId}:extension:${f.session.sessionId}`;
+  const readId = randomUUID();
+  f.connections.at(-1)!.send(JSON.stringify({
+    type: "interaction-read-request", requestId: readId, sessionId, generation: f.bridge.generation,
+  }));
+  const replies = await until(() => f.frames.flatMap(({ frame }) =>
+    frame.type === "interaction-read-result" && frame.requestId === readId && frame.status === "ok" ? [frame] : []),
+  frames => frames.length === 1);
+  const pending = replies[0]!.snapshot.requests[0]!;
+  assert.equal(pending.canRespond, true);
+  assert.deepEqual(pending.fields?.map(field => [field.type, field.default]), [
+    ["boolean", true], ["select", "preinstalled"], ["string", "2.1.198"],
+  ]);
+  const id = randomUUID();
+  const values = { new_worktree: true, installation: "native", version: "2.1.198" };
+  f.send({ id, sessionId, generation: f.bridge.generation, kind: "respond",
+    requestId: pending.requestId, requestFingerprint: pending.fingerprint, response: { action: "submit", values } });
+  await until(() => f.results(id).some(result => result.status === "completed"), Boolean);
+  assert.deepEqual(JSON.parse(JSON.stringify(responses)), [
+    { requestId: "ask-user-form", result: { action: "accept", content: values } },
+  ]);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("advertised environment and context inspections work over the actual extension socket", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { getContextAttribution: async () => ({ contextAttribution: null }) },
+      mcp: { listConfigured: async () => ({ servers: [] }) },
+      skills: { list: async () => ({ skills: [] }) },
+      lsp: { list: async () => ({ configs: [], userServers: [], projectServers: [], pluginServers: [],
+        userDisabledServers: [], projectProblems: [], warnings: [], pluginWarnings: [] }) },
+    };
+  });
+  const sessionId = `${f.config.machineId}:extension:${f.session.sessionId}`;
+  for (const kind of ["mcp", "lsp", "skills", "context"]) {
+    const requestId = randomUUID();
+    f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId,
+      sessionId, generation: f.bridge.generation, kind }));
+    const result = await until(() => f.frames.find(({ frame }) =>
+      frame.type === "session-inspection-result" && frame.requestId === requestId)?.frame, Boolean);
+    assert.ok(result?.type === "session-inspection-result" && result.status === "ok" && result.snapshot.kind === kind);
+  }
+  assert.equal(f.connections.at(-1)!.readyState, WebSocket.OPEN);
+  const closed = once(f.connections.at(-1)!, "close");
+  f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId: randomUUID(),
+    sessionId, generation: "stale", kind: "context" }));
+  assert.equal((await closed)[0], 3008);
+});
+
+test("foreground idle clears working while background tasks survive and continuation restores it", async context => {
+  const f = await fixture(context);
+  f.session.emit("user.message", { content: "Start work" });
+  f.session.emit("tool.execution_start", { toolCallId: "background-shell", toolName: "bash" });
+  assert.equal(f.bridge.registration.activity, "running");
+  f.session.emit("assistant.turn_end", { turnId: "iteration" });
+  assert.equal(f.bridge.registration.activity, "running", "An iteration boundary is not foreground idle");
+  f.session.emit("assistant.idle", {}, "child");
+  f.session.emit("assistant.idle", { parentToolCallId: "legacy-child" });
+  assert.equal(f.bridge.registration.activity, "running");
+  f.session.emit("assistant.idle", {});
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "idle"), Boolean);
+  assert.equal(f.bridge.registration.activity, "idle");
+  f.session.emit("assistant.turn_start", { turnId: "child-turn" }, "child");
+  f.session.emit("tool.execution_start", { toolCallId: "child-tool" }, "child");
+  f.session.emit("session.background_tasks_changed", {});
+  assert.equal(f.bridge.registration.activity, "idle");
+  f.session.emit("assistant.turn_start", { turnId: "continuation" });
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "running"), Boolean);
+  assert.equal(f.bridge.registration.activity, "running");
+  assert.equal(f.session.aborts, 0);
+  assert.ok(!f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.idle"),
+    "Foreground idle must not fabricate completion of background work");
+});
+
+test("native task completion emits a lightweight assistant reply hint without copying the summary", async context => {
+  const f = await fixture(context);
+  const event = f.session.emit("session.task_complete", { summary: "PRIVATE_SUMMARY_BODY", success: true });
+  const result = await until(() => f.frames.find(({ frame }) =>
+    frame.type === "event" && frame.event.data.nativeEventId === event.id)?.frame, Boolean);
+  assert.ok(result?.type === "event");
+  assert.equal(result.event.type, "assistant.message");
+  assert.equal(result.event.data.phase, "final_answer");
+  assert.equal(result.event.data.source, "task_complete");
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_SUMMARY_BODY/);
+});
+
 test("unsupported CLI syntax is explicit without rejecting ordinary paths, email addresses, or punctuation", () => {
   for (const input of ["!ls", "  ! echo hello", "@src/file.ts", "Inspect @src/file.ts", "@" ]) {
     assert.match(promptSyntaxError(input) ?? "", /local Copilot terminal/);
@@ -73,7 +238,7 @@ async function fixture(context: TestContext, options: Partial<BridgeOptions> = {
   const connections: WebSocket[] = [];
   const protocols: string[] = [];
   const bridges: Awaited<ReturnType<typeof startBridge>>[] = [];
-  const state = { acknowledge: true, heartbeat: true };
+  const state = { acknowledge: true, heartbeat: true, register: true };
   const server = new WebSocketServer({
     host: "127.0.0.1", port: 0,
     handleProtocols: (offered) => {
@@ -93,7 +258,7 @@ async function fixture(context: TestContext, options: Partial<BridgeOptions> = {
     socket.on("message", (raw) => {
       const frame = wireSchema.parse(JSON.parse(raw.toString()));
       frames.push({ socket, frame });
-      if (frame.type === "register") {
+      if (frame.type === "register" && state.register) {
         socket.send(JSON.stringify({ type: "registered", sessionId: `${config.machineId}:extension:${frame.session.nativeSessionId}` }));
       } else if (frame.type === "event" && state.acknowledge) {
         socket.send(JSON.stringify({ type: "ack", eventId: frame.event.id }));
@@ -133,13 +298,60 @@ async function fixture(context: TestContext, options: Partial<BridgeOptions> = {
   return { home, config, session, logs, frames, connections, protocols, state, bridge, start, send, command, results };
 }
 
+test("images enter the native SDK as blobs and durable receipts reject changed attachments", async context => {
+  const f = await fixture(context);
+  const image = { mimeType: "image/png", name: "test.png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" };
+  const command = { ...f.command(""), attachments: [image], mode: "enqueue" };
+  assert.equal(f.bridge.registration.capabilities.input?.images, true);
+  f.send(command);
+  await until(() => f.results(command.id), results => results.some(result => result.status === "accepted"));
+  assert.deepEqual(f.session.prompts, [{ prompt: "", mode: "enqueue",
+    attachments: [{ type: "blob", data: image.data, mimeType: image.mimeType, displayName: image.name }] }]);
+  f.send(command);
+  await until(() => f.results(command.id).length, length => length === 2);
+  assert.equal(f.session.prompts.length, 1);
+  f.send({ ...command, attachments: [{ ...image, name: "changed.png" }] });
+  await until(() => f.results(command.id), results => results.some(result => result.status === "rejected"));
+  assert.equal(f.session.prompts.length, 1);
+});
+
+test("timed-out image deliveries retain their memory budget until the native SDK settles", async context => {
+  const f = await fixture(context, { commandTimeoutMs: 20 });
+  const releases: (() => void)[] = [];
+  f.session.sendImpl = () => new Promise(resolve => releases.push(() => resolve("late")));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=", "base64");
+  const image = { mimeType: "image/png", data: Buffer.concat([png, Buffer.alloc(250 * 1024)]).toString("base64") };
+  let full = false;
+  for (let index = 0; index < 14; index++) {
+    const command = { ...f.command(""), mode: "immediate", attachments: Array(4).fill(image) };
+    f.send(command);
+    const results = await until(() => f.results(command.id), results => results.length > 0);
+    if (results[0]!.status === "rejected") { assert.match(results[0]!.error!, /capacity/); full = true; break; }
+    assert.equal(results[0]!.status, "delivery_unknown");
+  }
+  assert.equal(full, true);
+  const stop = { ...f.command(), kind: "interrupt", text: undefined };
+  f.send(stop);
+  await until(() => f.results(stop.id), results => results.some(result => result.status === "completed"));
+  f.session.sendImpl = undefined;
+  for (const release of releases) release();
+  await delay(10);
+  const next = { ...f.command(""), mode: "immediate", attachments: Array(4).fill(image) };
+  f.send(next);
+  await until(() => f.results(next.id), results => results.some(result => result.status === "accepted"));
+});
+
 test("installer is idempotent, respects scope/home, protects modifications and removes only its file", async () => {
   const home = await mkdtemp(join(process.cwd(), ".abr-install-"));
   const previous = process.env.COPILOT_HOME;
   process.env.COPILOT_HOME = join(home, "copilot");
   try {
     const expected = join(home, "copilot", "extensions", "abr", "extension.mjs");
-    assert.deepEqual(await extensionStatus(), { path: expected, installed: false });
+    const absent = await extensionStatus();
+    assert.equal(absent.path, expected);
+    assert.equal(absent.installed, false);
+    assert.equal(absent.installedFingerprint, null);
     assert.equal(await installExtension(), expected);
     const source = await readFile(new URL("../../extensions/copilot/extension.mjs", import.meta.url), "utf8");
     assert.equal(await readFile(expected, "utf8"), source);
@@ -231,6 +443,7 @@ test("installed entrypoint joins when imported by a host bootstrap rather than e
   });
   const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
   assert.equal(sessions[0]?.nativeSessionId, "host-bootstrap-fixture", diagnostics);
+  assert.equal(sessions[0]?.extensionVersion, "0.1.13");
 });
 
 test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
@@ -272,7 +485,7 @@ test("native WebSocket registers foreground identity and forwards only allowlist
   assert.equal(registered.session.cwd, process.cwd());
   assert.equal(registered.session.activity, "unknown");
   assert.deepEqual(registered.session.capabilities, {
-    read: true, prompt: true, interrupt: true, terminal: false, input: f.bridge.registration.capabilities.input,
+    read: true, prompt: true, interrupt: true, terminal: false, interactions: false, input: f.bridge.registration.capabilities.input,
   });
   assert.deepEqual(registered.session.capabilities.input?.modes, ["auto", "enqueue", "immediate"]);
   assert.equal(registered.session.capabilities.input?.defaultMode, "immediate");
@@ -302,7 +515,7 @@ test("native WebSocket registers foreground identity and forwards only allowlist
     for (const field of ["content", "arguments", "output", "error", "result", "message"]) assert.equal(event.data[field], undefined);
   }
   await until(() => f.frames.some(({ frame }) => frame.type === "heartbeat"), Boolean);
-  assert.equal(f.logs.length, 6);
+  assert.equal(f.logs.length, 7);
   assert.ok(f.logs.every((entry) => entry.startsWith("Copilot public metadata ")));
 });
 
@@ -523,6 +736,7 @@ test("commands preserve prompts, validate targets, deduplicate and persist priva
   f.send(command);
   await until(() => f.results(command.id), (items) => items.length === 1);
   assert.equal(f.results(command.id)[0]?.status, "accepted");
+  assert.equal(f.results(command.id)[0]?.messageId, "accepted-message-id");
   assert.deepEqual(f.session.prompts, [{ prompt: command.kind === "prompt" ? command.text : "", mode: "immediate" }]);
   assert.equal(f.results(command.id)[0]?.mode, "immediate");
   f.send(command);
@@ -944,6 +1158,32 @@ test("ordinary sends do not depend on background-processing lookup availability"
   assert.equal(reads, 0);
 });
 
+test("model reasoning is validated against the catalogue and switched atomically", async context => {
+  const switches: unknown[] = [];
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: {
+      getCurrent: async () => ({ modelId: "reasoning-model", reasoningEffort: "high" }),
+      list: async () => ({ list: [{ id: "reasoning-model", capabilities: { supports: { reasoning_effort: ["low", "high"] } } }] }),
+      switchTo: async options => { switches.push(options); return { modelId: options.modelId }; },
+    } };
+  });
+  assert.equal(f.bridge.registration.reasoningEffort, "high");
+  assert.deepEqual(f.bridge.registration.models?.[0]?.supportedReasoningEfforts, ["low", "high"]);
+  for (const [suffix, expected] of [["--reasoning low", "completed"], ["--reasoning-default", "completed"],
+    ["--reasoning extreme", "rejected"], ["--reasoning high extra", "rejected"]]) {
+    const command = { ...f.command(`/model reasoning-model ${suffix}`), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, expected);
+  }
+  assert.deepEqual(switches, ["low", null].map(reasoningEffort => ({
+    modelId: "reasoning-model", reasoningEffort, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+  })));
+  f.session.emit("session.model_change", { newModel: "reasoning-model", reasoningEffort: null });
+  assert.equal(f.bridge.registration.reasoningEffort, undefined);
+  assert.equal(f.session.prompts.length, 0);
+});
+
 test("an unconfirmed model switch remains uncertain rather than claiming a safe rejection", async (context) => {
   let attempts = 0;
   const f = await fixture(context, {}, (session) => {
@@ -959,6 +1199,97 @@ test("an unconfirmed model switch remains uncertain rather than claiming a safe 
   f.send(command);
   await until(() => f.results(command.id).length, (count) => count === 2);
   assert.equal(attempts, 1);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("native slash commands settle late compaction receipts and deduplicate schedules without prompt emulation", async context => {
+  const invocations: { name: string; input: string }[] = [];
+  let finish!: (result: { kind: string; text: string }) => void;
+  const f = await fixture(context, { commandTimeoutMs: 40 }, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      commands: {
+        list: async () => ({ commands: [
+          { name: "compact", description: "Compact", kind: "builtin", allowDuringAgentExecution: false },
+          { name: "every", description: "Schedule", kind: "builtin", allowDuringAgentExecution: true, aliases: ["loop"] },
+        ] }),
+        invoke: async request => {
+          invocations.push(request);
+          if (request.name === "compact") return new Promise(resolve => { finish = resolve; });
+          return { kind: "text", text: "\u001b[32mScheduled #1\u001b[0m" };
+        },
+      },
+    };
+  });
+  const compact = { ...f.command("/compact Keep the API contracts"), kind: "slash" };
+  f.send(compact);
+  await until(() => f.results(compact.id).length, count => count === 1);
+  assert.equal(f.results(compact.id)[0]?.status, "delivery_unknown");
+  f.send(compact);
+  await until(() => f.results(compact.id).length, count => count === 2);
+  finish({ kind: "text", text: "Compacted." });
+  await until(() => f.results(compact.id).length, count => count === 3);
+  assert.equal(f.results(compact.id).at(-1)?.status, "completed");
+  assert.equal(f.results(compact.id).at(-1)?.output, "Compacted.");
+  f.send(compact);
+  await until(() => f.results(compact.id).length, count => count === 4);
+  assert.equal(f.results(compact.id).at(-1)?.status, "completed");
+  const every = { ...f.command("/loop 5m Check tests\nand report failures"), kind: "slash" };
+  f.send(every);
+  await until(() => f.results(every.id).length, count => count === 1);
+  assert.equal(f.results(every.id)[0]?.output, "Scheduled #1");
+  f.send(every);
+  await until(() => f.results(every.id).length, count => count === 2);
+  assert.deepEqual(invocations, [
+    { name: "compact", input: "Keep the API contracts" },
+    { name: "every", input: "5m Check tests\nand report failures" },
+  ]);
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.session.aborts, 0);
+});
+
+for (const disconnected of [false, true]) test(`native restart is durably claimed and not replayed after ${disconnected ? "disconnect" : "admission"}`, async context => {
+  let calls = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
+      list: async () => ({ commands: [] }),
+      invoke: async () => { throw new Error("Restart must use the host queue"); },
+      enqueue: async request => {
+        assert.deepEqual(request, { command: "/restart" }); calls++;
+        if (disconnected) throw new Error("Host disconnected");
+        return { queued: true };
+      },
+    } };
+  });
+  const command = { ...f.command("/restart"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "accepted");
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(calls, 1);
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.session.aborts, 0);
+});
+
+test("native command RPC failure stays uncertain and does not fall back or recreate a schedule", async context => {
+  let invocations = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { commands: {
+      list: async () => ({ commands: [
+        { name: "every", description: "Schedule", kind: "builtin", allowDuringAgentExecution: true },
+      ] }),
+      invoke: async () => { invocations++; throw new Error("Connection lost after scheduling"); },
+    } };
+  });
+  const command = { ...f.command("/every 5m Check"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(invocations, 1);
   assert.equal(f.session.prompts.length, 0);
 });
 
@@ -1093,7 +1424,37 @@ test("missing heartbeat replies trigger reconnect, while policy closure stops it
   await until(() => f.session.listeners.size, (count) => count === 0);
   await delay(70);
   assert.equal(f.connections.length, 2);
+  assert.ok(f.logs.some(message => message.includes('code 1008, reason "Policy rejection"')));
 });
+
+test("registration timeout closure reconnects without losing activity or changing the binding", async context => {
+  const f = await fixture(context);
+  f.session.emit("tool.execution_start", { toolName: "bash", toolCallId: "active-tool" });
+  f.state.register = false;
+  f.connections.at(-1)!.close();
+  await until(() => f.frames.filter(({ frame }) => frame.type === "register").length, count => count === 2);
+  f.connections.at(-1)!.close(1008, "Registration required");
+  f.state.register = true;
+  await until(() => f.frames.filter(({ frame }) => frame.type === "register").length, count => count === 3);
+  const registrations = f.frames.flatMap(({ frame }) => frame.type === "register" ? [frame.session] : []);
+  assert.equal(registrations[2]?.generation, registrations[0]?.generation);
+  assert.equal(registrations[2]?.activity, "running");
+  assert.equal(f.session.listeners.size, 1);
+  assert.equal(f.session.prompts.length, 0);
+  assert.ok(f.logs.some(message => message.includes('reconnecting with backoff (code 1008, reason "Registration required")')));
+});
+
+for (const [code, reason] of [[1000, "Replaced"], [1008, "Registration required"]] as const) {
+  test(`an established binding stops on ${code} ${reason}`, async context => {
+    const f = await fixture(context);
+    f.connections.at(-1)!.close(code, reason);
+    await until(() => f.session.listeners.size, count => count === 0);
+    await delay(70);
+    assert.equal(f.connections.length, 1);
+    assert.equal(f.session.aborts, 0);
+    assert.ok(f.logs.some(message => message.includes(`bridge stopped (code ${code}, reason "${reason}")`)));
+  });
+}
 
 test("shutdown is forwarded and stops reconnecting without aborting Copilot", async (context) => {
   const f = await fixture(context);
@@ -1162,6 +1523,8 @@ test("official runtime interoperates with the actual daemon and client using a f
   const registered = sessions[0]!;
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
+  assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
+  assert.equal(registered.extensionVersion, "0.1.13");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1173,8 +1536,15 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.ok(history.historyEpoch);
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
+  assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.13");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
+  assert.equal((await client.sessions())[0]?.lastResponse, undefined);
+  session.emit("assistant.idle", {});
+  await waitFor(() => client.sessions(), items => items[0]?.activity === "idle");
+  session.emit("assistant.turn_start", { turnId: "background-continuation" });
+  await waitFor(() => client.sessions(), items => items[0]?.activity === "running");
   for (const type of ["session.idle", "session.error", "permission.requested", "user_input.requested", "session.shutdown"]) {
     await nativeEmit(type, { shutdownType: "routine", requestId: "child-request" }, "child-worker");
   }
@@ -1190,6 +1560,6 @@ test("official runtime interoperates with the actual daemon and client using a f
   const interrupt = await client.interrupt(registered);
   await waitFor(() => client.command(interrupt.commandId), (saved) => saved.result.status === "completed");
   assert.equal(session.aborts, 1);
-  assert.equal(logs.length, 6);
+  assert.equal(logs.length, 7);
   assert.ok(logs.every((entry) => entry.startsWith("Copilot public metadata ")));
 });

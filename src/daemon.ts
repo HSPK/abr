@@ -3,25 +3,28 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import WebSocket, { WebSocketServer } from "ws";
 import { BridgeStore } from "./store.js";
-import { closeServer, createHttpService, HttpError, listen } from "./http.js";
+import { closeServer, createHttpService, listen, HttpError } from "./http.js";
+import { InteractionProxy } from "./interaction-rpc.js";
+import type { InteractionReadRequest } from "./interaction-protocol.js";
 import { commandResult, existingCommand, validateTarget } from "./commands.js";
 import { loadExtensionSettings } from "./config.js";
 import { NativeHistoryReader } from "./native-history.js";
+import { directoryCheckCandidates, registeredProcessState } from "./session-visibility.js";
+import { responseAfterEvent } from "./session-response.js";
+import { MachineWorkspace } from "./machine-workspace.js";
 import { HistorySourceError, type HistoryRead } from "./history-source.js";
 import { BoundedHistoryReader, historyBinding, historyFailure, historySession } from "./history-rpc.js";
 import { authorized, parseWire, sendWire, websocketUrl } from "./transport.js";
 import { heartbeatSockets, validateListen, type RunningService, type ServiceOptions } from "./server.js";
-import { TerminalReader, terminalBinding, validateTerminalSession } from "./terminal-read.js";
 import {
   activitySchema, errorMessage, sessionKey, type BridgeEvent, type Command, type CommandResult,
-  type HistoryReadRequest, type Session, type TerminalAdapter, type TerminalReadRequest, type TerminalReadResult,
+  type HistoryReadRequest, type Session, type TerminalReadRequest,
 } from "./protocol.js";
 
 export interface DaemonOptions extends ServiceOptions {
   machineId: string;
   upstream?: { url: string; token: string };
-  adapters?: TerminalAdapter[];
-  pollIntervalMs?: number;
+  workspaceRoot?: string;
 }
 
 function eventActivity(type: string): Session["activity"] | undefined {
@@ -46,20 +49,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   await mkdir(options.home, { recursive: true, mode: 0o700 });
   const store = new BridgeStore(join(options.home, "daemon.sqlite"), { history: false });
   const extensions = new Map<string, WebSocket>();
+  const workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, new SessionLauncher(options.home, {
+    resolveForkSource: source => {
+      const session = store.getSession(source.sessionId);
+      if (!session || session.adapter !== "extension" || session.machineId !== options.machineId ||
+          session.generation !== source.generation || !session.connected || extensions.get(session.id)?.readyState !== WebSocket.OPEN) {
+        throw new HttpError(409, "Fork source disconnected or changed. Reopen Fork for the current session.");
+      }
+      return { nativeSessionId: session.nativeSessionId, cwd: session.cwd };
+    },
+  })) : undefined;
   const boundSessions = new Map<WebSocket, Session>();
-  const adapterMap = new Map<string, TerminalAdapter>((options.adapters ?? []).map((adapter) => [adapter.name, adapter]));
-  const discoveredTerminals = new Map<string, Session>();
-  const terminalReader = new TerminalReader((sessionId, generation) => {
-    const session = validateTerminalSession(store.getSession(sessionId), sessionId, generation, options.machineId);
-    const known = discoveredTerminals.get(sessionId);
-    const adapter = adapterMap.get(session.adapter);
-    if (!known || !adapter || terminalBinding(known) !== terminalBinding(session)) {
-      throw new HttpError(409, "Terminal binding is not currently discovered by this daemon");
-    }
-    return { session, adapter };
-  });
-  const adapterErrors = new Map<string, string>();
-  const commandChains = new Map<string, Promise<void>>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
   const nativeHistory = new NativeHistoryReader({
     secrets: [options.token, options.upstream?.token, process.env.ABR_SERVER_TOKEN],
@@ -78,15 +78,65 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   const pendingHistory = new Set<string>();
   let historyFlush: NodeJS.Timeout | undefined;
   let stopping = false;
-  let polling = false;
+  let inventoryCheck: NodeJS.Timeout | undefined;
+  let checkingInventory = false;
   const wss = new WebSocketServer({
-    noServer: true, maxPayload: 1024 * 1024,
+    noServer: true, maxPayload: MAX_COMMAND_BYTES,
     handleProtocols: (protocols) => protocols.has("abr") ? "abr" : false,
   });
   const server = createHttpService({
-    token: options.token, store, submit, historyRead: readHistory,
-    terminal: (id, generation) => terminalReader.read(id, generation), name: "abr-daemon",
+    token: options.token, store, submit, historyRead: readHistory, interactionRead: readInteractions,
+    inspectionRead: (session, kind) => inspectionProxy.read(session, kind),
+    name: "abr-daemon",
   });
+  const interactionProxy = new InteractionProxy(id => store.getSession(id), session => extensions.get(session.id));
+  const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => extensions.get(session.id));
+  const inspectionRequests = new Set<string>();
+  function handleInspectionRead(socket: WebSocket, request: InspectionRequest) {
+    if (socket !== upstream || stopping) return;
+    const target = { type: "session-inspection-result" as const, requestId: request.requestId,
+      sessionId: request.sessionId, generation: request.generation, kind: request.kind };
+    if (inspectionRequests.has(request.requestId)) throw new Error("Duplicate active session inspection");
+    if (inspectionRequests.size >= 32) {
+      sendWire(socket, { ...target, status: "error", httpStatus: 429, error: "Too many session readers" }); return;
+    }
+    inspectionRequests.add(request.requestId);
+    void Promise.resolve().then(async () => {
+      const session = store.getSession(request.sessionId);
+      if (!session || session.generation !== request.generation) throw new HttpError(409, "Session binding changed");
+      const snapshot = await inspectionProxy.read(session, request.kind);
+      if (!stopping && socket === upstream) sendWire(socket, { ...target, status: "ok", snapshot });
+    }).catch((error: unknown) => {
+      if (stopping || socket !== upstream) return;
+      const httpStatus = error instanceof HttpError && [409, 429, 502, 504].includes(error.status) ? error.status : 502;
+      sendWire(socket, { ...target, status: "error", httpStatus: httpStatus as 409 | 429 | 502 | 504, error: "Session data is unavailable" });
+    }).finally(() => inspectionRequests.delete(request.requestId));
+  }
+  async function readInteractions(session: Session) {
+    return interactionProxy.read(session);
+  }
+  const interactionRequests = new Set<string>();
+  function handleInteractionRead(socket: WebSocket, request: InteractionReadRequest) {
+    if (socket !== upstream || stopping) return;
+    const target = { type: "interaction-read-result" as const, requestId: request.requestId, sessionId: request.sessionId, generation: request.generation };
+    if (interactionRequests.has(request.requestId)) throw new Error("Duplicate active interaction read");
+    if (interactionRequests.size >= 32) {
+      sendWire(socket, { ...target, status: "error", httpStatus: 429, error: "Too many pending interaction reads" });
+      return;
+    }
+    interactionRequests.add(request.requestId);
+    void Promise.resolve().then(async () => {
+      const session = store.getSession(request.sessionId);
+      if (!session || session.generation !== request.generation) throw new HttpError(409, "Interaction binding changed");
+      const snapshot = await readInteractions(session);
+      if (!stopping && socket === upstream) sendWire(socket, { ...target, status: "ok", snapshot });
+    }).catch((error: unknown) => {
+      if (stopping || socket !== upstream) return;
+      const httpStatus = error instanceof HttpError && [409, 429, 502, 504].includes(error.status) ? error.status : 502;
+      const message = error instanceof HttpError ? error.message : "Could not read pending requests";
+      sendWire(socket, { ...target, status: "error", httpStatus: httpStatus as 409 | 429 | 502 | 504, error: message.slice(0, 1024) });
+    }).finally(() => interactionRequests.delete(request.requestId));
+  }
 
   const historyRequests = new Set<string>();
 
@@ -106,10 +156,47 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 
   function publishSession(session: Session): void {
     const previous = store.getSession(session.id);
-    if (!previous || terminalBinding(previous) !== terminalBinding(session)) terminalReader.invalidate(session.id);
-    if (!session.connected) discoveredTerminals.delete(session.id);
     store.putSession(session);
     if (upstream) sendWire(upstream, { type: "session", session });
+    if (!previous || previous.connected !== session.connected || previous.generation !== session.generation ||
+        previous.pid !== session.pid || previous.cwd !== session.cwd) scheduleInventoryCheck();
+  }
+
+  function scheduleInventoryCheck() {
+    if (stopping || inventoryCheck) return;
+    inventoryCheck = setTimeout(() => {
+      inventoryCheck = undefined;
+      void checkInventory().catch(error => console.error(`[abr-daemon] inventory check: ${boundedError(error)}`));
+    }, 100);
+  }
+
+  async function checkInventory() {
+    if (stopping || checkingInventory) return;
+    checkingInventory = true;
+    try {
+      const sessions = store.sessions();
+      const processes = new Map<number, Session["processState"]>();
+      for (const session of sessions) {
+        if (session.adapter !== "extension" || session.machineId !== options.machineId || !session.pid) continue;
+        if (!processes.has(session.pid)) processes.set(session.pid, registeredProcessState(session.pid));
+        const processState = processes.get(session.pid)!;
+        if (session.processState !== processState) publishSession({ ...session, processState });
+      }
+      const candidates = directoryCheckCandidates(sessions.filter(session => session.machineId === options.machineId));
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
+        while (!stopping) {
+          const observed = candidates[next++];
+          if (!observed) return;
+          const nativeDirectory = await nativeHistory.directoryState(observed.nativeSessionId);
+          if (stopping) return;
+          const current = store.getSession(observed.id);
+          if (!current || current.generation !== observed.generation || current.connected !== observed.connected ||
+              current.pid !== observed.pid || current.cwd !== observed.cwd || current.nativeDirectory === nativeDirectory) continue;
+          publishSession({ ...current, nativeDirectory });
+        }
+      }));
+    } finally { checkingInventory = false; }
   }
 
   function flushHistoryChanges(): void {
@@ -144,8 +231,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       typeof changedModel === "string" && changedModel.trim() ? changedModel.trim().slice(0, 512) : undefined;
     const modelName = model && typeof event.data.modelName === "string" && event.data.modelName.trim()
       ? event.data.modelName.trim().slice(0, 512) : undefined;
-    if (session && session.generation === event.generation && (activity || title || model)) {
-      publishSession({ ...session, ...(activity ? { activity } : {}), ...(title ? { title } : {}),
+    const lastResponse = responseAfterEvent(session?.lastResponse, event);
+    if (session && session.generation === event.generation && (activity || title || model || lastResponse !== session.lastResponse)) {
+      publishSession({ ...session, lastResponse, ...(activity ? { activity } : {}), ...(title ? { title } : {}),
         ...(model ? { model, modelName } : {}), updatedAt: new Date().toISOString() });
     }
     notifyHistoryChanged(event.sessionId);
@@ -169,36 +257,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       }
     }, 30000);
     deliveryTimers.add(timer);
-    if (session.adapter === "extension") {
-      const extension = extensions.get(session.id);
-      if (!extension || !sendWire(extension, { type: "command", command })) {
-        const rejected = commandResult(command, "rejected", "Extension disconnected before submission");
-        publishResult(rejected);
-        return rejected;
-      }
-    } else {
-      const adapter = adapterMap.get(session.adapter);
-      if (!adapter) {
-        const rejected = commandResult(command, "rejected", "Adapter is unavailable");
-        publishResult(rejected);
-        return rejected;
-      }
-      const previous = commandChains.get(session.id) ?? Promise.resolve();
-      const next = previous.then(async () => {
-        try {
-          const current = validateTarget(store, command);
-          if (command.kind === "prompt") await adapter.send(current, command.text);
-          else if (command.kind === "interrupt") await adapter.interrupt(current);
-          else throw new Error("Slash commands require the Copilot extension");
-          publishResult(commandResult(command, "accepted"));
-        } catch (error) {
-          publishResult(commandResult(command, "delivery_unknown", `Terminal delivery could not be confirmed: ${errorMessage(error)}`));
-        }
-      });
-      commandChains.set(session.id, next);
-      void next.finally(() => {
-        if (commandChains.get(session.id) === next) commandChains.delete(session.id);
-      });
+    const extension = extensions.get(session.id);
+    if (!extension || !sendWire(extension, { type: "command", command })) {
+      const rejected = commandResult(command, "rejected", "Extension disconnected before submission");
+      publishResult(rejected);
+      return rejected;
     }
     return result;
   }
@@ -229,20 +292,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 
   function handleTerminalReadRequest(socket: WebSocket, request: TerminalReadRequest): void {
     if (upstream !== socket || socket.readyState !== WebSocket.OPEN) return;
-    void terminalReader.read(request.sessionId, request.generation).then((content) => {
-      if (upstream === socket && socket.readyState === WebSocket.OPEN) {
-        sendWire(socket, { type: "terminal-read-result", requestId: request.requestId, status: "ok", ...content });
-      }
-    }).catch((error: unknown) => {
-      if (upstream !== socket || socket.readyState !== WebSocket.OPEN) return;
-      const result: TerminalReadResult = {
-        ...request, type: "terminal-read-result", status: "error",
-        httpStatus: error instanceof HttpError && [403, 404, 409, 429, 502, 504].includes(error.status)
-          ? error.status as 403 | 404 | 409 | 429 | 502 | 504 : 502,
-        error: error instanceof HttpError ? boundedError(error) : "Terminal read failed",
-      };
-      sendWire(socket, result);
-    });
+    sendWire(socket, { ...request, type: "terminal-read-result", status: "error", httpStatus: 409, error: "Terminal sessions are no longer supported" });
   }
 
   server.on("upgrade", (request, socket, head) => {
@@ -266,7 +316,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             machineId: options.machineId, adapter: "extension",
             connected: true, updatedAt: new Date().toISOString(),
           };
+          session.lastResponse = store.getSession(session.id)?.lastResponse;
           const previous = extensions.get(session.id);
+          if (previous) { interactionProxy.invalidate(previous, session.id); inspectionProxy.invalidate(previous, session.id); }
           extensions.set(session.id, socket);
           boundSessions.set(socket, session);
           if (previous && previous !== socket) previous.close(1000, "Replaced");
@@ -278,7 +330,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         if (!session || extensions.get(session.id) !== socket) throw new Error("Register first");
         if (message.type === "event") {
           if (message.event.type === "terminal.snapshot") {
-            sendWire(socket, { type: "error", error: "terminal.snapshot recording is disabled; use on-demand terminal reads" });
+            sendWire(socket, { type: "error", error: "terminal.snapshot recording is disabled; only extension history is available" });
             socket.close(1008, "terminal.snapshot recording is disabled");
             return;
           }
@@ -292,7 +344,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (message.sessionId !== session.id || message.generation !== session.generation) throw new Error("Metadata target mismatch");
           const current = store.getSession(session.id);
           if (!current || current.generation !== session.generation) throw new Error("Stale metadata target");
-          const { user: _user, model: _model, modelName: _modelName, ...binding } = current;
+          const { user: _user, model: _model, modelName: _modelName, reasoningEffort: _reasoningEffort, models: _models, usage: _usage, pendingInteractions: _pendingInteractions, ...binding } = current;
           session = {
             ...binding, ...message.metadata,
             title: message.metadata.title ?? binding.title,
@@ -301,6 +353,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           };
           boundSessions.set(socket, session);
           publishSession(session);
+        } else if (message.type === "interaction-read-result") {
+          interactionProxy.receive(socket, message);
+        } else if (message.type === "session-inspection-result") {
+          inspectionProxy.receive(socket, message);
         } else if (message.type === "result") {
           const original = store.command(message.result.commandId);
           if (!original || original.command.sessionId !== session.id ||
@@ -322,6 +378,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("error", (error) => console.error(`[abr-daemon] extension socket: ${error.message}`));
     socket.on("close", () => {
       clearTimeout(registrationTimeout);
+      interactionProxy.invalidate(socket);
+      inspectionProxy.invalidate(socket);
       const session = boundSessions.get(socket);
       boundSessions.delete(socket);
       if (session && extensions.get(session.id) === socket) {
@@ -339,12 +397,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     if (stopping || !options.upstream || !upstreamUrl) return;
     const socket = new WebSocket(upstreamUrl, {
       headers: { authorization: `Bearer ${options.upstream.token}` },
-      maxPayload: 1024 * 1024, handshakeTimeout: 10000,
+      maxPayload: MAX_COMMAND_BYTES, handshakeTimeout: 10000,
     });
     upstream = socket;
     socket.on("open", () => {
       retryDelay = 500;
-      sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(), sessions: store.sessions() });
+      sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(),
+        historyCapabilities: { userNavigation: true, images: true }, ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, backgroundSessions: true as const, forkSessions: true as const } : {}),
+        sessions: store.sessions().filter(session => session.adapter === "extension") });
       for (const result of store.results()) sendWire(socket, { type: "result", result });
     });
     socket.on("message", (data) => {
@@ -358,8 +418,32 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
               const result = commandResult(message.command, "rejected", errorMessage(error));
               sendWire(socket, { type: "result", result });
             });
+        } else if (message.type === "machine-terminal-control") {
+          if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Terminal stream target mismatch");
+          const send = (event: import("./machine-terminal-protocol.js").TerminalEvent) =>
+            !stopping && socket === upstream && sendWire(socket, { type: "machine-terminal-output",
+              machineId: options.machineId, channelId: message.channelId, event });
+          if (!workspace) send({ type: "error", message: "Machine workspace is not enabled" });
+          else workspace.handleTerminal(message.channelId, message.command, send);
+        } else if (message.type === "machine-workspace-request") {
+          if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Machine workspace target mismatch");
+          const target = { type: "machine-workspace-result" as const, requestId: message.requestId, machineId: options.machineId };
+          void Promise.resolve().then(async () => {
+            if (!workspace || stopping) throw new HttpError(409, "Machine workspace is not enabled");
+            const data = await workspace.run(message.query);
+            if (socket === upstream && !stopping) sendWire(socket, { ...target, result: { status: "ok", data } });
+          }).catch((error: unknown) => {
+            if (socket !== upstream || stopping) return;
+            const status = error instanceof HttpError && [400, 403, 404, 409, 429].includes(error.status) ? error.status : 502;
+            sendWire(socket, { ...target, result: { status: "error", httpStatus: status as 400 | 403 | 404 | 409 | 429 | 502,
+              error: error instanceof HttpError ? error.message.slice(0, 1024) : "Machine workspace request failed" } });
+          });
         } else if (message.type === "history-read-request") {
           handleHistoryReadRequest(socket, message);
+        } else if (message.type === "interaction-read-request") {
+          handleInteractionRead(socket, message);
+        } else if (message.type === "session-inspection-request") {
+          handleInspectionRead(socket, message);
         } else if (message.type === "terminal-read-request") {
           handleTerminalReadRequest(socket, message);
         } else if (message.type === "error") {
@@ -375,8 +459,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("error", (error) => console.error(`[abr-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
       if (upstream !== socket) return;
+      workspace?.disconnectTerminals();
       upstream = undefined;
-      terminalReader.invalidate();
       if (!stopping) {
         reconnect = setTimeout(connectUpstream, retryDelay);
         retryDelay = Math.min(retryDelay * 2, 15000);
@@ -384,57 +468,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     });
   }
 
-  async function pollAdapters(): Promise<void> {
-    if (polling || stopping) return;
-    polling = true;
-    try {
-      for (const adapter of options.adapters ?? []) {
-        try {
-          const sessions = await adapter.discover();
-          if (stopping) return;
-          for (const session of sessions) {
-            if (session.adapter !== adapter.name || session.machineId !== options.machineId ||
-                session.id !== sessionKey(options.machineId, adapter.name, session.nativeSessionId)) {
-              throw new Error("Discovered session is not owned by this adapter and machine");
-            }
-          }
-          const found = new Set(sessions.map((session) => session.id));
-          for (const previous of store.sessions()) {
-            if (previous.adapter === adapter.name && previous.connected && !found.has(previous.id)) {
-              publishSession({ ...previous, connected: false, activity: "unknown", updatedAt: new Date().toISOString() });
-            }
-          }
-          for (const session of sessions) {
-            publishSession(session);
-            if (session.connected) discoveredTerminals.set(session.id, session);
-          }
-          adapterErrors.delete(adapter.name);
-        } catch (error) {
-          const description = errorMessage(error);
-          if (adapterErrors.get(adapter.name) !== description) {
-            console.error(`[abr-daemon] ${adapter.name}: ${description}`);
-            adapterErrors.set(adapter.name, description);
-          }
-          for (const previous of store.sessions()) {
-            if (previous.adapter === adapter.name && previous.connected) {
-              publishSession({ ...previous, connected: false, activity: "unknown", updatedAt: new Date().toISOString() });
-            }
-          }
-        }
-      }
-    } finally { polling = false; }
-  }
-
   const heartbeat = heartbeatSockets(wss);
-  const poller = setInterval(() => void pollAdapters(), options.pollIntervalMs ?? 3000);
   try {
     await listen(server, options.host, options.port);
     store.offline();
     store.recoverPending();
   } catch (error) {
     clearInterval(heartbeat);
-    clearInterval(poller);
+    workspace?.close();
     boundedHistory.close();
+    interactionProxy.close();
+    inspectionProxy.close();
     nativeHistory.close();
     wss.close();
     if (server.listening) await closeServer(server);
@@ -442,18 +486,22 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     throw error;
   }
   connectUpstream();
-  void pollAdapters();
+  const inventoryPoll = setInterval(scheduleInventoryCheck, 15000);
+  inventoryPoll.unref();
+  scheduleInventoryCheck();
   return {
     server, store,
     async close() {
       stopping = true;
-      terminalReader.close();
-      discoveredTerminals.clear();
+      workspace?.close();
+      clearInterval(inventoryPoll);
+      if (inventoryCheck) clearTimeout(inventoryCheck);
       if (historyFlush) clearTimeout(historyFlush);
       pendingHistory.clear();
       boundedHistory.close();
+      interactionProxy.close();
+      inspectionProxy.close();
       clearInterval(heartbeat);
-      clearInterval(poller);
       for (const timer of deliveryTimers) clearTimeout(timer);
       if (reconnect) clearTimeout(reconnect);
       upstream?.terminate();
@@ -461,10 +509,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       for (const socket of wss.clients) socket.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await closeServer(server);
-      while (polling) await new Promise((resolve) => setTimeout(resolve, 10));
-      await Promise.all(commandChains.values());
       store.offline();
       store.close();
     },
   };
 }
+import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
+import { SessionLauncher } from "./session-launcher.js";
+import { InspectionProxy } from "./session-inspection-rpc.js";
+import type { InspectionRequest } from "./session-inspection-protocol.js";

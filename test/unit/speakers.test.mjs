@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { projectTimeline, presentTimeline, messageSpeaker, currentModelName } from "../../web/model.js";
+import { projectTimeline, presentTimeline, messageSpeaker, currentModelName } from "../../web/src/domain/model.ts";
 
 const entry = (sequence, type, data) => ({
   sequence, event: { id: `event-${sequence}`, sessionId: "s", generation: "g", timestamp: new Date(sequence * 1000).toISOString(), type, data },

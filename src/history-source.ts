@@ -1,5 +1,6 @@
 import type { Session, ToolDetails } from "./protocol.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncOptions, SyncPage, UserMessagesPage } from "./store.js";
+import type { UserOverview, UserWindow, UserWindowOptions } from "./user-navigation.js";
 
 type Epoch = { historyEpoch?: string };
 export type HistoryQuery = Epoch & (
@@ -7,8 +8,11 @@ export type HistoryQuery = Epoch & (
   | { operation: "user-messages"; options: Omit<HistoryOptions, "view" | "compact" | "visible"> }
   | { operation: "search"; options: SearchOptions }
   | { operation: "sync"; options: SyncOptions }
-  | { operation: "event"; eventId: string }
-  | { operation: "tool-details"; toolCallId: string; agentId?: string }
+  | { operation: "user-overview" }
+  | { operation: "user-window"; options: UserWindowOptions }
+  | { operation: "event"; eventId: string; sequence?: number }
+  | { operation: "image"; eventId: string; sequence: number; index: number; before?: number }
+  | { operation: "tool-details"; toolCallId: string; agentId?: string; eventId?: string }
 );
 
 export interface HistoryToolResult {
@@ -16,7 +20,9 @@ export interface HistoryToolResult {
   tool: ToolDetails | null;
   error?: string;
 }
-export type HistoryData = HistoryPage | UserMessagesPage | SyncPage | StoredEvent | HistoryToolResult;
+export type HistoryImageResult = { status: "ready"; mimeType: string; data: string; width: number; height: number } |
+  { status: "pending"; before: number };
+export type HistoryData = HistoryPage | UserMessagesPage | SyncPage | StoredEvent | HistoryToolResult | UserOverview | UserWindow | HistoryImageResult;
 export interface HistoryReply {
   historyEpoch: string;
   data: HistoryData;
@@ -27,7 +33,7 @@ export class HistorySourceError extends Error {
   constructor(
     message: string,
     readonly httpStatus: 403 | 404 | 409 | 429 | 502 | 504,
-    readonly code: "history_changed" | "history_unavailable" | "history_busy" = "history_unavailable",
+    readonly code: "history_changed" | "history_unavailable" | "history_busy" | "history_missing" = "history_unavailable",
   ) { super(message); }
 }
 

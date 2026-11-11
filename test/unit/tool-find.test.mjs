@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findLiteralMatches } from "../../web/model.js";
+import { findLiteralMatches } from "../../web/src/domain/model.ts";
 
 test("field find treats regex syntax as literal text and ignores case", () => {
   assert.deepEqual(findLiteralMatches("a+b A+B aab", "a+b"), [

@@ -78,8 +78,8 @@ for (const width of [1440, 390]) {
           composerTop: document.querySelector("#message-form").getBoundingClientRect().top,
           oldest: Number(element.dataset.oldestSequence) };
       });
-      expect(waiting.loaderOffset).toBeGreaterThanOrEqual(0);
-      expect(waiting.loaderOffset).toBeLessThan(16);
+      expect(waiting.loaderOffset).toBeLessThan(0);
+      await expect(page.locator(".conversation-heading #history-loading")).toBeVisible();
       await page.screenshot({ path: info.outputPath("upper-boundary-loading.png") });
       releases[0]();
       await expect.poll(async () => Number(await viewport.getAttribute("data-oldest-sequence"))).toBeLessThan(waiting.oldest);
@@ -120,22 +120,22 @@ for (const width of [1440, 390]) {
     expect(geometry.maximumHeightError).toBeLessThan(1);
     expect(Math.abs(geometry.tailGap)).toBeLessThanOrEqual(1);
     expect(geometry.lastBottom).toBeLessThanOrEqual(geometry.viewportBottom + 1);
-    expect(Math.abs(geometry.viewportBottom - geometry.lastBottom - 36)).toBeLessThan(1);
+    expect(Math.abs(geometry.viewportBottom - geometry.lastBottom - 32)).toBeLessThan(1);
   });
 
-  test(`sender headings have balanced section insets at ${width}px`, async ({ page, request }) => {
+  test(`sender headings retain the requested breathing room at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 1100 });
     await open(page, request, { messageRhythm: true });
     const sections = await page.locator(".event:has(.event-header)").evaluateAll((items) => items.map((item) => {
-      const block = item.parentElement.getBoundingClientRect();
+      const block = item.getBoundingClientRect();
       const heading = item.querySelector(".event-header").getBoundingClientRect();
       const content = item.querySelector(".event-content, .markdown").getBoundingClientRect();
-      return { top: heading.top - block.top, bottom: block.bottom - content.bottom };
+      return { top: heading.top - block.top, bottom: block.bottom - content.bottom, assistant: item.classList.contains("assistant") };
     }));
     expect(sections.length).toBeGreaterThan(2);
     for (const section of sections) {
-      expect(section.top).toBe(8);
-      expect(section.bottom).toBe(8);
+      expect(section.top).toBe(16);
+      expect(section.bottom).toBe(section.assistant ? 8 : 16);
     }
   });
 }

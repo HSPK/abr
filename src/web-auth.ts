@@ -14,6 +14,7 @@ export class WebAuthError extends Error {
 
 export interface AuthenticatedWebSession {
   expiresAt: string;
+  pageStateScope: string;
 }
 
 export interface SameOriginResult {
@@ -27,12 +28,12 @@ export class WebAuth {
     this.credentialFingerprint = credentialFingerprint(token);
   }
 
-  createSession(request: IncomingMessage): { cookie: string; expiresAt: string } {
+  createSession(request: IncomingMessage): AuthenticatedWebSession & { cookie: string } {
     const sameOrigin = this.sameOrigin(request, false);
     const secret = randomBytes(WEB_SESSION_SECRET_BYTES).toString("hex");
     const expiresAt = new Date(Date.now() + WEB_SESSION_MAX_AGE_SECONDS * 1000).toISOString();
     this.store.saveBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint, expiresAt);
-    return { cookie: sessionCookie(secret, sameOrigin?.secure ?? isDirectTls(request)), expiresAt };
+    return { cookie: sessionCookie(secret, sameOrigin?.secure ?? isDirectTls(request)), expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
   authenticate(request: IncomingMessage, options: { requireOrigin: boolean }): AuthenticatedWebSession {
@@ -42,7 +43,7 @@ export class WebAuth {
     if (!secret) throw new WebAuthError(401, "Invalid or missing browser session");
     const session = this.store.validBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint);
     if (!session) throw new WebAuthError(401, "Invalid or missing browser session");
-    return { expiresAt: session.expiresAt };
+    return { expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
   revoke(request: IncomingMessage): void {

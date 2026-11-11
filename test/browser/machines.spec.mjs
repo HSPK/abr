@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openWorkspaceControls, openMachine } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -28,24 +28,21 @@ for (const width of [1440, 390, 320]) {
     test("machine actions replace list filters without retargeting the current draft", async ({ page, request }, info) => {
       await login(page);
       await page.locator("#message").fill("Keep this Payments draft.");
-      await page.locator("#input-mode").selectOption("enqueue");
-      if (width <= 820) await page.locator("#sidebar-toggle").tap();
+      await page.locator("#input-mode").click();
+      if (width <= 820) await page.locator("#sessions-tab").tap();
       await page.locator("#session-search").fill("payments");
       await page.locator("#filter-toggle").click();
       await page.locator('[data-status="working"]').click();
-      await page.locator("#source-filter").selectOption("extension");
-      await page.locator("#secondary-sources").check();
       await page.locator("#machine-filter").selectOption(MACHINE);
       await page.keyboard.press("Escape");
       await page.locator("#machines-tab").click();
       const row = page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"]`);
-      const browse = row.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true });
-      await expect(row.locator(".machine-count")).toHaveText("2");
-      await expect(page.locator(`.machine-row[data-machine-id="${MACHINE}"] .machine-count`)).toHaveText("3");
+      await openMachine(page, OTHER_MACHINE);
+      const browse = page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true });
+      await expect(page.locator(".machine-count")).toHaveCount(0);
       if (width <= 820) {
         const box = await browse.boundingBox();
         expect(box.height).toBeGreaterThanOrEqual(44);
-        await expect(row.locator(".machine-count-label")).toBeVisible();
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("machines-light.png") });
@@ -55,18 +52,16 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#session-browser")).toBeVisible();
       await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
       await expect(page.locator("#machine-scope")).toHaveAttribute("title", OTHER_MACHINE);
-      await expect(page.locator("#machine-scope-label")).toContainText("22222222");
+      await expect(page.locator("#machine-scope-label")).toContainText("review-node");
       await expect(page.locator("#session-search")).toHaveValue("");
-      await expect(page.locator("#source-filter")).toHaveValue("all");
-      await expect(page.locator("#secondary-sources")).not.toBeChecked();
       await expect(page.locator('[data-status="all"]')).toHaveAttribute("aria-pressed", "true");
-      await expect(page.locator(".session-card")).toHaveCount(2);
+      await expect(page.locator(".session-card")).toHaveCount(1);
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
       await expect(page.locator("#message")).toHaveValue("Keep this Payments draft.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.screenshot({ path: info.outputPath("machine-session-scope.png") });
       await page.locator("#clear-machine-filter").click();
-      await expect(page.locator(".session-card")).toHaveCount(5);
+      await expect(page.locator(".session-card")).toHaveCount(3);
       await expect(page.locator("#machine-scope")).toBeHidden();
       await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("aria-pressed", "true");
 
@@ -76,12 +71,7 @@ for (const width of [1440, 390, 320]) {
       await page.keyboard.press("Escape");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
       await page.locator("#toast").waitFor({ state: "hidden" });
-      if (width <= 820) await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      else {
-        await row.hover();
-        await expect(row).toHaveCSS("background-color", "rgb(34, 34, 34)");
-        await page.locator("#machines-tab").hover();
-      }
+      await expect(page.locator(".machine-target-footer")).toContainText("review-node");
       await page.screenshot({ path: info.outputPath("machines-dark.png") });
       expect((await control(request, "commands")).commands).toHaveLength(0);
     });
@@ -91,10 +81,11 @@ for (const width of [1440, 390, 320]) {
 test("machine browsing does not select a conversation when none was selected", async ({ page, request }) => {
   await login(page, false);
   await page.locator("#machines-tab").click();
-  await page.locator(`.machine-row[data-machine-id="${MACHINE}"] .machine-browse`).click();
+  await openMachine(page, MACHINE);
+  await page.getByRole("button", { name: `View sessions on machine ${MACHINE}`, exact: true }).click();
   await expect(page.locator("#choose-session")).toBeVisible();
   await expect(page.locator("#selected-workspace")).toBeHidden();
-  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator(".session-card")).toHaveCount(2);
   await expect(page.locator(".session-card[aria-pressed=true]")).toHaveCount(0);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
@@ -107,29 +98,30 @@ test("machine actions remain stable through live counts, row reordering and offl
   await page.locator("#message").fill("Keep the offline draft.");
   await page.locator("#machines-tab").click();
   const row = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
-  const browse = row.locator(".machine-browse");
+  await openMachine(page, MACHINE);
+  const browse = page.getByRole("button", { name: `View sessions on machine ${MACHINE}`, exact: true });
   await browse.focus();
   await browse.evaluate((element) => { window.savedMachineAction = element; });
   await control(request, "session", { id: PAYMENTS, patch: { connected: false } });
-  await expect(row.locator(".machine-count")).toHaveText("4");
+  await expect(row.locator(".machine-count")).toHaveCount(0);
   expect(await browse.evaluate((element) => element === window.savedMachineAction)).toBe(true);
   await expect(browse).toBeFocused();
   for (const id of [DOCS, `${MACHINE}:process:worker`, `${MACHINE}:herdr:payments-pane`, `${MACHINE}:process:payments-process`]) {
     await control(request, "session", { id, patch: { connected: false } });
   }
-  await expect(row.locator(".machine-session-detail")).toHaveText("0 connected");
-  await expect(row.locator(".machine-status")).toHaveText("Online");
+  await expect(page.locator("#machine-overview")).toContainText("0 connected");
+  await expect(row.locator(".session-indicator")).toHaveAttribute("aria-label", "Online");
   await control(request, "machine", { id: MACHINE, connected: false });
-  await expect(row.locator(".machine-status")).toHaveText("Offline");
-  await expect(row.locator(".machine-count")).toHaveText("5");
+  await expect(row.locator(".session-indicator")).toHaveAttribute("aria-label", "Offline");
+  await expect(row.locator(".machine-count")).toHaveCount(0);
   await expect(page.locator(".machine-row").first()).toHaveAttribute("data-machine-id", OTHER_MACHINE);
   await expect(browse).toBeFocused();
   await expect(browse).toBeEnabled();
   expect(await browse.evaluate((element) => element === window.savedMachineAction)).toBe(true);
   await page.screenshot({ path: info.outputPath("offline-machine.png") });
   await browse.click();
-  await expect(page.locator(".session-card")).toHaveCount(5);
-  await expect(page.locator(".session-card .card-status")).toHaveText(Array(5).fill("Offline"));
+  await expect(page.locator(".session-card")).toHaveCount(2);
+  await expect.poll(() => page.locator(".session-card .session-indicator").evaluateAll(items => items.map(item => item.getAttribute("aria-label")))).toEqual(["Offline", "Draft"]);
   await expect(page.locator("#message")).toHaveValue("Keep the offline draft.");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   expect((await control(request, "commands")).commands).toHaveLength(0);
@@ -139,21 +131,20 @@ test("removing machine scope preserves other filters and sign-out clears the sco
   await login(page);
   await page.locator("#filter-toggle").click();
   await page.locator("#machine-filter").selectOption(MACHINE);
-  await page.locator("#source-filter").selectOption("extension");
   await page.locator('[data-status="working"]').click();
   await page.keyboard.press("Escape");
   await page.locator("#session-search").fill("payments");
   await page.locator("#clear-machine-filter").click();
   await expect(page.locator("#machine-filter")).toHaveValue("all");
-  await expect(page.locator("#source-filter")).toHaveValue("extension");
   await expect(page.locator("#session-search")).toHaveValue("payments");
   await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (2 active)");
+  await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (1 active)");
   await expect(page.locator(".session-card")).toHaveCount(1);
   await page.locator("#filter-toggle").click();
   await page.locator("#machine-filter").selectOption(MACHINE);
   await page.keyboard.press("Escape");
   await expect(page.locator("#machine-scope")).toBeVisible();
+  await openWorkspaceControls(page);
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#machine-scope")).toBeHidden();
@@ -179,16 +170,18 @@ test("a removed machine clears stale scope and active-filter indicators", async 
   });
   await login(page);
   await page.locator("#machines-tab").click();
-  await page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-browse`).click();
+  await openMachine(page, OTHER_MACHINE);
+  await page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true }).click();
   await expect(page.locator("#machine-scope")).toBeVisible();
   removeOther = true;
   await page.locator("#refresh").click();
+  await page.keyboard.press("Escape");
   await expect(page.locator("#machine-filter")).toHaveValue("all");
   await expect(page.locator("#machine-scope")).toBeHidden();
   await expect(page.locator("#machine-scope-label")).toBeEmpty();
   await expect(page.locator("#filter-toggle")).toHaveAttribute("data-active", "false");
   await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions");
-  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator(".session-card")).toHaveCount(2);
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(`.session-card[data-session-id="${REVIEW}"]`)).toHaveCount(0);
 });

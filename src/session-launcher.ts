@@ -1,0 +1,244 @@
+import { constants } from "node:fs";
+import { access, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { extensionStatus } from "./extension.js";
+import { HttpError } from "./http.js";
+import { requirePrivate } from "./config.js";
+import { herdrProfile, launchWrapper, managerWrapper, sessionManagerName, shellQuote } from "./session-launch-profiles.js";
+import { SessionLaunchSettingsFile } from "./session-launch-settings.js";
+import { forkNativeSession } from "./session-fork.js";
+import { tmuxTargetSchema, workspaceReplySchema, type ForkSource, type SessionLauncherKind, type TmuxTarget, type WorkspaceReply } from "./machine-workspace-protocol.js";
+
+const exec = promisify(execFile);
+type LaunchReply = Extract<WorkspaceReply, { operation: "session-open" | "session-fork" }>;
+interface LauncherOptions {
+  executable?: string;
+  copilotHome?: string;
+  extensionInstalled?: () => Promise<boolean>;
+  executables?: Partial<Record<"tmux" | "herdr" | "systemd-run" | "systemctl", string>>;
+  serviceScope?: boolean;
+  environment?: NodeJS.ProcessEnv;
+  resolveForkSource?: (source: ForkSource) => { nativeSessionId: string; cwd: string };
+  forkNative?: typeof forkNativeSession;
+}
+export class SessionLauncher {
+  readonly settings: SessionLaunchSettingsFile;
+  private readonly home: string;
+  private readonly nativeHome: string;
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly work = new Set<Promise<LaunchReply>>();
+  private closed = false;
+  constructor(home: string, private readonly options: LauncherOptions = {}) {
+    this.home = resolve(home);
+    this.nativeHome = resolve(options.copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot"));
+    this.settings = new SessionLaunchSettingsFile(this.home);
+  }
+  private async executable(name: "copilot" | "tmux" | "herdr" | "systemd-run" | "systemctl" = "copilot") {
+    const override = name === "copilot" ? this.options.executable : this.options.executables?.[name];
+    const candidates = override ? [override] :
+      [...new Set([...(process.env.PATH ?? "").split(delimiter), dirname(process.execPath), join(homedir(), ".local", "bin")])]
+        .filter(isAbsolute).map(path => join(path, name));
+    for (const candidate of candidates) {
+      try {
+        await access(candidate, constants.X_OK);
+        const path = await realpath(candidate);
+        if ((await lstat(path)).isFile()) return path;
+      } catch { /* Try the next installed executable. */ }
+    }
+    return undefined;
+  }
+  private async userScope() {
+    if (!(this.options.serviceScope ?? Boolean(process.env.INVOCATION_ID))) return null;
+    const [runner, control] = await Promise.all([this.executable("systemd-run"), this.executable("systemctl")]);
+    if (!runner || !control) return undefined;
+    try {
+      const { stdout } = await exec(control, ["--user", "show", "--property=Version", "--value"], { timeout: 2000, maxBuffer: 16384 });
+      return Number.parseInt(stdout, 10) >= 254 ? runner : undefined;
+    } catch { return undefined; }
+  }
+  async capabilities() {
+    const launchers: { id: SessionLauncherKind; available: boolean; reason?: string }[] =
+      [{ id: "tmux", available: false }, { id: "herdr", available: false }];
+    const settings = await this.settings.read();
+    const base = { background: true as const, ...(this.options.resolveForkSource ? { fork: true as const } : {}), settings, launchers };
+    if (process.platform === "win32") return { ...base, available: false, reason: "Background session launching requires Linux or macOS." };
+    if (!await this.executable()) return { ...base, available: false, reason: "Install Copilot CLI on this machine." };
+    const installed = this.options.extensionInstalled ? await this.options.extensionInstalled() : (await extensionStatus()).installed;
+    if (!installed) return { ...base, available: false, reason: "Install the abr extension for this machine's user first." };
+    const [tmux, herdr, scope] = await Promise.all([this.executable("tmux"), this.executable("herdr"), this.userScope()]);
+    for (const [index, binary] of [[0, tmux], [1, herdr]] as const) {
+      launchers[index]!.available = Boolean(binary && scope !== undefined);
+      if (!binary) launchers[index]!.reason = "Not installed on this machine.";
+      else if (scope === undefined) launchers[index]!.reason = "Independent user units require systemd 254 or newer.";
+    }
+    if (launchers[1]!.available && herdr) {
+      try {
+        const { stdout } = await exec(herdr, ["--default-config"], { timeout: 2000, maxBuffer: 128 * 1024 });
+        if (!stdout.includes("default_shell") || !stdout.includes("resume_agents_on_restore")) throw new Error("Unsupported Herdr");
+      } catch { launchers[1]!.available = false; launchers[1]!.reason = "Update Herdr to support isolated session launches."; }
+    }
+    return { ...base, available: launchers.some(item => item.available), reason: undefined };
+  }
+  forkSource(source: ForkSource) {
+    if (!this.options.resolveForkSource) throw new HttpError(409, "Fork is unavailable on this daemon.");
+    return this.options.resolveForkSource(source);
+  }
+  launch(id: string, cwd: string, launcher: SessionLauncherKind = "tmux", target?: TmuxTarget, source?: ForkSource): Promise<LaunchReply> {
+    if (this.closed) return Promise.reject(new HttpError(409, "Session launcher is stopping"));
+    if (this.work.size >= 8) return Promise.reject(new HttpError(429, "Too many session launches"));
+    const operation = this.start(id, cwd, launcher, target, source).finally(() => this.work.delete(operation));
+    this.work.add(operation);
+    return operation;
+  }
+  private async start(id: string, cwd: string, launcher: SessionLauncherKind, target?: TmuxTarget, source?: ForkSource): Promise<LaunchReply> {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw new HttpError(400, "Invalid session ID");
+    if (launcher !== "tmux" && launcher !== "herdr") throw new HttpError(400, "Choose tmux or Herdr");
+    if (launcher !== "tmux" && target) throw new HttpError(400, "tmux settings cannot be used with Herdr");
+    let nativeSessionId = id.toLowerCase();
+    const operation = source ? "session-fork" : "session-open", capabilities = await this.capabilities();
+    if (!capabilities.launchers.find(item => item.id === launcher)?.available) throw new HttpError(409,
+      capabilities.reason ?? capabilities.launchers.find(item => item.id === launcher)?.reason ?? "Launch method unavailable.");
+    const tmux = tmuxTargetSchema.parse(target ?? capabilities.settings.tmux);
+    const identity: unknown[] = [cwd, launcher, launcher === "tmux" ? tmux : null];
+    if (source) identity.push([source.sessionId, source.generation]);
+    const signature = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+    const directory = join(this.home, "session-launches"), receipt = join(directory, `${nativeSessionId}.json`);
+    await mkdir(directory, { recursive: true, mode: 0o700 }); await requirePrivate(directory, true);
+    try {
+      await requirePrivate(receipt, false);
+      const file = await open(receipt, "r");
+      let existing;
+      try {
+        if ((await file.stat()).size > 16384) throw new HttpError(409, "Invalid launch receipt");
+        existing = JSON.parse(await file.readFile("utf8")) as { fingerprint?: string; reply?: unknown };
+      } finally { await file.close(); }
+      if (existing.fingerprint && existing.fingerprint !== signature) throw new HttpError(409, "Launch ID already belongs to another request.");
+      const parsed = workspaceReplySchema.safeParse(existing.reply);
+      if (existing.fingerprint === signature && parsed.success && parsed.data.operation === operation && parsed.data.id === id) return parsed.data;
+      throw new HttpError(409, "This launch was already requested. Check the manager or session list; it was not restarted.");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    }
+    try {
+      await lstat(join(this.nativeHome, "session-state", nativeSessionId));
+      throw new HttpError(409, "That session already exists. Open it from the session list.");
+    } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+    if ((await readdir(directory)).filter(name => name.endsWith(".json")).length >= 4096) throw new HttpError(429, "Session launch receipt limit reached.");
+    const executable = await this.executable(), manager = await this.executable(launcher), scope = await this.userScope();
+    if (!executable || !manager || scope === undefined) throw new HttpError(409, "Launch method is no longer available.");
+    if (this.closed) throw new HttpError(409, "Session launcher is stopping");
+    const forkSource = source ? this.forkSource(source) : undefined;
+    if (forkSource && await realpath(forkSource.cwd) !== cwd) throw new HttpError(409, "Fork source working directory changed.");
+    const record = { nativeSessionId: source ? undefined : nativeSessionId, cwd, launcher, fingerprint: signature,
+      ...(source ? { source } : {}), createdAt: new Date().toISOString() };
+    try {
+      const file = await open(receipt, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try { await file.writeFile(JSON.stringify(record)); await file.sync(); } finally { await file.close(); }
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new HttpError(409, "This launch was already claimed; no process was repeated.");
+      throw error;
+    }
+    await this.syncDirectory(directory);
+    const env = Object.fromEntries(Object.entries(this.options.environment ?? process.env).filter(([key, value]) => value !== undefined &&
+      /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|AUTHORIZATION)/i.test(key) &&
+      key !== "TMUX" && key !== "TMUX_PANE" && !key.startsWith("HERDR_"))) as Record<string, string>;
+    const bridgeEnv = { ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
+      PATH: [dirname(process.execPath), env.PATH ?? process.env.PATH ?? ""].join(delimiter) };
+    Object.assign(env, bridgeEnv);
+    if (source && forkSource) {
+      const current = this.forkSource(source);
+      if (current.nativeSessionId !== forkSource.nativeSessionId || current.cwd !== forkSource.cwd) throw new HttpError(409, "Fork source changed before copying.");
+      nativeSessionId = await (this.options.forkNative ?? forkNativeSession)(executable, forkSource.nativeSessionId, cwd, env);
+      if (this.closed) throw new HttpError(409, `Fork saved as ${nativeSessionId}, but launcher stopped. Resume it locally; no automatic retry.`);
+      record.nativeSessionId = nativeSessionId;
+      await this.saveReceipt(receipt, directory, record);
+      try {
+        const history = await lstat(join(this.nativeHome, "session-state", nativeSessionId, "events.jsonl"));
+        if (!history.isFile() || history.size === 0) throw new HttpError(502, "Fork history is unavailable; no process was launched.");
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") throw new HttpError(502, "Fork history is missing; no process was launched.");
+        throw error;
+      }
+    }
+    const wrapper = await launchWrapper(directory, nativeSessionId, cwd, executable,
+      [source ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, "--yolo"], bridgeEnv);
+    const namespace = sessionManagerName(nativeSessionId);
+    let attach: string;
+    if (launcher === "tmux") {
+      const socket = tmux.mode === "shared" ? tmux.socket : namespace, name = tmux.mode === "shared" ? tmux.session : namespace;
+      const previous = this.queues.get(socket) ?? Promise.resolve();
+      const operation = previous.catch(() => {}).then(() => this.startTmux(manager, scope, socket, name, namespace, wrapper, cwd, env, nativeSessionId));
+      this.queues.set(socket, operation);
+      try { await operation; } finally { if (this.queues.get(socket) === operation) this.queues.delete(socket); }
+      attach = ["tmux", "-L", socket, "attach-session", "-t", `${name}:${namespace}`].map(shellQuote).join(" ");
+    } else {
+      env.HERDR_CONFIG_PATH = await herdrProfile(directory, nativeSessionId, cwd, wrapper);
+      const args = ["--session", namespace, "server"];
+      if (this.closed) throw new HttpError(409, "Session launcher stopped before startup. Check the launch receipt.");
+      if (scope) {
+        const command = await managerWrapper(directory, nativeSessionId, manager, args, env);
+        await this.execute(scope, ["--user", "--quiet", "--collect", "--no-ask-password", "--expand-environment=no",
+          "--property=Type=exec", "--property=Restart=no", `--unit=abr-${nativeSessionId}`, "--", command], env);
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(manager, args, { cwd, env, detached: true, stdio: "ignore" });
+          child.once("error", reject); child.once("spawn", () => { child.unref(); resolve(); });
+        });
+      }
+      let ready = false;
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        try {
+          const { stdout } = await exec(manager, ["--session", namespace, "status", "server", "--json"], { env, timeout: 1000, maxBuffer: 16384 });
+          if ((JSON.parse(stdout) as { running?: boolean }).running === true) { ready = true; break; }
+        } catch { /* The manager socket may not be ready yet. */ }
+        await delay(100);
+      }
+      if (!ready) throw new HttpError(502, "Herdr did not become ready. Check its server log; the launch was not retried.");
+      await this.execute(manager, ["--session", namespace, "workspace", "create", "--cwd", cwd, "--label", "Copilot", "--no-focus"], env);
+      attach = ["herdr", "--session", namespace].map(shellQuote).join(" ");
+    }
+    const reply: LaunchReply = { operation, id, cwd, nativeSessionId, launcher, attach };
+    await this.saveReceipt(receipt, directory, { ...record, reply });
+    return reply;
+  }
+  private async saveReceipt(receipt: string, directory: string, record: object) {
+    const temporary = `${receipt}.${randomUUID()}.tmp`;
+    try {
+      const file = await open(temporary, "wx", 0o600);
+      try { await file.writeFile(JSON.stringify(record)); await file.sync(); } finally { await file.close(); }
+      await rename(temporary, receipt); await this.syncDirectory(directory);
+    } finally { await unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; }); }
+  }
+  private async startTmux(binary: string, scope: string | null, socket: string, session: string, window: string,
+    wrapper: string, cwd: string, env: Record<string, string>, nativeId: string) {
+    if (this.closed) throw new HttpError(409, "Session launcher stopped before startup. Check the launch receipt.");
+    const prefix = ["-L", socket, "-f", "/dev/null"];
+    let exists = false;
+    try { await exec(binary, [...prefix, "has-session", "-t", `=${session}`], { env, timeout: 2000, maxBuffer: 16384 }); exists = true; }
+    catch (error) {
+      const stderr = error && typeof error === "object" && "stderr" in error ? String(error.stderr) : "";
+      if (!/can't find session|no server running|no sessions|error connecting .*No such file or directory/i.test(stderr)) {
+        throw new HttpError(502, "Cannot check the tmux target. Verify its socket and permissions.");
+      }
+    }
+    const args = [...prefix, ...(exists
+      ? ["new-window", "-d", "-t", `=${session}:`, "-n", window, "-c", cwd, "--", "/bin/sh", wrapper]
+      : ["new-session", "-d", "-s", session, "-n", window, "-c", cwd, "-x", "100", "-y", "28", "--", "/bin/sh", wrapper])];
+    await this.execute(scope ?? binary, scope
+      ? ["--user", "--scope", "--quiet", "--collect", "--no-ask-password", "--expand-environment=no", `--unit=abr-${nativeId}`, "--", binary, ...args] : args, env);
+  }
+  private async execute(binary: string, args: string[], env: Record<string, string>) {
+    try { await exec(binary, args, { env, timeout: 8000, maxBuffer: 32768 }); }
+    catch { throw new HttpError(502, "Background launch was not confirmed. Inspect tmux/Herdr or the service log; no automatic retry."); }
+  }
+  private async syncDirectory(path: string) {
+    const directory = await open(path, "r"); try { await directory.sync(); } finally { await directory.close(); }
+  }
+  close() { this.closed = true; }
+}

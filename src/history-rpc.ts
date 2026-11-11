@@ -4,6 +4,9 @@ import { z } from "zod";
 import { eventSchema, historyQuerySchema, toolDetailsSchema, type HistoryReadResult, type Session } from "./protocol.js";
 import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
 import { sendWire } from "./transport.js";
+import { userOverviewSchema as overview, userWindowSchema as userWindow } from "./navigation-protocol.js";
+import { MAX_HISTORY_IMAGE_BASE64 } from "../extensions/copilot/message-images.mjs";
+import { imageInfo } from "../extensions/copilot/image-input.mjs";
 
 const HISTORY_TIMEOUT_MS = 30000;
 const sequence = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -11,6 +14,7 @@ const entry = z.object({ sequence: sequence.min(1), event: eventSchema }).strict
 const page = z.object({
   cursor: sequence, oldestCursor: sequence.min(1).nullable(),
   highWatermark: sequence, hasEarlier: z.boolean(), hasMore: z.boolean(),
+  scanBefore: sequence.optional(),
 });
 const events = page.extend({ events: z.array(entry).max(500) }).strict();
 const users = page.extend({
@@ -25,6 +29,12 @@ const tools = z.object({
   error: z.string().max(4096).optional(),
 }).strict();
 const sync = z.object({ events, users, search: events.optional(), highWatermark: sequence }).strict();
+const image = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), before: sequence }).strict(),
+  z.object({ status: z.literal("ready"), mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+    data: z.string().max(MAX_HISTORY_IMAGE_BASE64).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384) }).strict(),
+]);
 
 export function historyBinding(session: Session): string {
   return JSON.stringify([session.id, session.machineId, session.nativeSessionId, session.adapter, session.generation]);
@@ -43,19 +53,27 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
     if (query.historyEpoch !== undefined && query.historyEpoch !== outer.historyEpoch) {
       throw new HistorySourceError("Native history changed; reset history cursors", 409, "history_changed");
     }
-    if ("options" in query && query.options.generation !== undefined &&
+    if ("options" in query && "generation" in query.options && query.options.generation !== undefined &&
         query.options.generation !== `native:${outer.historyEpoch}`) {
       throw new HistorySourceError("Requested generation does not map to this native history epoch", 409, "history_changed");
     }
-    const schema = query.operation === "event" ? entry : query.operation === "tool-details" ? tools :
+    const schema = query.operation === "user-overview" ? overview : query.operation === "user-window" ? userWindow :
+      query.operation === "event" ? entry : query.operation === "image" ? image : query.operation === "tool-details" ? tools :
       query.operation === "user-messages" ? users : query.operation === "sync" ? sync : events;
     const data = schema.parse(outer.data);
+    if (query.operation === "image" && "status" in data) {
+      if (data.status === "ready") {
+        const bytes = Buffer.from(data.data, "base64"), info = imageInfo(bytes);
+        if (bytes.toString("base64") !== data.data || !info || info.mimeType !== data.mimeType ||
+            info.width !== data.width || info.height !== data.height || info.width * info.height > 24_000_000) throw new Error("Invalid image");
+      } else if (data.status === "pending" && data.before >= (query.before ?? query.sequence - 1)) throw new Error("Image scan did not advance");
+    }
     const checkEvents = (list: z.infer<typeof events>): void => {
       if (list.events.length > (("options" in query && query.options.limit) || 500)) throw new Error("Reply exceeds requested page");
       let previous = 0;
       for (const item of list.events) {
         if (item.event.sessionId !== session.id || item.sequence <= previous || item.sequence > list.highWatermark) throw new Error("History target or ordering mismatch");
-        if ("options" in query && query.options.generation !== undefined && item.event.generation !== query.options.generation) {
+        if ("options" in query && "generation" in query.options && query.options.generation !== undefined && item.event.generation !== query.options.generation) {
           throw new Error("History generation filter mismatch");
         }
         previous = item.sequence;
@@ -68,7 +86,7 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
       let previous = 0;
       for (const item of list.messages) {
         if (item.sessionId !== session.id || item.sequence <= previous || item.sequence > list.highWatermark) throw new Error("User history target or ordering mismatch");
-        if ("options" in query && query.options.generation !== undefined && item.generation !== query.options.generation) {
+        if ("options" in query && "generation" in query.options && query.options.generation !== undefined && item.generation !== query.options.generation) {
           throw new Error("User history generation filter mismatch");
         }
         previous = item.sequence;
@@ -76,7 +94,8 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
       if (list.cursor < previous || list.cursor > list.highWatermark && list.messages.length > 0 ||
           list.oldestCursor !== (list.messages[0]?.sequence ?? null)) throw new Error("Invalid user history cursor");
     };
-    if ("event" in data && (data.event.sessionId !== session.id || query.operation !== "event" || data.event.id !== query.eventId)) throw new Error("Event target mismatch");
+    if ("event" in data && (data.event.sessionId !== session.id || query.operation !== "event" || data.event.id !== query.eventId ||
+        query.sequence !== undefined && data.sequence !== query.sequence)) throw new Error("Event target mismatch");
     if ("events" in data) {
       if (Array.isArray(data.events)) checkEvents(data as z.infer<typeof events>);
       else {
@@ -88,6 +107,21 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
       }
     }
     if ("messages" in data) checkUsers(data);
+    if ("samples" in data || "entries" in data) {
+      const entries = "samples" in data ? data.samples : data.entries;
+      let ordinal = 0, cursor = 0;
+      for (const item of entries) {
+        if (item.sessionId !== session.id || item.ordinal <= ordinal || item.ordinal > data.total ||
+            item.sequence <= cursor || item.sequence > data.highWatermark) throw new Error("Invalid navigation scope or ordering");
+        ordinal = item.ordinal; cursor = item.sequence;
+      }
+      if ("samples" in data && (data.total === 0 ? entries.length !== 0 :
+        entries[0]?.ordinal !== 1 || entries.at(-1)?.ordinal !== data.total)) throw new Error("Incomplete navigation overview");
+      if ("entries" in data && (data.matched > data.total ||
+          data.hasMore !== (data.offset + entries.length < data.matched))) throw new Error("Invalid navigation window");
+      if ("entries" in data && query.operation === "user-window" &&
+          (data.offset !== query.options.offset || entries.length > (query.options.limit ?? 48))) throw new Error("Navigation window target mismatch");
+    }
     if ("tool" in data) {
       if (data.status === "found" && !data.tool || data.status === "missing" && data.tool) throw new Error("Invalid tool status");
       if (data.tool && (query.operation !== "tool-details" || data.tool.toolCallId !== query.toolCallId ||
@@ -106,7 +140,7 @@ export function historyFailure(error: unknown): HistorySourceError {
 
 function parseQuery(input: HistoryQuery): HistoryQuery {
   const query = historyQuerySchema.parse(input);
-  if ("options" in query && query.options.generation !== undefined && !query.options.generation.startsWith("native:")) {
+  if ("options" in query && "generation" in query.options && query.options.generation !== undefined && !query.options.generation.startsWith("native:")) {
     throw new HistorySourceError("Bridge generations cannot be mapped onto native history", 409, "history_changed");
   }
   return query;

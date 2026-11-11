@@ -67,6 +67,24 @@ function reply(socket: WebSocket, request: HistoryReadRequest, value = empty()):
   }));
 }
 
+test("missing journal failures retain their classification through history RPC and HTTP", async context => {
+  const home = await directory();
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const session = target(), owner = await peer(context, origin(service.server), [session]);
+  await until(() => Boolean(service.store.getSession(session.id)));
+  const pending = get(origin(service.server), session);
+  await until(() => requests(owner.messages).length === 1);
+  const request = requests(owner.messages)[0]!;
+  owner.socket.send(JSON.stringify({ type: "history-read-result", requestId: request.requestId,
+    sessionId: session.id, generation: session.generation, operation: request.query.operation,
+    status: "error", httpStatus: 502, code: "history_missing", error: "Native history journal is missing" }));
+  const response = await pending;
+  assert.equal(response.status, 502);
+  assert.equal((await response.json() as { code: string }).code, "history_missing");
+  assert.equal(owner.socket.readyState, WebSocket.OPEN);
+});
+
 test("lightweight stores create only retained tables and compact command bodies without losing UUID fingerprints", async (context) => {
   const home = await directory();
   context.after(() => rm(home, { recursive: true, force: true }));
@@ -378,7 +396,8 @@ test("daemon accepts large legacy SDK frames but only sends coalesced hints and 
   const hints = frames.filter((message) => message.type === "history-changed");
   assert.ok(hints.length >= 1 && hints.length < 10);
   assert.equal(frames.filter((message) => message.type === "event").length, 0);
-  assert.equal((await stat(join(home, "daemon.sqlite-wal"))).size, before);
+  assert.ok((await stat(join(home, "daemon.sqlite-wal"))).size - before < 25 * 16384,
+    "Only bounded last-response metadata may be persisted, not message bodies");
   const db = new DatabaseSync(join(home, "daemon.sqlite"), { readOnly: true });
   try {
     assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map((row) => row.name),

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { NativeHistoryReader, type NativeHistoryReaderOptions } from "../native-history.js";
 import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryToolResult } from "../history-source.js";
-import { sessionKey, type Session } from "../protocol.js";
+import { historyQuerySchema, sessionKey, type Session } from "../protocol.js";
 import type { HistoryPage, StoredEvent, SyncPage, UserMessagesPage } from "../store.js";
 
 function event(type: string, data: Record<string, unknown> = {}, agentId?: string) {
@@ -40,6 +40,100 @@ async function fixture(context: TestContext, options: NativeHistoryReaderOptions
 function sourceError(status: number, code = "history_unavailable") {
   return (error: unknown) => error instanceof HistorySourceError && error.httpStatus === status && error.code === code;
 }
+
+test("task completion summaries become assistant replies without tool details or duplicate capsules", async context => {
+  const f = await fixture(context, { secrets: ["fixture-secret"] });
+  const start = event("tool.execution_start", { toolCallId: "done", toolName: "task_complete",
+    arguments: { summary: "PRIVATE_ARGUMENT_COPY" } });
+  const summary = event("session.task_complete", { summary: "## Finished\n\nPublic answer fixture-secret", success: true,
+    blockedActions: [{ toolCallId: "PRIVATE_BLOCKER" }] });
+  const complete = event("tool.execution_complete", { toolCallId: "done", success: true, result: { content: "PRIVATE_TOOL_OUTPUT" } });
+  const child = event("session.task_complete", { summary: "Child answer", success: true, parentToolCallId: "agent-launch" }, "child-agent");
+  await f.write([start, summary, complete, child]);
+  const page = (await f.reader.read(f.session, { operation: "history", options: {} })).data as HistoryPage;
+  assert.deepEqual(page.events.map(item => item.event.type), ["assistant.message", "assistant.message"]);
+  assert.deepEqual(page.events.map(item => item.event.id), [summary.id, child.id]);
+  assert.equal(page.events[0]?.event.data.content, "## Finished\n\nPublic answer [redacted]");
+  assert.equal(page.events[0]?.event.data.phase, "final_answer");
+  assert.equal(page.events[1]?.event.data.agentId, "child-agent");
+  assert.equal(page.events[1]?.event.data.parentToolCallId, "agent-launch");
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE_|fixture-secret/);
+  const search = (await f.reader.read(f.session, { operation: "search", options: { q: "Public answer" } })).data as HistoryPage;
+  assert.deepEqual(search.events.map(item => item.event.id), [summary.id]);
+  const detail = (await f.reader.read(f.session, { operation: "event", eventId: summary.id })).data as StoredEvent;
+  assert.equal(detail.event.type, "assistant.message");
+  assert.equal(detail.event.data.content, page.events[0]?.event.data.content);
+});
+
+test("task completion failures and same-named MCP tools are not hidden as successful control calls", async context => {
+  const f = await fixture(context);
+  await f.write([
+    event("tool.execution_start", { toolCallId: "failed", toolName: "task_complete" }),
+    event("session.task_complete", { summary: "Work remains blocked", success: false }),
+    event("tool.execution_complete", { toolCallId: "failed", success: false, error: { message: "Incomplete" } }),
+    event("tool.execution_start", { toolCallId: "mcp", toolName: "task_complete", mcpServerName: "external", mcpToolName: "task_complete" }),
+    event("tool.execution_complete", { toolCallId: "mcp", success: true }),
+    event("session.task_complete", { summary: { text: "Not a public string" }, success: true }),
+  ]);
+  const page = (await f.reader.read(f.session, { operation: "history", options: {} })).data as HistoryPage;
+  assert.deepEqual(page.events.map(item => item.event.type), ["assistant.message", "tool.execution_complete", "tool.execution_start", "tool.execution_complete"]);
+  assert.equal(page.events[0]?.event.data.phase, "commentary");
+  assert.equal(page.events[1]?.event.data.success, false);
+});
+
+test("initial tail sync shares one projection and reuses bounded defensive pages only for the same source", async context => {
+  const f = await fixture(context);
+  const events = Array.from({ length: 12 }, (_, index) => event(index % 2 ? "assistant.message" : "user.message", { content: `Entry ${index}` }));
+  await f.write(events);
+  const query = { operation: "sync" as const, options: { after: 0, usersAfter: 0, tail: true, limit: 3 } };
+  const first = await f.reader.read(f.session, query);
+  const data = first.data as SyncPage;
+  assert.deepEqual(data.events.events.map(item => item.event.id), events.slice(-3).map(item => item.id));
+  assert.deepEqual(data.users.messages.map(item => item.id), [events[6]!.id, events[8]!.id, events[10]!.id]);
+  assert.equal(data.events.hasEarlier, true);
+  assert.equal(data.users.hasEarlier, true);
+  assert.equal(data.events.hasMore, false);
+  assert.equal(f.reader.stats().projectionScans, 1);
+  const expected = structuredClone(first);
+  data.events.events[0]!.event.data.content = "Caller mutation";
+  assert.deepEqual(await f.reader.read({ ...f.session, generation: "reconnected" }, query), expected);
+  assert.equal(f.reader.stats().projectionScans, 1);
+  assert.equal(f.reader.stats().bootstrapCacheHits, 1);
+
+  const appended = event("assistant.message", { content: "Committed append" });
+  await appendFile(f.path, JSON.stringify(appended));
+  const partial = await f.reader.read(f.session, query);
+  assert.deepEqual(partial, expected);
+  await appendFile(f.path, "\n");
+  const next = await f.reader.read(f.session, query);
+  assert.equal(next.historyEpoch, first.historyEpoch);
+  assert.equal((next.data as SyncPage).events.events.at(-1)?.event.id, appended.id);
+  await f.write([event("assistant.message", { content: "Rewritten journal" })]);
+  await assert.rejects(f.reader.read(f.session, { ...query, historyEpoch: next.historyEpoch }), sourceError(409, "history_changed"));
+  const rewritten = await f.reader.read(f.session, query);
+  assert.equal((rewritten.data as SyncPage).events.events[0]?.event.data.content, "Rewritten journal");
+  await writeFile(f.path, '{"private":"never disclose",invalid}\n');
+  await assert.rejects(f.reader.read(f.session, query), error =>
+    error instanceof HistorySourceError && error.code === "history_unavailable" && !error.message.includes("never disclose"));
+});
+
+test("bootstrap page memory is bounded and invalid cursor combinations are rejected", async context => {
+  const f = await fixture(context);
+  for (let index = 0; index < 10; index++) {
+    const nativeSessionId = randomUUID();
+    const directory = join(f.home, "session-state", nativeSessionId);
+    await mkdir(directory, { mode: 0o700 });
+    await writeFile(join(directory, "events.jsonl"), JSON.stringify(event("assistant.message", { content: `Session ${index}` })) + "\n", { mode: 0o600 });
+    await f.reader.read({ ...f.session, nativeSessionId, id: sessionKey(f.session.machineId, "extension", nativeSessionId) },
+      { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 80 } });
+  }
+  assert.equal(f.reader.stats().cachedBootstrapPages, 8);
+  for (const extra of [{ after: 1 }, { usersAfter: 1 }, { searchAfter: 0 }, { q: "search" }]) {
+    assert.equal(historyQuerySchema.safeParse({ operation: "sync", options: { after: 0, usersAfter: 0, tail: true, ...extra } }).success, false);
+  }
+  f.reader.close();
+  assert.equal(f.reader.stats().cachedBootstrapPages, 0);
+});
 
 test("native pages retain original IDs, byte cursors, scope, snapshots and search semantics", async (context) => {
   const f = await fixture(context);
@@ -455,7 +549,7 @@ test("bounded streaming pages cover histories beyond index and response budgets 
 
 test("source failures are not empty history, ownership is exact, and errors contain no journal body", async (context) => {
   const f = await fixture(context);
-  await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), sourceError(502));
+  await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), sourceError(502, "history_missing"));
   await f.write([event("user.message", { content: "Fixture" })]);
   await assert.rejects(f.reader.read({ ...f.session, id: "foreign:extension:session" }, { operation: "history", options: {} }), sourceError(403));
   await assert.rejects(f.reader.read({ ...f.session, nativeSessionId: "../../outside" }, { operation: "history", options: {} }), sourceError(403));
@@ -514,7 +608,7 @@ test("concurrent source work is bounded and reports retryable busy instead of qu
 test("a missing source reports an error but later file creation signals recovery without another SDK event", async (context) => {
   const changes: string[] = [];
   const f = await fixture(context, { onChange: (id) => changes.push(id), watchIntervalMs: 20 });
-  await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), sourceError(502));
+  await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), sourceError(502, "history_missing"));
   await delay(40);
   changes.length = 0;
   await f.write([event("user.message", { content: "First flushed native event" })]);

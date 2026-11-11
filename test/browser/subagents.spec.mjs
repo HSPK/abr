@@ -56,10 +56,7 @@ test("subagents use name-only capsules with metadata and state independent of th
     return Math.abs(launch.y - agent.y) < 1 && agent.x >= launch.x + launch.width;
   }).toBe(true);
   await badge.hover();
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Working");
-  await expect(page.locator("#tool-preview .tool-duration")).not.toHaveText("Time unavailable");
-  await expect(page.locator("#tool-preview")).not.toContainText("Review data access and API behavior");
-  await expect(page.locator("#tool-preview")).not.toContainText("Background agent launched");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
   expect(detailRequests).toHaveLength(0);
   const before = await page.locator("#events").evaluate((element) => ({ height: element.scrollHeight, top: element.scrollTop }));
   await badge.evaluate((element) => { element.dataset.preserved = "true"; });
@@ -72,10 +69,13 @@ test("subagents use name-only capsules with metadata and state independent of th
   await expect(page.locator("#tool-dialog .agent-details")).toContainText("Review data access and API behavior");
   await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Working");
   await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Completed");
+  expect(detailRequests).toHaveLength(0);
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Background agent launched");
   expect(detailRequests).toHaveLength(1);
   expect(await page.locator("#events").evaluate((element) => ({ height: element.scrollHeight, top: element.scrollTop }))).toEqual(before);
   await page.screenshot({ path: info.outputPath("subagent-task-dialog.png") });
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
   await control(request, "events", { type: "subagent.completed", data: {
     agentId: "review-worker", toolCallId: "launch-review", agentName: "general-purpose", agentDisplayName: "API reviewer", durationMs: 1234,
   } });
@@ -91,8 +91,7 @@ test("subagents use name-only capsules with metadata and state independent of th
   await expect(task).toHaveCount(1);
   await expect(task).toHaveAttribute("data-agent-status", "Completed");
   await badge.hover();
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Completed");
-  await expect(page.locator("#tool-preview .tool-duration")).toHaveText("1.2 s");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
   expect(detailRequests).toHaveLength(1);
   await badge.press("Enter");
   await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Completed");
@@ -149,7 +148,7 @@ test("incoming handoff instructions remain recorded without creating messages or
   await expect(page.locator("#events")).not.toContainText("Take over FINAL");
   await expect(page.locator("#events")).not.toContainText("Subagent 1698eaa3");
   await expect(page.locator("#events")).not.toContainText("Agent input");
-  await expect(page.locator(".message-marker")).toHaveCount(1);
+  await expect(page.locator(".overview-marker")).toHaveCount(1);
   expect(detailReads).toHaveLength(0);
 });
 
@@ -170,7 +169,7 @@ for (const launch of ["unknown", "ambiguous"]) {
     const badge = task.locator(".tool-badge");
     await expect(task).toHaveText("Independent reviewer");
     await badge.hover();
-    await expect(page.locator("#tool-preview .tool-status")).toHaveText("Working");
+    await expect(page.locator("#tool-preview")).toHaveCount(0);
     await badge.click();
     await expect(page.locator("#tool-dialog")).toHaveAttribute("data-agent-id", "unmapped-worker");
     await expect(page.locator("#tool-dialog-title")).toHaveText("Independent reviewer");
@@ -215,34 +214,31 @@ test("a reused capsule opens its latest metadata and newly associated launch", a
   await expect(page.locator("#tool-dialog .agent-details b")).toHaveCount(0);
   await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Working");
   await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Completed");
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("The late reviewer is running");
   expect(detailRequests).toHaveLength(1);
 });
 
-test("working subagents have local clocks and clear previews on session selection", async ({ page }) => {
+test("focusing working subagents does not create clocks, tooltips or detail reads", async ({ page }) => {
   const detailRequests = [];
   page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
   await login(page);
   const badge = page.locator(".subagent-task .tool-badge");
   await page.keyboard.press("Tab");
   await badge.focus();
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Working");
-  await expect(badge).toHaveAttribute("aria-describedby", "tool-preview");
-  const elapsed = await page.locator("#tool-preview .tool-duration").textContent();
-  expect(elapsed).not.toBe("Time unavailable");
-  await expect(page.locator("#tool-preview .tool-duration")).not.toHaveText(elapsed);
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
+  expect(await badge.getAttribute("aria-describedby")).toBeNull();
   expect(detailRequests).toHaveLength(0);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
-  await expect(page.locator("#tool-preview")).toBeHidden();
-  await expect(page.locator("#tool-preview")).toBeEmpty();
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
 });
 
-for (const { state, type, data, duration } of [
-  { state: "Failed", type: "subagent.failed", data: { durationMs: 4321, error: "Child review failed" }, duration: "4.3 s" },
-  { state: "Cancelled", type: "subagent.completed", data: { durationMs: 0, cancelled: true }, duration: "0 ms" },
-  { state: "Completed", type: "subagent.completed", data: {}, duration: /^\d+(?:\.\d+)? (ms|s)$/ },
+for (const { state, type, data } of [
+  { state: "Failed", type: "subagent.failed", data: { durationMs: 4321, error: "Child review failed" } },
+  { state: "Cancelled", type: "subagent.completed", data: { durationMs: 0, cancelled: true } },
+  { state: "Completed", type: "subagent.completed", data: {} },
 ]) {
-  test(`${state.toLowerCase()} subagent previews use recorded timing without fetching launch details`, async ({ page, request }) => {
+  test(`${state.toLowerCase()} subagents update without hover overlays or detail reads`, async ({ page, request }) => {
     const detailRequests = [];
     page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
     await login(page);
@@ -250,17 +246,12 @@ for (const { state, type, data, duration } of [
     const badge = task.locator(".tool-badge");
     const color = await task.getAttribute("data-tool-color");
     await badge.hover();
-    await expect(page.locator("#tool-preview .tool-status")).toHaveText("Working");
+    await expect(page.locator("#tool-preview")).toHaveCount(0);
     await control(request, "events", { type, data: { agentId: "review-worker", toolCallId: "launch-review", ...data } });
     await expect(task).toHaveAttribute("data-agent-status", state);
     await expect(task).toHaveText("API reviewer");
     await expect(task).toHaveAttribute("data-tool-color", color);
-    await expect(page.locator("#tool-preview .tool-status")).toHaveText(state);
-    await expect(page.locator("#tool-preview .tool-duration")).toHaveText(duration);
-    await expect(page.locator("#tool-preview")).not.toContainText("Child review failed");
-    const elapsed = await page.locator("#tool-preview .tool-duration").textContent();
-    await page.waitForTimeout(1100);
-    await expect(page.locator("#tool-preview .tool-duration")).toHaveText(elapsed);
+    await expect(page.locator("#tool-preview")).toHaveCount(0);
     expect(detailRequests).toHaveLength(0);
   });
 }

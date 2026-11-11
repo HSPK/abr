@@ -1,4 +1,6 @@
 import { messageContent } from "./message-content.mjs";
+import { messageImages } from "./message-images.mjs";
+import { normalizeCitations } from "./citations.mjs";
 
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value, limit) => typeof value === "string" && value.trim() && value.length <= limit;
@@ -11,6 +13,14 @@ const subagentFields = {
   "subagent.selected": ["agentName", "agentDisplayName"],
   "subagent.deselected": [],
 };
+
+export function taskCompletionMessage(event) {
+  if (!object(event) || event.type !== "session.task_complete" || !object(event.data) || typeof event.data.summary !== "string") return event;
+  return { ...event, type: "assistant.message", data: {
+    ...event.data, content: event.data.summary, source: "task_complete",
+    phase: event.data.success === false ? "commentary" : "final_answer",
+  } };
+}
 
 export function metadata(data, fields, secrets = []) {
   const result = {};
@@ -79,8 +89,16 @@ export function eventData(event, secrets = [], metadataOnly = false, hasUnretain
         result.content = snapshot.text;
         if (snapshot.truncated) { result.contentTruncated = true; result.fullContentLength = content.text.length; }
         if (snapshot.redacted) result.contentRedacted = true;
+        if (event.type === "assistant.message") {
+          const citations = normalizeCitations(data.citations, value => textSnapshot(value, secrets).text);
+          if (citations) result.citations = citations;
+        }
       }
       if (content.attachmentCount) result.attachmentCount = content.attachmentCount;
+      if (!metadataOnly && event.type === "user.message") {
+        const images = messageImages(data).map(image => ({ ...image, name: textSnapshot(image.name, secrets, 256).text }));
+        if (images.length) result.images = images;
+      }
       return result;
     }
     case "tool.execution_start":

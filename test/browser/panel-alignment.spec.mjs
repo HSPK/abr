@@ -1,0 +1,119 @@
+import { test, expect } from "@playwright/test";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { chooseMachineStatus } from "./panels.mjs";
+
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function login(page) {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+}
+test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
+  test("requests align with the composer and styled selects preserve false and empty values", async ({ page, request }, info) => {
+    const note = "Questions and forms are available only when observed by this extension; requests predating extension startup cannot be recovered.";
+    await control(request, "interactions", { requests: [{ requestId: "typed-form", kind: "form", fingerprint: "a".repeat(64),
+      title: "Rollout settings", message: "Choose the reviewed settings.", canRespond: true, fields: [
+        { name: "region", title: "Region", type: "select", required: true,
+          options: [{ value: "east", label: "East region" }, { value: "west", label: "West region" }, { value: "", label: "Empty value" }] },
+        { name: "preview", title: "Preview", type: "boolean", required: true, default: false },
+      ] }] });
+    await page.route("**/interactions?**", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({ response, json: { ...data, note, incomplete: true } });
+    });
+    await login(page);
+    const panel = page.getByTestId("interaction-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(note);
+    await expect(panel).not.toContainText("This list is incomplete.");
+    const bounds = await panel.boundingBox(), composer = await page.locator("#message-form").boundingBox();
+    expect(Math.abs(bounds.x - composer.x)).toBeLessThan(1);
+    expect(Math.abs(bounds.width - composer.width)).toBeLessThan(1);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(composer.y);
+    await panel.getByRole("button", { name: "Send response", exact: true }).click();
+    const region = panel.getByRole("button", { name: /^Region\b/ });
+    await expect(region).toHaveAttribute("aria-invalid", "true");
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+    if (width <= 820) await region.tap(); else await region.click();
+    const options = page.getByRole("listbox", { name: "Region", exact: true });
+    await expect(options).toBeVisible();
+    const menu = await page.locator(".select-control-content").boundingBox();
+    expect(menu.x).toBeGreaterThanOrEqual(0);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+    expect(menu.y).toBeGreaterThanOrEqual(0);
+    expect(menu.y + menu.height).toBeLessThanOrEqual(900);
+    await page.screenshot({ path: info.outputPath("request-select.png"), animations: "disabled" });
+    const empty = page.getByRole("option", { name: "Empty value", exact: true });
+    if (width <= 820) await empty.tap(); else await empty.click();
+    await expect(region).toContainText("Empty value");
+    await expect(panel.getByRole("button", { name: /^Preview\b/ })).toContainText("No");
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+    await panel.getByRole("button", { name: "Send response", exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    const { commands } = await control(request, "commands");
+    expect(commands).toHaveLength(1);
+    expect(commands[0].response).toEqual({ action: "submit", values: { region: "", preview: false } });
+  });
+
+  test("Machines and Notifications fill the same canvas bounds as Sessions", async ({ page, request }, info) => {
+    await control(request, "session", { id: DOCS, patch: { activity: "waiting_permission" } });
+    await login(page);
+    await page.locator("#message").fill("Preserve the active draft.");
+    const history = await page.locator(".history-panel").boundingBox();
+    const sidebar = await page.locator("#session-panel").boundingBox();
+    const composer = await page.locator("#message-form").boundingBox();
+    const canvas = { x: width > 820 ? sidebar.x : history.x, right: history.x + history.width, top: history.y, bottom: composer.y + composer.height };
+    for (const name of ["machines", "notifications"]) {
+      await page.locator(`#${name}-tab`).click();
+      const box = await page.locator(`#${name}-page`).boundingBox();
+      expect(Math.abs(box.x - canvas.x)).toBeLessThan(1);
+      expect(Math.abs(box.x + box.width - canvas.right)).toBeLessThan(1);
+      expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
+      expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
+      if (name === "machines") {
+        await expect(page.locator(".machine-row")).toHaveCount(2);
+        await page.locator("#machine-status-filter").click();
+        await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+      } else {
+        await expect(page.locator(".notification-item")).toHaveCount(1);
+        await expect(page.locator(".notification-item")).toContainText("Approval required");
+        await expect(page.locator(".notification-item")).toContainText("dev-workstation");
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`${name}-aligned.png`), animations: "disabled" });
+    }
+    await page.locator(".notification-item").click();
+    await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+    await page.locator("#sessions-tab").click();
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect(page.locator("#message")).toHaveValue("Preserve the active draft.");
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+  });
+});
+
+test("the machine select supports keyboard navigation, page changes and refresh persistence", async ({ page }) => {
+  await login(page);
+  await page.locator("#machines-tab").click();
+  await chooseMachineStatus(page, "offline");
+  await page.reload();
+  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#machine-status-filter")).toHaveText("Offline");
+  await page.locator("#machine-status-filter").press("Enter");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#machine-status-filter")).toHaveText("All states");
+  await page.locator("#machine-status-filter").click();
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator(".select-control-content")).toHaveCount(0);
+});

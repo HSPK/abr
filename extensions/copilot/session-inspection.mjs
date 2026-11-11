@@ -1,0 +1,147 @@
+import { createInteractionReads } from "./interaction-reads.mjs";
+import { detailSnapshot } from "./tool-details.mjs";
+import { createHash } from "node:crypto";
+import { projectEnvironment } from "./environment-inspection.mjs";
+import { projectContext } from "./context-inspection.mjs";
+
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context"];
+export function projectInspection(kind, value, secrets = []) {
+  let shortened = false;
+  const clean = (value, limit) => {
+    if (typeof value !== "string") return undefined;
+    const snapshot = detailSnapshot(value, secrets, { limit });
+    shortened ||= snapshot.truncated;
+    return snapshot.text.slice(0, limit);
+  };
+  const fields = (source, spec) => Object.fromEntries(Object.entries(spec).flatMap(([key, limit]) => {
+    const value = clean(source[key], limit);
+    return value === undefined ? [] : [[key, value]];
+  }));
+  if (!object(value)) throw new Error("Missing SDK snapshot");
+  let rows, total, plan, notice, context;
+  if (kind === "context") {
+    context = projectContext(value, clean);
+    ({ rows, total } = context);
+  } else if (["mcp", "lsp", "skills"].includes(kind)) {
+    const projected = projectEnvironment(kind, value, clean, fields);
+    ({ rows, total, notice } = projected);
+    shortened ||= projected.truncated === true;
+  } else if (kind === "quota") {
+    if (!object(value.snapshots)) throw new Error("Missing quota snapshot");
+    const entries = Object.entries(value.snapshots);
+    total = entries.length;
+    plan = clean(value.planTier, 64);
+    rows = entries.slice(0, 16).flatMap(([key, source]) => {
+      if (!object(source) || !key || key.length > 128) return [];
+      const row = { id: clean(key, 128) };
+      for (const [from, to] of [["entitlementRequests", "limit"], ["usedRequests", "used"], ["overage", "overage"], ["remainingPercentage", "remainingPercentage"], ["resetDateEpochMs", "resetAt"]]) {
+        const number = source[from];
+        if (typeof number === "number" && Number.isFinite(number) && (from === "remainingPercentage" || number >= 0) &&
+            (from !== "resetDateEpochMs" || number <= 8640000000000000)) row[to] = number;
+      }
+      if (typeof source.isUnlimitedEntitlement === "boolean") row.unlimited = source.isUnlimitedEntitlement;
+      if (typeof source.resetDateEstimated === "boolean") row.resetEstimated = source.resetDateEstimated;
+      return [row];
+    });
+    const compatibility = new Set();
+    const providers = Array.isArray(value.providerQuotas) ? value.providerQuotas : [];
+    const providerRows = providers.slice(0, 16).flatMap(source => {
+      if (!object(source) || typeof source.quotaId !== "string" || source.quotaId.length > 128 || !object(source.provider) ||
+          typeof source.provider.id !== "string" || source.provider.id.length > 512) return [];
+      const row = {
+        id: createHash("sha256").update(JSON.stringify([source.provider.id, source.quotaId, source.observationKind])).digest("hex"),
+        label: clean(`${clean(source.provider.label, 128) ?? clean(source.provider.kind, 64) ?? "Provider"} · ${source.quotaId}`, 256),
+        ...fields(source, { unit: 64, quantityKind: 64, observedAt: 128 }),
+      };
+      for (const [from, to] of [["accessState", "access"], ["capacityState", "capacity"], ["acquisitionStatus", "acquisition"], ["observationKind", "observation"]]) {
+        if (typeof source[from] === "string") row[to] = clean(source[from], 64);
+      }
+      if (typeof source.compatibilityKey === "string") compatibility.add(source.compatibilityKey);
+      if (!["failed", "unavailable"].includes(source.acquisitionStatus)) {
+        if (Number.isFinite(source.availableQuantity)) row.available = source.availableQuantity;
+        const budget = source.budgetMetadata;
+        if (source.quantityKind === "authoritative_budget" && object(budget)) {
+          for (const [from, to] of [["entitlement", "limit"], ["consumed", "used"], ["overage", "overage"], ["remainingPercentage", "remainingPercentage"], ["resetAtEpochMs", "resetAt"]]) {
+            const number = budget[from];
+            if (typeof number === "number" && Number.isFinite(number) && (from === "remainingPercentage" || number >= 0) &&
+                (from !== "resetAtEpochMs" || number <= 8640000000000000)) row[to] = number;
+          }
+          if (typeof budget.unlimited === "boolean") row.unlimited = budget.unlimited;
+          if (typeof budget.resetEstimated === "boolean") row.resetEstimated = budget.resetEstimated;
+        }
+        const monthly = source.monthlyUsage;
+        if (object(monthly)) {
+          row.monthlyState = clean(monthly.state, 64);
+          row.monthlyUnit = clean(monthly.unit, 64);
+          if (monthly.state === "available" && Number.isFinite(monthly.consumedQuantity) && monthly.consumedQuantity >= 0) row.monthlyUsed = monthly.consumedQuantity;
+        }
+      }
+      return [row];
+    });
+    total += providers.length - entries.filter(([key]) => compatibility.has(key)).length;
+    rows = [...providerRows, ...rows.filter(row => !compatibility.has(row.id))].slice(0, 16);
+  } else {
+    const source = kind === "todos" ? value.rows : kind === "schedules" ? value.entries : value.tasks;
+    if (!Array.isArray(source)) throw new Error("Missing SDK entries");
+    total = source.length;
+    const candidates = [];
+    const settled = [];
+    for (const item of source) {
+      if (!object(item)) { shortened = true; continue; }
+      const active = kind === "todos" ? item.status !== "done" : kind === "tasks" ? !["completed", "failed", "cancelled"].includes(item.status) : true;
+      const target = active ? candidates : settled;
+      if (target.length < 128) target.push(item);
+      else { if (!active) { target.shift(); target.push(item); } shortened = true; }
+    }
+    rows = [...candidates, ...settled].slice(0, 128).flatMap(item => {
+      if (kind === "todos") return [fields(item, { id: 256, title: 256, description: 2048, status: 64, createdAt: 128 })];
+      if (kind === "schedules") {
+        if (!Number.isSafeInteger(item.id) || item.id < 0 || typeof item.prompt !== "string" || typeof item.recurring !== "boolean") return [];
+        return [{ id: item.id, prompt: clean(item.prompt, 2048), recurring: item.recurring,
+          ...fields(item, { displayPrompt: 256, cron: 128, tz: 128, nextRunAt: 128 }),
+          ...(typeof item.selfPaced === "boolean" ? { selfPaced: item.selfPaced } : {}),
+          ...(Number.isFinite(item.intervalMs) && item.intervalMs >= 0 ? { intervalMs: item.intervalMs } : {}) }];
+      }
+      if (!["agent", "shell", "client"].includes(item.type) || typeof item.id !== "string" || !item.id || item.id.length > 256) return [];
+      return [{ id: item.id, type: item.type, status: clean(item.status, 64) ?? "unknown",
+        ...fields(item, { displayName: 256, description: 1024, startedAt: 128, completedAt: 128, agentType: 128,
+          model: 128, resolvedModel: 128, executionMode: 32 }) }];
+    });
+  }
+  const snapshot = { ...context, kind, total, truncated: shortened || rows.length < total, rows, ...(plan ? { plan } : {}), ...(notice ? { notice } : {}) };
+  while (Buffer.byteLength(JSON.stringify(snapshot)) > 96 * 1024 && rows.length) { rows.pop(); snapshot.truncated = true; }
+  return snapshot;
+}
+
+export function createInspectionReads(session, secrets = [], timeoutMs = 3000) {
+  const rpc = session.rpc;
+  const readers = {
+    todos: typeof rpc?.plan?.readSqlTodos === "function" ? () => rpc.plan.readSqlTodos() : undefined,
+    schedules: typeof rpc?.schedule?.list === "function" ? () => rpc.schedule.list() : undefined,
+    tasks: typeof rpc?.tasks?.list === "function" ? () => rpc.tasks.list() : undefined,
+    quota: typeof rpc?.quota?.get === "function" ? () => rpc.quota.get() : undefined,
+    mcp: typeof rpc?.mcp?.listConfigured === "function" ? () => rpc.mcp.listConfigured() : undefined,
+    lsp: typeof rpc?.lsp?.list === "function" ? () => rpc.lsp.list({}) : undefined,
+    skills: typeof rpc?.skills?.list === "function" ? () => rpc.skills.list() : undefined,
+    context: typeof rpc?.metadata?.getContextAttribution === "function" ? () => rpc.metadata.getContextAttribution() : undefined,
+  };
+  const available = kinds.filter(kind => readers[kind]);
+  const batches = new Map(available.map(kind => [kind,
+    createInteractionReads(async () => projectInspection(kind, await readers[kind](), secrets), { timeoutMs })]));
+  return {
+    kinds: available,
+    read(frame, reply) {
+      const batch = batches.get(frame.kind);
+      if (!batch) {
+        reply({ ...frame, type: "session-inspection-result", status: "error", httpStatus: 409, error: "This SDK does not expose the requested data" });
+        return;
+      }
+      batch.read({ ...frame, type: "interaction-read-request" }, result => reply({
+        ...result, type: "session-inspection-result", kind: frame.kind,
+        ...(result.status === "error" ? { error: "Session data is unavailable" } : {}),
+      }));
+    },
+    close() { for (const batch of batches.values()) batch.close(); },
+  };
+}

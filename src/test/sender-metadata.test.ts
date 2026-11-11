@@ -13,6 +13,18 @@ function event(type: string, data: Record<string, unknown>): BridgeEvent {
   return { id: randomUUID(), sessionId: "session", generation: "g", type, timestamp: new Date().toISOString(), data };
 }
 
+test("usage metadata rejects fabricated numeric values and strips unapproved fields", () => {
+  const reportedAt = new Date().toISOString();
+  const metadata = sessionMetadataSchema.parse({ usage: {
+    context: { currentTokens: 10, tokenLimit: 100, reportedAt, prompt: "private" },
+    lastCall: { inputTokens: 0, reportedAt, secret: "private" },
+  } });
+  assert.doesNotMatch(JSON.stringify(metadata), /private/);
+  for (const tokenLimit of [0, -1, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(sessionMetadataSchema.safeParse({ usage: { context: { currentTokens: 10, tokenLimit, reportedAt } } }).success, false);
+  }
+});
+
 test("bridge detachment keeps its distinct type and reason through public projections", () => {
   const projected = projectEvent(event("bridge.detached", { reason: "extension_stop" }));
   assert.equal(projected.event.type, "bridge.detached");

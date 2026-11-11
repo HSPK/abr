@@ -17,7 +17,7 @@ async function login(page) {
 }
 
 async function combinedFilters(page) {
-  if (await page.locator("#session-browser").isHidden()) await page.locator("#sidebar-toggle").click();
+  if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
   await page.locator("#session-search").fill("workspace");
   await page.locator("#filter-toggle").click();
   await page.locator('[data-status="working"]').click();
@@ -36,7 +36,7 @@ for (const width of [1440, 390, 320]) {
     test("chips expose and independently remove criteria without changing the draft or target", async ({ page, request }, info) => {
       await login(page);
       await page.locator("#message").fill("Keep the current Payments draft.");
-      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator("#input-mode").click();
       await combinedFilters(page);
       const chips = page.locator("#active-filters .active-filter-chip:visible");
       await expect(chips).toHaveCount(4);
@@ -68,14 +68,14 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#active-filters")).toBeHidden();
       await expect(page.locator("#session-search")).toHaveValue("workspace");
       await expect(page.locator("#message")).toHaveValue("Keep the current Payments draft.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
       await expect(page.locator("#session-browser")).toBeVisible();
       await combinedFilters(page);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
       await page.keyboard.press("Escape");
-      if (await page.locator("#session-browser").isHidden()) await page.locator("#sidebar-toggle").click();
+      if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
       await expect(chips).toHaveCount(4);
       await page.screenshot({ path: info.outputPath("active-filters-dark.png") });
       expect((await control(request, "commands")).commands).toHaveLength(0);

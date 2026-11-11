@@ -112,7 +112,7 @@ test("a rewrite between index checking and record reading cannot serve cached po
   assert.ok("tool" in updated.data);
   assert.equal(updated.data.tool?.output, "after!");
   await rm(f.path);
-  await assert.rejects(f.read(), error => error instanceof HistorySourceError && error.code === "history_unavailable");
+  await assert.rejects(f.read(), error => error instanceof HistorySourceError && error.code === "history_missing");
 });
 
 test("tool position retention is LRU-bounded per active source", async context => {

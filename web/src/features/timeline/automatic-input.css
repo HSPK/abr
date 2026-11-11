@@ -1,0 +1,12 @@
+.automatic-input { grid-column: 2; min-width: 0; }
+.automatic-input summary { display: flex; align-items: center; gap: 8px; min-height: 24px; min-width: 0; cursor: pointer; list-style: none; font-size: 13px; color: var(--muted); border-radius: 8px; }
+.automatic-input summary::-webkit-details-marker { display: none; }
+.automatic-input-chevron { display: block; flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
+.automatic-input[open] .automatic-input-chevron { transform: rotate(90deg); }
+.automatic-input summary:focus-visible { outline: none; background: var(--surface); color: var(--text); }
+.automatic-input-label { flex: 0 0 auto; }
+.automatic-input-preview { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+.automatic-input .event-content { margin-top: 8px; }
+.event.user.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 6px; background: transparent; }
+.event.compact-notification > .automatic-input { grid-column: 1; }
+@media (prefers-reduced-motion: reduce) { .automatic-input-chevron { transition: none; } }

@@ -8,12 +8,18 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
 export const INPUT_CAPABILITIES = {
+  images: true,
   modes: ["auto", "enqueue", "immediate"],
   defaultMode: "auto",
   slashCommands: [
     { name: "help", description: "List supported remote commands", usage: "/help" },
     { name: "model", description: "Inspect or change the model", usage: "/model [id]" },
     { name: "status", description: "Inspect the current session", usage: "/status" },
+    { name: "compact", description: "Summarize conversation history", usage: "/compact [focus instructions]" },
+    { name: "every", description: "Schedule a recurring prompt", usage: "/every [interval prompt | stop <id>]" },
+    { name: "loop", description: "Schedule a recurring prompt", usage: "/loop [interval prompt | stop <id>]" },
+    { name: "after", description: "Schedule a one-shot prompt", usage: "/after [delay prompt | stop <id>]" },
+    { name: "usage", description: "Show session usage", usage: "/usage" },
   ],
 };
 
@@ -23,7 +29,8 @@ export function sessions() {
     generation: "generation-1", cwd: `/workspace/${nativeSessionId}`, pid: 4200,
     connected: true, updatedAt: new Date().toISOString(),
     ...(adapter === "extension" ? { user: { login: "fixture-user", displayName: "Fixture User", host: "github.example" }, model: "gpt-fixture", modelName: "Fixture model" } : {}),
-    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: INPUT_CAPABILITIES }, ...overrides,
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: INPUT_CAPABILITIES,
+      inspection: ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context"] }, ...overrides,
   });
   return [
     make(MACHINE, "extension", "payments", "Payments API", "running", { pid: 4201, cwd: "/workspace/services/payments-api" }),

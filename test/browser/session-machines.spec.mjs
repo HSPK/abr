@@ -36,15 +36,15 @@ for (const width of [1440, 390, 320]) {
       await expect(other).toHaveAttribute("data-session-id", OTHER_SESSION);
       await expect(other).toHaveAttribute("aria-pressed", "true");
       await page.locator("#message").fill("Keep this draft on the review machine.");
-      await page.locator("#input-mode").selectOption("enqueue");
-      if (width <= 820) await page.locator("#sidebar-toggle").click();
+      await page.locator("#input-mode").click();
+      if (width <= 820) await page.locator("#sessions-tab").click();
       await page.locator("#session-search").fill(OTHER_MACHINE_HOSTNAME.toUpperCase());
       await expect(page.locator(".session-card")).toHaveCount(2);
       await expect(page.locator(".card-machine-name")).toHaveText([OTHER_MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME]);
       await page.locator("#session-search").fill(MACHINE_HOSTNAME);
       await expect(page.locator(".session-card")).toHaveCount(3);
       await expect(page.locator("#message")).toHaveValue("Keep this draft on the review machine.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.locator("#session-search").fill("");
       await page.locator("#filter-toggle").click();
       await page.locator("#machine-filter").selectOption(OTHER_MACHINE);
@@ -73,7 +73,7 @@ test("hostname changes update card labels and cached search without replacing th
   await control(request, "machine", { id: MACHINE, hostname: "renamed-development-host", connected: true });
   await expect(card.locator(".card-machine-name")).toHaveText("renamed-development-host");
   expect(await card.evaluate(element => element === window.selectedMachineCard)).toBe(true);
-  await expect(card.locator(".card-draft")).toHaveText("Draft");
+  await expect(card.locator(".session-indicator")).toHaveAttribute("data-state", "draft");
   await page.locator("#session-search").fill("renamed-development-host");
   await expect(page.locator(".session-card")).toHaveCount(3);
   await page.locator("#session-search").fill(MACHINE_HOSTNAME);

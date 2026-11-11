@@ -1,0 +1,7 @@
+.tmux-target-fields { display: grid; min-width: 0; gap: 7px; }
+.tmux-target-fields > label { color: var(--muted); font-size: 12px; }
+.tmux-target-fields > input { min-width: 0; width: 100%; min-height: 32px; border: 0; border-radius: var(--radius); padding: 6px 8px; background: var(--surface); color: var(--text); font-size: 12px; }
+.tmux-target-fields .field-help { margin: 0; font-size: 11px; }
+.session-launch-settings { width: 100%; max-width: 380px; display: grid; gap: 10px; }
+.session-launch-settings .select-control { max-width: none; }
+.session-launch-settings > .button { justify-self: start; font-size: 12px; }

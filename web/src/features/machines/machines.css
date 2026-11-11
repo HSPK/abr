@@ -1,0 +1,103 @@
+@font-face { font-family: "Noto Sans SC Nav"; src: url("/fonts/noto-sans-sc-nav.ttf") format("truetype"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+4EF6,U+6587,U+6D4F,U+89C8; }
+#machines-page.machine-workspace { position: relative; display: grid; grid-template-columns: var(--machine-sidebar-width, 268px) minmax(0, 1fr); gap: var(--canvas-gap); padding: 0; border: 0; background: transparent; box-shadow: none; overflow: visible; }
+.machine-workspace .ui-icon { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.machine-sidebar { overflow: hidden; }
+.machine-sidebar-shell { position: relative; display: flex; min-height: 0; min-width: 0; }
+.machine-sidebar-shell > .machine-sidebar { flex: 1; min-width: 0; }
+.machine-detail { grid-column: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); overflow: hidden; }
+.machine-tree-scroll { overscroll-behavior: contain; }
+.machine-filters { padding: 8px; border-bottom: 1px solid var(--line); }
+.machine-list { display: grid; gap: 2px; }
+.machine-row { min-width: 0; border-radius: var(--radius); }
+.machine-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
+#machines-page[data-compact="false"][data-pinned="false"] { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+#machines-page[data-compact="false"][data-pinned="false"] > .machine-sidebar-shell { position: absolute; inset: 0 auto 0 0; width: var(--machine-sidebar-width, 268px); z-index: 45;
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-6px); box-shadow: var(--panel-shadow), 8px 0 24px rgb(0 0 0 / .1);
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out), visibility 0s 180ms; }
+#machines-page[data-compact="false"][data-pinned="false"][data-preview="true"] > .machine-sidebar-shell { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition-delay: 0s; }
+.machine-detail-heading { display: flex; align-items: center; gap: 9px; min-height: 54px; flex: 0 0 auto; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.machine-detail-heading h2 { min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine-detail-heading .conversation-status { flex: 0 0 auto; font-size: 11px; }
+.machine-detail-heading .machine-back { display: none; }
+.machine-detail-heading.machine-tabbar { min-height: 44px; padding: 5px 8px; }
+.machine-tabbar { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 44px; padding: 4px 8px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.machine-tabs { display: flex; flex: 1; align-items: center; gap: 3px; overflow-x: auto; min-width: 0; scrollbar-width: thin; }
+.machine-tab { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); min-height: 32px; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+.machine-tab > .ui-icon { width: 14px; height: 14px; flex: 0 0 14px; }
+.machine-tab[aria-selected="true"], .machine-tab-item[data-active="true"] { background: var(--hover); color: var(--text); }
+.machine-tab:hover, .machine-tab:focus-visible, .machine-tab-close:focus-visible { background: var(--surface); color: var(--text); }
+.machine-tab-item { display: flex; align-items: center; border-radius: var(--radius); flex: 0 0 auto; }
+.machine-tab-item .machine-tab { padding-right: 4px; background: transparent; }
+.machine-tab-close { display: grid; place-items: center; width: 28px; height: 30px; border: 0; border-radius: var(--radius); color: var(--muted); background: transparent; }
+.machine-tab-close svg { width: 12px; height: 12px; }
+.machine-tab-actions { display: flex; align-items: center; flex: 0 0 auto; }
+.machine-tab-actions .icon-button { min-height: 32px; height: 32px; width: 32px; padding: 6px; }
+.machine-new-tab-menu { min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / .12); z-index: 70; }
+.machine-new-tab-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: var(--radius); min-height: 36px; font-size: 12px; cursor: pointer; outline: 0; }
+.machine-new-tab-item[data-highlighted] { background: var(--hover); }
+.machine-new-tab-item .ui-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.machine-tab, .machine-new-tab-item { font-family: "IBM Plex Sans", "Noto Sans SC Nav", system-ui, sans-serif; }
+.machine-overview, .machine-settings { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
+.machine-overview { display: block; }
+.machine-overview-grid { max-width: 760px; margin: 0; }
+.machine-summary.machine-overview-grid > div { min-height: 36px; padding: 4px 0; }
+.machine-overview-grid .machine-browse { margin-left: 12px; min-width: 0; min-height: 28px; padding: 3px 6px; border: 0; background: transparent; font-size: 11px; }
+.machine-target-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; min-height: 25px; padding: 4px 12px; border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); }
+.machine-target-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.machine-target-status { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.machine-target-status > span { width: 5px; height: 5px; border: 1px solid var(--muted); border-radius: 50%; }
+.machine-target-status[data-online="true"] > span { border-color: var(--connected); background: var(--connected); }
+.machine-overview-section { max-width: 800px; }
+.machine-section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 5px; }
+.machine-section-heading h3 { font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: .02em; }
+.machine-section-heading .icon-button, .machine-summary .overview-copy { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
+.machine-summary { display: grid; gap: 0; max-width: 800px; font-size: 12px; }
+.machine-summary > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 7px 0; }
+.machine-summary dt { color: var(--muted); font-size: 12px; }
+.machine-summary dd { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.machine-summary code { font-size: 11px; overflow-wrap: anywhere; }
+.machine-summary .overview-copy { margin-left: 4px; flex: 0 0 auto; }
+.machine-terminal-entry { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; }
+.machine-terminal-entry .text-button { padding-left: 0; color: var(--text); }
+.terminal-entry-path { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); color: var(--muted); }
+.machine-settings { display: block; }
+.machine-settings-grid > div { align-items: baseline; }
+.machine-settings-grid .machine-setting-value { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.machine-setting-value > input { width: 100%; min-width: 0; min-height: 32px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: var(--surface); font-size: 12px; }
+.machine-setting-value .field-help { margin: 0; font-size: 11px; }
+.machine-settings .select-control { width: 100%; max-width: 160px; }
+.machine-settings .machine-checkbox { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+.machine-checkbox input { width: 16px; height: 16px; min-height: 16px; margin: 0; flex: 0 0 16px; accent-color: var(--text); }
+.machine-tab-panel { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.machine-error { margin: 10px 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.machine-error .button { margin-left: 8px; }
+.machine-files, .machine-terminal { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.machine-terminal { position: relative; color-scheme: dark; color: #d8dee9; background: #111318; }
+.machine-terminal .button { color: #a7afbd; }
+.machine-terminal .button:hover:not(:disabled), .machine-terminal .button:focus-visible { background: #2a303b; color: #fff; text-decoration: none; }
+.terminal-screen { flex: 1; min-width: 0; min-height: 0; overflow: hidden; padding: 14px; background: #111318; }
+.terminal-screen .xterm { height: 100%; }
+.terminal-screen .xterm-viewport { overscroll-behavior: contain; }
+.terminal-screen .xterm-helper-textarea { min-height: 0; padding: 0; border: 0; }
+.terminal-frame { display: block; flex: 1; width: 100%; min-width: 0; min-height: 0; border: 0; background: #111318; }
+.terminal-notice { margin: 8px 14px; font-size: 12px; color: #a7afbd; }
+.terminal-find { position: absolute; top: 8px; right: 12px; z-index: 5; display: flex; align-items: center; gap: 4px; width: min(390px, calc(100% - 24px)); padding: 7px; border: 1px solid #3a4351; border-radius: var(--radius); background: #202630; box-shadow: 0 8px 24px rgb(0 0 0 / .2); }
+.terminal-find input { flex: 1; min-width: 0; min-height: 30px; border: 0; color: #d8dee9; background: #151a22; border-radius: 4px; font-size: 12px; }
+.terminal-find input:focus-visible { background: #151a22; }
+.terminal-find .icon-button { width: 26px; height: 28px; min-height: 28px; padding: 5px; }
+.terminal-find-next .ui-icon { transform: rotate(180deg); }
+.terminal-find-count { color: #a7afbd; font-size: 10px; white-space: nowrap; }
+#machines-page[data-compact="true"] { grid-template-columns: minmax(0, 1fr); }
+#machines-page[data-compact="true"] .machine-detail { grid-column: 1; }
+#machines-page[data-compact="true"][data-detail="true"] .machine-sidebar-shell,
+#machines-page[data-compact="true"][data-detail="false"] .machine-detail { display: none; }
+#machines-page[data-compact="true"] .machine-back { display: inline-flex; min-height: 32px; height: 32px; width: 28px; padding: 4px; }
+#machines-page[data-compact="true"] .machine-detail-heading { padding-inline: 8px; }
+#machines-page[data-compact="true"] .machine-overview, #machines-page[data-compact="true"] .machine-settings { padding: 16px; }
+#machines-page[data-compact="true"] .machine-summary > div { grid-template-columns: 94px minmax(0, 1fr); gap: 12px; }
+#machines-page[data-compact="true"] .machine-summary .overview-copy { width: 44px; height: 44px; min-height: 44px; }
+#machines-page[data-compact="true"] .machine-browse { min-height: 44px; margin-left: 0; }
+#machines-page[data-compact="true"] .machine-tab { min-height: 36px; }
+#machines-page[data-compact="true"] .terminal-screen { padding: 10px 8px; }
+.machine-new-tab-item { touch-action: manipulation; }
+@media (prefers-reduced-motion: reduce) { #machines-page > .machine-sidebar-shell { transition: none !important; } }

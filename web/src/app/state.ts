@@ -1,0 +1,191 @@
+import { createStore, reconcile } from "solid-js/store";
+import type { Session } from "../domain/model.ts";
+
+export type WorkspacePage = "notifications" | "sessions" | "machines";
+export type SessionPanelKind = "" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
+export interface SessionRow {
+  id: string;
+  generation: string;
+  title: string;
+  cwd: string;
+  path: string;
+  selected: boolean;
+  status: string;
+  statusTone: string;
+  source: string;
+  sourceLabel: string;
+  machineId: string;
+  machineLabel: string;
+  machineName: string;
+  model: string;
+  tags: string[];
+  updatedAt: string;
+  updatedLabel: string;
+  shortMachine: string;
+  draftState: string;
+}
+export interface NotificationRow { id: string; title: string; status: string; machine: string }
+export interface MachineRow {
+  id: string;
+  hostname?: string;
+  connected: boolean;
+  sessions: number;
+  connectedSessions: number;
+  lastSeenAt?: string;
+  contact: string;
+}
+export interface ModelOption { id: string; name: string; supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string }
+export interface TargetView {
+  title?: string;
+  source?: string;
+  machine?: string;
+  machineId?: string;
+  path?: string;
+  hasPath?: boolean;
+  pid?: string;
+  capability?: string;
+  generation?: string;
+  status?: string;
+  sdk?: boolean;
+  interruptTarget?: string;
+}
+export interface ControlsView {
+  running?: boolean;
+  models: ModelOption[];
+  canSend?: boolean;
+  sending?: boolean;
+  model?: string;
+  modelId?: string;
+  reasoningEffort?: string;
+  ready?: boolean;
+  metadataLive?: boolean;
+  readOnly?: boolean;
+  interrupt?: boolean;
+  showCharacters?: boolean;
+  charactersLeft?: string;
+  userNavigation?: boolean;
+  canInterrupt?: boolean;
+  canChangeModel?: boolean;
+  modelEnabled?: boolean;
+}
+export interface RegistryView {
+  sessions: SessionRow[];
+  machines: { id: string; label: string }[];
+  tags: string[];
+  counts: Record<string, number>;
+  scopes: Record<string, string>;
+  total: number;
+  matches: number;
+  status: string;
+  activeFilters?: number;
+  machineId?: string;
+  multiMachine?: boolean;
+  emptyMessage?: string;
+  filtered?: boolean;
+}
+export interface UIState {
+  compact: boolean;
+  page: WorkspacePage;
+  sidebar: boolean;
+  sidebarCollapsed: boolean;
+  sidebarExpanded: boolean;
+  sidebarPreview: boolean;
+  machinePinned: boolean;
+  machinePanelWidth: number | null;
+  machinePreview: boolean;
+  machineRefresh: number;
+  collapsedProjects: string[];
+  contextOpen: boolean;
+  filtersOpen: boolean;
+  composerPanel: "" | "model" | "usage";
+  usagePage: "summary" | "context";
+  sessionPanel: SessionPanelKind;
+  sessionPanelWidth: number | null;
+  editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
+  notifications: { sessions: NotificationRow[] };
+  signedIn: boolean;
+  auth: { busy: boolean; required: boolean; restoreLabel: string; label: string; signout: string; signingOut?: boolean };
+  connection: { connected: boolean; reconnecting: boolean; label: string };
+  refreshing: string;
+  notices: Record<string, string>;
+  theme: "light" | "dark";
+  selected: boolean;
+  target: TargetView;
+  inspector: TargetView & { id?: string; extensionVersion?: string };
+  controls: ControlsView;
+  usage: NonNullable<Session["usage"]> | null;
+  registry: RegistryView;
+  machine: { rows: MachineRow[]; all: MachineRow[];
+    total: number; online: number; matches: number; filtered: boolean; status: "all" | "online" | "offline" };
+  dialogs: Record<string, boolean>;
+  toast: string;
+}
+
+function initialView(): UIState { return {
+  compact: false,
+  page: "sessions",
+  sidebar: false,
+  sidebarCollapsed: false,
+  sidebarExpanded: true,
+  sidebarPreview: false,
+  machinePinned: true,
+  machinePanelWidth: null,
+  machinePreview: false,
+  machineRefresh: 0,
+  collapsedProjects: [],
+  contextOpen: false,
+  filtersOpen: false,
+  composerPanel: "",
+  usagePage: "summary",
+  sessionPanel: "",
+  sessionPanelWidth: null,
+  editor: { mode: "name", busy: false, title: "", conflict: false },
+  notifications: { sessions: [] },
+  signedIn: false,
+  auth: { busy: true, required: false, restoreLabel: "Restoring session…", label: "Checking session...", signout: "Sign in" },
+  connection: { connected: false, reconnecting: false, label: "Checking saved session" },
+  refreshing: "",
+  notices: {},
+  theme: "light",
+  selected: false,
+  target: {},
+  inspector: {},
+  controls: { models: [] },
+  usage: null,
+  registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all" },
+  machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
+  dialogs: {},
+  toast: "",
+}; }
+export const [view, setView] = createStore<UIState>(initialView());
+const closeHandlers = new Map<string, () => void>();
+export function onDialogClose(id: string, handler: () => void) { closeHandlers.set(id, handler); }
+export function resetView() {
+  setView(reconcile({ ...initialView(), theme: view.theme, compact: view.compact }));
+}
+
+type RowUpdate =
+  | [section: "registry", key: "sessions", rows: SessionRow[]]
+  | [section: "registry", key: "machines", rows: { id: string; label: string }[]]
+  | [section: "notifications", key: "sessions", rows: NotificationRow[]]
+  | [section: "machine", key: "rows", rows: MachineRow[]]
+  | [section: "controls", key: "models", rows: ModelOption[]];
+export function updateRows(...args: RowUpdate) {
+  if (args[0] === "registry" && args[1] === "sessions") setView("registry", "sessions", reconcile(args[2], { key: "id" }));
+  else if (args[0] === "registry") setView("registry", "machines", reconcile(args[2], { key: "id" }));
+  else if (args[0] === "notifications") setView("notifications", "sessions", reconcile(args[2], { key: "id" }));
+  else if (args[0] === "machine") setView("machine", "rows", reconcile(args[2], { key: "id" }));
+  else setView("controls", "models", reconcile(args[2], { key: "id" }));
+}
+
+export function openDialog(id: string) {
+  setView("dialogs", id, true);
+}
+
+export function closeDialog(id: string) {
+  if (!view.dialogs[id]) return;
+  setView("dialogs", id, false);
+  closeHandlers.get(id)?.();
+}
+
+export function dialogOpen(id: string) { return view.dialogs[id] === true; }

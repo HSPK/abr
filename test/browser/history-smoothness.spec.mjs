@@ -159,7 +159,7 @@ test("user-index navigation is retained when the first history response is still
 });
 
 for (const width of [1440, 390]) {
-  test(`initial and jump loading are centered and clicks give immediate feedback at ${width}px`, async ({ page, request }, info) => {
+  test(`initial loading is centered and jumps report progress outside the timeline at ${width}px`, async ({ page, request }, info) => {
     await seed(request, { navigation: true });
     await page.setViewportSize({ width, height: 900 });
     let releaseTail, releaseJump, jumpLimit;
@@ -209,9 +209,10 @@ for (const width of [1440, 390]) {
       expect(clicked.loading).toBe(true);
       await expect.poll(() => typeof releaseJump).toBe("function");
       expect(jumpLimit).toBe(80);
-      const loading = await centered("#history-loading");
-      expect(loading.x).toBeLessThan(2);
-      expect(loading.y).toBeLessThan(2);
+      await expect(page.locator(".conversation-heading #history-loading")).toBeVisible();
+      const loading = await page.locator("#history-loading").boundingBox();
+      const timeline = await page.locator("#events").boundingBox();
+      expect(loading.y + loading.height).toBeLessThanOrEqual(timeline.y);
       expect(await page.locator("#message-form").boundingBox()).toEqual(before);
       await page.screenshot({ path: info.outputPath("centered-message-jump.png") });
       releaseJump();
@@ -256,7 +257,7 @@ test("jumping inside the reading window does not rebuild the timeline or refetch
   let reads = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/events")) reads++; });
   await page.evaluate(async () => {
-    const { VirtualList } = await import("/timeline-view.js");
+    const { VirtualList } = await import("/test-harness.js");
     const rebuild = VirtualList.prototype.rebuild;
     window.jumpRebuilds = 0;
     VirtualList.prototype.rebuild = function (...args) {

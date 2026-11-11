@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -12,6 +12,10 @@ import { startHistoryFixtureServer } from "./history-fixture.js";
 import { startDaemon } from "../daemon.js";
 import { AbrClient } from "../client.js";
 import { wireSchema, type WireMessage } from "../protocol.js";
+import { initialize } from "../config.js";
+import { startBridge, type CopilotEvent, type JoinedSession } from "../../extensions/copilot/runtime.mjs";
+import type { InteractionSnapshot } from "../interaction-protocol.js";
+import type { InspectionSnapshot } from "../session-inspection-protocol.js";
 
 function origin(server: Server): string {
   const address = server.address();
@@ -28,6 +32,132 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): P
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
+
+test("read-only session panels cross both authenticated hops with exact generation and no task output copies", async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-inspection-integration-"));
+  const config = await initialize(home);
+  const server = await startServer({ host: "127.0.0.1", port: 0, token: config.server.token, home });
+  const daemon = await startDaemon({ host: "127.0.0.1", port: 0, token: config.daemon.token, home,
+    machineId: config.machineId, upstream: { url: origin(server.server), token: config.server.token } });
+  config.daemon.port = Number(new URL(origin(daemon.server)).port);
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  let calls = 0;
+  const session: JoinedSession = {
+    sessionId: "inspection-roundtrip", on() { return () => {}; }, async send() { throw new Error("Read must not send input"); }, async abort() {},
+    rpc: { tasks: { list: async () => {
+      calls++;
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return { tasks: [{ id: "agent-1", type: "agent", displayName: "Recorded agent", status: "running",
+        description: "Public task metadata", prompt: "PRIVATE_TASK_PROMPT", result: "PRIVATE_TASK_RESULT" }] };
+    } }, quota: { get: async () => ({ snapshots: { premium: { usedRequests: 25, entitlementRequests: 100, remainingPercentage: 75 } }, planTier: "business" }) } },
+  };
+  const bridge = await startBridge({ session, home, shutdownGraceMs: 0 });
+  context.after(async () => { await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
+  const client = new AbrClient(origin(server.server), config.server.token);
+  const target = (await until(() => client.sessions(), rows => rows.some(row => row.connected)))[0]!;
+  assert.ok(target.capabilities.inspection?.includes("tasks"));
+  const url = `${origin(server.server)}/api/sessions/${encodeURIComponent(target.id)}/inspect?generation=${target.generation}&kind=tasks`;
+  assert.equal((await fetch(url)).status, 401);
+  const headers = { authorization: `Bearer ${config.server.token}` };
+  const responses = await Promise.all([fetch(url, { headers }), fetch(url, { headers })]);
+  assert.equal(calls, 1);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    const body = await response.json() as { snapshot: InspectionSnapshot };
+    assert.equal(body.snapshot.kind, "tasks");
+    assert.doesNotMatch(JSON.stringify(body), /PRIVATE_TASK_/);
+  }
+  assert.equal((await fetch(url.replace(target.generation, "stale-generation"), { headers })).status, 409);
+  assert.equal((await fetch(url.replace("kind=tasks", "kind=todos"), { headers })).status, 409);
+  const quota = await (await fetch(url.replace("kind=tasks", "kind=quota"), { headers })).json() as { snapshot: InspectionSnapshot };
+  assert.equal(quota.snapshot.kind, "quota");
+  assert.doesNotMatch(JSON.stringify(server.store.sessions()), /PRIVATE_TASK_|Public task metadata/);
+});
+
+test("pending requests cross both authenticated hops and responses unblock SDK admission without retaining bodies", async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-human-integration-"));
+  const config = await initialize(home);
+  const server = await startServer({ host: "127.0.0.1", port: 0, token: config.server.token, home });
+  const daemon = await startDaemon({ host: "127.0.0.1", port: 0, token: config.daemon.token, home,
+    machineId: config.machineId, upstream: { url: origin(server.server), token: config.server.token } });
+  config.daemon.port = Number(new URL(origin(daemon.server)).port);
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  const listeners = new Set<(event: CopilotEvent) => void>();
+  const requestId = randomUUID();
+  let pending = true, handled = 0, sends = 0, answers = 0;
+  let admit: (() => void) | undefined;
+  const blocked = new Promise<void>(resolve => { admit = resolve; });
+  const session: JoinedSession = {
+    sessionId: "human-roundtrip",
+    on(handler) { listeners.add(handler); return () => { listeners.delete(handler); }; },
+    async send() { sends++; await blocked; return "admitted"; },
+    async abort() {},
+    rpc: { permissions: {
+      pendingRequests: async () => ({ items: pending ? [{ requestId,
+        request: { kind: "read", path: "/fixture/private-review.ts", intention: "Review the requested fixture" } }] : [] }),
+      handlePendingPermissionRequest: async options => {
+        assert.deepEqual(options, { requestId, result: { kind: "approve-once" } });
+        handled++; pending = false; admit?.(); return { success: true };
+      },
+    }, ui: {
+      handlePendingUserInput: async options => {
+        assert.deepEqual(options.response, { answer: "private-fixture-answer", wasFreeform: true });
+        answers++; return { success: true };
+      },
+    } },
+  };
+  const bridge = await startBridge({ session, home, shutdownGraceMs: 0 });
+  context.after(async () => { admit?.(); await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
+  const client = new AbrClient(origin(server.server), config.server.token);
+  const target = (await until(() => client.sessions(), rows => rows.some(row => row.connected)))[0]!;
+  assert.equal(target.capabilities.interactions, true);
+  const url = `${origin(server.server)}/api/sessions/${encodeURIComponent(target.id)}/interactions?generation=${target.generation}`;
+  assert.equal((await fetch(url)).status, 401);
+  const headers = { authorization: `Bearer ${config.server.token}` };
+  const snapshot = await (await fetch(url, { headers })).json() as InteractionSnapshot;
+  assert.equal(snapshot.requests.length, 1);
+  const request = snapshot.requests[0]!;
+  assert.equal(request.canRespond, true);
+  const prompt = await client.send(target, "Wait for the native permission decision.");
+  await until(async () => sends, count => count === 1);
+  const command = { id: randomUUID(), sessionId: target.id, generation: target.generation,
+    kind: "respond" as const, requestId, requestFingerprint: request.fingerprint, response: { action: "allow_once" as const } };
+  const stale = { ...command, id: randomUUID(), requestFingerprint: "0".repeat(64) };
+  await client.submit(stale);
+  await until(() => client.command(stale.id), receipt => receipt.result.status === "rejected");
+  assert.equal(handled, 0);
+  await client.submit(command);
+  await until(() => client.command(command.id), receipt => receipt.result.status === "completed");
+  await until(() => client.command(prompt.commandId), receipt => receipt.result.status === "accepted");
+  assert.equal(handled, 1);
+  assert.equal((await client.submit(command)).status, "completed");
+  assert.equal(handled, 1);
+  await assert.rejects(() => client.submit({ ...command, response: { action: "deny" } }), /409/);
+  assert.equal((await fetch(url.replace(target.generation, "stale"), { headers })).status, 409);
+  for (const store of [server.store, daemon.store]) {
+    const saved = store.command(command.id);
+    assert.ok(saved);
+    assert.equal("response" in saved.command, false);
+    assert.doesNotMatch(JSON.stringify(saved), /private-review|requestFingerprint/);
+    assert.equal(store.pendingEvents().length, 0);
+  }
+  const empty = await (await fetch(url, { headers })).json() as InteractionSnapshot;
+  assert.deepEqual(empty.requests, []);
+  const questionId = randomUUID();
+  for (const listener of listeners) listener({ id: randomUUID(), timestamp: new Date().toISOString(), type: "user_input.requested",
+    data: { requestId: questionId, question: "Private fixture question", allowFreeform: true } });
+  const questions = await (await fetch(url, { headers })).json() as InteractionSnapshot;
+  assert.equal(questions.requests[0]?.requestId, questionId);
+  const answer = { ...command, id: randomUUID(), requestId: questionId, requestFingerprint: questions.requests[0]!.fingerprint,
+    response: { action: "answer" as const, answer: "private-fixture-answer", wasFreeform: true } };
+  await client.submit(answer);
+  await until(() => client.command(answer.id), receipt => receipt.result.status === "completed");
+  assert.equal(answers, 1);
+  for (const store of [server.store, daemon.store]) {
+    assert.doesNotMatch(JSON.stringify(store.command(answer.id)), /private-fixture-answer|Private fixture question/);
+    assert.equal("pendingCommand" in store.command(answer.id)!, false);
+  }
+});
 
 test("authenticated extension -> daemon -> server -> client round trip, deduplication and lifecycle safety", async (context) => {
   const home = await mkdtemp(join(tmpdir(), "abr-integration-"));
@@ -55,7 +185,8 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   const generation = randomUUID();
   const input = {
     modes: ["auto", "enqueue", "immediate"], defaultMode: "auto",
-    slashCommands: [{ name: "help", description: "Show supported commands", usage: "/help" }],
+    slashCommands: [{ name: "help", description: "Show supported commands", usage: "/help" },
+      { name: "context", description: "Legacy context command", usage: "/context" }],
   };
   socket.send(JSON.stringify({ type: "register", session: {
     nativeSessionId: "fixture-session", generation, title: "Protocol fixture, not a live Copilot",
@@ -66,13 +197,17 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   const session = sessions[0]!;
   assert.equal(session.adapter, "extension");
   assert.deepEqual(session.capabilities.input, input);
+  const usage = { context: { currentTokens: 32000, tokenLimit: 100000, reportedAt: new Date().toISOString() } };
+  const models = [{ id: "new-model", name: "New Model" }];
   socket.send(JSON.stringify({
     type: "session-metadata", sessionId: session.id, generation,
-    metadata: { user: { login: "octocat", host: "github.com" }, model: "new-model", modelName: "New Model" },
+    metadata: { user: { login: "octocat", host: "github.com" }, model: "new-model", modelName: "New Model", models, usage },
   }));
   const refreshed = await until(() => client.sessions(), (items) => items[0]?.model === "new-model");
   assert.deepEqual(refreshed[0]?.user, { login: "octocat", host: "github.com" });
   assert.equal(refreshed[0]?.modelName, "New Model");
+  assert.deepEqual(refreshed[0]?.usage, usage);
+  assert.deepEqual(refreshed[0]?.models, models);
   assert.equal(refreshed[0]?.generation, generation);
   assert.equal(refreshed[0]?.id, session.id);
   assert.deepEqual(refreshed[0]?.capabilities, session.capabilities);
@@ -98,6 +233,8 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   socket.send(JSON.stringify({ type: "session-metadata", sessionId: session.id, generation, metadata: {} }));
   const cleared = await until(() => client.sessions(), (items) => items[0]?.model === undefined);
   assert.equal(cleared[0]?.user, undefined);
+  assert.equal(cleared[0]?.usage, undefined);
+  assert.equal(cleared[0]?.models, undefined);
   assert.equal((await client.submit(command)).status, "accepted", "metadata updates do not reset command receipts");
   await assert.rejects(() => client.submit({ ...command, text: "different task" }), /409/);
   await assert.rejects(() => client.submit({ ...command, mode: "enqueue" }), /409/);
@@ -122,6 +259,7 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   assert.equal(slashResult.command.kind, "slash");
   assert.equal((await client.submit({ ...slashResult.command, kind: "slash", text: "/help" })).output, slashResult.result.output);
   await assert.rejects(() => client.send(session, "/clear"), /403/);
+  await assert.rejects(() => client.send(session, "/context"), /Usage > Context window/);
   await assert.rejects(() => client.submit({ ...command, id: randomUUID(), text: "/help" }), /400/);
   await assert.rejects(() => client.send(session, "!echo fixture"), /local Copilot terminal/);
   await assert.rejects(() => client.send(session, "Please inspect @src/example.ts"), /Write paths as ordinary text/);
@@ -244,8 +382,8 @@ test("web assets have restrictive security headers and APIs reject invalid input
   const page = await fetch(`${origin(service.server)}/`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
-  assert.match(await page.text(), /id="auth-form"/);
-  const script = await fetch(`${origin(service.server)}/app.js`);
+  assert.match(await page.text(), /id="root"/);
+  const script = await fetch(`${origin(service.server)}/assets/app.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get("content-type") ?? "", /javascript/);
   const invalid = await fetch(`${origin(service.server)}/api/commands`, { method: "POST", headers, body: "{}" });
@@ -259,7 +397,7 @@ test("web assets have restrictive security headers and APIs reject invalid input
     }),
   });
   assert.equal(attachment.status, 400);
-  assert.match((await attachment.json() as { error: string }).error, /attach files in the local Copilot terminal/);
+  assert.match((await attachment.json() as { error: string }).error, /Invalid command/);
   const missing = await fetch(`${origin(service.server)}/api/sessions/unknown/events?after=-1`, { headers });
   assert.equal(missing.status, 404);
   const traversal = await fetch(`${origin(service.server)}/config.json`);
@@ -273,15 +411,20 @@ test("web assets have restrictive security headers and APIs reject invalid input
     const invalidPage = await fetch(`${origin(service.server)}/api/sessions/history-fixture/events?${query}`, { headers });
     assert.equal(invalidPage.status, 400, query);
   }
-  for (const path of ["/model.js", "/render.js", "/vendor/marked.js", "/vendor/purify.js"]) {
+  for (const path of ["/assets/app.js"]) {
     const asset = await fetch(`${origin(service.server)}${path}`);
     assert.equal(asset.status, 200, path);
     assert.match(asset.headers.get("content-type") ?? "", /javascript/);
     await asset.arrayBuffer();
   }
-  const codec = await fetch(`${origin(service.server)}/extensions/copilot/message-content.mjs`);
-  assert.equal(codec.status, 200);
-  await codec.arrayBuffer();
+  const stylesheet = await fetch(`${origin(service.server)}/assets/index.css`);
+  assert.equal(stylesheet.status, 200);
+  assert.match(stylesheet.headers.get("content-type") ?? "", /text\/css/);
+  await stylesheet.arrayBuffer();
+  for (const path of ["/app.jsx", "/application.js", "/assets/../../config.json", "/assets/app.js.map"]) {
+    const privateAsset = await fetch(`${origin(service.server)}${path}`);
+    assert.equal(privateAsset.status, 401, path);
+  }
   service.store.addEvent({
     id: randomUUID(), sessionId: "history-fixture", generation: "previous-connection",
     type: "user.message", timestamp: new Date().toISOString(), data: { content: "Earlier user question" },

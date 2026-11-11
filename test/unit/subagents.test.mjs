@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AgentDirectory, projectTimeline } from "../../web/model.js";
+import { AgentDirectory, projectTimeline } from "../../web/src/domain/model.ts";
 
 const entry = (sequence, type, data) => ({
   sequence, event: { id: `agent-event-${sequence}`, sessionId: "session", generation: "g", type, timestamp: new Date(sequence * 1000).toISOString(), data },

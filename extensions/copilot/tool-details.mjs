@@ -1,5 +1,7 @@
-export function detailSnapshot(value, secrets = []) {
-  const limit = 16384;
+export function detailSnapshot(value, secrets = [], options = {}) {
+  const limit = Math.min(32768, Math.max(1, options.limit ?? 16384));
+  const maxDepth = Math.min(12, Math.max(1, options.maxDepth ?? 6));
+  const maxItems = Math.min(128, Math.max(1, options.maxItems ?? 40));
   let remaining = limit;
   let truncated = false;
   let redacted = false;
@@ -9,7 +11,7 @@ export function detailSnapshot(value, secrets = []) {
   const privateRoles = new Set(["system", "developer"]);
 
   function clean(value, depth = 0) {
-    if (remaining <= 0 || depth > 6) { truncated = true; return "[truncated]"; }
+    if (remaining <= 0 || depth > maxDepth) { truncated = true; return "[truncated]"; }
     if (typeof value === "string") {
       const source = value.slice(0, remaining + 512);
       let result = source;
@@ -29,9 +31,9 @@ export function detailSnapshot(value, secrets = []) {
     if (seen.has(value)) { truncated = true; return "[circular]"; }
     seen.add(value);
     if (Array.isArray(value)) {
-      if (value.length > 40) truncated = true;
+      if (value.length > maxItems) truncated = true;
       const result = [];
-      for (const item of value.slice(0, 40)) {
+      for (const item of value.slice(0, maxItems)) {
         const cleaned = clean(item, depth + 1);
         if (cleaned !== undefined) result.push(cleaned);
       }
@@ -43,7 +45,7 @@ export function detailSnapshot(value, secrets = []) {
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue;
       if (hidden.test(key)) { redacted = true; continue; }
-      if (count++ >= 40 || remaining <= 0) { truncated = true; break; }
+      if (count++ >= maxItems || remaining <= 0) { truncated = true; break; }
       const name = key.slice(0, 128);
       remaining -= name.length;
       if (sensitive.test(key)) { result[name] = "[redacted]"; redacted = true; }

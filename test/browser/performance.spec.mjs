@@ -27,7 +27,8 @@ test("100k events remain virtualized and user indexes stay live across toolbar p
   await connect(page);
   const openMs = Date.now() - openedAt;
   expect(await page.locator("#events [data-sequence]").count()).toBeLessThanOrEqual(400);
-  await expect.poll(async () => Number(await page.locator("#user-message-markers").getAttribute("data-total-items")), { timeout: 20000 }).toBeGreaterThanOrEqual(1000);
+  await expect.poll(async () => Number(await page.locator("#user-message-rail").getAttribute("data-total-users")), { timeout: 20000 }).toBeGreaterThanOrEqual(1000);
+  expect(await page.locator(".overview-marker").count()).toBeLessThanOrEqual(48);
   expect(await page.locator(".message-marker").count()).toBeLessThanOrEqual(60);
   const before = await page.locator("#events").evaluate((element) => ({ top: element.scrollTop, count: element.dataset.totalItems }));
   const switchedAt = Date.now();
@@ -39,7 +40,7 @@ test("100k events remain virtualized and user indexes stay live across toolbar p
   await control(request, "events", { type: "user.message", prefix: "Live user marker" });
   await control(request, "events", { type: "assistant.message", prefix: "Live response while viewing machines" });
   await page.locator("#sessions-tab").click();
-  await expect.poll(async () => Number(await page.locator("#user-message-markers").getAttribute("data-total-items"))).toBeGreaterThanOrEqual(1001);
+  await expect.poll(async () => Number(await page.locator("#user-message-rail").getAttribute("data-total-users"))).toBeGreaterThanOrEqual(1001);
   await expect(page.locator("#events")).toContainText("Live response while viewing machines");
   expect(await page.locator("#events [data-sequence]").count()).toBeLessThanOrEqual(400);
   await expect(page.locator("#previous-user, #next-user, #pause-events, #crypto-warning, #history-window")).toHaveCount(0);
@@ -77,7 +78,7 @@ test("switching toolbar pages preserves an older reading anchor and background s
   await page.locator("#machines-tab").click();
   await control(request, "events", { type: "user.message", prefix: "Live while away" });
   await page.locator("#sessions-tab").click();
-  await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "1");
+  await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "1");
   const offset = await page.locator(`[data-entry-key="${anchor.key}"]`).evaluate((element) =>
     element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
   expect(Math.abs(offset - anchor.offset)).toBeLessThan(3);
@@ -120,13 +121,14 @@ test("a delayed tool detail response cannot overwrite a newer lifecycle revision
   });
   const tool = page.locator('.tool-call[data-tool-call-id="racing-detail"]');
   await tool.locator(".tool-badge").click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect.poll(() => intercepted).toBe(true);
   await control(request, "events", { type: "tool.execution_complete", data: {
     toolCallId: "racing-detail", success: true, output: "Latest completed output.", detailsCaptured: true,
   } });
-  await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Completed");
+  await expect(tool).toHaveAttribute("data-tool-status", "Completed");
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Latest completed output.");
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   await expect(tool).toHaveCount(1);
 });
 

@@ -1,0 +1,28 @@
+export function formatDuration(milliseconds: number | undefined) {
+  if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds < 0) return "";
+  if (milliseconds < 1000) return `${Math.round(milliseconds)} ms`;
+  if (milliseconds < 60000) return `${(milliseconds / 1000).toFixed(1)} s`;
+  const seconds = Math.round(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+export function outputRate(tokens: number | undefined, durationMs: number | undefined) {
+  if (tokens === undefined || !Number.isFinite(tokens) || tokens < 0 ||
+      durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) return "";
+  const rate = tokens / durationMs * 1000;
+  return Number.isFinite(rate) ? `${rate.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} token/s` : "";
+}
+
+export function formatTimestamp(value: string | undefined) {
+  if (!value) return "";
+  const time = new Date(value);
+  return Number.isFinite(time.valueOf()) ? time.toLocaleString() : "";
+}
+
+export function formatClock(value: string | undefined) {
+  if (!value) return "";
+  const time = new Date(value);
+  return Number.isFinite(time.valueOf()) ? time.toLocaleTimeString(undefined, {
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }) : "";
+}

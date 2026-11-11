@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { toolFieldFilename } from "../../web/model.js";
+import { toolFieldFilename } from "../../web/src/domain/model.ts";
 
 test("download filenames identify the call and field with a text extension", () => {
   for (const field of ["arguments", "output", "error"]) {

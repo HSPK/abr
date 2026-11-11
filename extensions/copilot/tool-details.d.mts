@@ -4,4 +4,6 @@ export interface DetailSnapshot {
   redacted: boolean;
 }
 
-export function detailSnapshot(value: unknown, secrets?: readonly string[]): DetailSnapshot;
+export function detailSnapshot(value: unknown, secrets?: readonly string[], options?: {
+  limit?: number; maxDepth?: number; maxItems?: number;
+}): DetailSnapshot;

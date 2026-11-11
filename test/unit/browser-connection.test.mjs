@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BrowserConnection } from "../../web/connection.js";
+import { BrowserConnection } from "../../web/src/shared/connection.ts";
 
 class Socket extends EventTarget {
   static OPEN = 1;

@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, OTHER_MACHINE, sessions } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openWorkspaceControls, chooseMachineStatus, openMachine } from "./panels.mjs";
 
 const fleet = Array.from({ length: 140 }, (_, index) => {
   const machineId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -19,6 +19,7 @@ async function login(page, select = true) {
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
   if (select) {
+    await page.locator("#session-search").fill("Payments API");
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#events")).toContainText("Retry strategy");
   }
@@ -43,47 +44,48 @@ for (const width of [1440, 390, 320]) {
       });
       await login(page);
       await page.locator("#message").fill("Keep this draft while finding a machine.");
-      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator("#input-mode").click();
       await page.locator("#machines-tab").click();
       const query = page.getByRole("searchbox", { name: "Search machines by name or ID", exact: true });
-      const status = page.getByRole("combobox", { name: "Machine status", exact: true });
+      const status = page.locator("#machine-status-filter");
       await expect(page.locator(".machine-row")).toHaveCount(100);
-      await expect(page.locator("#machine-matches")).toHaveText("100 of 142 machines");
+      await expect(page.locator("#machine-matches,#machine-total")).toHaveCount(0);
       await query.fill("000000000139");
       await expect(page.locator(".machine-row")).toHaveCount(1);
       await expect(page.locator(".machine-row")).toHaveAttribute("data-machine-id", fleet.at(-1).machineId);
-      await expect(page.locator("#machine-matches")).toHaveText("1 machine");
       await expect(page.locator("#more-machines")).toBeHidden();
       await page.screenshot({ path: info.outputPath("machine-match-light.png") });
-      await status.selectOption("online");
+      await chooseMachineStatus(page, "online");
       await expect(page.locator("#no-machines")).toHaveText("No machines match these filters.");
       await expect(page.locator("#clear-machine-search")).toBeVisible();
       await page.screenshot({ path: info.outputPath("machine-empty-light.png") });
       await page.locator("#clear-machine-search").click();
       await expect(query).toHaveValue("");
-      await expect(status).toHaveValue("all");
+      await expect(status).toHaveText("All states");
       await expect(page.locator(".machine-row")).toHaveCount(100);
-      await status.selectOption("offline");
-      await expect(page.locator("#machine-matches")).toHaveText("100 of 140 machines");
+      await chooseMachineStatus(page, "offline");
+      await expect(page.locator(".machine-row")).toHaveCount(100);
       await page.locator("#more-machines").click();
       await expect(page.locator(".machine-row")).toHaveCount(140);
       await expect(page.locator("#more-machines")).toBeHidden();
       await expect(query).toBeInViewport({ ratio: 1 });
       await expect(status).toBeInViewport({ ratio: 1 });
-      expect(await page.locator(".machine-toolbar").evaluate((element) =>
-        Math.abs(element.getBoundingClientRect().top - document.querySelector("#machines-page").getBoundingClientRect().top))).toBeLessThan(1);
+      expect(await page.locator(".machine-sidebar .sidebar-toolbar").evaluate((element) =>
+        Math.abs(element.getBoundingClientRect().top - document.querySelector(".machine-sidebar").getBoundingClientRect().top - document.querySelector(".machine-sidebar").clientTop))).toBeLessThan(1);
       await page.screenshot({ path: info.outputPath("machine-sticky-filters.png") });
       await query.fill("000000000139");
       await expect.poll(() => page.locator("#machines-page").evaluate((element) => element.scrollTop)).toBeLessThan(1);
-      await status.selectOption("all");
+      await chooseMachineStatus(page, "all");
       await query.fill("22222222");
-      await page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-browse`).click();
+      await openMachine(page, OTHER_MACHINE);
+      await page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true }).click();
       await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
       await expect(page.locator("#message")).toHaveValue("Keep this draft while finding a machine.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.locator("#machines-tab").click();
+      if (width <= 820) await page.getByRole("button", { name: "Browse machines", exact: true }).click();
       await expect(query).toHaveValue("22222222");
-      await expect(page.locator("#machine-matches")).toHaveText("1 machine");
+      await expect(page.locator(".machine-row")).toHaveCount(1);
       expect(searches).toHaveLength(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await openWorkspaceControls(page);
@@ -101,21 +103,21 @@ test("machine filters follow daemon connections without losing the current query
   const query = page.locator("#machine-search");
   const status = page.locator("#machine-status-filter");
   await query.fill("22222222");
-  await status.selectOption("online");
+  await chooseMachineStatus(page, "online");
   await query.focus();
   await expect(page.locator(".machine-row")).toHaveCount(1);
   await control(request, "machine", { id: OTHER_MACHINE, connected: false });
-  await expect(page.locator("#machine-matches")).toHaveText("0 machines");
+  await expect(page.locator(".machine-row")).toHaveCount(0);
   await expect(page.locator("#no-machines")).toHaveText("No machines match these filters.");
   await expect(query).toHaveValue("22222222");
   await expect(query).toBeFocused();
-  await status.selectOption("offline");
+  await chooseMachineStatus(page, "offline");
   await expect(page.locator(".machine-row")).toHaveCount(1);
-  await expect(page.locator(".machine-status")).toHaveText("Offline");
+  await expect(page.locator(".machine-row .session-indicator")).toHaveAttribute("aria-label", "Offline");
   await control(request, "machine", { id: OTHER_MACHINE, connected: true });
-  await expect(page.locator("#machine-matches")).toHaveText("0 machines");
-  await status.selectOption("all");
-  await expect(page.locator("#machine-matches")).toHaveText("1 machine");
+  await expect(page.locator(".machine-row")).toHaveCount(0);
+  await chooseMachineStatus(page, "all");
+  await expect(page.locator(".machine-row")).toHaveCount(1);
 });
 
 test("empty inventories and sign-out clear machine-page filter state explicitly", async ({ page, request }) => {
@@ -131,23 +133,24 @@ test("empty inventories and sign-out clear machine-page filter state explicitly"
   empty = true;
   await control(request, "session", { id: PAYMENTS, patch: { title: "Updated inventory" } });
   await expect(page.locator("#no-machines")).toHaveText("No machines recorded. Connect an abr daemon to this server.");
-  await expect(page.locator("#machine-matches")).toHaveText("0 machines");
+  await expect(page.locator(".machine-row")).toHaveCount(0);
   await page.locator("#clear-machine-search").click();
   await expect(page.locator("#clear-machine-search")).toBeHidden();
   await expect(page.locator("#no-machines")).toBeVisible();
   empty = false;
   await control(request, "session", { id: PAYMENTS, patch: { title: "Payments API" } });
-  await expect(page.locator("#machine-matches")).toHaveText("2 machines");
+  await expect(page.locator(".machine-row")).toHaveCount(2);
   await page.locator("#machine-search").fill("22222222");
-  await page.locator("#machine-status-filter").selectOption("offline");
+  await chooseMachineStatus(page, "offline");
+  await openWorkspaceControls(page);
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#machine-search")).toHaveValue("");
-  await expect(page.locator("#machine-status-filter")).toHaveValue("all");
-  await expect(page.locator("#machine-matches")).toBeEmpty();
+  await expect(page.locator("#machine-status-filter")).toHaveText("All states");
+  await expect(page.locator(".machine-row")).toHaveCount(0);
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
   await page.locator("#machines-tab").click();
-  await expect(page.locator("#machine-matches")).toHaveText("2 machines");
+  await expect(page.locator(".machine-row")).toHaveCount(2);
 });

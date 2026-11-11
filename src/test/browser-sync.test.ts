@@ -455,6 +455,11 @@ test("extension history hints and durable command receipts flow into bounded bro
   daemon = await startDaemon({
     host: "127.0.0.1", port: 0, token: daemonToken, home, machineId, upstream: { url: base, token: TOKEN },
   });
+  const registeredBy = Date.now() + 5000;
+  while (!service.store.machines().some(machine => machine.id === machineId && machine.connected)) {
+    if (Date.now() > registeredBy) throw new Error("Daemon did not register its inventory");
+    await delay(10);
+  }
   const target = sessionKey(machineId, "extension", "browser-pipeline-fixture");
   const inbox = await browser(context, base, cookie);
   await inbox.subscribe(target);
@@ -474,7 +479,7 @@ test("extension history hints and durable command receipts flow into bounded bro
   const emitted = event(target);
   extension.send(JSON.stringify({ type: "event", event: emitted }));
   assert.deepEqual(await extensionInbox.next("ack"), { type: "ack", eventId: emitted.id });
-  assert.deepEqual(await inbox.next("changed"), EVENTS);
+  assert.deepEqual(await inbox.next("changed"), { ...EVENTS, sessions: true });
   const response = await fetch(`${base}/api/sessions/${encodeURIComponent(target)}/sync?after=0&usersAfter=0`, { headers: { cookie } });
   assert.equal(response.status, 200);
   const page = await response.json() as SyncPage;

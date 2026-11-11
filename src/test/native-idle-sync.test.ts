@@ -106,7 +106,7 @@ test("rewrite, missing sources and bad generations cannot be hidden by an empty 
   await assert.rejects(f.reader.read(f.session, f.query), error => error instanceof HistorySourceError && error.code === "history_changed");
   await rm(f.path);
   await assert.rejects(f.reader.read(f.session, { operation: "sync", options: { after: 9999, usersAfter: 9999 } }),
-    error => error instanceof HistorySourceError && error.code === "history_unavailable");
+    error => error instanceof HistorySourceError && error.code === "history_missing");
 });
 
 test("a rewrite between index validation and the read handle cannot reuse an empty reply", async context => {

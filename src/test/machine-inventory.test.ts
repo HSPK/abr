@@ -13,12 +13,14 @@ import { startDaemon } from "../daemon.js";
 import { sessionKey, wireSchema, type Machine, type Session } from "../protocol.js";
 import { startServer, type RunningService } from "../server.js";
 import { BridgeStore, type StoreChange } from "../store.js";
+import { teamsStatusSchema } from "../teams-protocol.js";
 
 const TOKEN = "machine-inventory-fixture-credential-".repeat(2);
 
 interface Inventory {
   sessions: Session[];
   machines: Machine[];
+  teams?: unknown;
 }
 
 function origin(server: Server): string {
@@ -169,8 +171,10 @@ test("server restart retains zero-session machines offline without inventing a n
   service = undefined;
   await delay(15);
   service = await startServer({ host: "127.0.0.1", port: 0, token: TOKEN, home });
-  assert.deepEqual(await inventory(origin(service.server)), {
-    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })),
+  const { teams, ...restored } = await inventory(origin(service.server));
+  assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
+  assert.deepEqual(restored, {
+    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {},
   });
 });
 
@@ -317,7 +321,9 @@ test("machine inventory retains API authentication and redacts credentials in re
   const error = await new Promise<Error>((resolve) => unauthorized.once("error", resolve));
   assert.match(error.message, /401/);
   unauthorized.terminate();
-  assert.deepEqual(await inventory(base), { sessions: [], machines: [] });
+  const { teams, ...empty } = await inventory(base);
+  assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
+  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {} });
 
   await daemon(context, base, machineId, [], `host-${TOKEN}`);
   const login = await fetch(`${base}/api/auth/login`, {

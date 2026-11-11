@@ -1,8 +1,10 @@
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { version } from "./version.js";
+import { extensionVersionSchema } from "./protocol.js";
 
 export interface ExtensionOptions {
   scope?: "user" | "project";
@@ -10,7 +12,7 @@ export interface ExtensionOptions {
   force?: boolean;
 }
 
-const managedFiles = ["message-content.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "runtime.mjs", "extension.mjs"] as const;
+const managedFiles = ["version.json", "message-content.mjs", "message-images.mjs", "citations.mjs", "image-input.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "interactions.mjs", "interaction-reads.mjs", "context-inspection.mjs", "environment-inspection.mjs", "session-inspection.mjs", "runtime.mjs", "extension.mjs"] as const;
 
 function source(name: string): URL {
   return new URL(`../extensions/copilot/${name}`, import.meta.url);
@@ -91,10 +93,40 @@ async function installFile(path: string, contents: Buffer, force: boolean): Prom
   }
 }
 
-export async function extensionStatus(options: ExtensionOptions = {}): Promise<{ path: string; installed: boolean }> {
+export async function extensionStatus(options: ExtensionOptions = {}) {
   const path = extensionPath(options);
-  const installed = await Promise.all(managedFiles.map((name) => installedContents(join(dirname(path), name))));
-  return { path, installed: installed.every((contents) => contents !== undefined) };
+  const [contents, bundled] = await Promise.all([
+    Promise.all(managedFiles.map(name => installedContents(join(dirname(path), name)))),
+    Promise.all(managedFiles.map(name => readFile(source(name)))),
+  ]);
+  const fingerprint = (files: Buffer[]) => {
+    const hash = createHash("sha256").update("abr-extension-bundle-v1");
+    files.forEach((file, index) => hash.update(`\0${managedFiles[index]}\0${file.length}\0`).update(file));
+    return hash.digest("hex");
+  };
+  const files = contents.filter((file): file is Buffer => file !== undefined);
+  const installed = files.length === managedFiles.length;
+  const installedFingerprint = installed ? fingerprint(files) : null;
+  const bundledFingerprint = fingerprint(bundled);
+  const upToDate = installedFingerprint === bundledFingerprint;
+  const manifestVersion = (file: Buffer): string => {
+    const manifest: unknown = JSON.parse(file.toString("utf8"));
+    if (!manifest || typeof manifest !== "object" || !("version" in manifest)) throw new Error("Missing extension version");
+    return extensionVersionSchema.parse(manifest.version);
+  };
+  const bundledVersion = manifestVersion(bundled[0]!);
+  let installedVersion: string | null = null;
+  let versionError: string | null = null;
+  if (contents[0]) {
+    try { installedVersion = manifestVersion(contents[0]); }
+    catch (error) {
+      if (!(error instanceof Error)) throw error;
+      versionError = "Installed version.json is invalid; update the extension to restore its version metadata.";
+    }
+  }
+  return { path, installed, abrVersion: version, bundledVersion, installedVersion, versionError,
+    upToDate, bundledFingerprint, installedFingerprint,
+    missingFiles: managedFiles.filter((_name, index) => contents[index] === undefined) };
 }
 
 export async function removeExtension(options: ExtensionOptions = {}): Promise<void> {

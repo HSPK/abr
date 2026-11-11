@@ -37,13 +37,12 @@ for (const width of [1440, 390]) {
     await expect(first).toBeFocused();
     await expect(first).toHaveCSS("outline-width", "0px");
     if (width > 820) {
-      await expect(panel).toHaveCSS("background-color", "rgb(245, 245, 245)");
       await page.screenshot({ path: info.outputPath("workspace-controls-keyboard-light.png") });
       await page.locator("#theme-toggle").click();
       await expect(panel).toBeHidden();
       await toggle.press("Enter");
       await expect(first).toBeFocused();
-      await expect(panel).toHaveCSS("background-color", "rgb(34, 34, 34)");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     }
     await page.screenshot({ path: info.outputPath("workspace-controls-keyboard.png") });
     await page.keyboard.press("Escape");
@@ -62,7 +61,7 @@ test("toolbar pages replace session titles and conversation search without creat
   const searches = [];
   page.on("request", (request) => { if (request.url().includes("/search?")) searches.push(request.url()); });
   await login(page);
-  await expect(page.locator("#workspace-tabs [role=tab]")).toHaveText(["Sessions", "Machines", "Connect"]);
+  await expect(page.locator("#workspace-tabs [role=tab]")).toHaveText(["Sessions", "Machines"]);
   await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#target-title, #target-status, #header-session, #event-search, #search-results, #sessions-heading, #session-count")).toHaveCount(0);
   const dividers = await page.evaluate(() => {
@@ -72,16 +71,14 @@ test("toolbar pages replace session titles and conversation search without creat
       top: style.borderTopWidth, right: style.borderRightWidth, bottom: style.borderBottomWidth, left: style.borderLeftWidth, radius: style.borderRadius,
       sameWidth: composer.getBoundingClientRect().width === right.getBoundingClientRect().width };
   });
-  expect(dividers).toEqual({ split: "1px", aligned: true, top: "1px", right: "0px", bottom: "0px", left: "0px", radius: "0px", sameWidth: true });
+  expect(dividers).toEqual({ split: "1px", aligned: true, top: "1px", right: "1px", bottom: "1px", left: "1px", radius: "10px", sameWidth: false });
   await page.screenshot({ path: info.outputPath("sessions-toolbar.png") });
   await page.locator("#machines-tab").click();
   await expect(page.locator("#machine-list .machine-row")).toHaveCount(2);
   await expect(page.locator("#sessions-page")).toBeHidden();
   await expect(page.locator("#inspector-toggle")).toBeHidden();
   await page.screenshot({ path: info.outputPath("machines-toolbar.png") });
-  await page.locator("#connect-tab").click();
-  await expect(page.locator("#connect-page")).toBeVisible();
-  await expect(page.locator("#connect-page")).toBeEmpty();
+  await expect(page.locator("#connect-tab, #connect-page")).toHaveCount(0);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await page.keyboard.press("Home");
   await expect(page.locator("#sessions-tab")).toBeFocused();
@@ -92,10 +89,10 @@ test("toolbar pages replace session titles and conversation search without creat
 });
 
 for (const width of [1440, 390]) {
-  test(`session search, popup filter and refresh occupy one row at ${width}px`, async ({ page }, info) => {
+  test(`inline filters occupy sidebar space without trapping keyboard focus at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 });
     await login(page, false);
-    const row = await page.evaluate(() => ["session-search", "filter-toggle", "refresh"].map((id) => {
+    const row = await page.evaluate(() => ["session-search", "filter-toggle", "session-add"].map((id) => {
       const rect = document.getElementById(id).getBoundingClientRect();
       return { left: rect.left, right: rect.right, middle: rect.top + rect.height / 2 };
     }));
@@ -105,26 +102,27 @@ for (const width of [1440, 390]) {
     const top = await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top);
     await page.locator("#filter-toggle").click();
     await expect(page.locator("#registry-options")).toBeVisible();
-    expect(await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top)).toBe(top);
+    expect(await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(top);
     await page.locator('[data-status="working"]').click();
     await expect(page.locator(".session-card")).toHaveCount(1);
     await expect(page.locator("#filter-toggle")).toHaveAttribute("data-active", "true");
     await page.locator("#reset-filters").focus();
     await page.keyboard.press("Tab");
-    await expect(page.locator('[data-status="all"]')).toBeFocused();
+    await expect(page.locator('[data-status="all"]')).not.toBeFocused();
     const popup = await page.locator("#registry-options").boundingBox();
     expect(popup.x).toBeGreaterThanOrEqual(0);
     expect(popup.x + popup.width).toBeLessThanOrEqual(width);
     await page.screenshot({ path: info.outputPath("session-filters.png") });
+    await page.locator("#reset-filters").focus();
     await page.keyboard.press("Escape");
     await expect(page.locator("#registry-options")).toBeHidden();
     await expect(page.locator("#filter-toggle")).toBeFocused();
     await expect(page.locator("#session-browser")).toBeVisible();
     await page.locator("#filter-toggle").click();
     await page.locator("#reset-filters").click();
-    await expect(page.locator(".session-card")).toHaveCount(5);
+    await expect(page.locator(".session-card")).toHaveCount(3);
     await page.locator("#session-search").click();
-    await expect(page.locator("#registry-options")).toBeHidden();
+    await expect(page.locator("#registry-options")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -133,7 +131,7 @@ test("page switches retain the exact draft, input mode and reading anchor while 
   await control(request, "reset", { history: 1200 });
   await login(page);
   await page.locator("#message").fill("Preserve this draft\nand its target.");
-  await page.locator("#input-mode").selectOption("enqueue");
+  await page.locator("#input-mode").click();
   await page.locator("#events").hover();
   await page.mouse.wheel(0, -4000);
   await page.waitForTimeout(120);
@@ -144,11 +142,10 @@ test("page switches retain the exact draft, input mode and reading anchor while 
   });
   await page.locator("#machines-tab").click();
   await control(request, "events", { type: "user.message", prefix: "A live request while away" });
-  await page.locator("#connect-tab").click();
   await page.locator("#sessions-tab").click();
   await expect(page.locator("#message")).toHaveValue("Preserve this draft\nand its target.");
-  await expect(page.locator("#input-mode")).toHaveValue("enqueue");
-  await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "1");
+  await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "1");
   const item = page.locator(`[data-entry-key="${anchor.key}"]`);
   await expect(item).toBeVisible();
   expect(Math.abs(await item.evaluate((element) => element.getBoundingClientRect().top) - anchor.top)).toBeLessThan(2);

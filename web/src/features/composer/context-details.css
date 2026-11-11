@@ -1,0 +1,46 @@
+.usage-context-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.usage-context-arrow.button, .context-composition-heading .button {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 3px;
+  color: var(--muted);
+}
+.usage-context-arrow .ui-icon, .context-composition-heading .ui-icon { width: 13px; height: 13px; }
+.context-composition { font-size: 11px; }
+.context-composition-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  background: var(--panel);
+}
+.context-composition-heading h3 { flex: 1; margin: 0; font-size: 11px; font-weight: 500; }
+.context-composition-body {
+  display: grid;
+  gap: 12px;
+  min-height: 0;
+}
+.context-composition-total { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.context-composition-total strong { font-weight: 500; }
+.context-model { margin-top: 8px; overflow-wrap: anywhere; }
+.context-composition-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; }
+.context-composition-table th, .context-composition-table td { padding: 8px 4px; vertical-align: top; }
+.context-composition-table th { font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.context-composition-table thead th { color: var(--muted); font-size: 11px; }
+.context-composition-table th:first-child { width: 50%; }
+.context-composition-table td, .context-composition-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.context-composition-table tbody tr + tr { border-top: 1px solid var(--line); }
+.context-composition-table small { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.context-capacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; margin: 0; }
+.context-capacity dt { color: var(--muted); }
+.context-capacity dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.context-sources { display: grid; gap: 8px; min-width: 0; }
+.context-sources input { width: 100%; min-width: 0; }

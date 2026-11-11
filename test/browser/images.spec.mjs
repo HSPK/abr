@@ -1,0 +1,173 @@
+import { test, expect } from "@playwright/test";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { INPUT_CAPABILITIES } from "./fixtures.mjs";
+import { imageInfo } from "../../extensions/copilot/image-input.mjs";
+
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function setup(page, request, deferred = false) {
+  await control(request, "reset", { deferCommands: deferred });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.getByRole("button", { name: "Add images", exact: true })).toBeEnabled();
+}
+async function png(page, size = 100) {
+  return Buffer.from(await page.evaluate(size => {
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d"); context.fillStyle = "#b34827"; context.fillRect(0, 0, size, size);
+    context.fillStyle = "#fff"; context.font = "30px sans-serif"; context.fillText("Image", 5, 40);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }, size), "base64");
+}
+async function choose(page, buffer) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles({ name: "screenshot.png", mimeType: "image/png", buffer });
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+}
+for (const width of [1440, 390, 320]) test(`image picker compresses, previews and sends image-only Queue at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await setup(page, request);
+  await choose(page, await png(page, 3000));
+  const plus = await page.getByRole("button", { name: "Add images", exact: true }).boundingBox();
+  const queue = await page.locator("#input-mode").boundingBox();
+  expect(plus.x + plus.width).toBeLessThanOrEqual(queue.x + 1);
+  await page.locator("#message-rich .rich-image").hover();
+  await expect(page.locator(".draft-image-preview img")).toBeVisible();
+  expect(await page.locator(".draft-image-preview img").evaluate(image => image.complete && image.naturalWidth <= 2048)).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage).includes("base64"))).toBe(false);
+  await page.screenshot({ path: info.outputPath("image-composer.png"), animations: "disabled" });
+  await page.locator("#input-mode").click();
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  expect(commands[0]).toMatchObject({ kind: "prompt", mode: "enqueue", sessionId: PAYMENTS });
+  expect(commands[0].text).toContain("abr-image:");
+  expect(Buffer.from(commands[0].attachments[0].data, "base64").length).toBeLessThanOrEqual(256 * 1024);
+  expect(imageInfo(Buffer.from(commands[0].attachments[0].data, "base64")).width).toBe(2048);
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await expect(page.locator("#events .message-picture img")).toBeVisible();
+});
+
+test("pasted images remain session-bound, cannot attach to slash commands and restore after rejection", async ({ page, request }) => {
+  await setup(page, request, true);
+  const buffer = await png(page);
+  await page.locator("#message").evaluate((input, data) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], "clipboard.png", { type: "image/png" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, buffer.toString("base64"));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await page.locator("#message-rich").press("Control+Home");
+  await page.keyboard.insertText("/help ");
+  await page.locator("#message-rich").press("Enter");
+  await expect(page.locator("#action-error")).toContainText("Remove images");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await page.locator("#message-rich .rich-image").focus();
+  await page.keyboard.press("Backspace");
+  await page.locator("#message").fill("Describe this");
+  await choose(page, buffer);
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  await control(request, "command-result", { commandId: commands[0].id, status: "rejected", error: "Not delivered" });
+  await expect(page.locator("#message-rich")).toContainText("Describe this");
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await page.locator("#message-rich .rich-image").focus();
+  await page.keyboard.press("Backspace");
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+});
+
+test("late image decoding cannot cross a selection and old extensions cannot accept images", async ({ page, request }) => {
+  await setup(page, request);
+  const buffer = await png(page);
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    window.createImageBitmap = async (...args) => {
+      await new Promise(resolve => { window.releaseImageDecode = resolve; });
+      return decode(...args);
+    };
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles({ name: "delayed.png", mimeType: "image/png", buffer });
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(1);
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await page.evaluate(() => window.releaseImageDecode());
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await expect(page.locator("#message")).toHaveValue("");
+  await control(request, "session", { id: PAYMENTS, patch: { capabilities: {
+    read: true, prompt: true, interrupt: true, terminal: false, input: { ...INPUT_CAPABILITIES, images: false },
+  } } });
+  await expect(page.getByRole("button", { name: "Add images", exact: true })).toBeDisabled();
+  await page.locator("#message").fill("Text still works");
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+});
+
+test("model controls preserve image drafts and a new generation does not inherit them", async ({ page, request }) => {
+  await setup(page, request);
+  await page.locator("#message").fill("My caption");
+  await choose(page, await png(page));
+  await page.locator("#model-settings").click();
+  await page.locator("#model-id").fill("other-model");
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  expect(commands[0].kind).toBe("slash");
+  expect(commands[0].attachments).toBeUndefined();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich")).toContainText("My caption");
+  await control(request, "session", { id: PAYMENTS, patch: { generation: "next-generation" } });
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await expect(page.locator("#message")).toHaveValue("My caption");
+});
+
+test("four photographic images compress into a bounded command larger than the old frame limit", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await setup(page, request);
+  const buffer = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1000;
+    const context = canvas.getContext("2d");
+    const pixels = context.createImageData(1000, 1000);
+    let seed = 7;
+    for (let offset = 0; offset < pixels.data.length; offset += 4) {
+      for (let channel = 0; channel < 3; channel++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        pixels.data[offset + channel] = seed >>> 24;
+      }
+      pixels.data[offset + 3] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }), "base64");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles(Array.from({ length: 4 }, (_, index) => ({ name: `photo-${index}.png`, mimeType: "image/png", buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(4);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  expect(commands[0].attachments).toHaveLength(4);
+  expect(JSON.stringify(commands[0]).length).toBeGreaterThan(1024 * 1024);
+  for (const image of commands[0].attachments) {
+    expect(image.mimeType).toBe("image/jpeg");
+    expect(Buffer.from(image.data, "base64").length).toBeLessThanOrEqual(256 * 1024);
+  }
+});

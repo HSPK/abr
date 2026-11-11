@@ -22,7 +22,7 @@ for (const viewport of [{ width: 821, height: 600 }, { width: 844, height: 390 }
       await page.locator("#message").fill("Keep draft on wide touch.");
       const toggle = page.locator("#user-index-toggle");
       await expect(toggle).toBeVisible();
-      await expect(page.locator("#header-controls #user-index-toggle")).toBeVisible();
+      await expect(page.locator("#conversation-controls #user-index-toggle")).toBeVisible();
       const bounds = await toggle.boundingBox();
       expect(bounds.width).toBeGreaterThanOrEqual(44);
       expect(bounds.height).toBeGreaterThanOrEqual(44);
@@ -59,7 +59,7 @@ test.describe("touch orientation changes", () => {
     await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);
-    await expect(page.locator("#header-controls #user-index-toggle")).toBeVisible();
+    await expect(page.locator("#conversation-controls #user-index-toggle")).toBeVisible();
     await expect(page.locator("#message")).toHaveValue("Keep draft across rotation.");
   });
 });

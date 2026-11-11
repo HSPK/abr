@@ -31,8 +31,8 @@ for (const width of [1440, 320]) {
     await login(page);
     await select(page);
     await page.locator("#message").fill("Keep the Payments draft and exact target.");
-    await page.locator("#input-mode").selectOption("enqueue");
-    if (width <= 820) await page.locator("#sidebar-toggle").click();
+    await page.locator("#input-mode").click();
+    if (width <= 820) await page.locator("#sessions-tab").click();
     await page.locator("#session-search").click();
     for (let index = 0; index < 5; index++) await page.keyboard.press("Tab");
     const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
@@ -45,7 +45,7 @@ for (const width of [1440, 320]) {
     await expect(docs).toBeFocused();
     await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", PAYMENTS);
     await expect(page.locator("#message")).toHaveValue("Keep the Payments draft and exact target.");
-    await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+    await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
     expect(await page.locator(".registry-scroll").evaluate((element) => element.scrollTop)).toBe(scrollTop);
     await page.screenshot({ path: info.outputPath("keyboard-after-reorder.png") });
     await page.keyboard.press("Tab");
@@ -86,7 +86,8 @@ test("operator console signs in without storing the bearer token and provides us
   await expect(page.locator(".session-card")).toHaveCount(1);
   await expect(page.locator(".session-card")).toContainText("Payments API");
   expect(page.url()).not.toContain(TEST_TOKEN);
-  expect(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }))).toEqual({ local: 0, session: 0 });
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(TEST_TOKEN);
   await openWorkspaceControls(page);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.locator("#auth-screen")).toBeVisible();
@@ -165,7 +166,7 @@ test("workspace hierarchy identifies sources and keeps wide-screen prose readabl
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: info.outputPath("workspace-hierarchy-dark.png") });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#sidebar-toggle").click();
+  await page.locator("#sessions-tab").click();
   await expect(page.locator("#session-browser")).toBeVisible();
   await expect(page.locator(".card-source")).toHaveCount(5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -196,10 +197,9 @@ test("one timeline renders sanitized messages together with tool calls and their
   await expect(tool.locator(".tool-name")).toHaveText("bash");
   await expect(tool).toHaveAttribute("data-tool-status", "Completed");
   await tool.locator(".tool-badge").hover();
-  await expect(page.locator("#tool-preview .tool-duration")).toHaveText("1.2 s");
-  await expect(page.locator("#tool-preview")).not.toContainText("npm test");
-  await expect(page.locator("#tool-preview")).not.toContainText("24 tests passed");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
   await tool.locator(".tool-badge").click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator("#tool-preview")).toBeHidden();
   await expect(page.locator('#tool-dialog [data-tool-field="arguments"] pre')).toContainText("npm test");
   await expect(page.locator('#tool-dialog [data-tool-field="output"] pre')).toContainText("No failures");
@@ -270,21 +270,22 @@ test("a tool completion updates its open dialog without duplicating or expanding
   const tool = page.locator('.tool-call[data-tool-call-id="live-call"]');
   await expect(tool).toHaveAttribute("data-tool-status", "Running");
   await tool.locator(".tool-badge").click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await tool.evaluate((element) => element.setAttribute("data-preserved", "yes"));
   await expect(page.locator('#tool-dialog [data-tool-field="arguments"] pre')).toContainText("src/server.ts");
   await control(request, "events", {
     type: "tool.execution_complete",
     data: { toolCallId: "live-call", success: false, error: "File is unavailable", detailsCaptured: true },
   });
-  await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Failed");
+  await expect(tool).toHaveAttribute("data-tool-status", "Failed");
   await expect(tool).toHaveCount(1);
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   await expect(tool.locator(".tool-body")).toHaveCount(0);
   await expect(tool).toHaveAttribute("data-preserved", "yes");
   await expect(page.locator('#tool-dialog [data-tool-field="error"] pre')).toHaveText("File is unavailable");
 });
 
-test("drafts stay bound to sessions and generation changes require explicit confirmation", async ({ page, request }) => {
+test("drafts stay bound to sessions and restore automatically on a new generation", async ({ page, request }) => {
   await login(page);
   await select(page);
   await page.getByLabel("Instruction", { exact: true }).fill("Review this exact session only.");
@@ -293,27 +294,23 @@ test("drafts stay bound to sessions and generation changes require explicit conf
   await select(page);
   await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Review this exact session only.");
   await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
-  await page.getByRole("button", { name: "Refresh sessions", exact: true }).click();
-  await expect(page.locator("#generation-notice")).toBeVisible();
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", "generation-2");
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
   await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Review this exact session only.");
-  await page.getByRole("button", { name: /Confirm new generation/ }).click();
-  await expect(page.locator("#generation-notice")).toBeHidden();
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("");
+  await expect(page.locator("#generation-notice,#confirm-generation")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Retry strategy" })).toBeVisible();
   const state = await control(request, "commands");
   expect(state.commands).toHaveLength(0);
 });
 
-test("multiline keyboard submission produces one scoped command and a delivery receipt", async ({ page, request }) => {
+test("multiline keyboard submission produces one scoped command without a sent-message log", async ({ page, request }) => {
   await login(page);
   await select(page);
   const text = "Check the migration.\nPreserve the rollback path.";
   await page.getByLabel("Instruction", { exact: true }).fill(text);
   await page.getByLabel("Instruction", { exact: true }).press("Enter");
-  await expect(page.locator("#delivery-count")).toHaveText("1");
-  await page.locator("#delivery-panel > summary").click();
-  await expect(page.locator(".command .badge")).toHaveText("Accepted");
+  await expect(page.locator("#composer-feedback")).toBeHidden();
+  await expect(page.locator("#message")).toHaveValue("");
   const state = await control(request, "commands");
   expect(state.commands).toHaveLength(1);
   expect(state.commands[0]).toMatchObject({ sessionId: PAYMENTS, generation: "generation-1", kind: "prompt", text });
@@ -332,7 +329,6 @@ test("interrupt requires confirmation and a changing target invalidates the dial
   await expect(page.locator("#confirm-interrupt")).toBeDisabled();
   await expect(page.locator("#interrupt-error")).toBeVisible();
   await page.getByRole("button", { name: "Keep running" }).click();
-  await page.getByRole("button", { name: /Confirm new generation/ }).click();
   await page.locator("#interrupt").click();
   await page.locator("#confirm-interrupt").click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -367,8 +363,10 @@ test("network loss disables submission without discarding drafts; expired auth l
   await select(page);
   await page.getByLabel("Instruction", { exact: true }).fill("Keep this draft while offline");
   await page.route("**/api/sessions", (route) => route.abort("failed"));
+  await openWorkspaceControls(page);
   await page.getByRole("button", { name: "Refresh sessions", exact: true }).click();
-  await expect(page.locator("#connection-notice")).toBeVisible();
+  await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
+  await expect(page.locator("#connection-notice")).toHaveCount(0);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Keep this draft while offline");
   await page.unroute("**/api/sessions");
@@ -386,7 +384,7 @@ test("unconfirmed submissions are reconciled without automatic resubmission", as
   await page.route("**/api/commands", (route) => { submissions++; return route.abort("failed"); });
   await page.getByLabel("Instruction", { exact: true }).fill("Do not retry me automatically");
   await page.locator("#message").press("Enter");
-  await expect(page.locator(".command .badge")).toHaveText("Unconfirmed");
+  await expect(page.locator("#command-feedback")).toContainText("unconfirmed");
   await expect(page.locator("#message")).toHaveValue("");
   await page.waitForTimeout(2400);
   expect(submissions).toBe(1);
@@ -420,7 +418,7 @@ test("primary source presentation never silently retargets a selected session or
   await openOptions(page, "registry-options");
   await page.locator("#secondary-sources").uncheck();
   await expect(page.locator(".session-card")).toHaveCount(5);
-  await expect(page.locator("#inspector-session-title")).toHaveText("Payments terminal");
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments terminal");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await select(page);
   await expect(page.locator("#message")).toHaveValue("Keep this draft bound to the SDK session");
@@ -440,7 +438,7 @@ test("session details remain on demand at all sizes and keep keyboard focus cont
   await expect(page.locator("#target-source")).toHaveText("Copilot SDK");
   await expect(page.locator("#target-pid")).toHaveText("PID 4201");
   await page.keyboard.press("Shift+Tab");
-  expect(await page.evaluate(() => document.activeElement.closest("dialog")?.id)).toBe("inspector-dialog");
+  expect(await page.evaluate(() => document.activeElement.closest('[role="dialog"]')?.id)).toBe("inspector-dialog");
   await page.keyboard.press("Escape");
   await expect(page.locator("#inspector-dialog")).toBeHidden();
   await expect(page.locator("#inspector-toggle")).toBeFocused();
@@ -484,7 +482,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
     return {
       colors, decorations,
       toolbarHeight: document.querySelector("#workspace-tabs").getBoundingClientRect().height,
-      headerCount: document.querySelectorAll(".topbar, header").length,
+      headerCount: document.querySelectorAll(".topbar").length,
     };
   });
   for (const theme of ["light", "dark"]) {
@@ -497,7 +495,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
       expect(["none", "normal"]).toContain(decoration.before);
       expect(["none", "normal"]).toContain(decoration.after);
     }
-    expect(appearance.toolbarHeight).toBeLessThanOrEqual(50);
+    expect(appearance.toolbarHeight).toBeLessThanOrEqual(58);
     expect(appearance.headerCount).toBe(1);
   }
   await page.locator("#session-search").focus();
@@ -512,7 +510,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toContainText("A long session title");
   await page.setViewportSize({ width: 390, height: 844 });
   const compact = await inspect();
-  expect(compact.toolbarHeight).toBeLessThanOrEqual(50);
+  expect(compact.toolbarHeight).toBeLessThanOrEqual(58);
   expect(compact.headerCount).toBe(1);
 });
 
@@ -527,7 +525,7 @@ test("mobile navigation and desktop keyboard access have no horizontal overflow"
   await page.getByRole("button", { name: "Show sessions", exact: true }).click();
   await expect(page.getByLabel("Search sessions", { exact: true })).toBeVisible();
   await select(page, "Documentation build");
-  await expect(page.locator("#inspector-session-title")).toHaveText("Documentation build");
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator("#sessions-tab").focus();
   await page.keyboard.press("/");
@@ -555,12 +553,12 @@ test("empty message envelopes disappear and assistant headings are grouped per u
   await expect(page.locator("#events")).not.toContainText("/private/sketch.png");
   await expect(page.locator("#events")).not.toContainText("(No message content)");
   await expect(page.locator("#event-search")).toHaveCount(0);
-  await expect(page.locator(".session-card[aria-pressed=true] .card-status")).toHaveText("Working");
-  await expect(page.locator(".message-marker")).toHaveCount(2);
+  await expect(page.locator(".session-card[aria-pressed=true] .session-indicator")).toHaveAttribute("aria-label", "Working");
+  await expect(page.locator(".overview-marker")).toHaveCount(2);
   await openUserIndex(page);
   const markers = await page.locator(".message-marker").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
-  expect(Math.abs(markers[0] - markers[1])).toBeGreaterThanOrEqual(12);
-  expect(Math.abs(markers[0] - markers[1])).toBeLessThanOrEqual(20);
+  expect(Math.abs(markers[0] - markers[1])).toBeGreaterThanOrEqual(60);
+  expect(Math.abs(markers[0] - markers[1])).toBeLessThanOrEqual(80);
   await expect(page.locator(".event.assistant")).toHaveCount(4);
 });
 
@@ -568,9 +566,9 @@ test("the independent user index jumps to unloaded history and keeps receiving n
   await control(request, "reset", { navigation: true });
   await login(page);
   await select(page);
-  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "500");
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", /[1-9]/);
   await expect(page.locator('[data-user-message="true"]')).toHaveCount(0);
-  await expect(page.locator(".message-marker")).toHaveCount(3);
+  await expect(page.locator(".overview-marker")).toHaveCount(3);
   await openUserIndex(page);
   await page.getByRole("button", { name: /Jump to user message: User request 3/ }).click();
   await expect(page.locator('[data-user-message="true"]')).toContainText("User request 3");
@@ -670,7 +668,7 @@ test("the connection dot reports actual websocket round-trip latency and theme i
   await expect(page.locator("#connection-info")).toBeVisible();
   await expect(page.locator("#connection-info")).toHaveText(/WebSocket latency: \d+ ms/);
   expect(sockets.some((url) => url.endsWith("/bridge/browser"))).toBeTruthy();
-  expect((await page.locator("#theme-toggle").textContent()).trim()).toBe("");
+  expect((await page.locator("#theme-toggle").innerText()).trim()).toBe("");
   await page.locator("#theme-toggle").click();
   await expect(page.locator("#theme-moon")).toBeVisible();
 });
@@ -679,20 +677,20 @@ test("message scrollbar stays on the right with grouped markers and left-side pr
   await control(request, "reset", { messageShapes: true });
   await login(page);
   await select(page);
-  const markers = page.locator(".message-marker");
+  const markers = page.locator(".overview-marker");
   await expect(markers).toHaveCount(2);
-  await openUserIndex(page);
   const gap = await markers.evaluateAll((elements) => elements[1].getBoundingClientRect().top - elements[0].getBoundingClientRect().top);
   expect(gap).toBeGreaterThanOrEqual(12);
-  expect(gap).toBeLessThanOrEqual(20);
-  await markers.first().hover();
+  const track = page.locator("#user-overview");
+  await track.focus();
+  await track.press("Home");
   await expect(page.locator("#user-message-preview")).toBeVisible();
   await expect(page.locator("#user-preview-text")).toHaveText("Original request");
   const bounds = await page.evaluate(() => ({
     rail: document.querySelector("#user-message-rail").getBoundingClientRect().left,
     events: document.querySelector("#events").getBoundingClientRect().right,
     preview: document.querySelector("#user-message-preview").getBoundingClientRect().right,
-    marker: document.querySelector(".message-marker").getBoundingClientRect().left,
+    marker: document.querySelector(".overview-marker").getBoundingClientRect().left,
     railWidth: document.querySelector("#user-message-rail").getBoundingClientRect().width,
   }));
   expect(bounds.rail).toBeGreaterThanOrEqual(bounds.events - 32);
@@ -700,20 +698,21 @@ test("message scrollbar stays on the right with grouped markers and left-side pr
   expect(bounds.railWidth).toBeLessThanOrEqual(32);
   expect(bounds.preview).toBeLessThan(bounds.marker);
   await page.screenshot({ path: info.outputPath("user-message-preview.png"), fullPage: true });
-  await markers.last().focus();
+  await track.press("End");
   await expect(page.locator("#user-preview-text")).toHaveText("1 attachment");
-  await markers.last().click();
+  await track.press("Enter");
   await expect(page.locator("#user-message-preview")).toBeHidden();
   await expect(page.locator("#user-message-rail")).toBeVisible();
   await expect(page.locator(".user-anchor-active")).toContainText("1 attachment");
 });
 
-test("the page toolbar removes target/search chrome and the composer retains only a top separator", async ({ page }) => {
+test("the workspace has focused navigation and an inset composer without page overflow", async ({ page }) => {
   await login(page);
   await select(page);
   await expect(page.locator("#load-more, #jump-latest")).toHaveCount(0);
-  await expect(page.locator("header, .topbar")).toHaveCount(1);
-  await expect(page.locator("#workspace-tabs [role=tab]")).toHaveText(["Sessions", "Machines", "Connect"]);
+  await expect(page.locator(".topbar")).toHaveCount(1);
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  await expect(page.locator("#workspace-tabs [role=tab]")).toHaveText(["Sessions", "Machines"]);
   await expect(page.locator("#target-title, #event-search, #search-toggle, .side-rail")).toHaveCount(0);
   const composer = await page.locator(".composer").evaluate((element) => ({
     border: getComputedStyle(element).borderTopWidth,
@@ -724,7 +723,7 @@ test("the page toolbar removes target/search chrome and the composer retains onl
     outline: getComputedStyle(element.querySelector("textarea")).outlineWidth,
     rowBackground: getComputedStyle(element.querySelector(".compose-row")).backgroundColor,
   }));
-  expect(composer).toEqual({ border: "1px", bottom: "0px", left: "0px", right: "0px", radius: "0px", outline: "0px", rowBackground: "rgba(0, 0, 0, 0)" });
+  expect(composer).toEqual({ border: "1px", bottom: "1px", left: "1px", right: "1px", radius: "10px", outline: "0px", rowBackground: "rgba(0, 0, 0, 0)" });
   const bounds = await page.evaluate(() => ({ left: document.querySelector("#session-panel").getBoundingClientRect().right, right: document.querySelector("#workspace").getBoundingClientRect().left }));
   expect(bounds.left).toBe(bounds.right);
   await page.setViewportSize({ width: 390, height: 844 });

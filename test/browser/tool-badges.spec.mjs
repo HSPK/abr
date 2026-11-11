@@ -17,20 +17,26 @@ async function login(page, count = names.length) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { toolBadges: names }); });
 
-test("tool calls use name-only capsules with stable, readable colors in both themes", async ({ page }, info) => {
+test("tool calls use compact neutral labels with readable contrast and unchanged hit areas in both themes", async ({ page }, info) => {
   await login(page);
   await expect(page.locator(".tool-call .tool-body")).toHaveCount(0);
   const initial = await page.locator(".tool-call").evaluateAll((cards) => cards.map((card) => card.dataset.toolColor));
-  expect(new Set(initial).size).toBe(8);
-  expect(initial[0]).toBe(initial[8]);
+  expect(new Set(initial)).toEqual(new Set(["neutral"]));
   for (const theme of ["light", "dark"]) {
-    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    if (theme === "dark") {
+      await page.locator("#workspace-menu-toggle").click();
+      await page.locator("#theme-toggle").click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      await expect(page.locator("html")).not.toHaveClass(/theme-changing/);
+    }
     for (let index = 0; index < names.length; index++) {
       const badge = page.locator(".tool-badge").nth(index);
       await expect(badge).toHaveText(names[index]);
       await badge.hover();
       const appearance = await badge.evaluate((element) => {
         const style = getComputedStyle(element);
+        const surface = getComputedStyle(element, "::before");
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
         const context = canvas.getContext("2d");
@@ -43,18 +49,22 @@ test("tool calls use name-only capsules with stable, readable colors in both the
           });
           return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
         };
-        const foreground = luminance(style.color), background = luminance(style.backgroundColor);
+        const foreground = luminance(style.color), background = luminance(surface.backgroundColor);
         const bounds = element.getBoundingClientRect();
         return {
           ratio: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05),
-          width: bounds.width, height: bounds.height, radius: parseFloat(style.borderRadius),
+          width: bounds.width, height: bounds.height, radius: parseFloat(surface.borderRadius),
+          visualHeight: parseFloat(surface.height), fontSize: style.fontSize, padding: style.paddingLeft,
           outline: style.outlineWidth, border: style.borderTopWidth,
         };
       });
       expect(appearance.ratio).toBeGreaterThanOrEqual(4.5);
       expect(appearance.width).toBeLessThan(180);
-      expect(appearance.height).toBeLessThanOrEqual(32);
-      expect(appearance.radius).toBeGreaterThanOrEqual(appearance.height / 2);
+      expect(appearance.height).toBe(28);
+      expect(appearance.visualHeight).toBe(22);
+      expect(appearance.radius).toBe(8);
+      expect(appearance.fontSize).toBe("11px");
+      expect(appearance.padding).toBe("7px");
       expect(appearance.outline).toBe("0px");
       expect(appearance.border).toBe("0px");
     }
@@ -96,23 +106,21 @@ test("consecutive capsules wrap across rows without merging identities or crossi
   await page.screenshot({ path: info.outputPath("wrapped-capsules-mobile.png") });
 });
 
-test("hover shows only local timing without fetching details; clicking opens the recorded call", async ({ page }, info) => {
+test("hover has no tooltip or detail reads; clicking opens the recorded call", async ({ page }, info) => {
   const requests = [];
   page.on("request", (request) => { if (request.url().includes("/tool-calls/")) requests.push(request.url()); });
   await login(page);
   const tool = page.locator('.tool-call[data-tool-call-id="badge-1"]');
   await tool.locator(".tool-badge").hover();
-  await expect(page.locator("#tool-preview")).toBeVisible();
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Completed");
-  await expect(page.locator("#tool-preview .tool-duration")).toHaveText(/\d+ (ms|s)/);
-  await expect(page.locator("#tool-preview")).not.toContainText("Completed output for bash");
-  await expect(page.locator("#tool-preview")).not.toContainText("Inspect bash");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
   await expect(tool.locator(".tool-body")).toHaveCount(0);
   expect(requests).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("tool-hover.png") });
   await tool.locator(".tool-badge").click();
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   await expect(page.locator("#tool-preview")).toBeHidden();
+  expect(requests).toHaveLength(0);
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="arguments"]')).toContainText("src/fixture-1.ts");
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Completed output for bash");
   expect(requests).toHaveLength(1);
@@ -121,7 +129,7 @@ test("hover shows only local timing without fetching details; clicking opens the
   await expect(page.locator(".tool-body")).toHaveCount(0);
   await tool.locator(".tool-badge").focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("open");
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   expect(requests).toHaveLength(1);
 });
 
@@ -158,27 +166,25 @@ test("explicit message jumps supersede background filling of a wrapped tail", as
   } finally { release?.(); }
 });
 
-test("tool previews track lifecycle changes and are cleared on session selection", async ({ page, request }) => {
+test("focused capsules track lifecycle changes without creating previews", async ({ page, request }) => {
   await login(page);
   await control(request, "events", { type: "tool.execution_start", data: { toolCallId: "live-badge", toolName: "view", arguments: "Read current content" } });
   const tool = page.locator('.tool-call[data-tool-call-id="live-badge"]');
   await expect(tool).toHaveCount(1);
-  const color = await tool.getAttribute("data-tool-color");
+  const color = await tool.locator(".tool-badge").evaluate(element => getComputedStyle(element).color);
   await page.keyboard.press("Tab");
   await tool.locator(".tool-badge").focus();
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Running");
-  const elapsed = await page.locator("#tool-preview .tool-duration").textContent();
-  await expect(page.locator("#tool-preview .tool-duration")).not.toHaveText(elapsed);
+  await expect(tool).toHaveAttribute("data-tool-status", "Running");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
   await control(request, "events", { type: "tool.execution_complete", data: { toolCallId: "live-badge", success: false, error: "Updated failure" } });
-  await expect(page.locator("#tool-preview .tool-status")).toHaveText("Failed");
-  await expect(page.locator("#tool-preview")).not.toContainText("Updated failure");
-  await expect(tool).toHaveAttribute("data-tool-color", color);
+  await expect(tool).toHaveAttribute("data-tool-status", "Failed");
+  await expect.poll(() => tool.locator(".tool-badge").evaluate(element => getComputedStyle(element).color)).not.toBe(color);
+  await expect(tool.locator(".tool-badge")).toBeFocused();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
-  await expect(page.locator("#tool-preview")).toBeHidden();
-  expect(await page.locator("#tool-preview").textContent()).toBe("");
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
 });
 
-test("scrolling a capsule into view does not immediately dismiss its hover preview", async ({ page, request }) => {
+test("scrolling a capsule into view does not create hover overlays", async ({ page, request }) => {
   await control(request, "reset", { toolBadges: Array.from({ length: 160 }, (_, index) => names[index % names.length]) });
   await page.setViewportSize({ width: 1440, height: 480 });
   await login(page, null);
@@ -188,10 +194,7 @@ test("scrolling a capsule into view does not immediately dismiss its hover previ
   await page.mouse.wheel(0, -10000);
   await expect.poll(() => page.locator("#events").evaluate((element) => element.scrollTop)).toBe(0);
   await page.locator(".tool-badge").last().hover();
-  await expect(page.locator("#tool-preview")).toBeVisible();
-  await expect(page.locator("#tool-preview .tool-duration")).toHaveText(/\d+ (ms|s)/);
-  await page.waitForTimeout(200);
-  await expect(page.locator("#tool-preview")).toBeVisible();
+  await expect(page.locator("#tool-preview")).toHaveCount(0);
 });
 
 test.describe("touch tool calls", () => {
@@ -202,7 +205,7 @@ test.describe("touch tool calls", () => {
     const badge = tool.locator(".tool-badge");
     expect(await badge.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
     await badge.tap();
-    await expect(page.locator('#tool-dialog [data-tool-field="error"]')).toHaveText("ErrorFixture failure");
+    await expect(page.locator('#tool-dialog [data-tool-field="error"] pre')).toHaveText("Fixture failure");
     await expect(page.locator("#tool-preview")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });

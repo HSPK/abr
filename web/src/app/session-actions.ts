@@ -1,0 +1,232 @@
+import type { SessionAnnotations } from "../../../src/protocol.ts";
+import type { UIElements } from "../shared/dom.ts";
+import type { Request } from "../shared/request.ts";
+import { RequestFailure, failureMessage } from "../shared/request.ts";
+import { isRecord } from "../shared/guards.ts";
+import type { SyncChange } from "../shared/connection.ts";
+import type { RuntimeState, SessionTarget, NamedSession, Page } from "./runtime-state.ts";
+import type { WorkspaceLayout } from "./workspace.ts";
+import type { createRenderer } from "../features/timeline/renderer.tsx";
+import type { ContextTarget, ContextAction } from "./context-types.ts";
+import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.ts";
+import { validAnnotations, validSession } from "./api.ts";
+import { openContextMenu } from "../shared/menu-trigger.ts";
+import { markResponseRead, MAX_READ_RESPONSES } from "../domain/response-read-state.ts";
+import { SessionRestart } from "../features/sessions/restart.tsx";
+import { TeamsConnection } from "../features/sessions/teams.tsx";
+import { openForkDialog } from "../features/sessions/create.tsx";
+interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
+interface SessionActionsContext {
+  state: RuntimeState;
+  ui: UIElements;
+  layout: WorkspaceLayout;
+  render: ReturnType<typeof createRenderer>;
+  request: Request;
+  confirmedTarget: () => NamedSession | null;
+  notice: (id: string, message?: string) => void;
+  notify: (message: string) => void;
+  disconnect: (message?: string) => void;
+  rebuildInventory: () => void;
+  persist: () => void;
+  renderSessions: () => void;
+  renderMachines: () => void;
+  renderTarget: () => void;
+  selectSession: (id: string) => void;
+  openInspector: (id?: string) => void;
+  showSessions: () => void;
+  setPage: (page: Page, focus?: boolean) => void;
+  manualRefresh: (change: SyncChange) => void;
+  submitModel: (text: string, target: SessionTarget) => Promise<void>;
+}
+
+export function createSessionActions(context: SessionActionsContext) {
+  const { state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, persist } = context;
+  let modelTarget: SessionTarget | null = null;
+  const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
+    refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
+  const teamsConnection = new TeamsConnection({ state, request, disconnect });
+  let annotationEdit: AnnotationEdit | null = null;
+  onDialogClose("annotation-dialog", () => { annotationEdit = null; });
+
+  function setComposerPanel(panel: "" | "model" | "usage") {
+    setView("composerPanel", panel);
+  }
+  function closeComposerPanel() {
+    setComposerPanel("");
+  }
+  function toggleUsage() {
+    layout.setMenu(false, false);
+    setComposerPanel(view.composerPanel === "usage" ? "" : "usage");
+  }
+  function openModel() {
+    if (view.composerPanel === "model") { setComposerPanel(""); return; }
+    const session = confirmedTarget();
+    if (!session || !view.controls.modelEnabled || !view.controls.canChangeModel) return;
+    modelTarget = { id: session.id, generation: session.generation };
+    layout.setMenu(false, false);
+    notice("model-error");
+    setComposerPanel("model");
+  }
+
+  function applyModel(modelId: string, reasoningEffort?: string | null) {
+    const session = confirmedTarget();
+    const model = modelId.trim();
+    if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
+        view.composerPanel !== "model" || !view.controls.canChangeModel || !view.controls.modelEnabled) {
+      notice("model-error", "The target or connection changed. Reopen model selection for the current session.");
+      return;
+    }
+    if (!model || /\s/.test(model)) { notice("model-error", "Enter a single model ID without spaces."); return; }
+    if (reasoningEffort !== undefined) {
+      const option = session.models?.find(item => item.id === model);
+      if (!option?.supportedReasoningEfforts?.length || reasoningEffort !== null && !option.supportedReasoningEfforts.includes(reasoningEffort)) {
+        notice("model-error", "Choose a reasoning effort advertised by this model."); return;
+      }
+    }
+    const effort = reasoningEffort === null ? " --reasoning-default" : reasoningEffort === undefined ? "" : ` --reasoning ${reasoningEffort}`;
+    void context.submitModel(`/model ${model}${effort}`, modelTarget);
+    setComposerPanel("");
+    ui.message.focus({ preventScroll: true });
+    layout.resizeComposer();
+  }
+
+  function editSession(id: string, mode: "name" | "tags") {
+    const session = state.sessions.find(item => item.id === id);
+    if (!state.authenticated || !session) { notify("This session is no longer available."); return; }
+    annotationEdit = { id, mode, snapshot: state.annotations[id] ?? { name: "", tags: [], revision: 0 } };
+    layout.close();
+    setView("editor", { mode, title: session.nativeTitle, busy: false, conflict: false });
+    notice("annotation-error");
+    openDialog("annotation-dialog");
+    ui["session-name"].value = annotationEdit.snapshot.name;
+    ui["session-tags"].value = annotationEdit.snapshot.tags.join(", ");
+  }
+
+  async function saveAnnotations(event: Event) {
+    event.preventDefault();
+    const edit = annotationEdit;
+    if (!edit || view.editor.busy || view.editor.conflict) return;
+    const value = {
+      name: edit.mode === "name" ? ui["session-name"].value.trim() : edit.snapshot.name,
+      tags: edit.mode === "tags" ? ui["session-tags"].value.split(",").map(tag => tag.trim()).filter(Boolean) : edit.snapshot.tags,
+      revision: edit.snapshot.revision,
+    };
+    if (!validAnnotations(value) || new Set(value.tags.map(tag => tag.toLowerCase())).size !== value.tags.length) {
+      notice("annotation-error", "Use a name up to 128 characters and up to 8 unique tags, each at most 32 characters.");
+      return;
+    }
+    setView("editor", "busy", true);
+    notice("annotation-error");
+    try {
+      const result = await request(`/api/sessions/${encodeURIComponent(edit.id)}/annotations`, { method: "PUT", body: value });
+      if (!isRecord(result) || !validAnnotations(result.annotations)) throw new RequestFailure("protocol");
+      if (annotationEdit !== edit) return;
+      state.annotations = { ...state.annotations, [edit.id]: result.annotations };
+      rebuildInventory();
+      renderSessions(); renderMachines(); renderTarget();
+      closeDialog("annotation-dialog");
+    } catch (error) {
+      if (annotationEdit !== edit || error instanceof RequestFailure && error.kind === "cancelled") return;
+      if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
+      const conflict = error instanceof RequestFailure && (error.status === 409 || error.kind === "network" || error.status >= 500);
+      setView("editor", "conflict", conflict);
+      notice("annotation-error", conflict ? "The latest values could not be confirmed. Reload them before saving again." : failureMessage(error));
+    } finally { if (annotationEdit === edit) setView("editor", "busy", false); }
+  }
+
+  async function reloadAnnotations() {
+    const edit = annotationEdit;
+    if (!edit || view.editor.busy) return;
+    setView("editor", "busy", true);
+    try {
+      const result = await request("/api/sessions");
+      if (annotationEdit !== edit) return;
+      if (!isRecord(result)) throw new RequestFailure("protocol");
+      const annotations = result.annotations ?? {};
+      if (!isRecord(annotations)) throw new RequestFailure("protocol");
+      const value = annotations[edit.id] ?? { name: "", tags: [], revision: 0 };
+      if (!validAnnotations(value) || !Array.isArray(result.sessions) || !result.sessions.some((session: unknown) => validSession(session) && session.id === edit.id && session.adapter === "extension")) throw new RequestFailure("protocol");
+      edit.snapshot = value;
+      ui["session-name"].value = value.name;
+      ui["session-tags"].value = value.tags.join(", ");
+      setView("editor", "conflict", false);
+      notice("annotation-error");
+    } catch (error) {
+      if (annotationEdit !== edit || error instanceof RequestFailure && error.kind === "cancelled") return;
+      if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
+      else notice("annotation-error", failureMessage(error));
+    } finally { if (annotationEdit === edit) setView("editor", "busy", false); }
+  }
+
+  function contextFor(target: Element | null): ContextTarget {
+    const base: { epoch: number; selection?: string } = { epoch: state.epoch };
+    const selection = getSelection();
+    if (target && selection?.rangeCount && selection.containsNode(target, true)) base.selection = selection.toString();
+    const sessionNode = target?.closest<HTMLElement>("[data-session-id]");
+    if (sessionNode) {
+      const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
+      if (session) return { ...base, kind: "session", id: session.id, generation: session.generation,
+        cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session),
+        fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
+        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
+    }
+    const project = target?.closest<HTMLElement>(".project-group");
+    if (project) return { ...base, kind: "project", cwd: project.dataset.project };
+    const message = target?.closest<HTMLElement>(".event");
+    if (message) {
+      const text = render.messageFor(message);
+      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent };
+    }
+    const tool = target?.closest<HTMLElement>(".tool-call");
+    if (tool) return { ...base, kind: "tool", key: tool.dataset.entryKey, text: tool.querySelector(".tool-name")?.textContent, revision: state.revision };
+    return { ...base, kind: "workspace" };
+  }
+
+  function contextAction(action: ContextAction, context: ContextTarget) {
+    if (!state.authenticated || context.epoch !== state.epoch) return;
+    if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
+    else if (action === "copy-code" && context.kind === "message") void render.copy(context.code);
+    else if (action === "copy-selection") void render.copy(context.selection);
+    else if (action === "copy-id" && context.kind === "session") void render.copy(context.id, "Session ID copied");
+    else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
+    else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
+    else if (action === "open" && context.kind === "session") selectSession(context.id);
+    else if (action === "info" && context.kind === "session") openInspector(context.id);
+    else if (action === "restart" && context.kind === "session") sessionRestart.open(context);
+    else if (action === "fork" && context.kind === "session") {
+      const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
+      if (!session?.connected || session.adapter !== "extension" || !state.online) { notify("The source session disconnected or changed."); return; }
+      openForkDialog({ sessionId: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd, title: session.title });
+    }
+    else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
+    else if ((action === "mark-read" || action === "mark-unread") && context.kind === "session") {
+      const session = state.sessions.find(item => item.id === context.id);
+      if (!session) return;
+      state.manualUnread.delete(session.id);
+      if (action === "mark-unread") {
+        state.manualUnread.add(session.id);
+        while (state.manualUnread.size > MAX_READ_RESPONSES) state.manualUnread.delete(state.manualUnread.values().next().value!);
+      } else markResponseRead(session, state.readResponses);
+      rebuildInventory(); renderSessions(); renderMachines(); renderTarget();
+      persist();
+    }
+    else if (action === "sessions") showSessions();
+    else if (action === "machines") setPage("machines");
+    else if (action === "notifications") setPage("notifications");
+    else if (action === "refresh") manualRefresh({ sessions: true, events: true, commands: true });
+    else if (action === "tool-details" && context.kind === "tool") {
+      const trigger = context.key && context.revision === state.revision && document.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(context.key)}"] .tool-badge`);
+      if (trigger) trigger.click();
+      else notify("This tool is no longer in the current view.");
+    }
+
+  }
+
+  function showSelectedMenu(anchor: HTMLElement) {
+    if (!state.selection) return;
+    anchor.dataset.sessionId = state.selection.id;
+    openContextMenu(anchor);
+  }
+
+  return { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
+}

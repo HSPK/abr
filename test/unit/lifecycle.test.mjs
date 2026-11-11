@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lifecycleEvent, projectTimeline } from "../../web/model.js";
+import { lifecycleEvent, projectTimeline } from "../../web/src/domain/model.ts";
 
 const entry = (sequence, type, data = {}) => ({
   sequence, event: { id: `lifecycle-${sequence}`, sessionId: "s", generation: "g", type, data, timestamp: new Date(sequence * 1000).toISOString() },
@@ -34,7 +34,7 @@ test("routine lifecycle records leave chat without losing turn completion or mod
   assert.equal(entries[5].event.type, "session.shutdown");
 });
 
-test("errors, unexpected shutdowns and required local actions remain visible", () => {
+test("errors remain visible while pending actions belong to their dedicated panel", () => {
   const rows = projectTimeline([
     entry(1, "session.shutdown", { shutdownType: "error", errorReason: "Failed to continue" }),
     entry(2, "session.error", { message: "Known failure" }),
@@ -42,8 +42,8 @@ test("errors, unexpected shutdowns and required local actions remain visible", (
     entry(4, "user_input.requested", { requestId: "i" }),
     entry(5, "session.shutdown", { agentId: "child", shutdownType: "error" }),
   ]);
-  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map(item => item.sequence), [1, 2, 5]);
   assert.equal(lifecycleEvent(rows[0].event).label, "Copilot session ended unexpectedly");
   assert.equal(lifecycleEvent(rows[0].event).quiet, false);
-  assert.equal(lifecycleEvent(rows[4].event).label, "Subagent ended unexpectedly");
+  assert.equal(lifecycleEvent(rows[2].event).label, "Subagent ended unexpectedly");
 });

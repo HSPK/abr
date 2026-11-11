@@ -1,0 +1,206 @@
+import { SESSION_PAGE_SIZE } from "../domain/model.ts";
+import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.ts";
+import type { RuntimeState, NamedSession, Page, SessionTarget, ComposerCommand } from "./runtime-state.ts";
+import type { UIElements } from "../shared/dom.ts";
+import type { InputComposer } from "../features/composer/controller.ts";
+import type { WorkspaceLayout } from "./workspace.ts";
+import type { TimelineController } from "../features/timeline/controller.ts";
+import type { BrowserConnection, SyncChange } from "../shared/connection.ts";
+import type { Command } from "../../../src/protocol.ts";
+interface EventContext {
+  state: RuntimeState;
+  ui: UIElements;
+  input: InputComposer;
+  layout: WorkspaceLayout;
+  timeline: TimelineController;
+  browserConnection: BrowserConnection;
+  mobile: MediaQueryList;
+  safe: (value: unknown) => string;
+  notice: (id: string, message?: string) => void;
+  controls: () => void;
+  renderSessions: () => void;
+  renderMachines: () => void;
+  setMachineStatus: (status: string | undefined) => void;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  manualRefresh: (change: SyncChange) => void;
+  requestSync: (change?: SyncChange, delay?: number) => void;
+  setPage: (page: Page, focus?: boolean) => void;
+  setSidebar: (open: boolean) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  showSessions: () => void;
+  selectSession: (id: string) => void;
+  openInspector: () => void;
+  storeDraft: () => void;
+  sendCommand: (kind: ComposerCommand["kind"], expected?: SessionTarget) => Promise<void>;
+  confirmedTarget: () => NamedSession | null;
+  connection: (message: string, tone?: string) => void;
+  disconnect: (message?: string) => void;
+  restoreSession: () => Promise<void>;
+  suspend: () => void;
+}
+
+export function bindEvents(context: EventContext) {
+  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, setSidebarCollapsed, showSessions, selectSession, openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession } = context;
+  let themeRevision = 0;
+  function updateFilters() { state.visibleSessions = SESSION_PAGE_SIZE; renderSessions(); }
+  ui["auth-form"].addEventListener("submit", (event) => {
+    event.preventDefault();
+    void signIn();
+  });
+  ui.disconnect.addEventListener("click", () => void signOut());
+  ui["signout-retry"].addEventListener("click", () => void signOut());
+  ui.refresh.addEventListener("click", () => manualRefresh(state.page === "sessions"
+    ? { sessions: true, events: true, commands: true } : { sessions: true }));
+  for (const id of ["history-source-retry", "history-status-retry"]) ui[id].addEventListener("click", () => {
+    timeline.retrySource();
+    requestSync({ events: true }, 0);
+  });
+  ui["session-search"].addEventListener("input", updateFilters);
+  ui["tag-filter"].addEventListener("change", updateFilters);
+  ui["machine-filter"].addEventListener("change", updateFilters);
+  function clearFilters(machine = "all") {
+    ui["session-search"].value = ""; ui["machine-filter"].value = machine; ui["tag-filter"].value = ""; state.status = "all"; updateFilters();
+  }
+  ui["clear-filters"].addEventListener("click", () => clearFilters());
+  ui["reset-filters"].addEventListener("click", () => clearFilters());
+  for (const [name, clear] of Object.entries({
+    status: () => { state.status = "all"; },
+    machine: () => { ui["machine-filter"].value = "all"; },
+    tag: () => { ui["tag-filter"].value = ""; },
+  })) {
+    ui[`clear-${name}-filter`].addEventListener("click", () => {
+      clear();
+      updateFilters();
+      ui["filter-toggle"].focus({ preventScroll: true });
+    });
+  }
+  for (const button of ui["status-filters"].querySelectorAll("button")) button.addEventListener("click", () => {
+    const status = (["all", "working", "attention", "offline"] as const).find(status => status === button.dataset.status);
+    if (!status) throw new Error("Invalid session filter");
+    state.status = status; updateFilters();
+  });
+  ui["more-sessions"].addEventListener("click", () => { state.visibleSessions += SESSION_PAGE_SIZE; renderSessions(); });
+  ui["more-machines"].addEventListener("click", () => { state.visibleMachines += SESSION_PAGE_SIZE; renderMachines(); });
+  function updateMachineFilters() {
+    context.setMachineStatus(view.machine.status);
+  }
+  ui["machine-search"].addEventListener("input", updateMachineFilters);
+  ui["clear-machine-search"].addEventListener("click", () => {
+    ui["machine-search"].value = "";
+    context.setMachineStatus("all");
+    ui["machine-search"].focus({ preventScroll: true });
+  });
+  const pageTabs = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>("[data-page]")];
+  for (const tab of pageTabs) tab.addEventListener("click", () => {
+    if (tab.dataset.page === "machines") {
+      const current = state.page === "machines";
+      setPage("machines");
+      if (!mobile.matches) { setView("machinePinned", current ? !view.machinePinned : true); setView("machinePreview", false); }
+    } else if (tab.dataset.page !== "sessions") setPage(pageFor(tab));
+    else if (mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
+    else if (!mobile.matches && state.page === "sessions") setSidebarCollapsed(!state.sidebarCollapsed);
+    else showSessions();
+  });
+  ui["workspace-tabs"].addEventListener("keydown", (event) => {
+    if (!(event.target instanceof HTMLElement)) return;
+    const index = pageTabs.indexOf(event.target);
+    if (index < 0) return;
+    const next = ["ArrowDown", "ArrowRight"].includes(event.key) ? (index + 1) % pageTabs.length : ["ArrowUp", "ArrowLeft"].includes(event.key) ? (index + pageTabs.length - 1) % pageTabs.length
+      : event.key === "Home" ? 0 : event.key === "End" ? pageTabs.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    setPage(pageFor(pageTabs[next]));
+  });
+  ui["inspector-toggle"].addEventListener("click", () => openInspector());
+  ui.message.addEventListener("input", () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); });
+  ui["message-form"].addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (state.canSend) void sendCommand("prompt");
+    else input.update();
+  });
+  ui.message.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !input.composing && event.keyCode !== 229) {
+      event.preventDefault();
+      if (!event.repeat && state.canSend) ui["message-form"].requestSubmit();
+    }
+  });
+  ui.interrupt.addEventListener("click", () => {
+    const session = confirmedTarget();
+    if (!session || ui.interrupt.disabled) return;
+    state.confirmation = { id: session.id, generation: session.generation };
+    setView("target", "interruptTarget", safe(`${session.title}\n${session.id}\nGeneration ${session.generation}`));
+    openDialog("interrupt-dialog");
+    controls();
+  });
+  function cancelInterrupt() { closeDialog("interrupt-dialog"); }
+  onDialogClose("interrupt-dialog", () => { state.confirmation = null; });
+  function confirmInterrupt() {
+    if (!view.controls.canInterrupt || !state.confirmation) return;
+    const expected = state.confirmation;
+    closeDialog("interrupt-dialog");
+    void sendCommand("interrupt", expected);
+  }
+  ui["user-index-toggle"].addEventListener("click", () => { layout.close(); setSidebar(false); });
+  ui["workspace-menu-toggle"].addEventListener("click", () => { timeline.setIndexOpen(false); setSidebar(false); });
+  ui.app.addEventListener("click", (event) => { if (mobile.matches && state.sidebarOpen && event.target instanceof Element && !event.target.closest("#session-panel,#navigation-rail")) setSidebar(false); });
+  mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape" && state.sidebarOpen && mobile.matches) {
+      setSidebar(false);
+      ui["sessions-tab"].focus();
+    }
+    if (event.key === "Tab" && state.sidebarOpen && mobile.matches) {
+      const focusable = [...ui["session-panel"].querySelectorAll<HTMLElement>("button,input,select,summary")].filter((element) => !("disabled" in element && element.disabled) && element.getClientRects().length);
+      if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
+      else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
+    }
+    if (event.key === "/" && state.authenticated && !Object.values(view.dialogs).some(Boolean) &&
+        event.target instanceof Element && !event.target.closest("input,textarea,select,[contenteditable]")) {
+      event.preventDefault();
+      showSessions();
+      ui["session-search"].focus({ preventScroll: true });
+    }
+  });
+  function renderTheme() {
+    const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    setView("theme", dark ? "dark" : "light");
+  }
+  function applyTheme(theme?: "light" | "dark") {
+    const root = document.documentElement;
+    const revision = ++themeRevision;
+    root.classList.add("theme-changing");
+    if (theme) root.dataset.theme = theme;
+    renderTheme();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (revision === themeRevision) root.classList.remove("theme-changing");
+    }));
+  }
+  ui["theme-toggle"].addEventListener("click", () => {
+    const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(dark ? "light" : "dark");
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
+  window.addEventListener("offline", () => {
+    if (!state.authenticated) return;
+    browserConnection.stop();
+    state.online = false; connection("Offline", "bad");
+    controls();
+  });
+  window.addEventListener("online", () => {
+    if (state.authenticated) { browserConnection.start(); requestSync({ sessions: true, events: true, commands: true }, 0); }
+    else { clearTimeout(state.restoreTimer); void restoreSession(); }
+  });
+  window.addEventListener("pagehide", () => context.suspend());
+  window.addEventListener("pageshow", (event) => { if (event.persisted) void restoreSession(); });
+
+  return { clearFilters, renderTheme, cancelInterrupt, confirmInterrupt };
+}
+
+  function pageFor(element: HTMLElement): Page {
+  const page = element.dataset.page;
+  if (page === "sessions" || page === "machines" || page === "notifications") return page;
+  throw new Error("Invalid navigation page");
+}

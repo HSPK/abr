@@ -1,0 +1,51 @@
+import type { Command as CliCommand } from "commander";
+import type { AbrClient } from "./client.js";
+import { printFields, printJson } from "./cli-output.js";
+
+interface ConnectionClientOptions { server?: string; tokenFile?: string }
+type ConnectionClient = Pick<AbrClient, "teamsCheck" | "teamsSend">;
+type ClientFactory = (options: ConnectionClientOptions) => Promise<ConnectionClient>;
+
+export function registerConnectionCommands(program: CliCommand, clientFor: ClientFactory) {
+  const connections = program.command("conn").description("External connections")
+    .option("--server <url>", "Server origin")
+    .option("--token-file <path>", "Access token file");
+  const teams = connections.command("teams").description("Teams connection");
+  teams.command("check").description("Check Teams connection, Azure account and service without sending messages")
+    .option("--json", "Output JSON")
+    .action(async (_options, command: CliCommand) => {
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
+      const result = await (await clientFor(options)).teamsCheck();
+      const current = result.connection.accountId
+        ? result.accounts.accounts.find(account => account.id === result.connection.accountId)
+        : result.accounts.accounts.find(account => account.current);
+      if (options.json) printJson(result);
+      else printFields("Teams", [
+        ["Connection", result.connection.status],
+        ["Service", result.service.status],
+        ["Account", current ? `${current.name} (${current.type})` : result.connection.accountId ? "Selected account unavailable" : result.accounts.status],
+        ...(result.connection.sessionId ? [["Session", result.connection.sessionId] as const] : []),
+        ...(result.connection.error ? [["Connection error", result.connection.error] as const] : []),
+        ...(result.service.error ? [["Service error", result.service.error] as const] : []),
+        ...(result.accounts.error ? [["Account error", result.accounts.error] as const] : []),
+        ...(result.service.accountMatches === false ? [["Account mismatch", "Azure login differs from the active Teams connection"] as const] : []),
+      ]);
+      if (result.connection.status !== "connected" || result.service.status !== "reachable" ||
+          result.accounts.status !== "user" || result.service.accountMatches === false) process.exitCode = 1;
+    });
+  teams.command("send").description("Send a new text message directly to the connected Teams chat")
+    .argument("<message>", "Message text (up to 8,192 characters)")
+    .option("--json", "Output JSON")
+    .action(async (text: string, _options, command: CliCommand) => {
+      if (!text.trim() || text.length > 8192) throw new Error("Enter a Teams message between 1 and 8,192 characters");
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
+      const result = await (await clientFor(options)).teamsSend(text);
+      if (options.json) printJson(result);
+      else printFields("Teams delivery", [
+        ["Status", result.status], ["Message", result.id],
+        ...(result.error ? [["Error", result.error] as const] : []),
+      ]);
+      if (result.status !== "sent") process.exitCode = 1;
+    });
+  teams.addHelpText("after", "\nUses the abr server's Teams configuration. Send creates a new bot message, not a Copilot prompt. No automatic retries.");
+}

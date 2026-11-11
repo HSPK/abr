@@ -1,0 +1,143 @@
+import { test, expect } from "@playwright/test";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { imageToken } from "../../extensions/copilot/message-images.mjs";
+
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function login(page, request) {
+  await control(request, "reset");
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+}
+async function choose(page, count = 1) {
+  const image = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 160;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#b34827"; context.fillRect(0, 0, 320, 160);
+    context.fillStyle = "#fff"; context.font = "24px sans-serif"; context.fillText("Image fixture", 24, 90);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }), "base64");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles({ name: "picture.png", mimeType: "image/png", buffer: image });
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(count);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+}
+for (const width of [1440, 390]) test(`text and images retain their order through send and native reload at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request);
+  await page.locator("#message").fill("BeforeAfter");
+  await page.locator("#message").evaluate(input => input.setSelectionRange(6, 6));
+  await choose(page);
+  const previewSize = await page.locator("#message-rich .rich-image").evaluate(image => {
+    const box = image.getBoundingClientRect();
+    return { width: box.width, height: box.height, lineHeight: Number.parseFloat(getComputedStyle(image.parentElement).lineHeight) };
+  });
+  expect(previewSize.height).toBeLessThanOrEqual(previewSize.lineHeight * 1.25);
+  expect(previewSize.width).toBeLessThanOrEqual(previewSize.lineHeight * 1.5);
+  const alignment = await page.locator("#message-rich").evaluate(editor => {
+    const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent);
+    const range = document.createRange(); range.selectNodeContents(text);
+    const textBox = range.getBoundingClientRect(), icon = editor.querySelector(".rich-image").getBoundingClientRect();
+    return Math.abs(icon.top + icon.height / 2 - textBox.top - textBox.height / 2);
+  });
+  expect(alignment).toBeLessThanOrEqual(2);
+  await expect(page.locator("#message-rich .rich-image img, #message-rich .rich-image button")).toHaveCount(0);
+  await expect(page.locator("#message-rich .rich-image > svg")).toHaveCSS("fill", "none");
+  const caret = await page.locator("#message").evaluate(input => [input.selectionStart, input.selectionEnd]);
+  const height = (await page.locator("#message-rich").boundingBox()).height;
+  if (width > 500) await page.locator(".rich-image").hover();
+  else await page.locator(".rich-image").click();
+  await expect(page.getByRole("tooltip", { name: "Image preview" })).toBeVisible();
+  await expect(page.locator(".draft-image-preview img")).toHaveJSProperty("naturalWidth", 320);
+  expect((await page.locator("#message-rich").boundingBox()).height).toBe(height);
+  if (width > 500) expect(await page.locator("#message").evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual(caret);
+  await page.screenshot({ path: info.outputPath("image-icon-preview.png"), animations: "disabled" });
+  await expect(page.locator("#message-rich")).toContainText("Before");
+  await page.locator("#message-rich").press("Control+End");
+  await page.keyboard.insertText(" ending");
+  await expect(page.locator("#message-rich")).toContainText("After ending");
+  await page.locator("#message-rich").press("Shift+Enter");
+  await page.keyboard.insertText("line2");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.drafts.find(item => item.id.endsWith(":payments"))?.text)).toBe("BeforeAfter ending\nline2");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage).includes("abr-image:"))).toBe(false);
+  await page.screenshot({ path: info.outputPath("mixed-composer.png"), animations: "disabled" });
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const command = (await control(request, "commands")).commands[0];
+  const attachment = command.attachments[0];
+  expect(command.text).toBe(`Before${imageToken(attachment.name)}After ending\nline2`);
+  await expect(page.locator("#message")).toBeFocused();
+  const outgoing = page.locator(`[data-entry-key="outgoing:${command.id}"]`);
+  await expect(outgoing.locator(".message-picture img")).toBeVisible();
+  await control(request, "events", { type: "user.message", data: {
+    content: command.text, messageId: `native-${command.id}`, attachments: [{ type: "blob", mimeType: attachment.mimeType,
+      displayName: attachment.name, data: attachment.data }],
+  } });
+  await expect(outgoing).toHaveCount(0);
+  const native = page.locator(".event.user").filter({ hasText: "Before" });
+  await expect(native.locator(".message-picture img")).toBeVisible();
+  await expect(native.locator(".event-content")).toHaveText(["Before", "After ending\nline2"]);
+  await page.reload();
+  await expect(native.locator(".message-picture img")).toBeVisible();
+  await expect(native.locator(".message-picture img")).toHaveJSProperty("naturalWidth", 320);
+  await page.screenshot({ path: info.outputPath("native-image-message.png"), animations: "disabled" });
+});
+
+test("inserting another image before the first preserves visual attachment order and IME safety", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").fill("Between");
+  await choose(page);
+  await page.locator("#message-rich").press("Control+Home");
+  await choose(page, 2);
+  const names = await page.locator("#message-rich .rich-image").evaluateAll(images => images.map(image => image.dataset.imageName));
+  await page.locator("#message-rich").dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  await page.locator("#message-rich").dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const command = (await control(request, "commands")).commands[0];
+  expect(command.attachments.map(image => image.name)).toEqual(names);
+  expect(command.text).toBe(`${imageToken(names[0])}Between${imageToken(names[1])}`);
+});
+
+test("rich image drafts stay session-bound and deleting an image preserves surrounding text", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").fill("LeftRight");
+  await page.locator("#message").evaluate(input => input.setSelectionRange(4, 4));
+  await choose(page);
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await page.locator("#message-rich .rich-image").focus();
+  await page.keyboard.press("Backspace");
+  await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("LeftRight");
+});
+
+for (const mode of ["Backspace", "Delete", "selection", "beforeinput"]) test(`atomic image deletion with ${mode} keeps surrounding text`, async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").fill("LeftRight");
+  await page.locator("#message").evaluate(input => input.setSelectionRange(4, 4));
+  await choose(page);
+  const length = await page.locator("#message").evaluate(input => input.value.length - 9);
+  await page.locator("#message").evaluate((input, { mode, length }) => {
+    input.focus();
+    input.setSelectionRange(mode === "Delete" || mode === "selection" ? 4 : 4 + length,
+      mode === "Delete" ? 4 : 4 + length);
+  }, { mode, length });
+  if (mode === "beforeinput") await page.locator("#message-rich").evaluate(editor =>
+    editor.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true })));
+  else await page.keyboard.press(mode === "selection" ? "Backspace" : mode);
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await expect(page.locator(".draft-image-preview")).toHaveCount(0);
+  await expect(page.locator("#message")).toHaveValue("LeftRight");
+  await expect(page.locator("#message")).toBeFocused();
+});

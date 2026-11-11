@@ -1,0 +1,205 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { projectInspection, createInspectionReads } from "../../extensions/copilot/session-inspection.mjs";
+import { inspectionSnapshotSchema, type InspectionResult } from "../session-inspection-protocol.js";
+
+function contextAttribution() {
+  return { totalTokens: 1000, limit: 10000, promptTokenLimit: 9000, bufferTokens: 1000, compactionThreshold: 7200,
+    modelId: "recorded-model", modelSource: "selected", compactions: { count: 2 },
+    categories: { systemPrompt: 100, customInstructions: 100, systemTools: 200, mcpTools: 100, messages: 500, freeSpace: 8000, buffer: 1000 },
+    entries: [
+      { id: "system:tools", kind: "system", label: "System tools", tokens: 200 },
+      { id: "toolDefinition:bash", kind: "toolDefinition", label: "bash", tokens: 100, parentId: "system:tools" },
+    ],
+  };
+}
+
+test("context attribution preserves native rollups and parent identity without copying prompt bodies", () => {
+  const source = contextAttribution();
+  const snapshot = projectInspection("context", { contextAttribution: { ...source, prompt: "PRIVATE_PROMPT",
+    entries: [...source.entries, { id: "skill:secret-value", kind: "new-kind", label: "secret-value", tokens: 0,
+      attributes: { body: "PRIVATE_BODY", path: "PRIVATE_PATH" } }] } }, ["secret-value"]);
+  assert.equal(inspectionSnapshotSchema.safeParse(snapshot).success, true);
+  if (snapshot.kind !== "context" || !snapshot.summary) throw new Error("Missing context");
+  assert.equal(snapshot.summary.totalTokens, 1000);
+  assert.deepEqual(snapshot.summary.categories, source.categories);
+  assert.equal(snapshot.rows[1]?.parentId, snapshot.rows[0]?.id);
+  assert.equal(snapshot.rows[2]?.kind, "new-kind");
+  assert.equal(snapshot.rows[2]?.tokens, 0);
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_|secret-value/);
+  const large = projectInspection("context", { contextAttribution: { ...source,
+    entries: Array.from({ length: 150 }, (_, id) => ({ id: `tool:${id}`, kind: "tool", label: "界".repeat(1000), tokens: id })) } });
+  assert.equal(inspectionSnapshotSchema.safeParse(large).success, true);
+  assert.equal(large.truncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(large)) <= 96 * 1024);
+  assert.throws(() => projectInspection("context", {}), /Missing/);
+  assert.throws(() => projectInspection("context", { contextAttribution: { ...source, totalTokens: -1 } }), /Invalid/);
+  const empty = projectInspection("context", { contextAttribution: null });
+  assert.ok(empty.kind === "context" && empty.summary === null);
+});
+
+test("context inspection is lazy and uses only the native attribution read", async () => {
+  let calls = 0;
+  const reads = createInspectionReads({ rpc: { metadata: { getContextAttribution: async () => {
+    calls++; return { contextAttribution: contextAttribution() };
+  } }, commands: { list: () => assert.fail("Do not discover or execute context commands") } } });
+  assert.deepEqual(reads.kinds, ["context"]);
+  assert.equal(calls, 0);
+  const frame = { type: "session-inspection-request" as const, requestId: randomUUID(), sessionId: "source", generation: "one", kind: "context" as const };
+  const results: InspectionResult[] = [];
+  reads.read(frame, reply => results.push(reply));
+  reads.read({ ...frame, requestId: randomUUID() }, reply => results.push(reply));
+  await delay(0);
+  assert.equal(calls, 1);
+  assert.equal(results.length, 2);
+  assert.ok(results.every(result => result.status === "ok" && result.snapshot.kind === "context"));
+  reads.close();
+});
+
+test("session inspection only projects bounded public task metadata, prioritizing live work", () => {
+  const tasks = Array.from({ length: 150 }, (_, index) => ({ id: `old-${index}`, type: "agent", status: "completed", description: "Archived" }));
+  tasks.push({ id: "live", type: "agent", status: "running", description: "Current work" });
+  const snapshot = projectInspection("tasks", { tasks: [{ id: "private", type: "agent", status: "idle",
+    displayName: "Recorded worker", description: "Known secret fixture-secret-value", prompt: "PRIVATE_PROMPT",
+    result: "PRIVATE_RESULT", latestResponse: "PRIVATE_RESPONSE", resolvedModel: "recorded-model" }, ...tasks] }, ["fixture-secret-value"]);
+  assert.equal(inspectionSnapshotSchema.safeParse(snapshot).success, true);
+  assert.equal(snapshot.rows.length, 128);
+  assert.equal(snapshot.truncated, true);
+  assert.equal(snapshot.kind, "tasks");
+  if (snapshot.kind !== "tasks") throw new Error("Expected tasks");
+  assert.equal(snapshot.rows[0]?.displayName, "Recorded worker");
+  assert.ok(snapshot.rows.some(row => row.id === "live" && row.status === "running"));
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_|fixture-secret-value/);
+  const todos = projectInspection("todos", { rows: Array.from({ length: 128 }, (_, id) => ({ id: String(id), description: "界".repeat(10000), status: "pending" })) });
+  assert.equal(todos.truncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(todos)) <= 96 * 1024);
+});
+
+test("quota retains explicit zero, keeps advisory balances separate, and never invents monthly use", () => {
+  const snapshot = projectInspection("quota", { planTier: "business", snapshots: {
+    premium: { usedRequests: 0, entitlementRequests: 100, remainingPercentage: 100, isUnlimitedEntitlement: false },
+  }, providerQuotas: [
+    { quotaId: "balance", provider: { id: "provider", kind: "m365", label: "Work" }, observationKind: "account_snapshot",
+      quantityKind: "advisory_balance", accessState: "allowed", capacityState: "available", unit: "ai_credits",
+      availableQuantity: 40, entitledQuantity: 100, monthlyUsage: { state: "unavailable", consumedQuantity: 60, unit: "ai_credits" } },
+    { quotaId: "month", provider: { id: "provider", label: "Work" }, observationKind: "account_snapshot",
+      quantityKind: "none", monthlyUsage: { state: "available", consumedQuantity: 0, unit: "ai_credits" } },
+    { quotaId: "failed", provider: { id: "provider", label: "Work" }, acquisitionStatus: "failed",
+      availableQuantity: 0, quantityKind: "authoritative_budget", budgetMetadata: { consumed: 100, entitlement: 100, remainingPercentage: 0 } },
+  ] });
+  assert.equal(inspectionSnapshotSchema.safeParse(snapshot).success, true);
+  if (snapshot.kind !== "quota") throw new Error("Expected quota");
+  const advisory = snapshot.rows.find(row => row.label?.endsWith("balance"))!;
+  assert.equal(advisory.available, 40);
+  assert.equal(advisory.used, undefined);
+  assert.equal(advisory.remainingPercentage, undefined);
+  assert.equal(advisory.monthlyUsed, undefined);
+  assert.equal(snapshot.rows.find(row => row.label?.endsWith("month"))?.monthlyUsed, 0);
+  assert.equal(snapshot.rows.find(row => row.id === "premium")?.used, 0);
+  assert.equal(snapshot.rows.find(row => row.label?.endsWith("failed"))?.available, undefined);
+});
+
+test("SDK inspection reads coalesce and timed-out work is not duplicated", async () => {
+  let resolve!: (value: unknown) => void, calls = 0;
+  const reads = createInspectionReads({ rpc: { tasks: { list: () => { calls++; return new Promise(done => { resolve = done; }); } } } }, [], 10);
+  const results: InspectionResult[] = [];
+  const frame = () => ({ type: "session-inspection-request" as const, requestId: randomUUID(), sessionId: "session", generation: "one", kind: "tasks" as const });
+  reads.read(frame(), value => results.push(value)); reads.read(frame(), value => results.push(value));
+  await delay(25);
+  assert.equal(calls, 1);
+  assert.equal(results.length, 2);
+  assert.ok(results.every(result => result.status === "error" && result.httpStatus === 504));
+  reads.read(frame(), value => results.push(value));
+  assert.equal(calls, 1);
+  resolve({ tasks: [] });
+  await delay(0);
+  reads.close();
+});
+
+test("MCP and skill projections whitelist metadata, redact details and remain bounded", () => {
+  const mcp = projectInspection("mcp", { servers: [
+    { name: "github", displayName: "GitHub", enabled: true, source: "builtin", live: { status: "connected", toolsLoaded: true },
+      env: { KEY: "PRIVATE_ENV" }, command: "PRIVATE_COMMAND", url: "PRIVATE_URL", headers: { authorization: "PRIVATE_AUTH" } },
+    { name: "disabled", enabled: false, live: { status: "error", error: "Failure: fixture-secret" } },
+  ] }, ["fixture-secret"]);
+  assert.equal(inspectionSnapshotSchema.safeParse(mcp).success, true);
+  assert.doesNotMatch(JSON.stringify(mcp), /PRIVATE_|fixture-secret/);
+  if (mcp.kind !== "mcp") throw new Error("Wrong kind");
+  assert.equal(mcp.rows[0]?.status, "connected");
+  assert.equal(mcp.rows[1]?.enabled, false);
+  const skills = projectInspection("skills", { skills: Array.from({ length: 150 }, (_, index) => ({
+    name: `skill-${index}`, description: "Description ".repeat(1000), source: "plugin", pluginName: "fixture",
+    enabled: index % 2 === 0, userInvocable: true, commandName: `fixture:skill-${index}`,
+    path: "PRIVATE_PATH", content: "PRIVATE_SKILL_BODY", permissions: "PRIVATE_PERMISSIONS",
+  })) });
+  assert.equal(inspectionSnapshotSchema.safeParse(skills).success, true);
+  assert.ok(skills.rows.length <= 128);
+  assert.ok(Buffer.byteLength(JSON.stringify(skills)) <= 96 * 1024);
+  assert.equal(skills.truncated, true);
+  assert.doesNotMatch(JSON.stringify(skills), /PRIVATE_/);
+  assert.throws(() => projectInspection("mcp", { servers: [{}] }), /Invalid/);
+  assert.throws(() => projectInspection("skills", {}), /Missing/);
+});
+
+test("LSP inventory preserves disabled entries and configuration errors without copying launch scripts", () => {
+  const active = { id: "typescript", fileExtensions: { ".ts": "typescript", ".tsx": "typescript" }, disabled: false,
+    sourcePlugin: "languages", launchDescription: "PRIVATE_COMMAND" };
+  const disabled = { id: "python", fileExtensions: { ".py": "python" }, disabled: true };
+  const snapshot = projectInspection("lsp", { configs: [active], userServers: [active, disabled], pluginServers: [active],
+    projectServers: [], userDisabledServers: ["python"], projectProblems: [], warnings: [], pluginWarnings: [],
+    userConfigError: "PRIVATE_CONFIGURATION_ERROR" });
+  assert.equal(inspectionSnapshotSchema.safeParse(snapshot).success, true);
+  if (snapshot.kind !== "lsp") throw new Error("Wrong kind");
+  assert.equal(snapshot.total, 2);
+  assert.equal(snapshot.rows.find(row => row.name === "python")?.enabled, false);
+  assert.deepEqual(snapshot.rows[0]?.languages, ["typescript"]);
+  assert.ok(snapshot.notice);
+  assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_/);
+  const bounded = projectInspection("lsp", { configs: [{ ...active,
+    fileExtensions: Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`.ext${index}`, `language${index}`])),
+  }], userServers: [], pluginServers: [], projectServers: [], userDisabledServers: [], projectProblems: [], warnings: [], pluginWarnings: [] });
+  assert.equal(inspectionSnapshotSchema.safeParse(bounded).success, true);
+  if (bounded.kind !== "lsp") throw new Error("Wrong kind");
+  assert.equal(bounded.truncated, true);
+  assert.equal(bounded.rows[0]?.extensions.length, 32);
+  assert.equal(bounded.rows[0]?.languages.length, 32);
+});
+
+test("environment readers use observational APIs without starting MCP/LSP servers or invoking skills", async () => {
+  const calls: string[] = [];
+  const rpc = {
+    mcp: {
+      listConfigured: async () => { calls.push("mcp"); return { servers: [] }; },
+      list: () => assert.fail("MCP list may start servers"),
+      listTools: () => assert.fail("Must not issue live MCP requests"),
+    },
+    lsp: {
+      list: async (options: Record<string, never>) => {
+        assert.deepEqual(options, {}); calls.push("lsp");
+        return { configs: [], userServers: [], projectServers: [], pluginServers: [], userDisabledServers: [],
+          projectProblems: [], warnings: [], pluginWarnings: [] };
+      },
+      start: () => assert.fail("Must not start language servers"),
+      diagnose: () => assert.fail("Must not probe language servers"),
+    },
+    skills: {
+      list: async () => { calls.push("skills"); return { skills: [] }; },
+      ensureLoaded: () => assert.fail("Must not activate skills"),
+      reload: () => assert.fail("Must not reload skills"),
+    },
+  };
+  const reads = createInspectionReads({ rpc });
+  assert.deepEqual(reads.kinds, ["mcp", "lsp", "skills"]);
+  assert.equal(calls.length, 0);
+  for (const kind of reads.kinds) {
+    const result = await new Promise<InspectionResult>(resolve => reads.read({
+      type: "session-inspection-request", requestId: randomUUID(), sessionId: "session", generation: "one", kind,
+    }, resolve));
+    assert.equal(result.status, "ok");
+  }
+  assert.deepEqual(calls, ["mcp", "lsp", "skills"]);
+  reads.close();
+  assert.deepEqual(createInspectionReads({ rpc: {} }).kinds, []);
+});

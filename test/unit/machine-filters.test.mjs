@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterMachines, groupMachines, SessionInventory } from "../../web/model.js";
+import { filterMachines, groupMachines, SessionInventory } from "../../web/src/domain/model.ts";
 
 const session = (id, machineId, changes = {}) => ({
   id, nativeSessionId: id, title: id, machineId, adapter: "extension", pid: 1,

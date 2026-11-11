@@ -3,15 +3,17 @@ import { chmodSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import {
-  commandSchema, commandMetadataSchema, eventSchema, machineSchema, resultSchema, sessionSchema, toolDetailsSchema,
-  type BridgeEvent, type Command, type CommandMetadata, type CommandResult, type Machine, type Session, type ToolDetails,
+  commandSchema, commandMetadataSchema, eventSchema, machineSchema, resultSchema, sessionSchema, sessionAnnotationsSchema, toolDetailsSchema,
+  type BridgeEvent, type Command, type CommandMetadata, type CommandResult, type Machine, type Session, type SessionAnnotations, type ToolDetails,
 } from "./protocol.js";
 import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "./event-public.js";
+import { responseIdentity } from "../extensions/copilot/input.mjs";
+import { imageIdentity } from "../extensions/copilot/image-input.mjs";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "browser_sessions", "store_meta"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -23,11 +25,13 @@ export function commandMetadata(command: Command | CommandMetadata): CommandMeta
 
 export function commandFingerprint(command: Command): string {
   const parsed = commandSchema.parse(command);
-  return createHash("sha256").update(JSON.stringify([
+  const identity: unknown[] = [
     parsed.id, parsed.sessionId, parsed.generation, parsed.kind,
-    parsed.kind === "interrupt" ? null : parsed.text,
+    parsed.kind === "respond" ? responseIdentity(parsed) : parsed.kind === "interrupt" ? null : parsed.text,
     parsed.kind === "prompt" ? parsed.mode ?? null : null,
-  ])).digest("hex");
+  ];
+  if (parsed.kind === "prompt" && parsed.attachments?.length) identity.push(imageIdentity(parsed.attachments));
+  return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
 export function compactCommandRow(body: string, resultBody: string, fingerprint?: string): { body: string; result: string; fingerprint: string } {
@@ -75,6 +79,7 @@ export interface HistoryPage {
   hasEarlier: boolean;
   hasMore: boolean;
   highWatermark: number;
+  scanBefore?: number;
 }
 export interface UserMessageEntry {
   sequence: number;
@@ -91,6 +96,7 @@ export interface UserMessagesPage {
   hasEarlier: boolean;
   hasMore: boolean;
   highWatermark: number;
+  scanBefore?: number;
 }
 export interface SearchOptions {
   q: string;
@@ -104,6 +110,7 @@ export interface SearchOptions {
 export interface SyncOptions {
   after: number;
   usersAfter: number;
+  tail?: boolean;
   q?: string;
   searchAfter?: number;
   generation?: string;
@@ -155,6 +162,7 @@ export class BridgeStore {
       PRAGMA cache_size=-65536;
       PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_annotations (session_id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -233,6 +241,9 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS commands (
         id TEXT PRIMARY KEY, body TEXT NOT NULL, result TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS connection_deliveries (
+        id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS browser_sessions (
         session_hash TEXT PRIMARY KEY,
         credential_fingerprint TEXT NOT NULL,
@@ -308,6 +319,24 @@ export class BridgeStore {
   sessions(): Session[] {
     return this.db.prepare("SELECT body FROM sessions ORDER BY id").all()
       .map((row) => sessionSchema.parse(JSON.parse(String(row.body))));
+  }
+
+  annotations(): Record<string, SessionAnnotations> {
+    return Object.fromEntries(this.db.prepare("SELECT session_id,body FROM session_annotations").all()
+      .map(row => [String(row.session_id), sessionAnnotationsSchema.parse(JSON.parse(String(row.body)))]));
+  }
+
+  setAnnotations(id: string, value: SessionAnnotations): SessionAnnotations | undefined {
+    const parsed = sessionAnnotationsSchema.parse(value);
+    const next = { ...parsed, revision: parsed.revision + 1 };
+    const result = parsed.revision === 0
+      ? this.db.prepare("INSERT OR IGNORE INTO session_annotations(session_id,body,revision) VALUES (?,?,?)")
+        .run(id, JSON.stringify(next), next.revision)
+      : this.db.prepare("UPDATE session_annotations SET body=?, revision=? WHERE session_id=? AND revision=?")
+        .run(JSON.stringify(next), next.revision, id, parsed.revision);
+    if (Number(result.changes) !== 1) return undefined;
+    this.changed({ type: "sessions" });
+    return next;
   }
 
   machines(): Machine[] {
@@ -534,6 +563,7 @@ export class BridgeStore {
     const highWatermark = this.capturedHighWatermark(scope, undefined);
     const events = this.history(sessionId, {
       after: options.after,
+      ...(options.tail ? { tail: true } : {}),
       limit,
       visible: true,
       compact: true,
@@ -542,6 +572,7 @@ export class BridgeStore {
     });
     const users = this.userMessages(sessionId, {
       after: options.usersAfter,
+      ...(options.tail ? { tail: true } : {}),
       limit,
       snapshot: highWatermark,
       ...generationOption,
@@ -844,6 +875,33 @@ export class BridgeStore {
     };
   }
 
+  pendingPayloadBytes(): number {
+    const row = this.db.prepare("SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS bytes FROM commands WHERE json_extract(result,'$.status')='queued'").get();
+    return Number(row?.bytes ?? 0);
+  }
+
+  connectionDelivery(id: string): { fingerprint: string; receipt: ConnectionDelivery } | undefined {
+    const row = this.db.prepare("SELECT fingerprint,receipt FROM connection_deliveries WHERE id=?").get(id);
+    return row ? { fingerprint: String(row.fingerprint), receipt: connectionDeliverySchema.parse(JSON.parse(String(row.receipt))) } : undefined;
+  }
+
+  claimConnectionDelivery(fingerprint: string, receipt: ConnectionDelivery): boolean {
+    if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("Invalid connection delivery fingerprint");
+    const parsed = connectionDeliverySchema.parse(receipt);
+    return this.db.prepare("INSERT OR IGNORE INTO connection_deliveries(id,fingerprint,receipt) VALUES(?,?,?)")
+      .run(parsed.id, fingerprint, JSON.stringify(parsed)).changes === 1;
+  }
+
+  settleConnectionDelivery(receipt: ConnectionDelivery): void {
+    const parsed = connectionDeliverySchema.parse(receipt), previous = this.connectionDelivery(parsed.id)?.receipt;
+    if (!previous || previous.connector !== parsed.connector || previous.target !== parsed.target ||
+        previous.connectionRevision !== parsed.connectionRevision || previous.createdAt !== parsed.createdAt) {
+      throw new Error("Connection delivery receipt identity changed");
+    }
+    if (previous.status === "sent") return;
+    this.db.prepare("UPDATE connection_deliveries SET receipt=? WHERE id=?").run(JSON.stringify(parsed), parsed.id);
+  }
+
   addCommand(command: Command, result: CommandResult): void {
     const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
     this.db.prepare("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)")
@@ -977,3 +1035,4 @@ function addSearchPreview(event: BridgeEvent, searchText: string, query: string)
   if (!snippet) return event;
   return eventSchema.parse({ ...event, data: { ...event.data, searchPreview: snippet.slice(0, 260) } });
 }
+import { connectionDeliverySchema, type ConnectionDelivery } from "./connection-delivery.js";

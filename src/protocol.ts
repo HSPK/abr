@@ -1,11 +1,18 @@
 import { z } from "zod";
+import { imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
 import type { HistoryQuery } from "./history-source.js";
+import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./interaction-protocol.js";
+import { workspaceRequestSchema, workspaceResultSchema } from "./machine-workspace-protocol.js";
+import { terminalControlWireSchema, terminalOutputWireSchema } from "./machine-terminal-protocol.js";
+import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema } from "./session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
   "idle", "running", "waiting_input", "waiting_permission", "unknown",
 ]);
+export const extensionVersionSchema = z.string().max(64).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 export const inputModeSchema = z.enum(["auto", "enqueue", "immediate"]);
 export const inputCapabilitiesSchema = z.object({
+  images: z.boolean().optional(),
   modes: z.array(inputModeSchema).min(1).max(3),
   defaultMode: inputModeSchema,
   slashCommands: z.array(z.object({
@@ -20,6 +27,8 @@ export const capabilitiesSchema = z.object({
   interrupt: z.boolean(),
   terminal: z.boolean(),
   input: inputCapabilitiesSchema.optional(),
+  interactions: z.boolean().optional(),
+  inspection: z.array(inspectionKindSchema).max(8).optional(),
 });
 export const sessionUserSchema = z.object({
   login: z.string().min(1).max(128).regex(/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i),
@@ -27,9 +36,33 @@ export const sessionUserSchema = z.object({
   host: z.string().min(1).max(253).regex(/^[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i),
 }).partial({ displayName: true, host: true });
 export const sessionMetadataSchema = z.object({
+  pendingInteractions: z.number().int().min(0).max(64).optional(),
   user: sessionUserSchema.optional(),
   model: z.string().trim().min(1).max(512).optional(),
   modelName: z.string().trim().min(1).max(512).optional(),
+  reasoningEffort: z.string().min(1).max(64).optional(),
+  models: z.array(z.object({
+    id: z.string().min(1).max(512), name: z.string().min(1).max(512),
+    supportedReasoningEfforts: z.array(z.string().regex(/^[a-z0-9_-]{1,64}$/i)).max(16).optional(),
+    defaultReasoningEffort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).optional(),
+    supportsImages: z.boolean().optional(),
+  })).max(128).optional(),
+  usage: z.object({
+    context: z.object({
+      currentTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      tokenLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      reportedAt: z.string().datetime(),
+    }).optional(),
+    lastCall: z.object({
+      model: z.string().min(1).max(512).optional(),
+      durationMs: z.number().finite().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      cacheReadTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      cacheWriteTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+      reportedAt: z.string().datetime(),
+    }).optional(),
+  }).optional(),
 });
 export const sessionUpdateMetadataSchema = sessionMetadataSchema.extend({
   activity: activitySchema.optional(),
@@ -47,16 +80,28 @@ export const sessionSchema = z.object({
   machineId: z.string().min(1).max(128),
   generation: z.string().min(1).max(128),
   adapter: z.enum(["extension", "tmux", "herdr", "process"]),
+  extensionVersion: extensionVersionSchema.optional(),
   title: z.string().max(512),
   cwd: z.string().max(4096),
   pid: z.number().int().positive().optional(),
+  nativeDirectory: z.enum(["present", "missing", "unknown"]).optional(),
+  processState: z.enum(["present", "missing", "unknown"]).optional(),
+  lastResponse: z.object({ id: z.string().min(1).max(128), completed: z.boolean() }).optional(),
   capabilities: capabilitiesSchema,
   activity: activitySchema,
   connected: z.boolean(),
   updatedAt: z.string().datetime(),
 }).extend(sessionMetadataSchema.shape);
+const annotationText = z.string().trim().max(128).refine(value => !/[\u0000-\u001f\u007f]/u.test(value), "Control characters are not allowed");
+export const sessionAnnotationsSchema = z.object({
+  name: annotationText,
+  tags: z.array(annotationText.min(1).max(32).refine(tag => !tag.includes(","), "Tags cannot contain commas")).max(8)
+    .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, "Tags must be unique"),
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+}).strict();
+export type SessionAnnotations = z.infer<typeof sessionAnnotationsSchema>;
 export const registrationSchema = sessionSchema.omit({
-  id: true, machineId: true, adapter: true, connected: true, updatedAt: true,
+  id: true, machineId: true, adapter: true, connected: true, updatedAt: true, nativeDirectory: true, processState: true, lastResponse: true,
 });
 export const eventSchema = z.object({
   id: z.string().min(1).max(128),
@@ -71,17 +116,24 @@ const commandTargetSchema = z.object({
   sessionId: z.string().min(1).max(512),
   generation: z.string().min(1).max(128),
 });
+const imageAttachmentsSchema = z.array(z.object({
+  mimeType: z.enum(["image/png", "image/jpeg"]),
+  data: z.string().max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),
+  name: z.string().min(1).max(128).optional(),
+}).strict()).min(1).max(MAX_IMAGES).refine(images => !imageInputError(images), "Invalid image attachments");
 export const commandSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({
-    kind: z.literal("prompt"), text: z.string().min(1).max(65536), mode: inputModeSchema.optional(),
+    kind: z.literal("prompt"), text: z.string().max(65536), mode: inputModeSchema.optional(), attachments: imageAttachmentsSchema.optional(),
   }).strict(),
   commandTargetSchema.extend({ kind: z.literal("slash"), text: z.string().min(1).max(4096) }).strict(),
   commandTargetSchema.extend({ kind: z.literal("interrupt") }).strict(),
-]);
+  commandTargetSchema.extend({ kind: z.literal("respond"), ...interactionCommandFields }).strict(),
+]).refine(command => command.kind !== "prompt" || Boolean(command.text.trim() || command.attachments?.length), "Prompt must contain text or images");
 export const commandMetadataSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({ kind: z.literal("prompt"), mode: inputModeSchema.optional() }).strict(),
   commandTargetSchema.extend({ kind: z.literal("slash") }).strict(),
   commandTargetSchema.extend({ kind: z.literal("interrupt") }).strict(),
+  commandTargetSchema.extend({ kind: z.literal("respond") }).strict(),
 ]);
 export const resultSchema = z.object({
   commandId: z.string().uuid(),
@@ -91,6 +143,7 @@ export const resultSchema = z.object({
   error: z.string().max(4096).optional(),
   mode: inputModeSchema.optional(),
   output: z.string().max(8192).optional(),
+  messageId: z.string().min(1).max(256).optional(),
 });
 export const toolDetailsSchema = z.object({
   toolCallId: z.string().min(1).max(256),
@@ -158,6 +211,14 @@ const historyOptionsSchema = z.object({
 }).strict();
 const epochSchema = z.string().min(1).max(256);
 export const historyQuerySchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("user-overview"), historyEpoch: epochSchema.optional() }).strict(),
+  z.object({
+    operation: z.literal("user-window"), historyEpoch: epochSchema.optional(),
+    options: z.object({
+      offset: sequenceSchema, limit: z.number().int().min(1).max(64).optional(),
+      q: z.string().trim().min(1).max(256).optional(),
+    }).strict(),
+  }).strict(),
   z.object({
     operation: z.literal("history"), historyEpoch: epochSchema.optional(),
     options: historyOptionsSchema.extend({
@@ -177,21 +238,27 @@ export const historyQuerySchema = z.discriminatedUnion("operation", [
     operation: z.literal("sync"), historyEpoch: epochSchema.optional(),
     options: z.object({
       after: sequenceSchema, usersAfter: sequenceSchema, searchAfter: sequenceSchema.optional(),
+      tail: z.boolean().optional(),
       q: z.string().trim().min(1).max(256).optional(),
       generation: z.string().min(1).max(128).optional(), limit: z.number().int().min(1).max(500).optional(),
-    }).strict(),
+    }).strict().refine(options => !options.tail || (options.after === 0 && options.usersAfter === 0 &&
+      options.searchAfter === undefined && options.q === undefined), "Tail sync cannot include forward cursors or search"),
   }).strict(),
-  z.object({ operation: z.literal("event"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128) }).strict(),
+  z.object({ operation: z.literal("event"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
+    sequence: sequenceSchema.min(1).optional() }).strict(),
+  z.object({ operation: z.literal("image"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
+    sequence: sequenceSchema.min(1), index: z.number().int().min(0).max(15), before: sequenceSchema.optional() }).strict(),
   z.object({
     operation: z.literal("tool-details"), historyEpoch: epochSchema.optional(),
     toolCallId: z.string().min(1).max(256), agentId: z.string().min(1).max(256).optional(),
+    eventId: z.string().min(1).max(128).optional(),
   }).strict(),
 ]).transform((query) => query as HistoryQuery);
 export const historyReadRequestSchema = terminalReadRequestSchema.extend({
   type: z.literal("history-read-request"), query: historyQuerySchema,
 }).strict();
 const historyResultBaseSchema = terminalReadRequestSchema.extend({
-  type: z.literal("history-read-result"), operation: z.enum(["history", "user-messages", "search", "sync", "event", "tool-details"]),
+  type: z.literal("history-read-result"), operation: z.enum(["history", "user-messages", "user-overview", "user-window", "search", "sync", "event", "image", "tool-details"]),
 });
 export const historyReadResultSchema = z.discriminatedUnion("status", [
   historyResultBaseSchema.extend({
@@ -201,7 +268,7 @@ export const historyReadResultSchema = z.discriminatedUnion("status", [
   historyResultBaseSchema.extend({
     status: z.literal("error"),
     httpStatus: z.union([z.literal(403), z.literal(404), z.literal(409), z.literal(429), z.literal(502), z.literal(504)]),
-    code: z.enum(["history_changed", "history_unavailable", "history_busy"]),
+    code: z.enum(["history_changed", "history_unavailable", "history_busy", "history_missing"]),
     error: z.string().min(1).max(1024),
   }).strict(),
 ]);
@@ -220,6 +287,13 @@ export const wireSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("snapshot"), machineId: machineSchema.shape.id,
     hostname: machineSchema.shape.hostname, sessions: z.array(sessionSchema).max(10000),
+    historyCapabilities: z.object({ userNavigation: z.literal(true), images: z.literal(true).optional() }).optional(),
+    workspace: z.literal(true).optional(),
+    workspaceVersion: z.literal(2).optional(),
+    fileTools: z.literal(true).optional(),
+    backgroundSessions: z.literal(true).optional(),
+    forkSessions: z.literal(true).optional(),
+    terminalStream: z.literal(true).optional(),
   }),
   z.object({ type: z.literal("session"), session: sessionSchema }),
   z.object({ type: z.literal("event"), event: eventSchema }),
@@ -235,6 +309,14 @@ export const wireSchema = z.discriminatedUnion("type", [
   historyReadRequestSchema,
   historyReadResultSchema,
   historyChangedSchema,
+  interactionReadRequestSchema,
+  interactionReadResultSchema,
+  inspectionRequestSchema,
+  inspectionResultSchema,
+  workspaceRequestSchema,
+  workspaceResultSchema,
+  terminalControlWireSchema,
+  terminalOutputWireSchema,
 ]);
 export type Session = z.infer<typeof sessionSchema>;
 export type Machine = z.infer<typeof machineSchema>;

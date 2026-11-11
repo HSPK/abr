@@ -28,12 +28,13 @@ test("task details use one focus-contained modal without reflowing the timeline"
   await badge.click();
   const dialog = page.locator("#tool-dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('[data-tool-field="arguments"]')).toContainText("src/fixture-0.ts");
+  await expect(dialog.locator(".tool-overview")).toContainText("badge-0");
+  await expect(dialog.locator(".tool-field")).toHaveCount(0);
   await expect(page.locator("#events .tool-body")).toHaveCount(0);
   expect(await geometry()).toEqual(before);
   await expect(page.locator("#tool-dialog-close")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  expect(await page.evaluate(() => document.activeElement.closest("dialog")?.id)).toBe("tool-dialog");
+  expect(await page.evaluate(() => document.activeElement.closest('[role="dialog"]')?.id)).toBe("tool-dialog");
   await page.keyboard.press("Tab");
   await expect(page.locator("#tool-dialog-close")).toBeFocused();
   await page.screenshot({ path: info.outputPath("task-detail-modal.png") });
@@ -64,6 +65,7 @@ test("recorded tool fields copy their full displayed text without extra reads or
   }));
   const before = await geometry();
   await page.locator('.tool-call[data-tool-call-id="badge-2"] .tool-badge').click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   const dialog = page.locator("#tool-dialog");
   await expect(dialog.locator('[data-tool-field="output"] pre')).toContainText("Final recorded line.");
   const reads = detailReads;
@@ -91,12 +93,14 @@ test("recorded tool fields copy their full displayed text without extra reads or
 test("clipboard denial is visible inside the task dialog without losing recorded text", async ({ page }, info) => {
   await login(page);
   await page.locator('.tool-call[data-tool-call-id="badge-0"] .tool-badge').click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   const section = page.locator('#tool-dialog [data-tool-field="output"]');
   await expect(section.locator("pre")).toHaveText("Completed output for view");
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
       writeText: async () => { throw new DOMException("Clipboard denied by fixture", "NotAllowedError"); },
     } });
+    document.execCommand = () => false;
   });
   await section.getByRole("button", { name: "Copy output", exact: true }).click();
   await expect(section.locator(".tool-copy-feedback")).toContainText("Clipboard access was denied");
@@ -110,6 +114,7 @@ test("clipboard denial is visible inside the task dialog without losing recorded
 test("late clipboard feedback cannot describe changed content or a different task", async ({ page, request }) => {
   await login(page);
   await page.locator('.tool-call[data-tool-call-id="badge-0"] .tool-badge').click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   const section = page.locator('#tool-dialog [data-tool-field="output"]');
   await expect(section.locator("pre")).toHaveText("Completed output for view");
   await page.evaluate(() => {
@@ -134,6 +139,7 @@ test("late clipboard feedback cannot describe changed content or a different tas
   await expect.poll(() => page.evaluate(() => typeof window.__finishCopy)).toBe("function");
   await page.locator("#tool-dialog-close").click();
   await page.locator('.tool-call[data-tool-call-id="badge-1"] .tool-badge').click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(section.locator("pre")).toHaveText("Completed output for bash");
   await page.evaluate(() => { window.__finishCopy(); delete window.__finishCopy; });
   await expect(page.locator("#tool-dialog .tool-copy-feedback:visible")).toHaveCount(0);
@@ -141,7 +147,7 @@ test("late clipboard feedback cannot describe changed content or a different tas
 });
 
 for (const width of [1440, 960, 390, 320]) {
-  test(`long tool output keeps arguments and errors visible in the responsive layout at ${width}px`, async ({ page, context, request }, info) => {
+  test(`long tool output keeps bounded fields accessible in the narrow dialog at ${width}px`, async ({ page, context, request }, info) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width, height: width === 320 ? 740 : width >= 960 ? 1000 : 844 });
     const args = JSON.stringify({ command: "npm run test -- payments", cwd: "/workspace/services/payments", args: ["--runInBand", "--verbose"], timeoutMs: 30000 }, null, 2);
@@ -151,10 +157,12 @@ for (const width of [1440, 960, 390, 320]) {
     await control(request, "events", { type: "tool.execution_complete", data: { toolCallId: "layout-call", success: false, output, error, detailsCaptured: true } });
     await login(page);
     await page.locator('.tool-call[data-tool-call-id="layout-call"] .tool-badge').click();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
     const dialog = page.locator("#tool-dialog");
     const outputPre = dialog.locator('[data-tool-field="output"] pre');
     await expect(outputPre).toHaveText(output);
     await expect(dialog.locator('[data-tool-field="output"] .tool-field-meta')).toHaveText("120 lines");
+    await dialog.locator('[data-tool-field="error"]').scrollIntoViewIfNeeded();
     await expect(dialog.locator('[data-tool-field="error"]')).toBeInViewport({ ratio: 1 });
     const bounds = await dialog.evaluate((element) => {
       const args = element.querySelector('[data-tool-field="arguments"]').getBoundingClientRect();
@@ -167,10 +175,7 @@ for (const width of [1440, 960, 390, 320]) {
     });
     expect(bounds.fits).toBe(true);
     expect(bounds.errorVisible).toBe(true);
-    if (width >= 960) {
-      expect(bounds.args.right).toBeLessThan(bounds.output.left);
-      expect(Math.abs(bounds.args.top - bounds.output.top)).toBeLessThan(1);
-    } else expect(bounds.output.top).toBeGreaterThan(bounds.args.bottom);
+    expect(bounds.output.top).toBeGreaterThan(bounds.args.bottom);
     await page.screenshot({ path: info.outputPath("responsive-tool-light.png") });
     await outputPre.hover();
     await page.mouse.wheel(0, 10000);
@@ -185,6 +190,7 @@ for (const width of [1440, 960, 390, 320]) {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.keyboard.press("Escape");
     await page.locator('.tool-call[data-tool-call-id="layout-call"] .tool-badge').click();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
     await expect(outputPre).toHaveText(output);
     await page.screenshot({ path: info.outputPath("responsive-tool-dark.png") });
   });
@@ -200,6 +206,7 @@ test("late recovered fields retain canonical order when the detail layout gains 
   });
   await login(page);
   await page.locator('.tool-call[data-tool-call-id="badge-0"] .tool-badge').click();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   const fields = page.locator("#tool-dialog .tool-fields");
   await expect(fields.locator(".tool-field")).toHaveCount(1);
   await expect(fields.locator(".tool-field")).toHaveAttribute("data-tool-field", "output");
@@ -220,9 +227,11 @@ test("late detail responses never overwrite a different task's modal", async ({ 
   });
   try {
     await page.locator('.tool-call[data-tool-call-id="badge-0"] .tool-badge').click();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
     await expect.poll(() => typeof release).toBe("function");
     await page.locator("#tool-dialog-close").click();
     await page.locator('.tool-call[data-tool-call-id="badge-1"] .tool-badge').click();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
     await expect(page.locator("#tool-dialog")).toHaveAttribute("data-tool-call-id", "badge-1");
     await expect(page.locator("#tool-dialog")).toContainText("Completed output for bash");
     release();
@@ -244,6 +253,7 @@ for (const action of ["close", "sign out in another tab"]) {
     });
     try {
       await page.locator('.tool-call[data-tool-call-id="badge-0"] .tool-badge').click();
+      await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
       await expect.poll(() => typeof release).toBe("function");
       if (action === "close") await page.locator("#tool-dialog-close").click();
       else {
@@ -260,8 +270,7 @@ for (const action of ["close", "sign out in another tab"]) {
       release = undefined;
       await page.waitForTimeout(150);
       await expect(page.locator("#tool-dialog")).toBeHidden();
-      await expect(page.locator("#tool-dialog-body")).toBeEmpty();
-      await expect(page.locator("#tool-dialog-title")).toHaveText("Task details");
+      await expect(page.locator("#tool-dialog-body, #tool-dialog-title")).toHaveCount(0);
     } finally { release?.(); }
   });
 }
@@ -276,15 +285,11 @@ test("user and Copilot sections have distinct backgrounds without changing text 
       return {
         user: getComputedStyle(user).backgroundColor,
         copilot: getComputedStyle(assistant).backgroundColor,
-        userPadding: getComputedStyle(user).padding,
-        copilotPadding: getComputedStyle(assistant).padding,
         userLeft: user.querySelector(".event-content").getBoundingClientRect().left,
         copilotLeft: assistant.querySelector(".markdown").getBoundingClientRect().left,
       };
     });
     expect(sections.user).not.toBe(sections.copilot);
-    expect(sections.userPadding).toBe("8px 46px 8px 16px");
-    expect(sections.copilotPadding).toBe("4px 46px 8px 16px");
     expect(sections.userLeft).toBe(sections.copilotLeft);
     await page.screenshot({ path: info.outputPath(`speaker-sections-${theme}.png`) });
   }
@@ -296,6 +301,7 @@ test.describe("mobile task details", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await login(page);
     await page.locator(".tool-badge").first().tap();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).tap();
     const section = page.locator('#tool-dialog [data-tool-field="output"]');
     await expect(section.locator("pre")).toHaveText("Completed output for view");
     const copy = section.getByRole("button", { name: "Copy output", exact: true });

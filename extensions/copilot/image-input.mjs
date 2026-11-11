@@ -1,0 +1,67 @@
+export const MAX_IMAGES = 4;
+export const MAX_IMAGE_BYTES = 256 * 1024;
+export const MAX_COMMAND_BYTES = 2 * 1024 * 1024;
+export const MAX_PENDING_INPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_IMAGE_EDGE = 2048;
+export const imageMimeTypes = ["image/png", "image/jpeg"];
+
+export function imageInfo(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ascii = (offset, value) => [...value].every((character, i) => bytes[offset + i] === character.charCodeAt(0));
+  if (bytes.length >= 24 && bytes[0] === 137 && ascii(1, "PNG\r\n\x1a\n") && ascii(12, "IHDR")) {
+    return { mimeType: "image/png", width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  if (bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216) {
+    let offset = 2;
+    while (offset + 3 < bytes.length) {
+      if (bytes[offset++] !== 255) return;
+      while (bytes[offset] === 255) offset++;
+      const marker = bytes[offset++];
+      if (marker === 217 || marker === 218) return;
+      if (marker === 1 || marker >= 208 && marker <= 215) continue;
+      if (offset + 2 > bytes.length) return;
+      const length = view.getUint16(offset);
+      if (length < 2 || offset + length > bytes.length) return;
+      if ([192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207].includes(marker)) {
+        if (length < 8) return;
+        return { mimeType: "image/jpeg", width: view.getUint16(offset + 5), height: view.getUint16(offset + 3) };
+      }
+      offset += length;
+    }
+  }
+  if (bytes.length >= 25 && ascii(0, "RIFF") && ascii(8, "WEBP")) {
+    if (bytes.length >= 30 && ascii(12, "VP8X")) return { mimeType: "image/webp",
+      width: 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16),
+      height: 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16) };
+    if (bytes.length >= 30 && ascii(12, "VP8 ") && bytes[23] === 157 && bytes[24] === 1 && bytes[25] === 42) return {
+      mimeType: "image/webp", width: view.getUint16(26, true) & 16383, height: view.getUint16(28, true) & 16383,
+    };
+    if (ascii(12, "VP8L") && bytes[20] === 47) return {
+      mimeType: "image/webp", width: 1 + ((bytes[21] | bytes[22] << 8) & 16383),
+      height: 1 + ((bytes[22] >> 6 | bytes[23] << 2 | bytes[24] << 10) & 16383),
+    };
+  }
+}
+
+export function imageInputError(images) {
+  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_IMAGES) return "Choose between one and four images.";
+  for (const image of images) {
+    if (!image || typeof image !== "object" || Object.keys(image).some(key => !["mimeType", "data", "name"].includes(key)) ||
+        !imageMimeTypes.includes(image.mimeType) || typeof image.data !== "string" ||
+        image.data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || image.data.length % 4 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data) ||
+        image.name !== undefined && (typeof image.name !== "string" || !image.name || image.name.length > 128 || /[\u0000-\u001f\u007f/\\]/u.test(image.name))) {
+      return "Invalid image attachment.";
+    }
+    let binary;
+    try { binary = atob(image.data); } catch { return "Invalid image encoding."; }
+    if (binary.length > MAX_IMAGE_BYTES || btoa(binary) !== image.data) return "Invalid image encoding or size.";
+    const info = imageInfo(Uint8Array.from(binary, character => character.charCodeAt(0)));
+    if (!info || info.mimeType !== image.mimeType || !info.width || !info.height ||
+        info.width > MAX_IMAGE_EDGE || info.height > MAX_IMAGE_EDGE) return "Unsupported image format or dimensions.";
+  }
+}
+
+export function imageIdentity(images) {
+  return images?.map(image => [image.mimeType, image.name ?? null, image.data]);
+}

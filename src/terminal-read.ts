@@ -1,10 +1,7 @@
-import { stripVTControlCharacters } from "node:util";
+import { plainTerminalText } from "./terminal-text.js";
+export { plainTerminalText } from "./terminal-text.js";
 import { HttpError } from "./http.js";
 import { sessionKey, type Session, type TerminalAdapter, type TerminalContent } from "./protocol.js";
-
-export function plainTerminalText(text: string): string {
-  return stripVTControlCharacters(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
-}
 
 export function terminalBinding(session: Session): string {
   return JSON.stringify([

@@ -19,7 +19,7 @@ async function login(page, content = "Retry strategy") {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-test("mobile retains the page toolbar, borderless composer and message markers", async ({ page }, info) => {
+test("mobile retains touch navigation, an inset composer and message markers", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   for (const width of [360, 390, 430, 768]) {
@@ -27,17 +27,17 @@ test("mobile retains the page toolbar, borderless composer and message markers",
     const bounds = await page.evaluate(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       return {
-        headerCount: document.querySelectorAll(".topbar, header").length, headerHeight: rect(".topbar").height, events: rect("#events").height,
+        headerCount: document.querySelectorAll(".topbar").length, headerHeight: rect(".topbar").height, events: rect("#events").height,
         composer: rect(".composer").height, overflow: document.documentElement.scrollWidth > innerWidth,
-        controls: ["#sidebar-toggle", "#sessions-tab", "#machines-tab", "#connect-tab", "#workspace-menu-toggle", "#interrupt"].map((selector) => ({ width: rect(selector).width, height: rect(selector).height })),
+        controls: ["#session-add", "#sessions-tab", "#machines-tab", "#workspace-menu-toggle", "#interrupt"].map((selector) => ({ width: rect(selector).width, height: rect(selector).height })),
         inputFont: parseFloat(getComputedStyle(document.querySelector("#message")).fontSize),
         inputOutline: getComputedStyle(document.querySelector("#message")).outlineWidth,
       };
     });
     expect(bounds.headerCount).toBe(1);
-    expect(bounds.headerHeight).toBeLessThanOrEqual(52);
-    expect(bounds.events).toBeGreaterThan(680);
-    expect(bounds.composer).toBeLessThanOrEqual(145);
+    expect(bounds.headerHeight).toBeLessThanOrEqual(58);
+    expect(bounds.events).toBeGreaterThan(560);
+    expect(bounds.composer).toBeLessThanOrEqual(165);
     expect(bounds.overflow).toBe(false);
     expect(bounds.inputFont).toBeGreaterThanOrEqual(16);
     expect(bounds.inputOutline).toBe("0px");
@@ -86,8 +86,7 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
   await page.locator("#machines-tab").click();
   await expect(page.locator("#machines-page")).toBeVisible();
   await expect(page.locator("#sessions-page")).toBeHidden();
-  await page.locator("#connect-tab").click();
-  await expect(page.locator("#connect-page")).toBeEmpty();
+  await expect(page.locator("#connect-tab")).toHaveCount(0);
   await page.locator("#sessions-tab").click();
   expect(await page.locator("#events").getAttribute("data-total-items")).toBe(oldCount);
   await expect(page.locator(".user-anchor-active")).toContainText("User request 1");
@@ -162,11 +161,11 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   expect(metrics.sendBottom).toBeLessThanOrEqual(metrics.height);
   expect(metrics.timelineHeight).toBeGreaterThan(170);
   expect(metrics.pageHeight).toBeLessThanOrEqual(metrics.height);
-  await page.locator("#sidebar-toggle").click();
+  await page.locator("#sessions-tab").click();
   await expect(page.locator("#workspace")).toHaveAttribute("inert", "");
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("");
-  await page.locator("#sidebar-toggle").click();
+  await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("A multiline instruction\nthat must remain bound\nto this session.");
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert", "");

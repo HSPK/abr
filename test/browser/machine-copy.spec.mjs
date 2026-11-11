@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openWorkspaceControls, chooseMachineStatus, openMachine } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -26,13 +26,14 @@ for (const width of [1440, 390, 320]) {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await login(page);
       await page.locator("#message").fill("Keep this draft when copying an ID.");
-      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator("#input-mode").click();
       await page.locator("#machines-tab").click();
       await page.locator("#machine-search").fill("22222222");
-      await page.locator("#machine-status-filter").selectOption("online");
+      await chooseMachineStatus(page, "online");
       const row = page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"]`);
-      const copy = row.getByRole("button", { name: `Copy machine ID ${OTHER_MACHINE}`, exact: true });
-      const browse = row.locator(".machine-browse");
+      await openMachine(page, OTHER_MACHINE);
+      const copy = page.getByRole("button", { name: `Copy machine ID ${OTHER_MACHINE}`, exact: true });
+      const browse = page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true });
       if (width <= 820) {
         for (const button of [copy, browse]) {
           const bounds = await button.boundingBox();
@@ -45,13 +46,15 @@ for (const width of [1440, 390, 320]) {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(OTHER_MACHINE);
       await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
       await expect(page.locator("#machine-search")).toHaveValue("22222222");
-      await expect(page.locator("#machine-status-filter")).toHaveValue("online");
+      await expect(page.locator("#machine-status-filter")).toHaveText("Online");
       await expect(page.locator("#message")).toHaveValue("Keep this draft when copying an ID.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("machine-copy-light.png") });
+      if (width <= 820) await page.getByRole("button", { name: "Browse machines", exact: true }).click();
       await page.locator("#machine-search").fill("");
+      await openMachine(page, MACHINE);
       await page.getByRole("button", { name: `Copy machine ID ${MACHINE}`, exact: true }).click();
       await expect(page.locator("#toast")).toHaveText("Machine ID copied");
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MACHINE);
@@ -60,6 +63,7 @@ for (const width of [1440, 390, 320]) {
       await page.keyboard.press("Escape");
       await page.locator("#toast").waitFor({ state: "hidden" });
       await page.screenshot({ path: info.outputPath("machine-copy-dark.png") });
+      await openMachine(page, OTHER_MACHINE);
       await browse.click();
       await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
       await expect(page.locator("#message")).toHaveValue("Keep this draft when copying an ID.");
@@ -72,18 +76,20 @@ test("clipboard denial is explicit and offline machine identifiers remain copyab
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page);
   await page.locator("#machines-tab").click();
+  await openMachine(page, OTHER_MACHINE);
   const copy = page.getByRole("button", { name: `Copy machine ID ${OTHER_MACHINE}`, exact: true });
   await page.evaluate(() => {
     window.originalClipboard = navigator.clipboard;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
       writeText: async () => { throw new DOMException("Denied in fixture", "NotAllowedError"); },
     } });
+    document.execCommand = () => false;
   });
   await copy.click();
   await expect(page.locator("#toast")).toContainText("Clipboard access was denied");
   await expect(page.locator("#machines-page")).toBeVisible();
   await control(request, "machine", { id: OTHER_MACHINE, connected: false });
-  await expect(page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-status`)).toHaveText("Offline");
+  await expect(page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .session-indicator`)).toHaveAttribute("aria-label", "Offline");
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: window.originalClipboard });
     delete window.originalClipboard;

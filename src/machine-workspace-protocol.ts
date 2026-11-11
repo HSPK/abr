@@ -1,0 +1,88 @@
+import { z } from "zod";
+
+const path = z.string().max(4096).refine(value => !value.includes("\0"));
+const id = z.string().uuid();
+const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const size = { cols: z.number().int().min(2).max(400), rows: z.number().int().min(1).max(200) };
+export const sessionLauncherKindSchema = z.enum(["tmux", "herdr"]);
+export type SessionLauncherKind = z.infer<typeof sessionLauncherKindSchema>;
+const managerName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+export const tmuxTargetSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("isolated") }).strict(),
+  z.object({ mode: z.literal("shared"), socket: managerName, session: managerName }).strict(),
+]);
+export type TmuxTarget = z.infer<typeof tmuxTargetSchema>;
+export const forkSourceSchema = z.object({ sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128) }).strict();
+export type ForkSource = z.infer<typeof forkSourceSchema>;
+export const sessionLaunchSettingsSchema = z.object({
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), tmux: tmuxTargetSchema,
+}).strict();
+export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
+export const workspaceQuerySchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("info") }).strict(),
+  z.object({ operation: z.literal("session-capabilities") }).strict(),
+  z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
+  z.object({ operation: z.literal("session-open"), id, cwd: path.optional(), launcher: sessionLauncherKindSchema.default("tmux"),
+    tmux: tmuxTargetSchema.optional() }).strict(),
+  z.object({ operation: z.literal("session-fork"), id, source: forkSourceSchema, launcher: sessionLauncherKindSchema.default("tmux"),
+    tmux: tmuxTargetSchema.optional() }).strict(),
+  z.object({ operation: z.literal("directory"), path: path.optional(), offset: cursor.max(100000).default(0),
+    revision: z.string().max(128).optional(), q: z.string().max(256).optional(), hidden: z.boolean().optional(),
+    sort: z.enum(["name", "size", "modified"]).optional(), order: z.enum(["asc", "desc"]).optional(), refresh: z.boolean().optional() }).strict(),
+  z.object({ operation: z.literal("file"), path }).strict(),
+  z.object({ operation: z.literal("file-document"), path }).strict(),
+  z.object({ operation: z.literal("file-window"), path, line: cursor.min(1).max(10000000) }).strict(),
+  z.object({ operation: z.literal("file-capabilities") }).strict(),
+  z.object({ operation: z.literal("asset"), root: path, base: path, url: z.string().min(1).max(4096) }).strict(),
+  z.object({ operation: z.literal("search"), id, path: path.optional(), query: z.string().min(1).max(512).refine(value => !/[\0\r\n]/.test(value)),
+    regex: z.boolean().optional(), caseSensitive: z.boolean().optional(), hidden: z.boolean().optional(), glob: z.string().max(256).refine(value => !value.includes("\0")).optional() }).strict(),
+  z.object({ operation: z.literal("search-cancel"), id }).strict(),
+  z.object({ operation: z.literal("terminal-open"), id, cwd: path.optional(), ...size }).strict(),
+  z.object({ operation: z.literal("terminal-close"), id }).strict(),
+]);
+export const workspaceReplySchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
+    background: z.literal(true).optional(), fork: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
+    launchers: z.array(z.object({ id: sessionLauncherKindSchema, available: z.boolean(), reason: z.string().max(512).optional() }).strict()).max(2).optional() }).strict(),
+  z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
+  z.object({ operation: z.literal("session-open"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
+    attach: z.string().min(1).max(8192) }).strict(),
+  z.object({ operation: z.literal("session-fork"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
+    attach: z.string().min(1).max(8192) }).strict(),
+  z.object({ operation: z.literal("info"), root: path, shell: path, hostname: z.string().max(512),
+    platform: z.string().max(64), arch: z.string().max(64), uptimeSeconds: z.number().min(0), terminalLimit: z.number().int(),
+    terminals: z.array(z.object({ id, cwd: path, exited: z.boolean() }).strict()).max(8) }).strict(),
+  z.object({ operation: z.literal("directory"), root: path, path, parent: path.nullable(), revision: z.string().max(128), total: cursor,
+    sort: z.enum(["name", "size", "modified"]), order: z.enum(["asc", "desc"]),
+    offset: cursor, nextOffset: cursor.nullable(), entries: z.array(z.object({
+      name: z.string().max(1024), path, kind: z.enum(["directory", "file", "link", "other"]),
+      size: cursor.nullable(), modified: z.string().datetime().nullable(),
+    }).strict()).max(200) }).strict(),
+  z.object({ operation: z.literal("file"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean() }).strict(),
+  z.object({ operation: z.literal("file-document"), path, content: z.string().max(262144), size: cursor, truncated: z.boolean(), binary: z.boolean() }).strict(),
+  z.object({ operation: z.literal("file-window"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean(),
+    startLine: cursor.min(1) }).strict(),
+  z.object({ operation: z.literal("file-capabilities"), search: z.boolean(), assets: z.boolean(), lineWindows: z.boolean() }).strict(),
+  z.object({ operation: z.literal("asset"), path, mime: z.string().max(128), size: cursor.max(524288), data: z.string().max(700000) }).strict(),
+  z.object({ operation: z.literal("search"), id, path, truncated: z.boolean(), cancelled: z.boolean(),
+    notice: z.string().max(512).optional(), matches: z.array(z.object({
+      path, line: cursor.min(1), column: cursor.min(1), preview: z.string().max(512), matchStart: cursor, matchEnd: cursor,
+    }).strict()).max(200) }).strict(),
+  z.object({ operation: z.literal("search-cancel"), id }).strict(),
+  z.object({ operation: z.literal("terminal-open"), id, cwd: path }).strict(),
+  z.object({ operation: z.literal("terminal-close"), id }).strict(),
+]);
+export const workspaceRequestSchema = z.object({
+  type: z.literal("machine-workspace-request"), requestId: id, machineId: z.string().min(1).max(128), query: workspaceQuerySchema,
+}).strict();
+export const workspaceResultSchema = z.object({
+  type: z.literal("machine-workspace-result"), requestId: id, machineId: z.string().min(1).max(128),
+  result: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("ok"), data: workspaceReplySchema }).strict(),
+    z.object({ status: z.literal("error"), httpStatus: z.union([z.literal(400), z.literal(403), z.literal(404), z.literal(409), z.literal(429), z.literal(502)]), error: z.string().max(1024) }).strict(),
+  ]),
+}).strict();
+export type WorkspaceQuery = z.infer<typeof workspaceQuerySchema>;
+export type WorkspaceReply = z.infer<typeof workspaceReplySchema>;
+export type WorkspaceResult = z.infer<typeof workspaceResultSchema>;
+export type WorkspaceCall = (machineId: string, query: WorkspaceQuery) => Promise<WorkspaceReply>;

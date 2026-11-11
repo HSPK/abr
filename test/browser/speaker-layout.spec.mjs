@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function start(page, request, extra = {}) {
   await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { speakerLayout: true, ...extra } });
@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
     expect(geometry.nameSize).toBeGreaterThanOrEqual(15);
     expect(geometry.avatars.every(([width, height]) => width === 24 && height === 24)).toBe(true);
     expect(geometry.senderCenters.flat().every((difference) => Math.abs(difference) < .5)).toBe(true);
-    expect(geometry.upperGap).toBeGreaterThanOrEqual(8);
+    expect(geometry.upperGap).toBeGreaterThanOrEqual(6);
     expect(geometry.lowerGap).toBeGreaterThanOrEqual(8);
     expect(geometry.fullBackground).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -141,7 +141,6 @@ for (const width of [1440, 390]) {
     });
     expect(update.ok()).toBe(true);
     await expect(model).toHaveText(longName);
-    await expect(model).toHaveAttribute("title", longName);
     await expect(page.locator("#events")).not.toContainText(longName);
     await expect(page.locator(".speaker-row .event-label")).toHaveText("Copilot");
     expect(await geometry()).toEqual(before);
@@ -152,13 +151,13 @@ for (const width of [1440, 390]) {
       const interrupt = element.querySelector("#interrupt").getBoundingClientRect();
       return model.right <= interrupt.left && interrupt.right <= element.getBoundingClientRect().right;
     })).toBe(true);
-    for (const id of [DOCS, REVIEW]) {
-      if (width < 820) await page.locator("#sidebar-toggle").click();
+    for (const id of [DOCS]) {
+      if (width < 820) await page.locator("#sessions-tab").click();
       await page.locator(`.session-card[data-session-id="${id}"]`).click();
-      await expect(model).toBeHidden();
-      await expect(model).toHaveText("");
+      await expect(model).toBeVisible();
+      await expect(model).toHaveText("Model");
     }
-    if (width < 820) await page.locator("#sidebar-toggle").click();
+    if (width < 820) await page.locator("#sessions-tab").click();
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(model).toHaveText(longName);
     await expect(page.locator("#message")).toHaveValue("Preserve this draft.\nAnd this line.");
@@ -166,6 +165,6 @@ for (const width of [1440, 390]) {
     expect(logout.ok()).toBe(true);
     await expect(page.locator("#auth-screen")).toBeVisible();
     await expect(model).toBeHidden();
-    await expect(model).toHaveText("");
+    await expect(model).toHaveText("Model");
   });
 }

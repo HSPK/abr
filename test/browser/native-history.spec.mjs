@@ -14,32 +14,106 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 async function select(page, id, mobile = false) {
-  if (mobile) await page.locator("#sidebar-toggle").click();
+  if (mobile) await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${id}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 for (const width of [1440, 390]) {
+  for (const metadataOnly of [false, true]) {
+    test(`online empty history stays blank and sendable after recovery at ${width}px (${metadataOnly ? "startup metadata" : "no events"})`, async ({ page, request }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await control(request, "reset", { history: 1 });
+      if (metadataOnly) await control(request, "events", { id: DOCS, type: "session.model_change", data: { newModel: "fixture-model" } });
+      await control(request, "session", { id: DOCS, patch: { connected: true, activity: "unknown" } });
+      await page.goto("/");
+      await page.locator("#token").fill(TEST_TOKEN);
+      await page.locator("#connect").click();
+      const card = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+      await expect(card.locator(".session-indicator")).toHaveAttribute("data-state", "idle");
+      await card.click();
+      await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#events")).toHaveText("");
+      await expect(page.locator("#history-empty")).toHaveText("");
+      await expect(page.locator("#message")).toBeEnabled();
+
+      await control(request, "native-history", { id: DOCS, unavailable: true });
+      await expect(page.locator("#history-state")).toContainText("History unavailable");
+      await control(request, "native-history", { id: DOCS, unavailable: false, notify: false });
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#history-empty")).toHaveText("");
+      await expect(page.locator("#events")).toHaveText("");
+
+      await control(request, "native-history", { id: DOCS, unavailable: true });
+      await expect(page.locator("#history-state")).toContainText("History unavailable");
+      await control(request, "native-history", { id: DOCS, unavailable: false });
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#history-empty")).toHaveText("");
+      await page.screenshot({ path: info.outputPath("empty-session-ready.png"), animations: "disabled" });
+
+      await page.locator("#message").fill("First instruction for this empty session");
+      await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+      await page.locator("#message").press("Enter");
+      await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+      const [command] = (await control(request, "commands")).commands;
+      expect(command.sessionId).toBe(DOCS);
+      expect(command.generation).toBe("generation-1");
+    });
+  }
+}
+
+for (const width of [1440, 390]) {
   test.describe(`native history availability at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
+
+    test("offline and missing-directory states share one centered region and readable history stays unobstructed", async ({ page, request }, info) => {
+      await control(request, "session", { id: DOCS, patch: { connected: false } });
+      await control(request, "native-history", { id: DOCS, unavailable: true, reason: "Copilot session directory is missing" });
+      await login(page);
+      await select(page, DOCS, width <= 820);
+      const state = page.getByRole("region", { name: "Conversation status", exact: true });
+      await expect(state).toContainText("History unavailable");
+      await expect(state).not.toContainText("Session offline.");
+      await expect(state.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+      await expect(page.locator("#history-empty")).toBeHidden();
+      const offset = await state.evaluate(element => {
+        const status = element.getBoundingClientRect(), viewport = document.querySelector("#conversation-view").getBoundingClientRect();
+        return { x: Math.abs(status.x + status.width / 2 - viewport.x - viewport.width / 2),
+          y: Math.abs(status.y + status.height / 2 - viewport.y - viewport.height / 2) };
+      });
+      expect(offset.x).toBeLessThan(1);
+      expect(offset.y).toBeLessThan(1);
+      await page.screenshot({ path: info.outputPath("offline-missing-centered.png"), animations: "disabled" });
+      await control(request, "native-history", { id: DOCS, unavailable: false, notify: false });
+      await state.getByRole("button", { name: "Reload", exact: true }).click();
+      await expect(page.locator("#events")).toContainText("Documentation build is complete");
+      await expect(state).toBeHidden();
+      await page.locator("#message").fill("An offline draft, not a delivered message.");
+      await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+      expect((await control(request, "commands")).commands).toHaveLength(0);
+    });
 
     test("unavailable history keeps the healthy workspace and loaded messages, with an explicit retry", async ({ page, request }, info) => {
       await login(page);
       await page.locator("#message").fill("Keep the current draft independently of history.");
-      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator("#input-mode").click();
       await control(request, "native-history", { unavailable: true });
-      await expect(page.locator("#history-source-notice")).toContainText("unavailable");
-      await expect(page.locator("#history-source-notice")).toContainText("already loaded");
+      await expect(page.locator("#history-status-retry")).toBeVisible();
+      await expect(page.locator("#history-status-retry")).toHaveAttribute("aria-label", "Reload");
+      await expect(page.locator("#history-status-retry")).toHaveAttribute("title", "Reload");
+      await expect(page.locator("#history-state")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Retry strategy");
       await expect(page.locator("#connection-notice")).toBeHidden();
       await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
       await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
       await expect(page.locator("#message")).toHaveValue("Keep the current draft independently of history.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("native-history-unavailable.png"), fullPage: true });
       await control(request, "native-history", { unavailable: false, notify: false });
-      await page.locator("#history-source-retry").click();
+      await page.locator("#history-status-retry").click();
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Retry strategy");
       await expect(page.locator("#message")).toHaveValue("Keep the current draft independently of history.");
@@ -67,7 +141,7 @@ for (const width of [1440, 390]) {
     test("rewritten native history replaces cursors, details and caches without retargeting a draft", async ({ page, request }, info) => {
       await login(page);
       await page.locator("#message").fill("Keep draft through a native rewrite.");
-      await page.locator("#input-mode").selectOption("enqueue");
+      await page.locator("#input-mode").click();
       await page.locator(".tool-call .tool-badge").first().click();
       await expect(page.locator("#tool-dialog")).toBeVisible();
       const epochs = new Set();
@@ -79,12 +153,12 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#tool-dialog")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
       await expect(page.locator("#events")).not.toContainText("Retry strategy");
-      await expect(page.locator("#user-message-markers .message-marker")).toHaveCount(1);
+      await expect(page.locator(".overview-marker")).toHaveCount(1);
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#generation-notice")).toBeHidden();
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
       await expect(page.locator("#message")).toHaveValue("Keep draft through a native rewrite.");
-      await expect(page.locator("#input-mode")).toHaveValue("enqueue");
+      await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       expect(epochs.size).toBeGreaterThan(0);
       await page.screenshot({ path: info.outputPath("native-source-rewritten.png"), fullPage: true });
       expect((await control(request, "commands")).commands).toHaveLength(0);
@@ -130,7 +204,7 @@ test("the first native epoch replaces an already-loaded legacy transcript instea
   await control(request, "native-history", { replace: true });
   await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
   await expect(page.locator("#events")).not.toContainText("Retry strategy");
-  await expect(page.locator("#user-message-markers .message-marker")).toHaveCount(1);
+  await expect(page.locator(".overview-marker")).toHaveCount(1);
   await expect(page.locator("#message")).toHaveValue("Keep draft during native-first cutover.");
   await expect(page.locator("#generation-notice")).toBeHidden();
 });

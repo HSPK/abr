@@ -1,0 +1,198 @@
+import { batch, createMemo, createSignal } from "solid-js";
+import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import { commandId } from "../../shared/command-id.ts";
+import { machineError, type MachineActions } from "./types.ts";
+import type { Directory, FileEntry } from "./file-model.ts";
+
+export interface OpenFile { path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number; targetLine?: number; column?: number }
+export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
+interface Branch { data?: Directory; entries: FileEntry[]; busy: boolean; error?: string }
+type SearchReply = Extract<WorkspaceReply, { operation: "search" }>;
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path || "Folder";
+
+export function createFileWorkspace(actions: MachineActions, machineId: string, initialPath: string | undefined, hidden: () => boolean) {
+  const [root, setRoot] = createSignal(initialPath ?? "");
+  const [rootHistory, setRootHistory] = createSignal<string[]>([]);
+  const [rootPosition, setRootPosition] = createSignal(-1);
+  const [changingRoot, setChangingRoot] = createSignal(false);
+  const [branches, setBranches] = createSignal(new Map<string, Branch>());
+  const [expanded, setExpanded] = createSignal(new Set<string>());
+  const [activePath, setActivePath] = createSignal("");
+  const [document, setDocument] = createSignal<OpenFile>();
+  const [opening, setOpening] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const [search, setSearch] = createSignal<SearchReply>();
+  const [searching, setSearching] = createSignal(false);
+  const [capabilities, setCapabilities] = createSignal({ search: false, assets: false, lineWindows: false });
+  const ids = new Map<string, string>();
+  const requests = new Map<string, AbortController>();
+  const queue: { path: string; append: boolean; refresh: boolean; version: number }[] = [];
+  let version = 0, fileVersion = 0, searchVersion = 0, rootVersion = 0, disposed = false, enabled = false, initialized = false;
+  let rootController: AbortController | undefined;
+  let fileController: AbortController | undefined, searchController: AbortController | undefined, searchId: string | undefined;
+  const capabilityController = new AbortController();
+  const id = (key: string) => { if (!ids.has(key)) ids.set(key, `file-node-${commandId()}`); return ids.get(key)!; };
+  const patch = (path: string, value: Branch) => setBranches(previous => new Map(previous).set(path, value));
+  const rows = createMemo(() => {
+    const result: TreeRow[] = [], data = branches(), open = expanded();
+    const stack: TreeRow[] = [{ id: id(root()), path: root(), name: basename(root()), depth: 0, kind: "directory" }];
+    while (stack.length) {
+      const row = stack.pop()!; result.push(row);
+      if (row.kind !== "directory" || !open.has(row.path) || row.depth >= 64) continue;
+      const branch = data.get(row.path);
+      if (branch?.data?.nextOffset != null) stack.push({ id: id(`more\0${row.path}`), path: row.path, name: "Load more", kind: "more", depth: row.depth + 1, parent: row.path });
+      for (let index = (branch?.entries.length ?? 0) - 1; index >= 0; index--) {
+        const entry = branch!.entries[index]!;
+        stack.push({ id: id(entry.path), path: entry.path, name: entry.name, kind: entry.kind, depth: row.depth + 1, parent: row.path });
+      }
+    }
+    return result;
+  });
+  function load(path: string, append = false, refresh = false) {
+    if (disposed || requests.has(path) || queue.some(item => item.path === path)) return;
+    const existing = branches().get(path);
+    if (existing?.data && !append && !refresh) return;
+    patch(path, { ...existing, entries: existing?.entries ?? [], busy: true });
+    queue.push({ path, append, refresh, version }); drain();
+  }
+  function drain() {
+    while (enabled && !disposed && queue.length && requests.size < 2) {
+      const job = queue.shift()!, controller = new AbortController();
+      requests.set(job.path, controller);
+      const before = branches().get(job.path);
+      void actions.machineRequest(machineId, { operation: "directory", path: job.path || undefined, offset: job.append ? before?.data?.nextOffset ?? 0 : 0,
+        hidden: hidden(), sort: "name", order: "asc", refresh: job.refresh,
+        ...(job.append && before?.data ? { revision: before.data.revision } : {}) }, controller.signal).then(reply => {
+        if (disposed || job.version !== version || reply.operation !== "directory") return;
+        const total = [...branches().values()].reduce((sum, branch) => sum + branch.entries.length, 0);
+        if (total + reply.entries.length > 10000) throw new Error("Tree limit reached. Open a subfolder as the root.");
+        batch(() => {
+          if (job.path === root()) {
+            if (reply.path !== job.path) {
+              setBranches(previous => { const next = new Map(previous); next.delete(job.path); return next; });
+              setRoot(reply.path); setExpanded(previous => new Set([...previous].filter(path => path !== job.path)).add(reply.path));
+            }
+            if (rootPosition() < 0) { setRootHistory([reply.path]); setRootPosition(0); }
+            else setRootHistory(previous => previous.map((path, index) => index === rootPosition() ? reply.path : path));
+          }
+          patch(reply.path, { data: reply, entries: job.append ? [...(before?.entries ?? []), ...reply.entries] : reply.entries, busy: false });
+        });
+      }).catch(failure => {
+        if (disposed || job.version !== version || controller.signal.aborted) return;
+        patch(job.path, { ...before, entries: before?.entries ?? [], busy: false, error: failure instanceof Error && failure.message.startsWith("Tree limit") ? failure.message : machineError(failure) });
+      }).finally(() => { if (requests.get(job.path) === controller) requests.delete(job.path); drain(); });
+    }
+  }
+  async function cancelSearch() {
+    searchVersion++; searchController?.abort(); setSearching(false);
+    const current = searchId; searchId = undefined;
+    if (current) await actions.machineRequest(machineId, { operation: "search-cancel", id: current }).catch(() => {});
+  }
+  function resetRoot(path: string, directory?: Directory) {
+    version++; fileVersion++; fileController?.abort(); void cancelSearch();
+    for (const controller of requests.values()) controller.abort();
+    requests.clear(); queue.length = 0; ids.clear();
+    batch(() => {
+      setBranches(new Map(directory ? [[path, { data: directory, entries: directory.entries, busy: false }]] : []));
+      setRoot(path); setExpanded(new Set([path])); setActivePath(path);
+      setDocument(undefined); setSearch(undefined); setError(""); setOpening(false);
+    });
+    if (!directory) load(path);
+  }
+  async function changeRoot(path: string, position?: number) {
+    if (!enabled || disposed) { setError("Machine is offline. Reconnect before changing the folder."); return false; }
+    const requestVersion = ++rootVersion;
+    rootController?.abort(); rootController = new AbortController();
+    setChangingRoot(true); setError("");
+    try {
+      const reply = await actions.machineRequest(machineId, { operation: "directory", path: path.trim() || undefined,
+        hidden: hidden(), sort: "name", order: "asc", offset: 0 }, rootController.signal);
+      if (disposed || requestVersion !== rootVersion || rootController.signal.aborted) return false;
+      if (reply.operation !== "directory") throw new Error("Unexpected directory response");
+      batch(() => {
+        resetRoot(reply.path, reply);
+        if (position !== undefined) {
+          setRootHistory(previous => previous.map((item, index) => index === position ? reply.path : item));
+          setRootPosition(position);
+        } else if (rootHistory()[rootPosition()] !== reply.path) {
+          const next = [...rootHistory().slice(0, rootPosition() + 1), reply.path].slice(-64);
+          setRootHistory(next); setRootPosition(next.length - 1);
+        }
+      });
+      return true;
+    } catch (failure) {
+      if (!disposed && requestVersion === rootVersion && !rootController.signal.aborted) setError(machineError(failure));
+      return false;
+    } finally { if (requestVersion === rootVersion) setChangingRoot(false); }
+  }
+  function navigateRoot(direction: -1 | 1) {
+    const position = rootPosition() + direction, path = rootHistory()[position];
+    return path === undefined ? Promise.resolve(false) : changeRoot(path, position);
+  }
+  async function open(path: string, line?: number, column?: number) {
+    const requestVersion = ++fileVersion;
+    fileController?.abort(); fileController = new AbortController();
+    setOpening(true); setError(""); setActivePath(path); setDocument(undefined);
+    try {
+      const reply = await actions.machineRequest(machineId, line && capabilities().lineWindows
+        ? { operation: "file-window", path, line } : { operation: capabilities().assets ? "file-document" : "file", path }, fileController.signal);
+      if (disposed || requestVersion !== fileVersion || !["file", "file-document", "file-window"].includes(reply.operation)) return;
+      if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window") return;
+      setDocument({ ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
+        ...(line ? { targetLine: line, column: column ?? 1 } : {}) });
+    } catch (failure) { if (!disposed && requestVersion === fileVersion && !fileController.signal.aborted) setError(machineError(failure)); }
+    finally { if (requestVersion === fileVersion) setOpening(false); }
+  }
+  function toggle(row: TreeRow) {
+    setActivePath(row.path);
+    if (row.kind === "more") { load(row.path, true); return; }
+    if (row.kind === "directory") {
+      setExpanded(previous => { const next = new Set(previous); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; });
+      if (expanded().has(row.path)) load(row.path);
+    } else if (row.kind !== "other") void open(row.path);
+  }
+  async function runSearch(query: string, options: { regex: boolean; caseSensitive: boolean; glob: string }) {
+    const intendedVersion = searchVersion + 1;
+    await cancelSearch();
+    if (disposed || !enabled || intendedVersion !== searchVersion || !query.trim()) return;
+    const requestVersion = ++searchVersion, current = commandId();
+    searchId = current; searchController = new AbortController();
+    setSearching(true); setSearch(undefined); setError("");
+    try {
+      const reply = await actions.machineRequest(machineId, { operation: "search", id: current, path: root(), query,
+        ...options, hidden: hidden() }, searchController.signal);
+      if (!disposed && requestVersion === searchVersion && reply.operation === "search" && !reply.cancelled) setSearch(reply);
+    } catch (failure) { if (!disposed && requestVersion === searchVersion && !searchController.signal.aborted) setError(machineError(failure)); }
+    finally { if (requestVersion === searchVersion) { setSearching(false); searchId = undefined; } }
+  }
+  return {
+    root, branches, rows, expanded, activePath, setActivePath, document, opening, error, search, searching, capabilities, changingRoot,
+    canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
+    toggle, open, changeRoot, navigateRoot, load, runSearch, cancelSearch,
+    clearFile() { fileVersion++; fileController?.abort(); setDocument(undefined); setError(""); setOpening(false); },
+    refresh() {
+      rootVersion++; rootController?.abort(); setChangingRoot(false);
+      version++;
+      for (const controller of requests.values()) controller.abort();
+      requests.clear(); queue.length = 0; ids.clear(); setBranches(new Map());
+      for (const path of new Set([root(), ...expanded()])) load(path, false, true);
+    },
+    activate(value: boolean) {
+      enabled = value;
+      if (value && !initialized) {
+        initialized = true; resetRoot(root());
+        void actions.machineRequest(machineId, { operation: "file-capabilities" }, capabilityController.signal).then(reply => {
+          if (!disposed && reply.operation === "file-capabilities") setCapabilities(reply);
+        }).catch(() => {});
+      }
+      if (value) drain(); else { rootVersion++; rootController?.abort(); setChangingRoot(false); void cancelSearch(); }
+    },
+    dispose() {
+      disposed = true; version++; fileVersion++; rootVersion++; rootController?.abort(); fileController?.abort(); capabilityController.abort();
+      void cancelSearch(); queue.length = 0;
+      for (const controller of requests.values()) controller.abort();
+      requests.clear(); ids.clear();
+    },
+  };
+}
+export type FileWorkspace = ReturnType<typeof createFileWorkspace>;

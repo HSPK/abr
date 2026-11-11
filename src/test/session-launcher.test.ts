@@ -1,0 +1,204 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { SessionLauncher } from "../session-launcher.js";
+import { MachineWorkspace } from "../machine-workspace.js";
+import { sessionManagerName } from "../session-launch-profiles.js";
+import { SessionLaunchSettingsFile } from "../session-launch-settings.js";
+import { workspaceQuerySchema, type SessionLauncherKind, type TmuxTarget } from "../machine-workspace-protocol.js";
+const exec = promisify(execFile);
+
+interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean }
+async function fixture(t: TestContext, mode: SessionLauncherKind = "tmux") {
+  const root = await mkdtemp(join(tmpdir(), `abr-${mode}-background-`));
+  const cwd = join(root, "project ' with $literal %name"), home = join(root, "abr"), nativeHome = join(root, "copilot");
+  await mkdir(cwd);
+  const executable = join(root, "fake-copilot");
+  await writeFile(executable, `#!${process.execPath}
+const fs=require('node:fs'),id=process.argv[2].split('=')[1];
+fs.appendFileSync('starts-'+id, 'started\\n');
+fs.writeFileSync('launched-'+id+'.json',JSON.stringify({pid:process.pid,args:process.argv.slice(2),cwd:process.cwd(),home:process.env.ABR_HOME,nativeHome:process.env.COPILOT_HOME,tty:!!process.stdin.isTTY}));
+setInterval(()=>{},1000);
+`, { mode: 0o700 });
+  const environment = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, "config"),
+    XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
+  const options = { executable, copilotHome: nativeHome, extensionInstalled: async () => true, serviceScope: true, environment };
+  const launcher = new SessionLauncher(home, options);
+  const workspaces: MachineWorkspace[] = [];
+  const ids: string[] = [], sockets = new Set<string>();
+  const started = async (id: string): Promise<Started> => {
+    for (let count = 0; count < 150; count++) {
+      try { return JSON.parse(await readFile(join(cwd, `launched-${id}.json`), "utf8")) as Started; }
+      catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
+      await delay(50);
+    }
+    throw new Error(`${mode} did not start Copilot in the background`);
+  };
+  t.after(async () => {
+    for (const workspace of workspaces) workspace.close();
+    for (const id of ids) {
+      try {
+        const data = JSON.parse(await readFile(join(cwd, `launched-${id}.json`), "utf8")) as Started;
+        try { process.kill(data.pid, "SIGTERM"); } catch {}
+      } catch {}
+      if (mode === "herdr") await exec("herdr", ["--session", sessionManagerName(id), "server", "stop"], { env: environment, timeout: 5000 }).catch(() => {});
+      for (const suffix of ["scope", "service"]) await exec("systemctl", ["--user", "stop", `abr-${id}.${suffix}`], { timeout: 5000 }).catch(() => {});
+    }
+    for (const socket of sockets) await exec("tmux", ["-L", socket, "kill-server"], { env: environment, timeout: 3000 }).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  });
+  const available = (await launcher.capabilities()).launchers.find(item => item.id === mode)?.available;
+  if (!available) { t.skip(`${mode} with independent systemd user units is unavailable`); return; }
+  const workspace = await MachineWorkspace.create(root, launcher); workspaces.push(workspace);
+  const launch = async (target?: TmuxTarget) => {
+    const id = randomUUID(); ids.push(id);
+    sockets.add(target?.mode === "shared" ? target.socket : sessionManagerName(id));
+    const query = { operation: "session-open" as const, id, launcher: mode, cwd, ...(target ? { tmux: target } : {}) };
+    const reply = await workspace.run(query);
+    assert.equal(reply.operation, "session-open");
+    if (reply.operation !== "session-open") throw new Error("Wrong reply");
+    return { query, reply, child: await started(id) };
+  };
+  return { root, cwd, home, nativeHome, executable, options, launcher, workspace, workspaces, ids, sockets, launch, started };
+}
+
+for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a client PTY and survives workspace replacement`, async t => {
+  const f = await fixture(t, mode); if (!f) return;
+  const { query, reply, child } = await f.launch();
+  assert.equal(reply.launcher, mode);
+  assert.match(reply.attach, new RegExp(mode));
+  assert.deepEqual(child.args, [`--session-id=${query.id}`, "--yolo"]);
+  assert.equal(child.cwd, f.cwd); assert.equal(child.home, f.home); assert.equal(child.nativeHome, f.nativeHome);
+  assert.equal(child.tty, true);
+  const info = await f.workspace.run({ operation: "info" });
+  assert.ok(info.operation === "info" && info.terminals.length === 0);
+  assert.deepEqual(await f.workspace.run(query), reply);
+  await assert.rejects(f.workspace.run({ ...query, cwd: f.root }), /another request/);
+  const cgroup = await readFile(`/proc/${child.pid}/cgroup`, "utf8");
+  assert.match(cgroup, /\.(scope|service)/);
+  assert.doesNotMatch(cgroup, /abr-daemon\.service/);
+  assert.notEqual(cgroup, await readFile("/proc/self/cgroup", "utf8"));
+  f.workspace.close(); await delay(150);
+  assert.doesNotThrow(() => process.kill(child.pid, 0));
+  const replacement = await MachineWorkspace.create(f.root, new SessionLauncher(f.home, f.options)); f.workspaces.push(replacement);
+  assert.deepEqual(await replacement.run(query), reply);
+  assert.equal(await readFile(join(f.cwd, `starts-${query.id}`), "utf8"), "started\n");
+  await assert.rejects(exec(join(f.home, "session-launches", `${query.id}.sh`), [], { cwd: f.cwd, timeout: 3000 }), /cannot be repeated/);
+});
+
+test("a missing shared tmux target is created once and later launches add windows without switching", async t => {
+  const f = await fixture(t); if (!f) return;
+  const target: TmuxTarget = { mode: "shared", socket: `abr-test-${randomUUID().slice(0, 8)}`, session: "work" };
+  const first = await f.launch(target);
+  const current = async () => (await exec("tmux", ["-L", target.socket, "display-message", "-p", "-t", "=work", "#{window_id}"])).stdout.trim();
+  const before = await current();
+  const [second, third] = await Promise.all([f.launch(target), f.launch(target)]);
+  assert.equal(await current(), before);
+  const windows = (await exec("tmux", ["-L", target.socket, "list-windows", "-t", "=work", "-F", "#{window_name}"])).stdout.trim().split("\n");
+  assert.deepEqual(new Set(windows), new Set([first, second, third].map(item => sessionManagerName(item.query.id))));
+  for (const item of [first, second, third]) {
+    assert.ok(item.reply.attach.includes("work:"));
+    assert.deepEqual(item.child.args, [`--session-id=${item.query.id}`, "--yolo"]);
+  }
+});
+
+test("launch settings persist per machine and reject stale edits", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-launch-settings-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = new SessionLaunchSettingsFile(home);
+  assert.deepEqual(await file.read(), { revision: 0, tmux: { mode: "isolated" } });
+  const settings = { revision: 0, tmux: { mode: "shared" as const, socket: "default", session: "work" } };
+  const results = await Promise.allSettled([file.write(settings), file.write(settings)]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.deepEqual(await new SessionLaunchSettingsFile(home).read(), { ...settings, revision: 1 });
+  assert.equal((await stat(join(home, "session-launch-settings.json"))).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(home), ["session-launch-settings.json"]);
+});
+
+test("old PTY launch requests are rejected and missing capabilities never fall back to a terminal", async t => {
+  const root = await mkdtemp(join(tmpdir(), "abr-launch-unavailable-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const missing = new SessionLauncher(root, { executable: join(root, "missing"), extensionInstalled: async () => true });
+  assert.equal((await missing.capabilities()).available, false);
+  assert.deepEqual((await missing.capabilities()).launchers.map(item => item.id), ["tmux", "herdr"]);
+  const noExtension = new SessionLauncher(root, { executable: process.execPath, extensionInstalled: async () => false });
+  await assert.rejects(noExtension.launch(randomUUID(), root), /extension/);
+  assert.equal(workspaceQuerySchema.safeParse({ operation: "session-open", id: randomUUID(), cwd: root, launcher: "terminal", cols: 80, rows: 24 }).success, false);
+  assert.equal(workspaceQuerySchema.parse({ operation: "session-open", id: randomUUID() }).operation, "session-open");
+  assert.equal(workspaceQuerySchema.safeParse({ operation: "session-open", id: randomUUID(), tmux: { mode: "shared", socket: "../escape", session: "work" } }).success, false);
+});
+
+test("legacy claims cannot be reused by the new launcher and native session directories are preserved", async t => {
+  const f = await fixture(t); if (!f) return;
+  const id = randomUUID(), directory = join(f.home, "session-launches");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, `${id}.json`), JSON.stringify({ nativeSessionId: id, launcher: "terminal" }), { mode: 0o600 });
+  await assert.rejects(f.launcher.launch(id, f.cwd), /already requested/);
+  const existing = randomUUID(); await mkdir(join(f.nativeHome, "session-state", existing), { recursive: true });
+  await assert.rejects(f.launcher.launch(existing, f.cwd), /already exists/);
+  await assert.rejects(f.workspace.run({ operation: "session-open", id: randomUUID(), launcher: "tmux", cwd: tmpdir() }), /outside/);
+});
+
+for (const mode of ["tmux", "herdr"] as const) test(`${mode} forks once and starts the returned native ID independently`, async t => {
+  const f = await fixture(t, mode); if (!f) return;
+  const source = { sessionId: "machine:extension:source", generation: "original" };
+  const sourceId = randomUUID(), forkId = randomUUID(), id = randomUUID();
+  let forks = 0;
+  const launcher = new SessionLauncher(f.home, { ...f.options,
+    resolveForkSource: target => {
+      assert.deepEqual(target, source);
+      return { nativeSessionId: sourceId, cwd: f.cwd };
+    },
+    forkNative: async (_executable, nativeId, cwd, env) => {
+      forks++;
+      assert.equal(nativeId, sourceId); assert.equal(cwd, f.cwd); assert.equal(env.COPILOT_HOME, f.nativeHome);
+      await mkdir(join(f.nativeHome, "session-state", forkId), { recursive: true });
+      await writeFile(join(f.nativeHome, "session-state", forkId, "events.jsonl"), "{}\n");
+      return forkId;
+    },
+  });
+  const workspace = await MachineWorkspace.create(f.root, launcher); f.workspaces.push(workspace);
+  f.ids.push(forkId); f.sockets.add(sessionManagerName(forkId));
+  const query = { operation: "session-fork" as const, id, source, launcher: mode };
+  const reply = await workspace.run(query);
+  assert.ok(reply.operation === "session-fork");
+  assert.equal(reply.nativeSessionId, forkId);
+  assert.equal(reply.id, id);
+  const child = await f.started(forkId);
+  assert.deepEqual(child.args, [`--resume=${forkId}`, "--yolo"]);
+  assert.deepEqual(await workspace.run(query), reply);
+  assert.equal(forks, 1);
+  await assert.rejects(workspace.run({ ...query, source: { ...source, generation: "changed" } }));
+  assert.equal(forks, 1);
+  const info = await workspace.run({ operation: "info" });
+  assert.ok(info.operation === "info" && info.terminals.length === 0);
+  const record = JSON.parse(await readFile(join(f.home, "session-launches", `${id}.json`), "utf8"));
+  assert.equal(record.nativeSessionId, forkId);
+  assert.deepEqual(record.source, source);
+  workspace.close();
+  assert.doesNotThrow(() => process.kill(child.pid, 0));
+});
+
+test("unknown native fork outcomes stay claimed across retries and daemon replacement", async t => {
+  const f = await fixture(t); if (!f) return;
+  let forks = 0;
+  const nativeSessionId = randomUUID();
+  const options = { ...f.options, resolveForkSource: () => ({ nativeSessionId, cwd: f.cwd }),
+    forkNative: async () => { forks++; throw new Error("Unconfirmed native fork"); } };
+  const source = { sessionId: "source", generation: "original" }, id = randomUUID();
+  const launcher = new SessionLauncher(f.home, options);
+  await assert.rejects(launcher.launch(id, f.cwd, "tmux", undefined, source), /Unconfirmed/);
+  await assert.rejects(new SessionLauncher(f.home, options).launch(id, f.cwd, "tmux", undefined, source), /already requested/);
+  assert.equal(forks, 1);
+  const missingId = randomUUID(), missingFork = randomUUID();
+  const missingHistory = new SessionLauncher(f.home, { ...options, forkNative: async () => missingFork });
+  await assert.rejects(missingHistory.launch(missingId, f.cwd, "tmux", undefined, source), /history is missing/);
+  await assert.rejects(readFile(join(f.cwd, `launched-${missingFork}.json`)), { code: "ENOENT" });
+  await assert.rejects(missingHistory.launch(missingId, f.cwd, "tmux", undefined, source), /already requested/);
+});

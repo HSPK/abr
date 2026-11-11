@@ -1,0 +1,32 @@
+import type { ReadingAnchor } from "./virtual-list.ts";
+
+export class TimelinePublication {
+  private depth = 0;
+  private version = 0;
+  private pending: { follow: boolean; anchor?: ReadingAnchor | null } | null = null;
+  private render: (follow: boolean, anchor?: ReadingAnchor | null) => void;
+
+  constructor(render: (follow: boolean, anchor?: ReadingAnchor | null) => void) { this.render = render; }
+  get active() { return this.depth > 0; }
+  hold() {
+    const version = this.version;
+    let released = false;
+    this.depth++;
+    return () => {
+      if (released || version !== this.version) return;
+      released = true;
+      this.depth--;
+      if (this.depth === 0 && this.pending) {
+        const pending = this.pending;
+        this.pending = null;
+        this.render(pending.follow, pending.anchor);
+      }
+    };
+  }
+  defer(follow: boolean, anchor?: ReadingAnchor | null) {
+    if (!this.active) return false;
+    this.pending = { follow, anchor: follow ? undefined : anchor ?? this.pending?.anchor };
+    return true;
+  }
+  reset() { this.version++; this.depth = 0; this.pending = null; }
+}

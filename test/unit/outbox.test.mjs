@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Outbox } from "../../web/src/features/timeline/outbox.ts";
+
+const session = { id: "s", generation: "g", activity: "running" };
+const prompt = id => ({ id, sessionId: "s", generation: "g", kind: "prompt", text: "Identical input" });
+test("optimistic prompts reconcile by native identity, never text or another session", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session); outbox.add(prompt("two"), session);
+  outbox.update("one", "accepted", { messageId: "native-one" });
+  outbox.update("two", "accepted", { messageId: "native-two" });
+  const event = (sessionId, messageId) => [{ sequence: 10, event: {
+    id: "event", sessionId, type: "user.message", data: { messageId, content: "Identical input" },
+  } }];
+  outbox.observe(event("other", "native-one"));
+  outbox.observe(event("s", "unrelated"));
+  assert.equal(outbox.entries.size, 2);
+  assert.equal(outbox.project(session)[0].localStatus, "Sent");
+  outbox.observe(event("s", "native-one"));
+  assert.deepEqual([...outbox.entries.keys()], ["two"]);
+  assert.deepEqual(outbox.project({ ...session, generation: "replacement" }), []);
+  outbox.update("two", "delivery_unknown");
+  assert.equal(outbox.project(session)[0].localStatus, "Delivery unconfirmed");
+  outbox.clear();
+  assert.equal(outbox.entries.size, 0);
+});
+test("outbox rejects excess memory and discards definitive rejections", () => {
+  const outbox = new Outbox();
+  assert.equal(outbox.canAdd("x".repeat(2 * 1024 * 1024 + 1)), false);
+  for (let index = 0; index < 100; index++) outbox.add(prompt(String(index)), session);
+  assert.equal(outbox.canAdd("more"), false);
+  outbox.update("0", "rejected");
+  assert.equal(outbox.canAdd("more"), true);
+});
+
+test("accepted idle prompts have no second echo and block stale running marks until native history arrives", () => {
+  const outbox = new Outbox(), idle = { ...session, activity: "idle" };
+  outbox.add(prompt("one"), idle);
+  assert.equal(outbox.project(idle)[0].localStatus, "Sending…");
+  outbox.update("one", "accepted", { messageId: "native-one" });
+  assert.deepEqual(outbox.project(idle), []);
+  assert.equal(outbox.awaitingNative(idle), true);
+  outbox.observe([{ sequence: 42, event: { id: "native-event", sessionId: "s", type: "user.message", data: { messageId: "native-one" } } }]);
+  assert.equal(outbox.awaitingNative(idle), false);
+});
+
+test("a native observation before a delayed receipt remains reconcilable after the reading window changes", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session);
+  outbox.observe([{ sequence: 42, event: { id: "native-event", sessionId: "s", type: "user.message", data: { messageId: "native-one" } } }]);
+  outbox.observe([]);
+  outbox.update("one", "accepted", { messageId: "native-one" });
+  assert.equal(outbox.entries.size, 0);
+  outbox.add(prompt("legacy"), session);
+  outbox.update("legacy", "accepted");
+  assert.equal(outbox.entries.size, 1);
+  assert.equal(outbox.project(session)[0].localStatus, "Sent");
+});
+
+for (const status of ["accepted", "completed"]) {
+  test(`${status} without a native identity preserves running and explicitly queued prompts`, () => {
+    for (const queued of [false, true]) {
+      const outbox = new Outbox(), target = { ...session, activity: queued ? "idle" : "running" };
+      outbox.add({ ...prompt("one"), ...(queued ? { mode: "enqueue" } : {}) }, target, 10, "epoch");
+      outbox.update("one", status);
+      assert.equal(outbox.entries.size, 1);
+      const projected = outbox.project({ ...target, activity: "idle" });
+      assert.equal(projected.length, 1);
+      assert.equal(projected[0].localStatus, "Sent");
+      assert.equal(projected[0].messageText, "Identical input");
+      assert.equal(projected[0].isUserMessage, true);
+      outbox.observe([{ sequence: 10, event: { id: "old", sessionId: "s", type: "user.message", data: { content: "Identical input" } } }], "epoch");
+      assert.equal(outbox.project(target)[0].localStatus, "Sent");
+      outbox.observe([{ sequence: 11, event: { id: "other", sessionId: "other", type: "user.message", data: { content: "Identical input" } } }], "epoch");
+      assert.equal(outbox.project(target)[0].localStatus, "Sent");
+      outbox.observe([{ sequence: 11, event: { id: "new", sessionId: "s", type: "user.message", data: { messageId: "native", content: "Identical input" } } }], "epoch");
+      assert.equal(outbox.entries.size, 1);
+      assert.equal(outbox.project(target)[0].localStatus, "Sent");
+      assert.equal(outbox.project(target)[0].isUserMessage, true);
+      assert.equal(outbox.project(target)[0].messageText, "Identical input");
+    }
+  });
+  test(`${status} with an identity keeps the pending row until the exact native event arrives`, () => {
+    const outbox = new Outbox();
+    outbox.add(prompt("one"), session);
+    outbox.update("one", status, { messageId: "mine" });
+    assert.equal(outbox.project(session)[0].localStatus, "Sent");
+    outbox.observe([{ sequence: 1, event: { id: "another", sessionId: "s", type: "user.message", data: { content: "Identical input" } } }]);
+    assert.equal(outbox.project(session).length, 1);
+    outbox.observe([{ sequence: 2, event: { id: "mine", sessionId: "s", type: "user.message", data: { content: "Identical input" } } }]);
+    assert.equal(outbox.project(session).length, 0);
+  });
+}
+
+test("native-before-receipt without a receipt identity releases publication but keeps submitted input", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session, 10, "epoch");
+  outbox.update("one", "queued");
+  const native = { sequence: 11, event: { id: "native", sessionId: "s", type: "user.message", data: { messageId: "native" } } };
+  outbox.observe([native], "epoch");
+  assert.equal(outbox.awaitsReceipt(native, "epoch", session), true);
+  outbox.update("one", "accepted");
+  assert.equal(outbox.awaitsReceipt(native, "epoch", session), false);
+  assert.equal(outbox.project(session)[0].localStatus, "Sent");
+  assert.equal(outbox.project(session)[0].isUserMessage, true);
+  outbox.update("one", "accepted", { messageId: "native" });
+  assert.equal(outbox.entries.size, 0);
+});
+
+test("idle non-queued compatibility receipts do not accumulate invisible outbox entries", () => {
+  const outbox = new Outbox(), idle = { ...session, activity: "idle" };
+  for (const status of ["accepted", "completed"]) {
+    outbox.add(prompt(status), idle);
+    outbox.update(status, status);
+    assert.equal(outbox.entries.size, 0);
+    assert.equal(outbox.awaitingNative(idle), false);
+  }
+});

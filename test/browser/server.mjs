@@ -1,41 +1,215 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import solid from "vite-plugin-solid";
 import { DatabaseSync } from "node:sqlite";
 import WebSocket from "ws";
 import { startServer } from "../../dist/server.js";
 import { BridgeStore } from "../../dist/store.js";
 import { HistorySourceError } from "../../dist/history-source.js";
+import { UserNavigationCollector } from "../../dist/user-navigation.js";
+import { MachineWorkspace } from "../../dist/machine-workspace.js";
+import { HttpError } from "../../dist/http.js";
+import { TeamsError } from "../../dist/teams-client.js";
+import { imageInfo } from "../../extensions/copilot/image-input.mjs";
 import { sessions, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS } from "./fixtures.mjs";
 
+const harnessBuild = await build({
+  configFile: false, plugins: [solid()], logLevel: "error",
+  build: {
+    write: false, minify: false,
+    lib: { entry: fileURLToPath(new URL("./harness.js", import.meta.url)), formats: ["es"] },
+    rolldownOptions: { output: { codeSplitting: false } },
+  },
+});
+const harness = (Array.isArray(harnessBuild) ? harnessBuild.flatMap(result => result.output) : harnessBuild.output)
+  .find(item => item.type === "chunk");
+if (!harness) throw new Error("Browser harness did not produce JavaScript");
 const home = await mkdtemp(join(tmpdir(), "abr-browser-"));
 let journal = new BridgeStore(":memory:");
 let historyEpoch = randomUUID();
-const unavailableHistory = new Set();
-const service = await startServer({ host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home, historyRead: async (session, query) => {
+let teamsError = "";
+let teamsInbox = [];
+let teamsAccounts = [{ name: "fixture-user@example.com", type: "user", current: true }];
+const teamsSends = [];
+const teamsTransport = () => ({
+  health: async () => {},
+  identity: async () => {
+    if (teamsError) throw new TeamsError(teamsError);
+    return { oid: MACHINE, tenant: OTHER_MACHINE };
+  },
+  register: async () => {},
+  poll: async (_agent, since, ack, wait, signal) => {
+    teamsInbox = teamsInbox.filter(message => !ack.includes(message.cursor));
+    const messages = teamsInbox.filter(message => message.cursor > since);
+    if (!messages.length && wait) await delay(50, undefined, { signal });
+    signal.throwIfAborted();
+    return messages;
+  },
+  send: async (_agent, text, activityId, signal) => {
+    signal.throwIfAborted(); teamsSends.push({ text, activityId });
+  },
+});
+const unavailableHistory = new Map();
+const pendingInteractions = new Map();
+const inspectionSnapshots = new Map();
+const inspectionReads = [];
+const imagePayloads = new Map();
+const machineWorkspaces = new Map();
+const launchSettings = new Map();
+for (const id of [MACHINE, OTHER_MACHINE]) {
+  const root = join(home, `workspace-${id}`);
+  await mkdir(join(root, "src"), { recursive: true });
+  await writeFile(join(root, "README.txt"), "Machine workspace fixture\n<script>not executable</script>\n");
+  await writeFile(join(root, "small.txt"), "small");
+  await writeFile(join(root, "z-large.txt"), "large\n".repeat(1000));
+  await writeFile(join(root, "src", "note.txt"), "Nested file preview");
+  await mkdir(join(root, "src", "nested", "deeper"), { recursive: true });
+  await writeFile(join(root, "src", "nested", "deeper", "leaf.txt"), "Deep file preview");
+  await writeFile(join(root, "src", "search.ts"), Array.from({ length: 1600 }, (_, index) =>
+    index === 1233 ? "export const message = 'rg-target-needle';" : `// source line ${index + 1}`).join("\n"));
+  await mkdir(join(root, "assets"), { recursive: true });
+  await writeFile(join(root, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#185aa0"/></svg>');
+  await writeFile(join(root, "assets", "colors.css"), "#report-title{color:rgb(24,90,160)}");
+  await writeFile(join(root, "assets", "report.css"), '@import "colors.css";body{font-family:system-ui;margin:16px}#report-title{font-size:24px}');
+  await writeFile(join(root, "README.md"), "# Preview guide\n\n**Markdown works**\n\n![Local logo](assets/logo.svg)\n");
+  await writeFile(join(root, "report.html"), '<!doctype html><html><head><link rel="stylesheet" href="assets/report.css"></head><body><h1 id="report-title">Static report</h1><p>HTML preview works</p><img id="local-logo" src="assets/logo.svg" alt="Local logo"><script>window.previewScriptRan=true</script><img src="https://example.invalid/blocked.png" alt="Remote image"></body></html>');
+  await writeFile(join(root, ".hidden"), "Hidden fixture file");
+}
+const service = await startServer({ host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
+  teamsAccountRead: async () => teamsAccounts.map((account, index) => ({
+    tenant: OTHER_MACHINE, subscription: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, ...account,
+  })), historyRead: async (session, query) => {
   if (unavailableHistory.has(session.id) || !sockets.has(session.machineId)) {
-    throw new HistorySourceError("Copilot native history is unavailable in this fixture.", 409);
+    throw new HistorySourceError(unavailableHistory.get(session.id) ?? "Copilot native history is unavailable in this fixture.", 409);
   }
   if (query.historyEpoch && query.historyEpoch !== historyEpoch) {
     throw new HistorySourceError("Copilot history changed.", 409, "history_changed");
   }
   let data;
-  if (query.operation === "history") data = journal.history(session.id, query.options);
+  if (query.operation === "user-overview" || query.operation === "user-window") {
+    const collector = new UserNavigationCollector(query.operation === "user-window" ? query.options : undefined);
+    let after = 0, page;
+    do {
+      page = journal.userMessages(session.id, { after, limit: 1000 });
+      for (const message of page.messages) collector.add({ sequence: message.sequence, event: {
+        id: message.id, sessionId: message.sessionId, generation: message.generation,
+        timestamp: message.timestamp, type: "user.message", data: {},
+      } }, message.preview);
+      after = page.cursor;
+    } while (page.hasMore);
+    data = query.operation === "user-overview" ? collector.overview(page.highWatermark) : collector.window(page.highWatermark);
+  } else if (query.operation === "history") data = journal.history(session.id, query.options);
   else if (query.operation === "user-messages") data = journal.userMessages(session.id, query.options);
   else if (query.operation === "sync") data = journal.sync(session.id, query.options);
   else if (query.operation === "search") data = journal.search(session.id, query.options);
   else if (query.operation === "event") {
     data = journal.publicEvent(session.id, query.eventId);
     if (!data) throw new HistorySourceError("Native event is not available in this fixture.", 404);
+  } else if (query.operation === "image") {
+    const image = imagePayloads.get(query.eventId)?.[query.index];
+    if (!image?.data) throw new HistorySourceError("Image is unavailable", 404);
+    const info = imageInfo(Buffer.from(image.data, "base64"));
+    if (!info) throw new HistorySourceError("Image is unavailable", 404);
+    data = { status: "ready", data: image.data, mimeType: image.mimeType, width: info.width, height: info.height };
   } else if (query.operation === "tool-details") {
     const result = journal.toolDetails(session.id, query.toolCallId, { ...(query.agentId ? { agentId: query.agentId } : {}) });
     data = { status: result.status, tool: result.stored?.tool ?? null };
   } else throw new Error("Unknown synthetic history operation");
   return { historyEpoch, data };
-} });
+}, interactionRead: async session => ({ requests: pendingInteractions.get(session.id) ?? [], incomplete: false }),
+  inspectionRead: async (session, kind) => {
+    inspectionReads.push({ sessionId: session.id, kind });
+    const saved = inspectionSnapshots.get(`${session.id}:${kind}`);
+    if (saved) return saved;
+    const common = { kind, truncated: false };
+    if (kind === "todos") return { ...common, total: 2, rows: [
+      { id: "review", title: `Review ${session.nativeSessionId}`, description: "Compare the recorded source data.", status: "in_progress" },
+      { id: "baseline", title: "Keep baseline behavior", status: "done" },
+    ] };
+    if (kind === "schedules") return { ...common, total: 1, rows: [
+      { id: 3, prompt: "Check the fixture status.", recurring: true, intervalMs: 60000, nextRunAt: new Date(Date.now() + 60000).toISOString() },
+    ] };
+    if (kind === "tasks") return { ...common, total: 2, rows: [
+      { id: "agent-1", type: "agent", displayName: `Reviewer ${session.nativeSessionId}`, description: "Review recorded metadata.", status: "running",
+        agentType: "explore", resolvedModel: "gpt-fixture", startedAt: "2026-11-08T01:00:00Z" },
+      { id: "shell-1", type: "shell", description: "Build frontend", status: "running", startedAt: "2026-11-08T01:00:00Z" },
+    ] };
+    if (kind === "mcp") return { ...common, total: 2, rows: [
+      { id: "github", name: "github-mcp", displayName: "GitHub", enabled: true, status: "connected", source: "builtin", toolsLoaded: true },
+      { id: "optional", name: "optional-mcp", enabled: false, status: "disconnected", source: "workspace" },
+    ] };
+    if (kind === "lsp") return { ...common, total: 1, rows: [
+      { id: "typescript", name: "TypeScript", enabled: true, languages: ["typescript"], extensions: [".ts", ".tsx"], sourcePlugin: "language-tools" },
+    ] };
+    if (kind === "skills") return { ...common, total: 1, rows: [
+      { id: "review", name: "review-code", enabled: true, source: "project", description: `Review code in ${session.nativeSessionId}.`,
+        commandName: "review-code", userInvocable: true },
+    ] };
+    if (kind === "context") return { ...common, total: 3, summary: {
+      totalTokens: 20000, limit: 100000, promptTokenLimit: 96000, bufferTokens: 4000, compactionThreshold: 76800,
+      modelId: "gpt-fixture", modelSource: "selected", compactions: 2,
+      categories: { systemPrompt: 3000, customInstructions: 1000, systemTools: 2000, mcpTools: 4000,
+        messages: 10000, freeSpace: 76000, buffer: 4000 },
+    }, rows: [
+      { id: "system", kind: "system", label: "System tools", tokens: 2000 },
+      { id: "bash", kind: "toolDefinition", label: "bash", tokens: 500, parentId: "system" },
+      { id: "review", kind: "skill", label: "Code review", tokens: 250 },
+    ] };
+    return { ...common, total: 2, plan: "business", rows: [
+      { id: "premium", label: "GitHub Copilot · premium_interactions", quantityKind: "authoritative_budget", observation: "account_snapshot",
+        unit: "requests", used: 25, limit: 100, remainingPercentage: 75, unlimited: false },
+      { id: "advisory", label: "Work quota", unit: "ai_credits", available: 4321, quantityKind: "advisory_balance",
+        monthlyUsed: 12.5, monthlyUnit: "ai_credits", monthlyState: "available", observation: "account_snapshot" },
+    ] };
+  },
+  workspaceCall: async (id, query) => {
+    if (!sockets.has(id)) throw new HttpError(409, "Machine is offline");
+    const workspace = machineWorkspaces.get(id);
+    if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
+    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, root: workspace.root,
+      settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" } },
+      launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
+    if (query.operation === "session-launch-settings") {
+      if (query.settings.revision !== (launchSettings.get(id)?.revision ?? 0)) throw new HttpError(409, "Launch settings changed");
+      const settings = { ...query.settings, revision: query.settings.revision + 1 };
+      launchSettings.set(id, settings);
+      return { operation: query.operation, settings };
+    }
+    if (query.operation === "session-open") {
+      const directory = await workspace.run({ operation: "directory", path: query.cwd });
+      putSession({ ...sessions().find(session => session.id === PAYMENTS), id: `${id}:extension:${query.id}`, machineId: id,
+        nativeSessionId: query.id, generation: "created-session", title: "New Copilot session", cwd: directory.path, activity: "idle" });
+      return { operation: query.operation, id: query.id, nativeSessionId: query.id, cwd: directory.path, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` };
+    }
+    if (query.operation === "session-fork") {
+      const source = sessions().find(session => session.id === query.source.sessionId && session.generation === query.source.generation && session.machineId === id);
+      if (!source?.connected) throw new HttpError(409, "Fork source disconnected or changed");
+      const nativeSessionId = randomUUID();
+      putSession({ ...source, id: `${id}:extension:${nativeSessionId}`, nativeSessionId, generation: "forked-session", title: "Forked Copilot session", activity: "idle" });
+      return { operation: query.operation, id: query.id, nativeSessionId, cwd: source.cwd, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${nativeSessionId}` : `tmux -L abr-${nativeSessionId} attach-session` };
+    }
+    return workspace.run(query);
+  },
+});
+const handlers = service.server.listeners("request");
+service.server.removeAllListeners("request");
+service.server.on("request", (request, response) => {
+  if (request.method === "GET" && request.url === "/test-harness.js") {
+    response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+    response.end(harness.code);
+    return;
+  }
+  for (const handler of handlers) handler.call(service.server, request, response);
+});
 const database = new DatabaseSync(join(home, "server.sqlite"));
 const sockets = new Map();
 let commands = [];
@@ -60,7 +234,8 @@ async function connectMachine(machineId, hostname, inventory = []) {
   const socket = new WebSocket("ws://127.0.0.1:18789/bridge/daemon", { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   await once(socket, "open");
   const registered = once(socket, "message");
-  socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory }));
+  socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory,
+    workspace: true, workspaceVersion: 2, terminalStream: true, fileTools: true }));
   socket.send(JSON.stringify({ type: "heartbeat" }));
   const message = JSON.parse((await registered)[0].toString());
   if (message.type !== "heartbeat") {
@@ -68,8 +243,17 @@ async function connectMachine(machineId, hostname, inventory = []) {
     throw new Error(`Fixture machine registration failed: ${JSON.stringify(message)}`);
   }
   sockets.set(machineId, socket);
+  socket.on("close", () => machineWorkspaces.get(machineId)?.disconnectTerminals());
   socket.on("message", (raw) => {
     const frame = JSON.parse(raw.toString());
+    if (frame.type === "machine-terminal-control") {
+      machineWorkspaces.get(machineId)?.handleTerminal(frame.channelId, frame.command, event => {
+        if (socket.readyState !== WebSocket.OPEN) return false;
+        socket.send(JSON.stringify({ type: "machine-terminal-output", machineId, channelId: frame.channelId, event }));
+        return true;
+      });
+      return;
+    }
     if (frame.type === "terminal-read-request") {
       terminalReads.push({ sessionId: frame.sessionId, generation: frame.generation });
       const session = service.store.getSession(frame.sessionId);
@@ -85,10 +269,24 @@ async function connectMachine(machineId, hostname, inventory = []) {
     if (frame.type !== "command") return;
     commands.push(frame.command);
     if (deferCommands) return;
+    if (frame.command.kind === "respond") {
+      const session = service.store.getSession(frame.command.sessionId);
+      const pending = pendingInteractions.get(session.id) ?? [];
+      const match = pending.find(item => item.requestId === frame.command.requestId && item.fingerprint === frame.command.requestFingerprint);
+      if (!match) {
+        socket.send(JSON.stringify({ type: "result", result: { commandId: frame.command.id, sessionId: session.id,
+          generation: session.generation, status: "rejected", error: "This request is no longer pending." } }));
+        return;
+      }
+      const remaining = pending.filter(item => item !== match);
+      pendingInteractions.set(session.id, remaining);
+      putSession({ ...session, pendingInteractions: remaining.length, activity: remaining.length ? "waiting_input" : "running" });
+    }
     socket.send(JSON.stringify({ type: "result", result: {
       commandId: frame.command.id, sessionId: frame.command.sessionId, generation: frame.command.generation,
       status: frame.command.kind === "prompt" ? "accepted" : "completed",
       ...(frame.command.kind === "prompt" ? { mode: frame.command.mode ?? "auto" } : {}),
+      ...(frame.command.kind === "prompt" ? { messageId: `native-${frame.command.id}` } : {}),
       ...(frame.command.kind === "slash" ? { output: `Handled ${frame.command.text} through the slash command API.` } : {}),
     } }));
   });
@@ -118,15 +316,26 @@ function event(id, type, content, extra = {}, timestamp = new Date().toISOString
       ...(content === undefined ? {} : { content }), ...extra,
     },
   };
+  if (Array.isArray(extra.attachments)) imagePayloads.set(entry.id, extra.attachments);
   if (eventBatch) eventBatch.push(entry);
   else journal.addEvent(entry);
 }
 
 async function reset(options = {}) {
+  launchSettings.clear();
+  const teamsHeaders = { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json" };
+  const teams = await (await fetch("http://127.0.0.1:18789/api/teams", { headers: teamsHeaders })).json();
+  if (teams.sessionId) await fetch("http://127.0.0.1:18789/api/teams", { method: "POST", headers: teamsHeaders,
+    body: JSON.stringify({ action: "disconnect", sessionId: teams.sessionId, id: randomUUID(), expectedRevision: teams.revision }) });
+  teamsError = ""; teamsInbox = []; teamsSends.length = 0;
+  teamsAccounts = [{ name: "fixture-user@example.com", type: "user", current: true }];
+  for (const workspace of machineWorkspaces.values()) workspace.close();
+  machineWorkspaces.clear();
+  for (const id of [MACHINE, OTHER_MACHINE]) machineWorkspaces.set(id, await MachineWorkspace.create(join(home, `workspace-${id}`)));
   for (const id of [...sockets.keys()]) await disconnectMachine(id);
   database.exec("BEGIN IMMEDIATE");
   try {
-    database.exec("DELETE FROM commands; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
+    database.exec("DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
@@ -135,6 +344,7 @@ async function reset(options = {}) {
   terminalReads = [];
   terminalContents.clear();
   unavailableHistory.clear();
+  pendingInteractions.clear();
   journal.close();
   journal = new BridgeStore(":memory:");
   historyEpoch = randomUUID();
@@ -156,7 +366,8 @@ async function reset(options = {}) {
     });
   }
   for (let i = 0; i < (options.manySessions ?? 0); i++) {
-    putSession({ ...sessions()[0], id: `${MACHINE}:extension:extra-${i}`, nativeSessionId: `extra-${i}`, title: `Build worker ${i}`, pid: 5000 + i });
+    putSession({ ...sessions()[0], id: `${MACHINE}:extension:extra-${i}`, nativeSessionId: `extra-${i}`, title: `Build worker ${i}`, pid: 5000 + i,
+      ...(options.projectGroups ? { cwd: `/workspace/project-${i % options.projectGroups}` } : {}) });
   }
   eventBatch = [];
   batchSessions.clear();
@@ -292,7 +503,13 @@ const control = createServer((request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-    if (request.url === "/reset") await reset(body);
+    if (request.url === "/reset") { inspectionSnapshots.clear(); inspectionReads.length = 0; imagePayloads.clear(); await reset(body); }
+    else if (request.url === "/inspection") inspectionSnapshots.set(`${body.id}:${body.snapshot.kind}`, body.snapshot);
+    else if (request.url === "/teams") {
+      if (body.error !== undefined) teamsError = body.error;
+      if (body.message) teamsInbox.push(body.message);
+      if (body.accounts) teamsAccounts = body.accounts;
+    }
     else if (request.url === "/machine") {
       if (typeof body.id !== "string" || typeof body.connected !== "boolean") throw new Error("Invalid fixture machine");
       if (body.connected) {
@@ -304,6 +521,13 @@ const control = createServer((request, response) => {
       const existing = service.store.getSession(body.id);
       if (!existing) throw new Error("Unknown fixture session");
       putSession({ ...existing, ...body.patch, updatedAt: new Date().toISOString() });
+    } else if (request.url === "/interactions") {
+      const id = body.id ?? PAYMENTS;
+      const session = service.store.getSession(id);
+      if (!session) throw new Error("Unknown fixture session");
+      pendingInteractions.set(id, body.requests ?? []);
+      putSession({ ...session, capabilities: { ...session.capabilities, interactions: true },
+        pendingInteractions: body.requests?.length ?? 0, activity: body.requests?.length ? "waiting_input" : "running" });
     } else if (request.url === "/events") {
       eventBatch = [];
       batchSessions.clear();
@@ -314,7 +538,7 @@ const control = createServer((request, response) => {
     } else if (request.url === "/native-history") {
       const id = body.id ?? PAYMENTS;
       if (!service.store.getSession(id)) throw new Error("Unknown fixture history source");
-      if (body.unavailable === true) unavailableHistory.add(id);
+      if (body.unavailable === true) unavailableHistory.set(id, body.reason ?? "Copilot native history is unavailable in this fixture.");
       else if (body.unavailable === false) unavailableHistory.delete(id);
       if (body.replace === true) {
         journal.close();
@@ -332,10 +556,11 @@ const control = createServer((request, response) => {
     } else if (request.url === "/command-result") {
       const saved = service.store.command(body.commandId);
       if (!saved) throw new Error("Unknown fixture command");
-      service.store.setResult({ commandId: saved.command.id, sessionId: saved.command.sessionId, generation: saved.command.generation, status: body.status, ...(body.error ? { error: body.error } : {}), ...(body.output ? { output: body.output } : {}) });
+      service.store.setResult({ commandId: saved.command.id, sessionId: saved.command.sessionId, generation: saved.command.generation, status: body.status, ...(body.error ? { error: body.error } : {}), ...(body.output ? { output: body.output } : {}), ...(body.messageId ? { messageId: body.messageId } : {}) });
     } else if (request.url !== "/commands") throw new Error("Unknown fixture action");
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ sessions: service.store.sessions(), commands, terminalReads }));
+    const result = JSON.stringify({ sessions: service.store.sessions(), commands, terminalReads, inspectionReads, teamsSends });
+    response.writeHead(200, { "content-type": "application/json", connection: "close" });
+    response.end(result);
   })().catch((error) => {
     response.writeHead(500, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: String(error) }));
@@ -346,6 +571,7 @@ let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
+  for (const workspace of machineWorkspaces.values()) workspace.close();
   for (const socket of sockets.values()) socket.terminate();
   control.closeAllConnections();
   await new Promise((resolve) => control.close(resolve));

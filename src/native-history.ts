@@ -13,6 +13,11 @@ import { projectEvent, preview } from "./event-public.js";
 import { NativeEventMapper } from "./native-events.js";
 import { NativeRecordDecoder, NativeJsonLimitError, NATIVE_JSON_BUFFER_BYTES, type ParsedNativeRecord } from "./native-json.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncPage, UserMessagesPage, UserMessageEntry } from "./store.js";
+import { UserNavigationCollector, type UserOverview, type UserWindow } from "./user-navigation.js";
+import { NativeNavigationReader } from "./native-navigation.js";
+import { NativeImageReader } from "./native-images.js";
+import type { NativeBinaryRead } from "./native-json.js";
+import { RANGE_BYTES, NativeRangeChanged as JournalChanged, afterRecord, backwardRange, committedEnd, forwardRange, guards, verifyGuards, type ByteGuard, type RecordRange } from "./native-ranges.js";
 
 const uuid = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 const toolEventTypes = new Set(["tool.execution_start", "tool.execution_complete"]);
@@ -22,6 +27,7 @@ const readChunkBytes = 64 * 1024;
 const yieldEveryBytes = 512 * 1024;
 const maxEpochGuards = 256;
 const maxToolPositions = 64;
+const maxBootstrapPages = 8;
 
 type ToolEventType = "tool.execution_start" | "tool.execution_complete";
 
@@ -43,6 +49,8 @@ export type NativeToolDetailRecovery =
   | { status: "missing" | "unavailable"; error?: string };
 
 export interface NativeHistoryStats {
+  bytesRead: number;
+  rangeReads: number;
   cachedSessions: number;
   coalescedScans: number;
   completedScans: number;
@@ -56,6 +64,10 @@ export interface NativeHistoryStats {
   toolLookupScans: number;
   toolLookupHits: number;
   cachedToolPositions: number;
+  bootstrapCacheHits: number;
+  cachedBootstrapPages: number;
+  navigationCacheHits: number;
+  cachedNavigationPages: number;
 }
 
 interface FileIdentity {
@@ -97,6 +109,17 @@ interface JournalIndex {
   digest: string;
   signature: string;
   historyEpoch: string;
+  guards: ByteGuard[];
+  fullDigest?: string;
+}
+
+interface EventPosition extends RecordRange {
+  id: string;
+  type: string;
+  nativeSessionId: string;
+  historyEpoch: string;
+  digest: string;
+  metadata: Record<string, unknown>;
 }
 
 interface EmptySync {
@@ -106,6 +129,8 @@ interface EmptySync {
   query: string;
   data: SyncPage;
 }
+interface BootstrapPage extends EmptySync { nativeSessionId: string }
+interface NavigationPage extends Omit<BootstrapPage, "data"> { data: UserOverview | UserWindow }
 
 interface ToolPositions {
   historyEpoch: string;
@@ -115,12 +140,12 @@ interface ToolPositions {
 }
 
 // These bounded, body-free guards outlive individual readers and their active-source LRU.
-// Losing every guard requires a fresh epoch: old tokens cannot prove later appended bytes.
+// Losing every guard requires a fresh epoch instead of trusting an old client token.
 const epochGuards = new Map<string, JournalIndex>();
 
 class MissingJournal extends Error {}
+class MissingJournalFile extends MissingJournal {}
 class UnavailableJournal extends Error {}
-class JournalChanged extends Error {}
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -195,7 +220,7 @@ async function openJournal(nativeSessionId: string, home: string | undefined): P
   let info: Stats;
   try { info = await lstat(path); }
   catch (error) {
-    if (missing(error)) throw new MissingJournal("Native history journal is missing");
+    if (missing(error)) throw new MissingJournalFile("Native history journal is missing");
     throw error;
   }
   if (info.isSymbolicLink()) throw new UnavailableJournal(`Refusing linked native history journal: ${path}`);
@@ -371,11 +396,17 @@ function mergeDetails(
 
 /**
  * Read-only native history with process-local, bounded integrity guards.
- * Hot appends and active-index eviction preserve epochs while a full guard remains.
+ * Hot appends and active-index eviction preserve epochs while bounded guards remain.
  * Process restart or total guard eviction intentionally resets the epoch; clients holding
  * an older epoch receive history_changed and must reload, even if the file looks unchanged.
  */
 export class NativeHistoryReader {
+  private readonly images = new NativeImageReader((file, range, binary) => this.decodeRange(file, range, binary),
+    (sessionId, epoch, eventId, range, digest) => {
+      this.navigationReader.verify(sessionId, epoch, range, digest);
+      const cached = this.eventPositions.get(JSON.stringify([sessionId, eventId]));
+      if (cached?.historyEpoch === epoch && cached.digest !== digest) throw new JournalChanged("Native image message changed after paging");
+    });
   private readonly home: string | undefined;
   private readonly secrets: string[];
   private readonly maxRecordBytes: number;
@@ -387,6 +418,8 @@ export class NativeHistoryReader {
   private readonly indexes = new Map<string, JournalIndex>();
   private readonly scans = new Map<string, Promise<JournalIndex>>();
   private readonly emptySyncs = new Map<string, EmptySync>();
+  private readonly bootstrapPages = new Map<string, BootstrapPage>();
+  private readonly navigationPages = new Map<string, NavigationPage>();
   private readonly toolPositions = new Map<string, ToolPositions>();
   private readonly watchers = new Map<string, { path: string; listener: (current: Stats, previous: Stats) => void }>();
   private activeReads = 0;
@@ -400,6 +433,19 @@ export class NativeHistoryReader {
   private emptySyncHits = 0;
   private toolLookupScans = 0;
   private toolLookupHits = 0;
+  private bootstrapCacheHits = 0;
+  private navigationCacheHits = 0;
+  private bytesRead = 0;
+  private rangeReads = 0;
+  private readonly eventPositions = new Map<string, EventPosition>();
+  private readonly tailMappers = new Map<string, { sessionId: string; epoch: string; offset: number; mapper: NativeEventMapper }>();
+  private readonly navigationReader: NativeNavigationReader;
+  private readonly readBytes = async (file: FileHandle, buffer: Buffer, offset: number, length: number, position: number) => {
+    if (this.closed) throw new UnavailableJournal("Native history reader is closed");
+    const { bytesRead } = await file.read(buffer, offset, length, position);
+    this.bytesRead += bytesRead;
+    return bytesRead;
+  };
 
   constructor(options: NativeHistoryReaderOptions = {}) {
     this.home = options.copilotHome;
@@ -411,6 +457,14 @@ export class NativeHistoryReader {
     this.onChange = options.onChange;
     this.watchIntervalMs = options.watchIntervalMs ?? 500;
     this.maxConcurrentReads = options.maxConcurrentReads ?? 4;
+    this.navigationReader = new NativeNavigationReader({
+      secrets: this.secrets, decode: (file, range) => this.decodeRange(file, range),
+      range: (file, start, end) => forwardRange(file, start, end, this.readBytes, 8 * 1024 * 1024),
+      scan: async (file, start, end, visit) => (await this.scan(file, end,
+        (parsed, offset, length, digest) => visit(parsed, { offset, length }, digest), true,
+        { start, maxBytes: 8 * 1024 * 1024, maxRecords: 4096 })).indexedBytes,
+      remember: (context, range, digest, event) => this.rememberEvent(context.session, { historyEpoch: context.epoch }, range, digest, event),
+    });
     // maxIndexRecords is retained as a validated compatibility option. Streaming scans no longer
     // keep one index entry per event, or reject histories merely because they exceed that count.
     for (const limit of [options.maxRecordBytes ?? this.maxRecordBytes, options.maxIndexRecords ?? 1, this.maxCachedSessions, this.watchIntervalMs, this.maxConcurrentReads]) {
@@ -418,8 +472,27 @@ export class NativeHistoryReader {
     }
   }
 
+  async directoryState(nativeSessionId: string): Promise<"present" | "missing" | "unknown"> {
+    try {
+      if (!uuid.test(nativeSessionId)) return "unknown";
+      const root = copilotHome(this.home);
+      const stateRoot = join(root, "session-state");
+      await privateDirectory(root, "Copilot home");
+      await privateDirectory(stateRoot, "Copilot session-state directory");
+      try {
+        await privateDirectory(join(stateRoot, nativeSessionId), "Copilot session directory");
+        return "present";
+      } catch (error) {
+        if (error instanceof MissingJournal) return "missing";
+        throw error;
+      }
+    } catch { return "unknown"; }
+  }
+
   stats(): NativeHistoryStats {
     return {
+      bytesRead: this.bytesRead,
+      rangeReads: this.rangeReads,
       cachedSessions: this.indexes.size,
       coalescedScans: this.coalescedScans,
       completedScans: this.completedScans,
@@ -433,17 +506,27 @@ export class NativeHistoryReader {
       toolLookupScans: this.toolLookupScans,
       toolLookupHits: this.toolLookupHits,
       cachedToolPositions: [...this.toolPositions.values()].reduce((count, source) => count + source.entries.size, 0),
+      bootstrapCacheHits: this.bootstrapCacheHits,
+      cachedBootstrapPages: this.bootstrapPages.size,
+      navigationCacheHits: this.navigationCacheHits,
+      cachedNavigationPages: this.navigationPages.size,
     };
   }
 
   close(): void {
+    this.images.clear();
     this.closed = true;
     for (const watcher of this.watchers.values()) unwatchFile(watcher.path, watcher.listener);
     this.watchers.clear();
     this.indexes.clear();
     this.scans.clear();
     this.emptySyncs.clear();
+    this.bootstrapPages.clear();
+    this.navigationPages.clear();
     this.toolPositions.clear();
+    this.eventPositions.clear();
+    this.tailMappers.clear();
+    this.navigationReader.clear();
   }
 
   async toolDetails(nativeSessionId: string, toolCallId: string, agentId?: string): Promise<NativeToolDetailRecovery> {
@@ -471,15 +554,72 @@ export class NativeHistoryReader {
     this.beginRead();
     try {
       const reply = await this.withSource(session.nativeSessionId, query.historyEpoch, async (index, journal) => {
-        if ("options" in query && query.options.generation !== undefined &&
+        if (query.operation === "image") return this.images.read(journal.file, session.id, index.historyEpoch, index.indexedBytes, query);
+        if ("options" in query && "generation" in query.options && query.options.generation !== undefined &&
             query.options.generation !== `native:${index.historyEpoch}`) {
           throw new HistorySourceError("Bridge generations cannot be mapped to native history; reload without the generation filter", 409, "history_changed");
         }
         if (query.operation === "tool-details") {
           const allowed = await this.canReadToolDetails();
-          return this.readTool(session.nativeSessionId, journal, index, query.toolCallId, query.agentId, allowed);
+          return this.readTool(session.nativeSessionId, journal, index, query.toolCallId, query.agentId, allowed, query.eventId);
+        }
+        if (query.operation === "event" && query.sequence !== undefined) {
+          const offset = query.sequence - 1;
+          if (offset >= index.indexedBytes) throw new JournalChanged("Native message cursor is outside committed history");
+          if (offset) {
+            const previous = Buffer.alloc(1);
+            await this.readBytes(journal.file, previous, 0, 1, offset - 1);
+            if (previous[0] !== 10) throw new JournalChanged("Native message cursor is not a record boundary");
+          }
+          const end = await afterRecord(journal.file, query.sequence, index.indexedBytes, this.readBytes);
+          const range = { offset, length: end - offset - 1 };
+          const { parsed, digest } = await this.decodeRange(journal.file, range);
+          this.navigationReader.verify(session.id, index.historyEpoch, range, digest);
+          const event = parsed ? new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets).map(parsed.event, parsed.message) : undefined;
+          if (!event) throw new HistorySourceError("Event was not found in public history", 404);
+          if (event.id !== query.eventId) throw new JournalChanged("Native message cursor no longer matches its identity");
+          this.rememberEvent(session, index, range, digest, event);
+          return { sequence: query.sequence, event };
+        }
+        if (index.indexedBytes > RANGE_BYTES * 4) {
+          const context = { session, epoch: index.historyEpoch, end: index.indexedBytes, file: journal.file };
+          if (query.operation === "user-overview") return this.navigationReader.overview(context);
+          if (query.operation === "user-window") return this.navigationReader.window(context, query.options);
+          if (query.operation === "history" || query.operation === "user-messages" || query.operation === "search" ||
+              query.operation === "sync" && !query.options.q?.trim()) return this.readRange(session, query, index, journal);
+          if (query.operation === "event") {
+            const cached = this.eventPositions.get(JSON.stringify([session.id, query.eventId]));
+            if (cached?.historyEpoch === index.historyEpoch) {
+              const { parsed, digest } = await this.decodeRange(journal.file, cached);
+              if (digest !== cached.digest) throw new JournalChanged("Native message changed after paging");
+              if (!parsed) throw new JournalChanged("Native message is no longer present");
+              const mapped = new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets).map(parsed.event, parsed.message);
+              if (!mapped || mapped.id !== query.eventId) throw new JournalChanged("Native message identity changed");
+              mapped.data = { ...cached.metadata, ...mapped.data };
+              return { sequence: cached.offset + 1, event: mapped };
+            }
+          }
+        }
+        const navigationKey = query.operation === "user-overview" || query.operation === "user-window"
+          ? JSON.stringify([session.id, query.operation, "options" in query ? query.options : null]) : undefined;
+        const navigationCache = navigationKey === undefined ? undefined : this.navigationPages.get(navigationKey);
+        if (navigationCache && journal.signature === index.signature && navigationCache.historyEpoch === index.historyEpoch &&
+            navigationCache.indexedBytes === index.indexedBytes && navigationCache.digest === index.digest) {
+          this.navigationPages.delete(navigationKey!);
+          this.navigationPages.set(navigationKey!, navigationCache);
+          this.navigationCacheHits++;
+          return structuredClone(navigationCache.data);
         }
         const emptyQuery = query.operation === "sync" ? JSON.stringify(query) : undefined;
+        const bootstrapQuery = query.operation === "sync" && query.options.tail ? JSON.stringify(query.options) : undefined;
+        const bootstrap = bootstrapQuery === undefined ? undefined : this.bootstrapPages.get(session.id);
+        if (bootstrap && bootstrap.query === bootstrapQuery && journal.signature === index.signature &&
+            bootstrap.historyEpoch === index.historyEpoch && bootstrap.indexedBytes === index.indexedBytes && bootstrap.digest === index.digest) {
+          this.bootstrapPages.delete(session.id);
+          this.bootstrapPages.set(session.id, bootstrap);
+          this.bootstrapCacheHits++;
+          return structuredClone(bootstrap.data);
+        }
         const cached = emptyQuery === undefined ? undefined : this.emptySyncs.get(session.nativeSessionId);
         // A file changed between ensureIndex and this open still needs a full prefix comparison.
         if (cached && cached.query === emptyQuery && journal.signature === index.signature &&
@@ -490,13 +630,15 @@ export class NativeHistoryReader {
         const mapper = new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
         const budget = query.operation === "sync" ? Math.floor((HISTORY_REPLY_BUDGET - 4096) / 3) : HISTORY_REPLY_BUDGET - 4096;
         const collectors: PageCollector[] = [];
+        const navigation = query.operation === "user-overview" || query.operation === "user-window"
+          ? new UserNavigationCollector(query.operation === "user-window" ? query.options : undefined) : undefined;
         if (query.operation === "history") collectors.push(new PageCollector(query.options, budget));
         else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...query.options, view: "user", compact: true, visible: true }, budget, true));
         else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
         else if (query.operation === "sync") {
           const limit = query.options.limit ?? 200;
-          collectors.push(new PageCollector({ after: query.options.after, limit, compact: true, visible: true }, budget));
-          collectors.push(new PageCollector({ after: query.options.usersAfter, limit, view: "user", compact: true, visible: true }, budget, true));
+          collectors.push(new PageCollector({ after: query.options.after, tail: query.options.tail === true, limit, compact: true, visible: true }, budget));
+          collectors.push(new PageCollector({ after: query.options.usersAfter, tail: query.options.tail === true, limit, view: "user", compact: true, visible: true }, budget, true));
           if (query.options.q?.trim()) collectors.push(searchCollector({ q: query.options.q, after: query.options.searchAfter ?? 0, limit }, budget));
         }
         let selected: StoredEvent | undefined;
@@ -518,6 +660,7 @@ export class NativeHistoryReader {
             projection.compactEvent.data.fullContentLength = event.data.fullContentLength;
           }
           const stored = { sequence: offset + 1, event: projection.event };
+          if (navigation && projection.isUserIndex) navigation.add(stored, projection.publicText);
           if (projection.visible) highWatermark = stored.sequence;
           if (query.operation === "event" && event.id === query.eventId) {
             if (selected) throw new UnavailableJournal("Native event ID is ambiguous");
@@ -525,7 +668,18 @@ export class NativeHistoryReader {
           }
           for (const collector of collectors) collector.add(stored, projection);
         });
-        if (scanned.digest !== index.digest) throw new JournalChanged("Native history changed during projection");
+        if (index.fullDigest && scanned.digest !== index.fullDigest) throw new JournalChanged("Native history changed during projection");
+        index.fullDigest = scanned.digest;
+        if (navigation && navigationKey !== undefined) {
+          const result = query.operation === "user-overview" ? navigation.overview(highWatermark) : navigation.window(highWatermark);
+          this.navigationPages.delete(navigationKey);
+          this.navigationPages.set(navigationKey, {
+            nativeSessionId: session.nativeSessionId, historyEpoch: index.historyEpoch, indexedBytes: index.indexedBytes,
+            digest: index.digest, query: navigationKey, data: structuredClone(result),
+          });
+          while (this.navigationPages.size > 8) this.navigationPages.delete(this.navigationPages.keys().next().value!);
+          return result;
+        }
         if (query.operation === "event") {
           if (!selected) throw new HistorySourceError("Event was not found in native history", 404);
           return selected;
@@ -536,6 +690,15 @@ export class NativeHistoryReader {
             ...(collectors[2] ? { search: collectors[2].page() } : {}), highWatermark,
           };
           const current = this.indexes.get(session.nativeSessionId);
+          if (bootstrapQuery !== undefined && current?.historyEpoch === index.historyEpoch && current.digest === index.digest &&
+              current.indexedBytes === index.indexedBytes) {
+            this.bootstrapPages.delete(session.id);
+            this.bootstrapPages.set(session.id, {
+              nativeSessionId: session.nativeSessionId, historyEpoch: index.historyEpoch,
+              indexedBytes: index.indexedBytes, digest: index.digest, query: bootstrapQuery, data: structuredClone(result),
+            });
+            while (this.bootstrapPages.size > maxBootstrapPages) this.bootstrapPages.delete(this.bootstrapPages.keys().next().value!);
+          }
           if (emptyQuery !== undefined && current?.historyEpoch === index.historyEpoch && current.digest === index.digest &&
               current.indexedBytes === index.indexedBytes && !result.events.events.length && !result.users.messages.length &&
               !result.search?.events.length && !result.events.hasMore && !result.users.hasMore && !result.search?.hasMore) {
@@ -555,6 +718,126 @@ export class NativeHistoryReader {
     } finally { this.activeReads--; }
   }
 
+  private async decodeRange(file: FileHandle, range: RecordRange, binary?: NativeBinaryRead) {
+    const decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets, binary);
+    const digest = createHash("sha256"), buffer = Buffer.alloc(readChunkBytes);
+    try {
+      for (let position = 0; position < range.length;) {
+        const count = await this.readBytes(file, buffer, 0, Math.min(buffer.length, range.length - position), range.offset + position);
+        if (!count) throw new JournalChanged();
+        const part = buffer.subarray(0, count);
+        digest.update(part); await decoder.write(part);
+        position += count;
+        if (position % yieldEveryBytes < count) await yieldTurn();
+      }
+      const parsed = await decoder.finish();
+      this.observeDecoder(decoder);
+      return { parsed, digest: digest.digest("hex") };
+    } finally { await decoder.discard(); }
+  }
+
+  private rememberEvent(session: Session, index: Pick<JournalIndex, "historyEpoch">, range: RecordRange, digest: string, event: StoredEvent["event"]) {
+    const key = JSON.stringify([session.id, event.id]), previous = this.eventPositions.get(key);
+    if (previous?.historyEpoch === index.historyEpoch) {
+      if (previous.offset !== range.offset || previous.length !== range.length || previous.digest !== digest) {
+        throw new JournalChanged("Previously read native event changed");
+      }
+      event.data = { ...previous.metadata, ...event.data };
+    }
+    const metadata: Record<string, unknown> = {};
+    for (const name of ["user", "model", "modelName", "agentId", "agentName", "agentDisplayName", "agentDescription", "parentId", "parentToolCallId", "toolCallId"]) {
+      if (event.data[name] !== undefined) metadata[name] = event.data[name];
+    }
+    this.eventPositions.delete(key);
+    this.eventPositions.set(key, { ...range, id: event.id, type: event.type, digest, metadata, nativeSessionId: session.nativeSessionId, historyEpoch: index.historyEpoch });
+    while (this.eventPositions.size > 512) this.eventPositions.delete(this.eventPositions.keys().next().value!);
+  }
+
+  private async readRange(session: Session, query: Extract<HistoryQuery, { operation: "history" | "user-messages" | "search" | "sync" }>, index: JournalIndex, journal: JournalHandle) {
+    const options: HistoryOptions = query.operation === "sync"
+      ? { after: Math.min(query.options.after ?? 0, query.options.usersAfter ?? 0), ...(query.options.tail ? { tail: true } : {}) }
+      : query.options;
+    const reversed = options.tail === true || options.before !== undefined ||
+      query.operation === "search" && options.tail === undefined && options.after === undefined;
+    const highWatermark = Math.min(index.indexedBytes, options.snapshot ?? index.indexedBytes);
+    const end = options.snapshot === undefined ? index.indexedBytes : await afterRecord(journal.file, options.snapshot, index.indexedBytes, this.readBytes);
+    const range = reversed
+      ? await backwardRange(journal.file, options.before === undefined ? end :
+        await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes)
+      : await forwardRange(journal.file, await afterRecord(journal.file, options.after ?? 0, end, this.readBytes), end, this.readBytes);
+    this.rangeReads++;
+    let cachedMapper: { offset: number; mapper: NativeEventMapper } | undefined;
+    for (const candidate of this.tailMappers.values()) {
+      if (candidate.sessionId === session.id && candidate.epoch === index.historyEpoch && candidate.offset <= range.from &&
+          range.from - candidate.offset <= RANGE_BYTES && (!cachedMapper || candidate.offset > cachedMapper.offset)) cachedMapper = candidate;
+    }
+    const mapper = cachedMapper ? cachedMapper.mapper.fork() : new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
+    if (cachedMapper) {
+      let cursor = cachedMapper.offset;
+      while (cursor < range.from) {
+        const context = await forwardRange(journal.file, cursor, range.from, this.readBytes);
+        for (const position of context.records) {
+          const { parsed } = await this.decodeRange(journal.file, position);
+          if (parsed) mapper.map(parsed.event, parsed.message);
+        }
+        if (context.to <= cursor) throw new JournalChanged("Native context cursor did not advance");
+        cursor = context.to;
+      }
+    } else if (range.from > 0) {
+      const context = await backwardRange(journal.file, range.from, this.readBytes, 256 * 1024, false);
+      for (const position of context.records) {
+        const { parsed } = await this.decodeRange(journal.file, position);
+        if (parsed) mapper.map(parsed.event, parsed.message);
+      }
+    }
+    const rememberMapper = (offset: number, value: NativeEventMapper) => {
+      const key = JSON.stringify([session.id, offset]);
+      this.tailMappers.delete(key);
+      this.tailMappers.set(key, { sessionId: session.id, epoch: index.historyEpoch, offset, mapper: value });
+      while (this.tailMappers.size > 4) this.tailMappers.delete(this.tailMappers.keys().next().value!);
+    };
+    rememberMapper(range.from, mapper.fork());
+    const budget = query.operation === "sync" ? Math.floor((HISTORY_REPLY_BUDGET - 4096) / 3) : HISTORY_REPLY_BUDGET - 4096;
+    const collectors: PageCollector[] = [];
+    if (query.operation === "sync") {
+      collectors.push(new PageCollector({ after: query.options.after, tail: query.options.tail === true, limit: query.options.limit ?? 200, compact: true, visible: true }, budget));
+      collectors.push(new PageCollector({ after: query.options.usersAfter, tail: query.options.tail === true, limit: query.options.limit ?? 200, view: "user", compact: true, visible: true }, budget, true));
+    } else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...options, view: "user", compact: true, visible: true }, budget, true));
+    else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
+    else collectors.push(new PageCollector(options, budget));
+    for (const position of range.records) {
+      const { parsed, digest } = await this.decodeRange(journal.file, position);
+      if (!parsed) continue;
+      this.navigationReader.verify(session.id, index.historyEpoch, position, digest);
+      const event = mapper.map(parsed.event, parsed.message);
+      if (!event) continue;
+      this.rememberEvent(session, index, position, digest, event);
+      const projection = projectEvent(event);
+      if ((event.type === "user.message" || event.type === "assistant.message") && event.data.contentTruncated === true) {
+        projection.compactEvent.data.contentTruncated = true;
+        projection.compactEvent.data.fullContentLength = event.data.fullContentLength;
+        if (parsed.message?.hasText && !projection.visible) {
+          projection.visible = true; projection.publicText = "[Truncated message]";
+          projection.searchText = ""; projection.isUserIndex = isUserMessage(event);
+        }
+      }
+      for (const collector of collectors) collector.add({ sequence: position.offset + 1, event }, projection);
+    }
+    rememberMapper(range.to, mapper);
+    const finish = <T extends HistoryPage | UserMessagesPage>(page: T, after = options.after ?? 0): T => ({
+      ...page, highWatermark,
+      cursor: reversed ? page.cursor : page.hasMore ? page.cursor : Math.max(after, Math.min(range.to, highWatermark)),
+      hasEarlier: page.hasEarlier || range.from > 0,
+      hasMore: !reversed && (page.hasMore || range.to < end && after < highWatermark),
+      scanBefore: reversed && !page.hasEarlier ? range.from + 1 : page.oldestCursor ?? range.from + 1,
+    });
+    if (query.operation === "sync") return {
+      events: finish(collectors[0]!.page(), query.options.after ?? 0),
+      users: finish(collectors[1]!.userPage(), query.options.usersAfter ?? 0), highWatermark,
+    };
+    return query.operation === "user-messages" ? finish(collectors[0]!.userPage()) : finish(collectors[0]!.page());
+  }
+
   private beginRead(): void {
     if (this.closed) throw new HistorySourceError("Native history reader is closed", 502);
     if (this.activeReads >= this.maxConcurrentReads) throw new HistorySourceError("Native history is busy; retry shortly", 429, "history_busy");
@@ -564,6 +847,7 @@ export class NativeHistoryReader {
   private sourceError(error: unknown): HistorySourceError {
     if (error instanceof HistorySourceError) return error;
     if (error instanceof JournalChanged) return new HistorySourceError("Native history changed while reading; reload history", 409, "history_changed");
+    if (error instanceof MissingJournalFile) return new HistorySourceError(error.message, 502, "history_missing");
     if (error instanceof MissingJournal || error instanceof UnavailableJournal) return new HistorySourceError(error.message.slice(0, 1024), 502);
     if (error instanceof NativeJsonLimitError) return new HistorySourceError(error.message, 502);
     if (error instanceof SyntaxError) return new HistorySourceError("Native history contains invalid JSON", 502);
@@ -595,15 +879,17 @@ export class NativeHistoryReader {
       try {
         if (!sameIdentity(index.identity, journal.identity) || journal.size < index.observedBytes) throw new JournalChanged();
         const data = await read(index, journal);
-        await this.verifySnapshot(journal, index.indexedBytes, index.digest);
+        await this.verifySnapshot(journal, index);
         return { historyEpoch: index.historyEpoch, data };
       } catch (error) {
         if ((error instanceof SyntaxError || error instanceof NativeJsonLimitError) &&
             signature(await journal.file.stat()) !== journal.signature) {
+          epochGuards.delete(journal.path);
           this.forget(nativeSessionId);
           throw new JournalChanged("Native history changed during decoding");
         }
         if (!(error instanceof JournalChanged)) throw error;
+        epochGuards.delete(journal.path);
         this.forget(nativeSessionId);
         if (expectedEpoch !== undefined || attempt === 1) throw error;
       } finally { await journal.file.close(); }
@@ -638,19 +924,22 @@ export class NativeHistoryReader {
         this.remember(nativeSessionId, previous);
         return previous;
       }
-      const scanned = await this.scan(journal.file, journal.size, undefined, previous?.indexedBytes);
-      await this.verifySnapshot(journal, scanned.indexedBytes, scanned.digest);
+      const compatible = previous && sameIdentity(previous.identity, journal.identity) && journal.size >= previous.observedBytes &&
+        (journal.size > previous.observedBytes || previous.indexedBytes <= 8192) &&
+        await verifyGuards(journal.file, previous.guards, this.readBytes);
+      const indexedBytes = await committedEnd(journal.file, journal.size, this.readBytes);
+      const anchors = await guards(journal.file, indexedBytes, this.readBytes);
       if (epochGuards.get(journal.path)?.historyEpoch !== previous?.historyEpoch) {
         throw new JournalChanged("Native integrity guard changed during scan");
       }
-      const unchangedPrefix = previous && sameIdentity(previous.identity, journal.identity) &&
-        journal.size >= previous.observedBytes && scanned.indexedBytes >= previous.indexedBytes &&
-        scanned.prefixDigest === previous.digest;
+      const unchangedPrefix = compatible && indexedBytes >= previous.indexedBytes;
       const index: JournalIndex = {
         path: journal.path, identity: journal.identity, signature: journal.signature,
-        indexedBytes: scanned.indexedBytes, observedBytes: journal.size, digest: scanned.digest,
+        indexedBytes, observedBytes: journal.size, guards: anchors,
+        digest: createHash("sha256").update(JSON.stringify([indexedBytes, anchors])).digest("hex"),
         historyEpoch: unchangedPrefix ? previous.historyEpoch : randomUUID(),
       };
+      await this.verifySnapshot(journal, index);
       if (this.closed) throw new UnavailableJournal("Native history reader is closed");
       this.remember(nativeSessionId, index);
       this.completedScans++;
@@ -666,7 +955,7 @@ export class NativeHistoryReader {
     }
   }
 
-  private async verifySnapshot(journal: JournalHandle, indexedBytes: number, digest: string): Promise<void> {
+  private async verifySnapshot(journal: JournalHandle, index: JournalIndex): Promise<void> {
     const unchangedFile = (info: Stats, minimumSize: number) => {
       if (!info.isFile() || info.isSymbolicLink() || !sameIdentity(journal.identity, fileIdentity(info)) || info.size < minimumSize) {
         throw new JournalChanged();
@@ -676,46 +965,35 @@ export class NativeHistoryReader {
     const current = await lstat(journal.path);
     unchangedFile(current, journal.size);
     if (signature(current) === journal.signature) return;
-    // A writer may flush new records while we read. Validate the captured complete prefix,
-    // rather than treating an append's mtime/size changes as a new native incarnation.
-    const hash = createHash("sha256");
-    const chunk = Buffer.alloc(readChunkBytes);
-    let position = 0;
-    let processedSinceYield = 0;
-    while (position < indexedBytes) {
-      if (this.closed) throw new UnavailableJournal("Native history reader is closed");
-      const { bytesRead } = await journal.file.read(chunk, 0, Math.min(chunk.length, indexedBytes - position), position);
-      if (!bytesRead) throw new JournalChanged();
-      hash.update(chunk.subarray(0, bytesRead));
-      position += bytesRead;
-      processedSinceYield += bytesRead;
-      if (processedSinceYield >= yieldEveryBytes) { processedSinceYield = 0; await yieldTurn(); }
-    }
-    if (hash.digest("hex") !== digest) throw new JournalChanged("Native history snapshot prefix changed");
+    if (current.size === journal.size && index.indexedBytes > 8192 ||
+        !await verifyGuards(journal.file, index.guards, this.readBytes)) throw new JournalChanged("Native history snapshot changed");
     unchangedFile(await lstat(journal.path), current.size);
   }
 
   private async scan(
     file: FileHandle, to: number,
-    visit?: (record: ParsedNativeRecord, offset: number, length: number, digest: string) => void,
-    prefixBytes?: number,
-  ): Promise<{ indexedBytes: number; digest: string; prefixDigest?: string }> {
-    let position = 0;
-    let indexedBytes = 0;
-    let recordStart = 0;
+    visit: (record: ParsedNativeRecord, offset: number, length: number, digest: string) => void,
+    recordDigests = false,
+    bounds?: { start: number; maxBytes: number; maxRecords: number },
+  ): Promise<{ indexedBytes: number; digest: string }> {
+    const start = bounds?.start ?? 0;
+    let position = start;
+    let indexedBytes = start;
+    let recordStart = start;
     let recordLength = 0;
+    let records = 0;
     let processedSinceYield = 0;
     const chunk = Buffer.alloc(readChunkBytes);
     const digest = createHash("sha256");
-    let recordDigest = createHash("sha256");
+    let recordDigest = recordDigests ? createHash("sha256") : undefined;
     let committedDigest = digest.copy().digest("hex");
-    let prefixDigest = prefixBytes === 0 ? digest.copy().digest("hex") : undefined;
-    let decoder = new NativeRecordDecoder(this.maxRecordBytes, visit !== undefined, false, this.secrets);
+    let decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets);
     try {
       while (position < to) {
         if (this.closed) throw new UnavailableJournal("Native history reader is closed");
-        const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, to - position), position);
+        const bytesRead = await this.readBytes(file, chunk, 0, Math.min(chunk.length, to - position), position);
         if (bytesRead === 0) throw new JournalChanged();
+        const lastNewline = chunk.lastIndexOf(0x0a, bytesRead - 1);
         let from = 0;
         while (from < bytesRead) {
           const found = chunk.indexOf(0x0a, from);
@@ -723,7 +1001,7 @@ export class NativeHistoryReader {
           const end = newline < 0 ? bytesRead : newline;
           const part = chunk.subarray(from, end);
           digest.update(part);
-          recordDigest.update(part);
+          recordDigest?.update(part);
           recordLength += part.length;
           await decoder.write(part);
           if (newline >= 0) {
@@ -731,13 +1009,15 @@ export class NativeHistoryReader {
             this.observeDecoder(decoder);
             digest.update(chunk.subarray(newline, newline + 1));
             indexedBytes = position + newline + 1;
-            committedDigest = digest.copy().digest("hex");
-            if (indexedBytes === prefixBytes) prefixDigest = committedDigest;
-            if (parsed && visit) visit(parsed, recordStart, recordLength, recordDigest.digest("hex"));
+            records++;
+            const stop = bounds && (indexedBytes - start >= bounds.maxBytes || records >= bounds.maxRecords);
+            if (newline === lastNewline || stop) committedDigest = digest.copy().digest("hex");
+            if (parsed) visit(parsed, recordStart, recordLength, recordDigest?.digest("hex") ?? "");
+            if (stop) return { indexedBytes, digest: committedDigest };
             recordStart = indexedBytes;
             recordLength = 0;
-            recordDigest = createHash("sha256");
-            decoder = new NativeRecordDecoder(this.maxRecordBytes, visit !== undefined, false, this.secrets);
+            recordDigest = recordDigests ? createHash("sha256") : undefined;
+            decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets);
           }
           from = end + (newline < 0 ? 0 : 1);
         }
@@ -749,7 +1029,7 @@ export class NativeHistoryReader {
         }
       }
       this.observeDecoder(decoder);
-      return { indexedBytes, digest: committedDigest, ...(prefixDigest === undefined ? {} : { prefixDigest }) };
+      return { indexedBytes, digest: committedDigest };
     } finally {
       await decoder.discard();
     }
@@ -769,7 +1049,7 @@ export class NativeHistoryReader {
     try {
       for (let position = 0; position < record.length;) {
         if (this.closed) throw new UnavailableJournal("Native history reader is closed");
-        const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, record.length - position), record.offset + position);
+        const bytesRead = await this.readBytes(file, chunk, 0, Math.min(chunk.length, record.length - position), record.offset + position);
         if (!bytesRead) throw new JournalChanged("Native history journal changed while reading");
         digest.update(chunk.subarray(0, bytesRead));
         await decoder.write(chunk.subarray(0, bytesRead));
@@ -788,17 +1068,37 @@ export class NativeHistoryReader {
     } finally { await decoder.discard(); }
   }
 
-  private async readTool(nativeSessionId: string, journal: JournalHandle, index: JournalIndex, toolCallId: string, agentId: string | undefined, allowed: boolean): Promise<HistoryToolResult> {
+  private async readTool(nativeSessionId: string, journal: JournalHandle, index: JournalIndex, toolCallId: string, agentId: string | undefined, allowed: boolean, eventId?: string): Promise<HistoryToolResult> {
     if (!text(toolCallId, 256) || (agentId !== undefined && !text(agentId, 256))) throw new UnavailableJournal("Tool call identifier is invalid");
     const key = JSON.stringify([toolCallId, agentId ?? null]);
     let positions = this.toolPositions.get(nativeSessionId);
-    const cached = positions?.historyEpoch === index.historyEpoch && positions.digest === index.digest &&
+    let cached = positions?.historyEpoch === index.historyEpoch && positions.digest === index.digest &&
       positions.indexedBytes === index.indexedBytes && journal.signature === index.signature ? positions.entries.get(key) : undefined;
+    if (eventId) {
+      const candidates = [...this.eventPositions.values()].filter(position => position.nativeSessionId === nativeSessionId &&
+        position.historyEpoch === index.historyEpoch && position.metadata.toolCallId === toolCallId &&
+        toolEventTypes.has(position.type) && (agentId === undefined || position.metadata.agentId === agentId));
+      const anchor = candidates.find(position => position.id === eventId);
+      if (anchor) {
+        const sameScope = candidates.filter(position => position.metadata.agentId === anchor.metadata.agentId &&
+          position.metadata.parentToolCallId === anchor.metadata.parentToolCallId);
+        const start = sameScope.filter(position => position.type === "tool.execution_start");
+        const complete = sameScope.filter(position => position.type === "tool.execution_complete");
+        if (start.length === 1 && complete.length === 1 && start[0]!.offset < complete[0]!.offset) {
+          const record = (value: EventPosition): IndexedRecord => ({
+            type: value.type as ToolEventType, offset: value.offset, length: value.length, digest: value.digest, toolCallId,
+            ...(typeof value.metadata.agentId === "string" ? { agentId: value.metadata.agentId } : {}),
+            ...(typeof value.metadata.parentToolCallId === "string" ? { parentToolCallId: value.metadata.parentToolCallId } : {}),
+          });
+          cached = { start: record(start[0]!), complete: record(complete[0]!) };
+        }
+      }
+    }
     let entry: ToolEntry;
-    if (cached && positions) {
+    if (cached) {
       entry = cached;
-      positions.entries.delete(key);
-      positions.entries.set(key, cached);
+      positions?.entries.delete(key);
+      positions?.entries.set(key, cached);
       this.toolLookupHits++;
     } else {
       entry = {};
@@ -816,8 +1116,9 @@ export class NativeHistoryReader {
         const field = record.type === "tool.execution_start" ? "start" : "complete";
         if (entry[field]) entry.duplicate = true;
         else entry[field] = record;
-      });
-      if (scanned.digest !== index.digest) throw new JournalChanged();
+      }, true);
+      if (index.fullDigest && scanned.digest !== index.fullDigest) throw new JournalChanged();
+      index.fullDigest = scanned.digest;
       if (ambiguous) return { status: "unavailable", tool: null, error: "Tool call ID is ambiguous across agents; specify agentId" };
       if (entry.duplicate) return { status: "unavailable", tool: null, error: "Tool call ID appears multiple times in native history" };
       if (!entry.start && !entry.complete) return { status: "missing", tool: null, error: "Tool call was not found in native history" };
@@ -833,6 +1134,9 @@ export class NativeHistoryReader {
     }
     const start = entry.start ? await this.readJsonRecord(journal.file, entry.start, allowed) : undefined;
     const complete = entry.complete ? await this.readJsonRecord(journal.file, entry.complete, allowed) : undefined;
+    if (eventId && start?.event.id !== eventId && complete?.event.id !== eventId) {
+      throw new HistorySourceError("Tool event does not match the selected record", 404);
+    }
     const details = allowed ? mergeDetails(toolCallId, start?.event, complete?.event, this.secrets) : { toolCallId, detailsCaptured: false };
     if (allowed) {
       details.detailsTruncated ||= start?.detailsTruncated === true || complete?.detailsTruncated === true;
@@ -874,6 +1178,8 @@ export class NativeHistoryReader {
     this.indexes.delete(key);
     this.emptySyncs.delete(key);
     this.toolPositions.delete(key);
+    for (const [id, page] of this.bootstrapPages) if (page.nativeSessionId === key) this.bootstrapPages.delete(id);
+    for (const [id, page] of this.navigationPages) if (page.nativeSessionId === key) this.navigationPages.delete(id);
     const watcher = this.watchers.get(key);
     if (watcher) unwatchFile(watcher.path, watcher.listener);
     this.watchers.delete(key);

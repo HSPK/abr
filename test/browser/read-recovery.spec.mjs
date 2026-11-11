@@ -22,6 +22,7 @@ async function login(page, kind) {
 async function retryControl(page, kind) {
   if (kind === "tool") {
     await page.locator("#events .tool-badge").first().click();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
     return page.getByRole("button", { name: "Retry details", exact: true });
   }
   return page.locator(".message-detail-retry");
@@ -33,6 +34,30 @@ async function recovered(page, kind) {
     await page.locator("#tool-dialog-close").click();
   }
 }
+
+test("a missing first journal explains initialization without blocking input and recovers after history appears", async ({ page, request }) => {
+  await control(request, "reset");
+  let missing = true;
+  await page.route(`**/api/sessions/${encodeURIComponent(DOCS)}/**`, route =>
+    missing && /\/(?:sync|bootstrap|events|user-messages|user-overview|user-window)$/.test(new URL(route.request().url()).pathname)
+      ? route.fulfill({ status: 502, json: { code: "history_missing", error: "Native history journal is missing" } })
+      : route.continue());
+  await login(page, "message");
+  await expect(page.locator("#history-source-notice")).toContainText("New sessions record history after the first message.");
+  await expect(page.locator("#events")).not.toContainText("Documentation build is complete");
+  await page.locator("#message").fill("First message for a new session");
+  await page.locator("#message").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const command = (await control(request, "commands")).commands[0];
+  missing = false;
+  await control(request, "events", { id: DOCS, type: "user.message", data: {
+    content: command.text, messageId: `native-${command.id}`,
+  } });
+  await control(request, "events", { id: DOCS, type: "assistant.message", data: { content: "First journal reply", phase: "final_answer" } });
+  await expect(page.locator("#history-source-notice")).toBeHidden();
+  await expect(page.locator("#events")).toContainText("First journal reply");
+  expect((await control(request, "commands")).commands).toHaveLength(1);
+});
 
 for (const width of [1440, 390]) {
   test.describe(`detail read recovery at ${width}px`, () => {
@@ -89,7 +114,10 @@ for (const kind of ["message", "tool"]) {
           : { code: "history_unavailable", error: "Native source unavailable." },
       }));
       await login(page, kind);
-      if (kind === "tool") await page.locator("#events .tool-badge").first().click();
+      if (kind === "tool") {
+        await page.locator("#events .tool-badge").first().click();
+        await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
+      }
       if (failure === "auth") {
         await expect(page.locator("#auth-screen")).toBeVisible();
         await expect(page.locator("#app")).toBeHidden();

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanText, filterSessions, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, toolColor, mergeToolView } from "../../web/model.js";
-import { OrderedWindow } from "../../web/timeline-state.js";
+import { cleanText, filterSessions, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
+import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
   id, title: id, nativeSessionId: id, machineId: "machine-a", generation: "g", cwd: "/workspace/payments",
@@ -9,6 +9,93 @@ const session = (id, changes = {}) => ({
   capabilities: { read: true, prompt: true, terminal: false, interrupt: true }, ...changes,
 });
 const entry = (sequence, type = "assistant.message") => ({ sequence, event: { type, data: { content: `event ${sequence}` } } });
+
+test("project groups trim only shared directory segments and retain machine identity and original sessions", () => {
+  const first = session("first", { cwd: "/home/dev/projects/rl-bridge", machineName: "one" });
+  const second = session("second", { cwd: "/home/dev/work/code/rl-bridge", machineName: "one" });
+  const same = session("same", { cwd: first.cwd + "/", machineName: "one" });
+  const groups = [...groupSessionProjects([first, second, same]).values()];
+  assert.deepEqual(groups.map(group => group.label), ["projects/rl-bridge", "work/code/rl-bridge"]);
+  assert.equal(groups[0].sessions[0], first);
+  assert.equal(groups[0].sessions[1], same);
+  assert.equal(groups[0].path, first.cwd);
+  const hosts = [...groupSessionProjects([first, { ...first, id: "other", machineId: "other-machine" }]).values()];
+  assert.equal(hosts.length, 2);
+  assert.deepEqual(hosts.map(group => group.label), ["rl-bridge", "rl-bridge"]);
+  const drives = [...groupSessionProjects([session("c", { cwd: "C:\\work\\repo" }), session("d", { cwd: "D:\\work\\repo" })]).values()];
+  assert.deepEqual(drives.map(group => group.label), ["C:/work/repo", "D:/work/repo"]);
+});
+
+test("session indicators distinguish activity and drafts while prioritizing human intervention", () => {
+  const working = { status: "Working", statusTone: "active", draftState: "" };
+  assert.deepEqual(sessionIndicator(working), { state: "working", label: "Working" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Idle", statusTone: "idle" }), { state: "idle", label: "Idle" });
+  assert.deepEqual(sessionIndicator({ ...working, draftState: "draft" }), { state: "draft", label: "Draft" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Input required", statusTone: "warn", draftState: "draft" }), { state: "attention", label: "Input required" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Offline", statusTone: "offline" }), { state: "offline", label: "Offline" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Unknown", statusTone: "unknown" }), { state: "unknown", label: "Unknown" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Completed (unread)", statusTone: "unread", draftState: "draft" }),
+    { state: "unread", label: "Completed (unread)" });
+});
+
+test("orange completion status requires an unread completed reply and never overrides active work or attention", () => {
+  const completed = session("completed", { unread: true, lastResponse: { id: "reply", completed: true } });
+  assert.deepEqual(sessionStatus(completed), { label: "Completed (unread)", tone: "unread" });
+  assert.equal(sessionStatus({ ...completed, activity: "unknown" }).tone, "unread");
+  assert.equal(sessionStatus({ ...completed, unread: false }).tone, "idle");
+  assert.equal(sessionStatus({ ...completed, lastResponse: { id: "reply", completed: false } }).tone, "idle");
+  assert.equal(sessionStatus({ ...completed, activity: "running" }).tone, "active");
+  assert.equal(sessionStatus({ ...completed, pendingInteractions: 1 }).tone, "warn");
+  assert.equal(sessionStatus({ ...completed, activity: "waiting_permission" }).tone, "warn");
+  assert.equal(sessionStatus({ ...completed, connected: false }).tone, "offline");
+});
+
+test("connected unknown activity displays idle without overriding attention or recorded activity", () => {
+  const connected = session("connected", { activity: "unknown" });
+  assert.deepEqual(sessionStatus(connected), { label: "Idle", tone: "idle" });
+  assert.equal(connected.activity, "unknown");
+  assert.deepEqual(sessionStatus({ ...connected, connected: false }), { label: "Offline", tone: "offline" });
+  assert.deepEqual(sessionStatus({ ...connected, pendingInteractions: 1 }), { label: "Input required", tone: "warn" });
+  assert.deepEqual(sessionStatus({ ...connected, activity: "running" }), { label: "Working", tone: "active" });
+  assert.deepEqual(sessionStatus({ ...connected, activity: "waiting_permission" }), { label: "Approval required", tone: "warn" });
+});
+
+test("manual unread can mark an idle session without inventing a completed reply", () => {
+  const manual = session("manual", { unread: true, manualUnread: true });
+  assert.deepEqual(sessionStatus(manual), { label: "Unread", tone: "unread" });
+  assert.equal(sessionStatus({ ...manual, activity: "running" }).tone, "active");
+  assert.equal(sessionStatus({ ...manual, pendingInteractions: 1 }).tone, "warn");
+});
+
+test("missing-directory siblings leave list counts and search while canonical session objects remain available", () => {
+  const old = session("old", { connected: false, nativeDirectory: "missing" });
+  const live = session("live", { nativeDirectory: "present" });
+  const archived = session("archived", { connected: false, nativeDirectory: "present" });
+  const sessions = [old, live, archived];
+  const inventory = new SessionInventory(sessions);
+  assert.deepEqual(inventory.view().sessions.map(s => s.id), ["archived", "live"]);
+  assert.equal(inventory.view().counts.total, 2);
+  assert.equal(inventory.machineGroups[0].sessions, 2);
+  assert.deepEqual(inventory.filter({ query: "old" }), []);
+  assert.equal(inventory.view(true).counts.total, 2);
+  assert.equal(sessions[0], old);
+  assert.equal(new SessionInventory([old, { ...live, connected: false }]).view().counts.total, 2);
+  const gone = session("gone", { connected: false, pid: 999, processState: "missing" });
+  assert.equal(new SessionInventory([gone, live]).view().counts.total, 1);
+  assert.equal(new SessionInventory([{ ...gone, processState: "unknown" }, live]).view().counts.total, 2);
+});
+
+test("project group order is natural name order, independent of session activity and insertion order", () => {
+  const items = [
+    session("working", { cwd: "/work/zebra", activity: "running" }),
+    session("idle", { cwd: "/work/alpha", activity: "idle" }),
+    session("two", { cwd: "/work/project2" }),
+    session("ten", { cwd: "/work/project10" }),
+  ];
+  const names = entries => [...groupSessionProjects(entries).values()].map(group => group.label);
+  assert.deepEqual(names(items), ["alpha", "project2", "project10", "zebra"]);
+  assert.deepEqual(names([...items].reverse()), names(items));
+});
 
 test("machine inventory counts primary observations without inferring daemon connectivity", () => {
   const inventory = [
@@ -25,17 +112,6 @@ test("machine inventory counts primary observations without inferring daemon con
 
 test("legacy terminal snapshots are not presented as conversation messages", () => {
   assert.deepEqual(projectTimeline([entry(1, "terminal.snapshot")]), []);
-});
-
-test("tool pill colors are stable by tool identity, not call order or lifecycle status", () => {
-  const names = ["view", "bash", "glob", "apply_patch", "task", "rg", "web_fetch", "web_search"];
-  assert.equal(new Set(names.map(toolColor)).size, 8);
-  assert.equal(toolColor(" VIEW "), toolColor("functions.view"));
-  const custom = "mcp__github__search_code";
-  const first = toolColor(custom);
-  for (const name of [...names, "another-tool", "constructor"]) toolColor(name);
-  assert.equal(toolColor(custom), first);
-  assert.ok(["blue", "sage", "plum", "amber", "rose", "teal", "slate", "sand"].includes(first));
 });
 
 test("tool error previews imply failure even when old events omit success", () => {
@@ -77,11 +153,27 @@ test("operator filtering combines query, source, machine and observed status wit
     session("attention", { activity: "waiting_permission", adapter: "herdr" }),
     session("other", { machineId: "machine-b" }),
   ];
-  assert.deepEqual(filterSessions(sessions).map((item) => item.id), ["attention", "working", "other", "offline"]);
+  assert.deepEqual(filterSessions(sessions).map((item) => item.id), ["attention", "offline", "other", "working"]);
   assert.deepEqual(filterSessions(sessions, { query: "payments 421", source: "extension", machine: "machine-a", status: "working" }).map((item) => item.id), ["working"]);
   assert.deepEqual(filterSessions(sessions, { status: "offline" }).map((item) => item.id), ["offline"]);
   assert.equal(sessions[0].id, "offline");
   assert.deepEqual(summarize(sessions), { total: 4, connected: 3, working: 1, attention: 1, offline: 1, machines: 2, readonly: 0 });
+});
+
+test("session IDs alone order each project despite changing names, activity, connectivity and timestamps", () => {
+  const entries = [
+    session("c", { title: "A", activity: "waiting_permission" }),
+    session("a", { title: "Z", connected: false }),
+    session("b", { title: "B", activity: "running" }),
+  ];
+  const ids = sessions => [...groupSessionProjects(new SessionInventory(sessions).view().sessions).values()]
+    .map(group => group.sessions.map(s => s.id));
+  assert.deepEqual(ids(entries), [["a", "b", "c"]]);
+  assert.deepEqual(ids(entries.map((entry, index) => ({
+    ...entry, title: String(9 - index), connected: true, activity: index === 1 ? "waiting_input" : "idle",
+    updatedAt: new Date(1000 * (index + 1)).toISOString(),
+  })).reverse()), [["a", "b", "c"]]);
+  assert.deepEqual(entries.map(s => s.id), ["c", "a", "b"]);
 });
 
 test("session inventory projections retain canonical filtering, ordering and source precedence", () => {
