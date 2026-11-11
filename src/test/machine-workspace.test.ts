@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, writeFile, rm, symlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, parse } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
@@ -13,7 +13,7 @@ import { startServer } from "../server.js";
 import type { WorkspaceQuery, WorkspaceReply } from "../machine-workspace-protocol.js";
 import type { TerminalEvent, TerminalSink } from "../machine-terminal-protocol.js";
 
-test("machine browsing is read-only, bounded, and limited to the configured root", async context => {
+test("machine browsing is read-only and bounded but not restricted to its default directory", async context => {
   const home = await mkdtemp(join(tmpdir(), "abr-workspace-"));
   const root = join(home, "root");
   await mkdir(root);
@@ -29,7 +29,7 @@ test("machine browsing is read-only, bounded, and limited to the configured root
   assert.equal(directory.operation, "directory");
   if (directory.operation !== "directory") return;
   assert.equal(directory.path, root);
-  assert.equal(directory.parent, null);
+  assert.equal(directory.parent, dirname(workspace.root));
   assert.equal(directory.entries[0]?.kind, "directory");
   assert.equal(directory.entries.find(item => item.name === "outside-link")?.kind, "link");
   const file = await workspace.run({ operation: "file", path: "note.txt" });
@@ -41,10 +41,43 @@ test("machine browsing is read-only, bounded, and limited to the configured root
   const binary = await workspace.run({ operation: "file", path: "binary" });
   if (binary.operation !== "file") assert.fail("Expected file");
   assert.equal(binary.binary, true); assert.equal(binary.content, "");
-  await assert.rejects(workspace.run({ operation: "file", path: "../outside.txt" }), /outside/);
-  await assert.rejects(workspace.run({ operation: "file", path: "outside-link" }), /outside/);
+  for (const path of ["../outside.txt", "outside-link", join(home, "outside.txt")]) {
+    const outside = await workspace.run({ operation: "file", path });
+    assert.ok(outside.operation === "file");
+    assert.equal(outside.content, "outside the browsing root");
+    assert.equal(outside.path, await realpath(join(home, "outside.txt")));
+  }
+  const parent = await workspace.run({ operation: "directory", path: "..", offset: 0 });
+  assert.ok(parent.operation === "directory");
+  assert.equal(parent.path, await realpath(home));
+  assert.ok(parent.entries.some(entry => entry.name === "outside.txt"));
+  const filesystem = await workspace.run({ operation: "directory", path: parse(workspace.root).root, offset: 0 });
+  assert.ok(filesystem.operation === "directory");
+  assert.equal(filesystem.parent, null);
+  const backHome = await workspace.run({ operation: "directory", offset: 0 });
+  assert.ok(backHome.operation === "directory");
+  assert.equal(backHome.path, workspace.root);
+  await assert.rejects(workspace.run({ operation: "terminal-open", id: randomUUID(), cwd: home, cols: 80, rows: 24 }), /outside.*configured workspace/);
   await assert.rejects(workspace.run({ operation: "file", path: "folder" }), /regular files/);
   await assert.rejects(workspace.run({ operation: "directory", offset: 0, revision: "old" }), /Directory listing changed/);
+});
+
+test("unrestricted browsing still reports filesystem permission failures and inaccessible paths", {
+  skip: process.platform === "win32" || process.getuid?.() === 0,
+}, async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-file-permissions-")), root = join(home, "default");
+  const blocked = join(home, "blocked"), secret = join(home, "private.txt");
+  await mkdir(root); await mkdir(blocked); await writeFile(secret, "Not readable");
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => {
+    workspace.close(); await chmod(blocked, 0o700); await chmod(secret, 0o600); await rm(home, { recursive: true, force: true });
+  });
+  await chmod(blocked, 0); await chmod(secret, 0);
+  const denied = (error: unknown) => error instanceof Error && "status" in error && error.status === 403 && /cannot access/.test(error.message);
+  await assert.rejects(workspace.run({ operation: "directory", path: blocked, offset: 0 }), denied);
+  await assert.rejects(workspace.run({ operation: "file", path: secret }), denied);
+  await assert.rejects(workspace.run({ operation: "directory", path: join(home, "missing"), offset: 0 }),
+    error => error instanceof Error && "status" in error && error.status === 404);
 });
 
 test("PTY streams restore screen snapshots, resize, exit, and never repeat acknowledged input", async context => {

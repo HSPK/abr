@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { requirePrivate } from "./config.js";
 import { BridgeStore } from "./store.js";
 
-const retainedTables = ["sessions", "machines", "commands", "browser_sessions", "session_annotations", "connection_deliveries"] as const;
+const retainedTables = ["sessions", "machines", "commands", "browser_sessions", "session_annotations", "connection_deliveries", "favorites"] as const;
 const retainedNames = new Set<string>(retainedTables);
 const historicalTables = new Set(["events", "event_projection", "event_search", "tool_details", "store_meta", "sqlite_sequence", "sqlite_stat1", "sqlite_stat4"]);
 const identifier = (value: string): string => `"${value.replaceAll('"', '""')}"`;

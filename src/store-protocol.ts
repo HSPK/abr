@@ -1,0 +1,43 @@
+import type { BridgeStore, BrowserSession, StoredCommand } from "./store.js";
+import type { Session, Machine, SessionAnnotations, Command, CommandResult } from "./protocol.js";
+import type { ConnectionDelivery } from "./connection-delivery.js";
+import type { Favorites, FavoriteTarget, FavoriteChange } from "./favorites.js";
+
+export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
+export interface RealtimeSnapshot {
+  sessions: Session[];
+  machines: Machine[];
+  annotations: Record<string, SessionAnnotations>;
+  browserSessions: BrowserSession[];
+  pendingBytes: number;
+  favorites: Favorites;
+}
+export type MetadataChange = { kind: "session"; value: Session } | { kind: "machine"; value: Machine };
+export interface CommandClaim { created: boolean; result: CommandResult }
+export interface ResultPage { results: CommandResult[]; next?: string }
+export interface StoreCalls {
+  setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
+  command: { args: [id: string]; result: StoredCommand | undefined };
+  claimCommand: { args: [command: Command, result: CommandResult]; result: CommandClaim };
+  addCommand: { args: [command: Command, result: CommandResult]; result: void };
+  setResult: { args: [result: CommandResult]; result: boolean };
+  markUnconfirmed: { args: [ids: string[], reason: string]; result: void };
+  resultPage: { args: [after: string]; result: ResultPage };
+  connectionDelivery: { args: [id: string]; result: ReturnType<BridgeStore["connectionDelivery"]> };
+  claimConnectionDelivery: { args: [fingerprint: string, receipt: ConnectionDelivery]; result: boolean };
+  settleConnectionDelivery: { args: [receipt: ConnectionDelivery]; result: void };
+  setAnnotations: { args: [id: string, value: SessionAnnotations]; result: SessionAnnotations | undefined };
+  saveBrowserSession: { args: [hash: string, fingerprint: string, expiresAt: string]; result: void };
+  revokeBrowserSession: { args: [hash: string]; result: void };
+  flush: { args: []; result: void };
+}
+export type StoreCall = { [K in keyof StoreCalls]: { method: K; args: StoreCalls[K]["args"] } }[keyof StoreCalls];
+export class CommandConflictError extends Error {}
+export class PendingInputError extends Error {}
+type MaybePromise<T> = T | Promise<T>;
+export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "machines" |
+  "onChange" | "notifyHistoryChanged" | "notifyHistory" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites"> & {
+  [K in "command" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite"]:
+    (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
+};

@@ -121,7 +121,7 @@ test("disconnect retains empty machines and session history with the last actual
   assert.equal(offline.sessions[0]?.connected, false);
   assert.equal(offline.sessions[0]?.id, target.id);
   assert.equal(offline.sessions[0]?.generation, target.generation);
-  assert.throws(() => service.store.events(target.id), /Persistent history is disabled/);
+  assert.equal("events" in service.store, false);
 });
 
 test("a replacement connection retains the hostname and cannot be offlined by the stale socket close", async (context) => {
@@ -174,7 +174,7 @@ test("server restart retains zero-session machines offline without inventing a n
   const { teams, ...restored } = await inventory(origin(service.server));
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
   assert.deepEqual(restored, {
-    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {},
+    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {}, favorites: { revision: 0, items: [] },
   });
 });
 
@@ -323,7 +323,7 @@ test("machine inventory retains API authentication and redacts credentials in re
   unauthorized.terminate();
   const { teams, ...empty } = await inventory(base);
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
-  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {} });
+  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {}, favorites: { revision: 0, items: [] } });
 
   await daemon(context, base, machineId, [], `host-${TOKEN}`);
   const login = await fetch(`${base}/api/auth/login`, {

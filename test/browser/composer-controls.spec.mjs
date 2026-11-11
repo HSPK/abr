@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { chooseSessionFilter } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -150,7 +151,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.locator("#session-search")).not.toBeFocused();
       await expect(page.locator("#tag-filter")).toBeEnabled();
-      await page.locator("#tag-filter").selectOption("work");
+      await chooseSessionFilter(page, "tag", "work");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await page.locator('[data-status="offline"]').click();
       await expect(page.locator(".session-card")).toHaveCount(0);

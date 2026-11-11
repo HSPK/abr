@@ -1,6 +1,6 @@
 import { ComposerLayout } from "../features/composer/layout.ts";
 import { ComposerResize } from "../features/composer/resize.ts";
-import type { UIElements } from "../shared/dom.ts";
+import { popupContains, type UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
 import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
 
@@ -99,13 +99,16 @@ export class WorkspaceLayout {
     document.addEventListener("pointerdown", (event) => {
       if (!(event.target instanceof Node)) return;
       if (!ui["workspace-controls"].contains(event.target) && !ui["workspace-menu-toggle"].contains(event.target)) this.setMenu(false, false);
+      if (!popupContains(ui["registry-options"], event.target) && !ui["filter-toggle"].contains(event.target)) this.setFilters(false, false);
     });
     document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || this.filtersOpen && document.querySelector('[data-popup-owner="registry-options"]')) return;
       if (this.filtersOpen && event.key === "Escape" && event.target instanceof Node &&
           (ui["registry-options"].contains(event.target) || event.target === ui["filter-toggle"])) {
         event.preventDefault(); event.stopPropagation(); this.setFilters(false);
         return;
       }
+      if (this.filtersOpen && event.target instanceof Node && ui["registry-options"].contains(event.target)) containFocus(event, ui["registry-options"]);
       if (!this.menuOpen) return;
       if (event.key === "Escape") { event.preventDefault(); this.setMenu(false); }
       else containFocus(event, ui["workspace-controls"]);
@@ -166,6 +169,18 @@ export class WorkspaceLayout {
     if (open) this.setMenu(false, false);
     const changed = this.filtersOpen !== open;
     setView("filtersOpen", open);
+    if (open) requestAnimationFrame(() => {
+      if (!this.filtersOpen) return;
+      const panel = this.ui["registry-options"], anchor = this.ui["filter-toggle"].getBoundingClientRect();
+      const viewport = window.visualViewport, left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+      const sidebar = this.ui["session-panel"].getBoundingClientRect();
+      const bottom = this.ui["filter-toggle"].closest(".sidebar-toolbar")?.getBoundingClientRect().bottom ?? anchor.bottom;
+      panel.style.width = `${Math.min(280, sidebar.width - 16, (viewport?.width ?? innerWidth) - 16)}px`;
+      panel.style.maxHeight = `${Math.max(80, top + (viewport?.height ?? innerHeight) - bottom - 16)}px`;
+      panel.style.top = `${bottom + 8}px`;
+      panel.style.left = `${Math.max(left + 8, Math.min(Math.max(sidebar.left + 8, anchor.right - panel.offsetWidth), left + (viewport?.width ?? innerWidth) - panel.offsetWidth - 8))}px`;
+      if (changed && restoreFocus && !panel.contains(document.activeElement)) panel.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    });
     if (!open && changed && restoreFocus) this.ui["filter-toggle"].focus({ preventScroll: true });
   }
 
@@ -281,5 +296,6 @@ export class WorkspaceLayout {
       this.resizeComposer();
     }
     this.positionMenu();
+    if (this.filtersOpen) this.setFilters(true, false);
   }
 }

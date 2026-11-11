@@ -62,7 +62,7 @@ for (const width of [1920, 900, 390, 320]) {
       await page.getByRole("button", { name: `View sessions on machine ${EMPTY_MACHINE}`, exact: true }).click();
       await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
       await expect(page.locator("#session-browser")).toBeVisible();
-      await expect(page.locator("#machine-filter")).toHaveValue(EMPTY_MACHINE);
+      await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", EMPTY_MACHINE);
       await expect(page.locator("#machine-scope-label")).toContainText("build-runner");
       await expect(page.locator(".session-card")).toHaveCount(0);
       await expect(page.locator("#no-sessions-help")).toContainText("No sessions recorded on this machine.");
@@ -109,7 +109,7 @@ test("daemon connectivity stays online after its last session disconnects; ident
   await expect.poll(() => page.locator(".session-card .session-indicator").evaluateAll(items => items.map(item => item.getAttribute("aria-label")))).toEqual(["Offline"]);
   await control(request, "machine", { id: OTHER_MACHINE, hostname: "renamed-review-node", connected: true });
   await expect(page.locator("#machine-scope-label")).toContainText("renamed-review-node");
-  await expect(page.locator(`#machine-filter option[value="${OTHER_MACHINE}"]`)).toContainText("renamed-review-node");
+  await expect(page.locator("#machine-filter")).toContainText("renamed-review-node");
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#target-machine")).toContainText(MACHINE_HOSTNAME);

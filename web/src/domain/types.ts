@@ -7,10 +7,12 @@ export type Session = ProtocolSession & {
   annotationRevision?: number;
   unread?: boolean;
   manualUnread?: boolean;
+  starred?: boolean;
 };
 export type Machine = ProtocolMachine;
 export type MachineGroup = Machine & { sessions: number; connectedSessions: number };
 export interface SessionFilters {
+  starredOnly?: boolean;
   query?: string;
   status?: string;
   source?: string;
@@ -22,7 +24,7 @@ export interface SessionIndicatorInput {
   statusTone: string;
   status: string;
 }
-export interface ProjectSession { cwd: string; machineId: string; machineName?: string }
+export interface ProjectSession { cwd: string; machineId: string; machineName?: string; starred?: boolean }
 export interface ProjectGroup<T extends ProjectSession> {
   id: string;
   path: string;

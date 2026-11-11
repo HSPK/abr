@@ -14,6 +14,7 @@ export interface TimelineUI {
   "history-progress": HTMLElement;
   "history-footer": HTMLElement;
   "history-loading": HTMLElement;
+  "history-syncing": HTMLElement;
   "user-message-markers": HTMLElement;
   "user-index-empty": HTMLElement;
   "user-message-rail": HTMLElement;

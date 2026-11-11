@@ -197,7 +197,7 @@ test("Teams check is read-only and direct send bypasses Copilot with durable bod
   f.connect(); await until(() => f.connector.status().status === "connected");
   const query = { id: randomUUID(), expectedRevision: f.connector.status().revision,
     sessionId: target.id, generation: target.generation, text: "/help\nManual Teams message, not a model instruction." };
-  assert.throws(() => f.connector.send({ ...query, expectedRevision: randomUUID() }), /expected session/);
+  await assert.rejects(f.connector.send({ ...query, expectedRevision: randomUUID() }), /expected session/);
   assert.throws(() => f.connector.send({ ...query, text: " ".repeat(2) }));
   const before = f.transport.sends.length;
   const result = await f.connector.send(query);
@@ -207,7 +207,7 @@ test("Teams check is read-only and direct send bypasses Copilot with durable bod
   assert.equal(f.transport.sends.length, before + 1);
   assert.equal(f.commands.length, 0);
   assert.doesNotMatch(JSON.stringify(f.store.connectionDelivery(query.id)), /Manual Teams message/);
-  assert.throws(() => f.connector.send({ ...query, text: "Different message" }), /reused/);
+  await assert.rejects(f.connector.send({ ...query, text: "Different message" }), /reused/);
   assert.deepEqual(await f.connector.health(), { status: "reachable", accountMatches: true });
   assert.equal(f.transport.sends.length, before + 1);
 });
@@ -221,6 +221,7 @@ test("direct Teams send coalesces in-flight IDs and preserves uncertainty across
     sessionId: target.id, generation: target.generation, text: "One message" };
   const first = f.connector.send(query), duplicate = f.connector.send(query);
   assert.equal(first, duplicate);
+  await until(() => typeof release === "function");
   assert.equal(f.store.connectionDelivery(query.id)?.receipt.status, "delivery_unknown");
   release();
   const result = await first;
@@ -258,7 +259,7 @@ test("switching Teams targets cannot redirect an in-flight manual send", async t
   const query = { id: randomUUID(), expectedRevision: f.connector.status().revision,
     sessionId: target.id, generation: target.generation, text: "Manual message" };
   const result = f.connector.send(query);
-  assert.equal(entered, true);
+  await until(() => entered);
   f.connect(f.sessions[1]);
   assert.equal((await result).status, "delivery_unknown");
   await until(() => f.connector.status().status === "connected");
@@ -688,8 +689,8 @@ test("Teams HTTP controls enforce browser authentication and same-origin mutatio
   assert.equal(delivered.status, "sent");
   assert.equal(transport.sends.at(-1)?.text, "/help is literal Teams text");
   assert.equal(transport.sends.at(-1)?.activityId, undefined);
-  assert.equal(service.store.command(delivered.id), undefined);
-  assert.equal(service.store.connectionDelivery(delivered.id)?.receipt.status, "sent");
+  assert.equal(await service.store.command(delivered.id), undefined);
+  assert.equal((await service.store.connectionDelivery(delivered.id))?.receipt.status, "sent");
   const ready = await client.teamsCheck();
   assert.equal(ready.connection.status, "connected");
   assert.equal(ready.service.status, "reachable");

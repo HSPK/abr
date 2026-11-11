@@ -1,8 +1,9 @@
 # Agent Bridge (abr)
 
 abr connects official Copilot CLI extensions to an authenticated browser/CLI.
-[README.md](../README.md) defines operation and UI behavior. Do not patch Copilot
-or reintroduce process/tmux/Herdr discovery; managers launch sessions, while the
+[README.md](../README.md) covers installation and usage; this guide records
+development conventions. Do not patch Copilot or reintroduce process/tmux/Herdr
+discovery; managers launch sessions, while the
 official extension remains the conversation integration.
 
 ## Commands and validation
@@ -42,8 +43,9 @@ executions. Prefer fixtures over live credentials/sessions for browser automatio
   workspace. `src/server.ts`: authenticated routing, browser sessions and Teams.
   Both use `src/http.ts`; only the server serves the web UI.
 - `src/protocol.ts` and feature protocol modules: Zod-validated contracts.
-  `src/store.ts`: lightweight production metadata, fingerprints and receipts;
-  legacy journals exist for migration/tests only.
+  `src/runtime-store.ts`: bounded realtime metadata caches and async domain RPC.
+  `src/store-worker.ts` exclusively owns production SQLite via `src/store.ts`;
+  legacy journals exist for migration/tests only. Never mirror the full database.
 - `src/native-*.ts`: bounded read-only native history, streaming, images and
   navigation. `src/history-source.ts`/`history-rpc.ts`: queries, epochs and proxies.
   `src/storage-maintenance.ts`: explicitly approved metadata-only compaction.
@@ -69,6 +71,9 @@ belong in the HTTP asset map.
 - Claim IDs durably before SDK entry. Retain pending payloads only while delivery
   requires them, then keep canonical fingerprints/receipts. `queued`, `accepted`
   and task completion are distinct; never automatically resend uncertain work.
+- Keep disk SQLite off service event loops; retain `synchronous=FULL`, bounded
+  queues and explicit timeouts. Revalidate targets after durable claims; expired
+  claims never dispatch later. Receipt replay is paged and confirmation-paced.
 - Immediate is the default, including omitted/`auto` compatibility modes.
   Only explicit `enqueue` means Queue. Slash commands use native advertised
   capabilities, never prompt emulation. Supported human responses use exact
@@ -95,6 +100,10 @@ belong in the HTTP asset map.
 - Machine connectivity is independent of session observations; keep zero-session
   machines. Native missing/PID checks concern registered sessions only, not discovery.
   Independent workspace PTYs are not captured Copilot terminals.
+- File browsing/search accept any path accessible to the daemon user; workspace
+  root is their default/Home directory, not a browsing boundary. Keep explicit
+  terminal/session start-directory validation separate. Automatic preview assets
+  remain confined to the selected folder; retain OS checks and bounded reads.
 - Fork/start receipts prevent repeated processes. tmux/Herdr run outside the
   daemon service group; independent machine PTYs end with the daemon.
   Fork via Copilot's API and resume the returned UUID, preserving the original.
@@ -116,7 +125,8 @@ controls. Preserve neutral chrome, semantic dots, local fonts, icon-only navigat
 independent panels/gutters, 8px rectangular radii and 28px tool capsules across
 pointer types. Compact navigation stays horizontal. Selection/focus do not change
 title weight or shift layout. Queue/model/Usage stay left; circular Stop stays right.
-Model/context tips remain anchored outside composer flow, filters inline, and the
+Model/context tips remain anchored outside composer flow, session filters use an
+anchored popup with spaced inline chips, and the
 message rail centered. Account for message spacing in virtual geometry.
 
 Sanitize Markdown and sandbox file previews; do not load arbitrary remote images.

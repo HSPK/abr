@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls, openMachine } from "./panels.mjs";
+import { openWorkspaceControls, openMachine, chooseSessionFilter } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -33,7 +33,7 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#session-search").fill("payments");
       await page.locator("#filter-toggle").click();
       await page.locator('[data-status="working"]').click();
-      await page.locator("#machine-filter").selectOption(MACHINE);
+      await chooseSessionFilter(page, "machine", MACHINE);
       await page.keyboard.press("Escape");
       await page.locator("#machines-tab").click();
       const row = page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"]`);
@@ -50,7 +50,7 @@ for (const width of [1440, 390, 320]) {
       else await browse.click();
       await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
       await expect(page.locator("#session-browser")).toBeVisible();
-      await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
+      await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
       await expect(page.locator("#machine-scope")).toHaveAttribute("title", OTHER_MACHINE);
       await expect(page.locator("#machine-scope-label")).toContainText("review-node");
       await expect(page.locator("#session-search")).toHaveValue("");
@@ -89,7 +89,7 @@ test("machine browsing does not select a conversation when none was selected", a
   await expect(page.locator(".session-card[aria-pressed=true]")).toHaveCount(0);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
-  await expect(page.locator("#machine-filter")).toHaveValue(MACHINE);
+  await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", MACHINE);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
@@ -130,18 +130,18 @@ test("machine actions remain stable through live counts, row reordering and offl
 test("removing machine scope preserves other filters and sign-out clears the scope", async ({ page }) => {
   await login(page);
   await page.locator("#filter-toggle").click();
-  await page.locator("#machine-filter").selectOption(MACHINE);
+  await chooseSessionFilter(page, "machine", MACHINE);
   await page.locator('[data-status="working"]').click();
   await page.keyboard.press("Escape");
   await page.locator("#session-search").fill("payments");
   await page.locator("#clear-machine-filter").click();
-  await expect(page.locator("#machine-filter")).toHaveValue("all");
+  await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#session-search")).toHaveValue("payments");
   await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (1 active)");
   await expect(page.locator(".session-card")).toHaveCount(1);
   await page.locator("#filter-toggle").click();
-  await page.locator("#machine-filter").selectOption(MACHINE);
+  await chooseSessionFilter(page, "machine", MACHINE);
   await page.keyboard.press("Escape");
   await expect(page.locator("#machine-scope")).toBeVisible();
   await openWorkspaceControls(page);
@@ -153,7 +153,7 @@ test("removing machine scope preserves other filters and sign-out clears the sco
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
-  await expect(page.locator("#machine-filter")).toHaveValue("all");
+  await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#machine-scope")).toBeHidden();
 });
 
@@ -176,7 +176,7 @@ test("a removed machine clears stale scope and active-filter indicators", async 
   removeOther = true;
   await page.locator("#refresh").click();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#machine-filter")).toHaveValue("all");
+  await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#machine-scope")).toBeHidden();
   await expect(page.locator("#machine-scope-label")).toBeEmpty();
   await expect(page.locator("#filter-toggle")).toHaveAttribute("data-active", "false");

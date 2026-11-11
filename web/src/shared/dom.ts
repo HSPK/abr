@@ -8,6 +8,7 @@ export interface UIElements {
   "history-progress": HTMLElement;
   "history-footer": HTMLElement;
   "history-loading": HTMLElement;
+  "history-syncing": HTMLElement;
   "user-message-markers": HTMLElement;
   "user-index-empty": HTMLElement;
   "user-message-rail": HTMLElement;
@@ -28,8 +29,8 @@ export interface UIElements {
   "input-mode": HTMLButtonElement;
   "tool-find-input": HTMLInputElement;
   "model-id": HTMLInputElement;
-  "machine-filter": HTMLSelectElement;
-  "tag-filter": HTMLSelectElement;
+  "machine-filter": HTMLButtonElement;
+  "tag-filter": HTMLButtonElement;
   "machine-status-filter": HTMLButtonElement;
   connect: HTMLButtonElement;
   disconnect: HTMLButtonElement;
@@ -67,4 +68,9 @@ export interface UIElements {
   "tool-find-close": HTMLButtonElement;
   "tool-find-previous": HTMLButtonElement;
   "tool-find-next": HTMLButtonElement;
+}
+
+export function popupContains(popup: HTMLElement | null | undefined, target: EventTarget | null): boolean {
+  return Boolean(popup && target instanceof Node && (popup.contains(target) ||
+    target instanceof Element && target.closest(`[data-popup-owner="${CSS.escape(popup.id)}"]`)));
 }

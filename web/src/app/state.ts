@@ -10,6 +10,7 @@ export interface SessionRow {
   cwd: string;
   path: string;
   selected: boolean;
+  starred: boolean;
   status: string;
   statusTone: string;
   source: string;
@@ -78,6 +79,7 @@ export interface RegistryView {
   matches: number;
   status: string;
   activeFilters?: number;
+  starredOnly?: boolean;
   machineId?: string;
   multiMachine?: boolean;
   emptyMessage?: string;
@@ -95,6 +97,8 @@ export interface UIState {
   machinePreview: boolean;
   machineRefresh: number;
   collapsedProjects: string[];
+  starredProjects: string[];
+  favoriteBusy: string[];
   contextOpen: boolean;
   filtersOpen: boolean;
   composerPanel: "" | "model" | "usage";
@@ -133,6 +137,8 @@ function initialView(): UIState { return {
   machinePreview: false,
   machineRefresh: 0,
   collapsedProjects: [],
+  starredProjects: [],
+  favoriteBusy: [],
   contextOpen: false,
   filtersOpen: false,
   composerPanel: "",

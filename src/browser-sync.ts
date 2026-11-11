@@ -51,7 +51,7 @@ export class BrowserSync {
   private readonly unsubscribe: () => void;
   private timer: NodeJS.Timeout | undefined;
 
-  constructor(private readonly wss: WebSocketServer, store: BridgeStore, private readonly auth: WebAuth) {
+  constructor(private readonly wss: WebSocketServer, store: Pick<BridgeStore, "onChange">, private readonly auth: WebAuth) {
     this.unsubscribe = store.onChange((change) => this.changed(change));
     wss.on("connection", this.connect);
   }

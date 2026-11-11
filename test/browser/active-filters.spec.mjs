@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -22,7 +22,7 @@ async function combinedFilters(page) {
   await page.locator("#filter-toggle").click();
   await page.locator('[data-status="working"]').click();
   await page.locator("#source-filter").selectOption("extension");
-  await page.locator("#machine-filter").selectOption(MACHINE);
+  await chooseSessionFilter(page, "machine", MACHINE);
   await page.locator("#secondary-sources").check();
   await page.keyboard.press("Escape");
 }
@@ -55,7 +55,7 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#clear-source-filter").click();
       await expect(page.locator(".session-card")).toHaveCount(3);
       await expect(page.locator("#secondary-sources")).toBeChecked();
-      await expect(page.locator("#machine-filter")).toHaveValue(MACHINE);
+      await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", MACHINE);
       await expect(chips).toHaveCount(3);
       await page.locator("#clear-secondary-filter").click();
       await expect(page.locator(".session-card")).toHaveCount(1);

@@ -53,6 +53,7 @@ for (const scenario of ["45 minutes away", "extension restarted", "source tempor
       await expect(page.locator("#events")).toHaveAttribute("data-cache-state", "restored");
       await expect(page.locator("#history-loading")).toBeHidden();
       await expect(page.locator("#history-loading")).toHaveText("");
+      await expect(page.locator("#history-syncing")).toBeVisible();
       await expect(page.locator("#message")).toHaveValue("Preserved draft");
       release(); release = undefined;
       if (scenario === "source temporarily unavailable") await expect(page.locator("#history-status-retry")).toBeVisible();

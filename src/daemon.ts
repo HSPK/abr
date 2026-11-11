@@ -2,12 +2,13 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import WebSocket, { WebSocketServer } from "ws";
-import { BridgeStore } from "./store.js";
+import { RuntimeStore } from "./runtime-store.js";
 import { closeServer, createHttpService, listen, HttpError } from "./http.js";
 import { InteractionProxy } from "./interaction-rpc.js";
 import type { InteractionReadRequest } from "./interaction-protocol.js";
-import { commandResult, existingCommand, validateTarget } from "./commands.js";
+import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./commands.js";
 import { loadExtensionSettings } from "./config.js";
+import { PersistenceError } from "./store-persistence.js";
 import { NativeHistoryReader } from "./native-history.js";
 import { directoryCheckCandidates, registeredProcessState } from "./session-visibility.js";
 import { responseAfterEvent } from "./session-response.js";
@@ -47,18 +48,21 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   validateListen(options);
   const upstreamUrl = options.upstream ? websocketUrl(options.upstream.url, "/bridge/daemon") : undefined;
   await mkdir(options.home, { recursive: true, mode: 0o700 });
-  const store = new BridgeStore(join(options.home, "daemon.sqlite"), { history: false });
+  const store = await RuntimeStore.open(join(options.home, "daemon.sqlite"), options.persistence);
   const extensions = new Map<string, WebSocket>();
-  const workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, new SessionLauncher(options.home, {
-    resolveForkSource: source => {
-      const session = store.getSession(source.sessionId);
-      if (!session || session.adapter !== "extension" || session.machineId !== options.machineId ||
-          session.generation !== source.generation || !session.connected || extensions.get(session.id)?.readyState !== WebSocket.OPEN) {
-        throw new HttpError(409, "Fork source disconnected or changed. Reopen Fork for the current session.");
-      }
-      return { nativeSessionId: session.nativeSessionId, cwd: session.cwd };
-    },
-  })) : undefined;
+  let workspace: MachineWorkspace | undefined;
+  try {
+    workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, new SessionLauncher(options.home, {
+      resolveForkSource: source => {
+        const session = store.getSession(source.sessionId);
+        if (!session || session.adapter !== "extension" || session.machineId !== options.machineId ||
+            session.generation !== source.generation || !session.connected || extensions.get(session.id)?.readyState !== WebSocket.OPEN) {
+          throw new HttpError(409, "Fork source disconnected or changed. Reopen Fork for the current session.");
+        }
+        return { nativeSessionId: session.nativeSessionId, cwd: session.cwd };
+      },
+    })) : undefined;
+  } catch (error) { await store.closeAsync(); throw error; }
   const boundSessions = new Map<WebSocket, Session>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
   const nativeHistory = new NativeHistoryReader({
@@ -73,6 +77,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   const boundedHistory = new BoundedHistoryReader(options.historyRead ?? ((session, query) => nativeHistory.read(session, query)), options.historyTimeoutMs);
   let upstream: WebSocket | undefined;
+  const receiptAcks = new WeakMap<WebSocket, Set<string>>();
+  const replayJobs = new WeakMap<WebSocket, { again: boolean; promise: Promise<void> }>();
   let reconnect: NodeJS.Timeout | undefined;
   let retryDelay = 500;
   const pendingHistory = new Set<string>();
@@ -239,28 +245,79 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     notifyHistoryChanged(event.sessionId);
   }
 
-  function publishResult(result: CommandResult): void {
-    store.setResult(result);
-    if (upstream) sendWire(upstream, { type: "result", result });
+  async function publishResult(result: CommandResult): Promise<void> {
+    if (await store.setResult(result) && upstream && !stopping) sendWire(upstream, { type: "result", result });
+  }
+
+  function replayResults(socket: WebSocket): Promise<void> {
+    const active = replayJobs.get(socket);
+    if (active) { active.again = true; return active.promise; }
+    const job = { again: false, promise: Promise.resolve() };
+    job.promise = (async () => {
+      // Older servers ignore the optional capability and retain their legacy replay.
+      const deadline = Date.now() + 1000;
+      while (!receiptAcks.has(socket) && Date.now() < deadline && upstream === socket && !stopping) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      do { job.again = false; await replayPages(socket); } while (job.again && upstream === socket && !stopping);
+    })().finally(() => replayJobs.delete(socket));
+    replayJobs.set(socket, job);
+    return job.promise;
+  }
+
+  async function replayPages(socket: WebSocket): Promise<void> {
+    receiptAcks.get(socket)?.clear();
+    let after = "";
+    do {
+      if (upstream !== socket || stopping || socket.readyState !== WebSocket.OPEN) return;
+      const page = await store.resultPage(after);
+      if (upstream !== socket || stopping || socket.readyState !== WebSocket.OPEN) return;
+      for (let offset = 0; offset < page.results.length; offset += 32) {
+        const pending = receiptAcks.get(socket);
+        for (const result of page.results.slice(offset, offset + 32)) {
+          pending?.add(result.commandId);
+          if (!sendWire(socket, { type: "result", result })) return;
+        }
+        const deadline = Date.now() + 10000;
+        while (pending?.size) {
+          if (upstream !== socket || stopping || socket.readyState !== WebSocket.OPEN) return;
+          if (Date.now() >= deadline) throw new PersistenceError("Replayed receipt persistence was not confirmed.");
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+      }
+      if (!page.next) return;
+      after = page.next;
+    } while (true);
   }
 
   async function submit(command: Command): Promise<CommandResult> {
-    const duplicate = existingCommand(store, command);
+    const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
+    const extension = extensions.get(session.id);
+    if (!extension || extension.readyState !== WebSocket.OPEN) throw new HttpError(409, "Extension is offline");
     const result = commandResult(command, "queued");
-    store.addCommand(command, result);
+    const claim = await store.claimCommand(command, result);
+    if (!claim.created) return claim.result;
+    try {
+      validateTarget(store, command);
+      if (extensions.get(session.id) !== extension || extension.readyState !== WebSocket.OPEN) throw new HttpError(409, "Extension binding changed before dispatch; nothing was sent.");
+    } catch (error) {
+      const rejected = commandResult(command, "rejected", errorMessage(error));
+      await publishResult(rejected); return rejected;
+    }
     const timer = setTimeout(() => {
       deliveryTimers.delete(timer);
-      if (store.command(command.id)?.result.status === "queued") {
-        publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; command was not retried"));
-      }
+      void (async () => {
+        if ((await store.command(command.id))?.result.status === "queued") {
+          await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; command was not retried"));
+        }
+      })().catch(error => console.error(`[abr-daemon] receipt timeout: ${errorMessage(error)}`));
     }, 30000);
     deliveryTimers.add(timer);
-    const extension = extensions.get(session.id);
-    if (!extension || !sendWire(extension, { type: "command", command })) {
+    if (!sendWire(extension, { type: "command", command })) {
       const rejected = commandResult(command, "rejected", "Extension disconnected before submission");
-      publishResult(rejected);
+      await publishResult(rejected);
       return rejected;
     }
     return result;
@@ -304,7 +361,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   wss.on("connection", (socket) => {
     const registrationTimeout = setTimeout(() => socket.close(1008, "Registration required"), 10000);
-    socket.on("message", (data) => {
+    socket.on("message", async (data) => {
       try {
         const message = parseWire(data);
         let session = boundSessions.get(socket);
@@ -358,18 +415,20 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         } else if (message.type === "session-inspection-result") {
           inspectionProxy.receive(socket, message);
         } else if (message.type === "result") {
-          const original = store.command(message.result.commandId);
+          const original = await store.command(message.result.commandId);
+          if (extensions.get(session.id) !== socket) return;
           if (!original || original.command.sessionId !== session.id ||
               message.result.sessionId !== session.id ||
               original.command.generation !== message.result.generation ||
               message.result.generation !== session.generation) throw new Error("Command result mismatch");
-          publishResult(message.result);
+          await publishResult(message.result);
         } else if (message.type === "heartbeat") {
+          sendWire(socket, message);
           const current = store.getSession(session.id);
           if (current) publishSession({ ...current, connected: true, updatedAt: new Date().toISOString() });
-          sendWire(socket, message);
         } else throw new Error("Unexpected extension message");
       } catch (error) {
+        if (error instanceof PersistenceError) { console.error(`[abr-daemon] ${error.message}`); return; }
         console.error(`[abr-daemon] extension protocol: ${errorMessage(error)}`);
         sendWire(socket, { type: "error", error: "Invalid extension message" });
         socket.close(1008, "Invalid extension message");
@@ -384,11 +443,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       boundSessions.delete(socket);
       if (session && extensions.get(session.id) === socket) {
         extensions.delete(session.id);
-        const current = store.getSession(session.id);
-        if (current) publishSession({ ...current, connected: false, activity: "unknown", updatedAt: new Date().toISOString() });
-        for (const result of store.markUnconfirmed(new Set([session.id]), "Extension disconnected before confirming delivery; no automatic retry")) {
-          if (upstream) sendWire(upstream, { type: "result", result });
-        }
+        try {
+          const current = store.getSession(session.id);
+          if (current) publishSession({ ...current, connected: false, activity: "unknown", updatedAt: new Date().toISOString() });
+          void store.markUnconfirmed(new Set([session.id]), "Extension disconnected before confirming delivery; no automatic retry").then(async () => {
+            if (upstream && !stopping) await replayResults(upstream);
+          }).catch(() => console.error("[abr-daemon] disconnect receipts were not durably confirmed"));
+        } catch (error) { if (error instanceof PersistenceError) console.error(`[abr-daemon] ${error.message}`); else throw error; }
       }
     });
   });
@@ -402,20 +463,24 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     upstream = socket;
     socket.on("open", () => {
       retryDelay = 500;
-      sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(),
+      sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true,
         historyCapabilities: { userNavigation: true, images: true }, ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, backgroundSessions: true as const, forkSessions: true as const } : {}),
         sessions: store.sessions().filter(session => session.adapter === "extension") });
-      for (const result of store.results()) sendWire(socket, { type: "result", result });
+      void replayResults(socket).catch(() => console.error("[abr-daemon] restored receipts are not durably confirmed"));
     });
     socket.on("message", (data) => {
       try {
         const message = parseWire(data);
         if (message.type === "ack") {
           // Older servers may acknowledge activity hints. There is no durable event outbox.
+        } else if (message.type === "result-ack") {
+          const pending = receiptAcks.get(socket) ?? new Set<string>();
+          for (const id of message.commandIds) pending.delete(id);
+          receiptAcks.set(socket, pending);
         } else if (message.type === "command") {
           void submit(message.command).then((result) => sendWire(socket, { type: "result", result }))
             .catch((error: unknown) => {
-              const result = commandResult(message.command, "rejected", errorMessage(error));
+              const result = commandResult(message.command, error instanceof PersistenceError ? "delivery_unknown" : "rejected", errorMessage(error));
               sendWire(socket, { type: "result", result });
             });
         } else if (message.type === "machine-terminal-control") {
@@ -472,7 +537,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   try {
     await listen(server, options.host, options.port);
     store.offline();
-    store.recoverPending();
+    await store.flush();
   } catch (error) {
     clearInterval(heartbeat);
     workspace?.close();
@@ -482,7 +547,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     nativeHistory.close();
     wss.close();
     if (server.listening) await closeServer(server);
-    store.close();
+    await store.closeAsync();
     throw error;
   }
   connectUpstream();
@@ -509,8 +574,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       for (const socket of wss.clients) socket.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await closeServer(server);
-      store.offline();
-      store.close();
+      try { store.offline(); } finally { await store.closeAsync(); }
     },
   };
 }

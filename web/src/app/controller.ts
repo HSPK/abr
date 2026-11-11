@@ -32,17 +32,19 @@ import { bindSidebarPreview } from "./sidebar-preview.ts";
 import { SessionToolsController } from "../features/session-tools/controller.ts";
 import { MessageImageReader } from "../features/timeline/message-image-cache.ts";
 import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-input.ts";
+import { renderRegistry } from "./registry.ts";
+import { createFavorites } from "../features/sessions/favorites.ts";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
   const RETRY_MS = 2000;
   const machineContactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const sessionTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
   const mobile = matchMedia(COMPACT_LAYOUT_QUERY);
   const state = createRuntimeState();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
+  const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let inspectorCopyVersion = 0;
@@ -198,7 +200,7 @@ export function startApplication(): ApplicationActions {
       if (!state.authenticating && state.authenticated && state.viewVisible && state.page === "sessions" && state.selection?.id === session.id) {
         if (markResponseRead(session, state.readResponses, state.manualUnread)) pageState?.schedule();
       }
-      return { ...session, nativeTitle: session.title, title: annotation?.name || session.title, tags: annotation?.tags ?? [],
+      return { ...session, nativeTitle: session.title, title: annotation?.name || session.title, tags: annotation?.tags ?? [], starred: favorites.isStarred(session.id),
         unread: unreadResponse(session, state.readResponses, state.manualUnread), manualUnread: state.manualUnread.has(session.id) };
     });
     state.inventory = new SessionInventory(state.sessions, state.machineRegistry);
@@ -269,7 +271,7 @@ export function startApplication(): ApplicationActions {
   function showSessions() {
     setPage("sessions", false);
     if (mobile.matches) { setSidebar(true); ui["session-panel"].focus({ preventScroll: true }); }
-    else setSidebarCollapsed(false);
+    else { setView("sidebarPreview", state.sidebarCollapsed); setSidebar(false); }
   }
 
   function setPage(page: Page, focus = true) {
@@ -401,71 +403,11 @@ export function startApplication(): ApplicationActions {
 
   function machineLabel(id: string) {
     const hostname = state.inventory.machineById.get(id)?.hostname;
-    return hostname ? `${hostname} (${shortMachineId(id)})` : `Machine ${shortMachineId(id)}`;
+    return hostname || `Machine ${shortMachineId(id)}`;
   }
 
   function renderSessions() {
-    const { counts } = state.inventory.view();
-    const machines = state.inventory.machines;
-    const previous = ui["machine-filter"].value;
-    updateRows("registry", "machines", machines.map(id => ({ id, label: machineLabel(id) })));
-    const machine = machines.includes(previous) ? previous : "all";
-    ui["machine-filter"].value = machine;
-    const showMachineContext = machine === "all" && state.inventory.sessionMachineCount > 1;
-    const tags = [...new Set(state.sessions.flatMap(session => session.tags))].sort((a, b) => a.localeCompare(b));
-    const previousTag = ui["tag-filter"].value;
-    setView("registry", "tags", tags);
-    const tag = tags.includes(previousTag) ? previousTag : "";
-    ui["tag-filter"].value = tag;
-    const activeFilters = Number(state.status !== "all") + Number(machine !== "all") + Number(Boolean(tag));
-    const matches = state.inventory.filter({
-      query: ui["session-search"].value, status: state.status,
-      machine, tag,
-    });
-    const visible = matches.slice(0, state.visibleSessions);
-    const focused = document.activeElement;
-    updateRows("registry", "sessions", visible.map(session => {
-      const selected = state.selection?.id === session.id;
-      const text = selected ? ui.message.value : restoreDraft(state.drafts, session)?.text;
-      const status = sessionStatus(session);
-      return {
-        id: session.id, generation: session.generation, title: safe(session.title || session.nativeSessionId),
-        cwd: safe(session.cwd), path: readablePath(session.cwd), selected, status: status.label, statusTone: status.tone,
-        source: session.adapter === "extension" ? "SDK" : session.adapter === "process" ? "Process" : session.adapter,
-        sourceLabel: sourceLabels[session.adapter], machineId: session.machineId,
-        machineLabel: showMachineContext ? state.inventory.machineById.get(session.machineId)?.hostname || "Unnamed machine" : "",
-        machineName: safe(state.inventory.machineById.get(session.machineId)?.hostname || "Unnamed machine"),
-        model: safe(currentModelName(session)),
-        tags: session.tags ?? [],
-        updatedAt: session.updatedAt, updatedLabel: sessionTime.format(new Date(session.updatedAt)),
-        shortMachine: shortMachineId(session.machineId),
-        draftState: text || images.has(session) ? "draft" : "",
-      };
-    }));
-    if (focused instanceof HTMLElement && focused.isConnected && ui["session-list"].contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
-    const scopedMachine = state.inventory.machineById.get(machine);
-    const emptyMessage = scopedMachine?.sessions === 0
-      ? scopedMachine.connected ? "No sessions recorded on this machine. Load the abr extension in a Copilot session on this machine."
-        : "No sessions recorded on this machine. Reconnect its abr daemon and load the Copilot extension."
-      : counts.total ? "No sessions match these filters." : "Start abr daemon and load the Copilot extension to register a session.";
-    setView("registry", {
-      counts: { ...counts, all: counts.total }, status: state.status, activeFilters,
-      total: counts.total, matches: matches.length, emptyMessage, machineId: machine === "all" ? undefined : machine, multiMachine: showMachineContext,
-      filtered: counts.total > 0 || activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
-      scopes: {
-        status: { all: "", working: "Working", attention: "Attention", offline: "Offline" }[state.status],
-        machine: machine === "all" ? "" : machineLabel(machine),
-        tag,
-      },
-    });
-    renderNotifications();
-  }
-
-  function renderNotifications() {
-    updateRows("notifications", "sessions", state.inventory.view().sessions
-      .filter(session => sessionStatus(session).tone === "warn")
-      .map(session => ({ id: session.id, title: session.title, status: sessionStatus(session).label,
-        machine: state.inventory.machineById.get(session.machineId)?.hostname ?? "" })));
+    renderRegistry({ state, ui, safe, machineLabel, shortMachineId, hasImages: session => images.has(session), sort: favorites.sort });
   }
 
   function browseMachine(id: string) {
@@ -478,7 +420,7 @@ export function startApplication(): ApplicationActions {
     clearFilters(id);
     timeline.setIndexOpen(false);
     if (mobile.matches) setSidebar(true);
-    else setSidebarCollapsed(false);
+    else { setView("sidebarPreview", state.sidebarCollapsed); setSidebar(false); }
     (ui["session-list"].querySelector("button") ?? ui["filter-toggle"]).focus({ preventScroll: true });
     if (selected && selected.machineId !== id) notify("Session list filtered; the current conversation and draft are unchanged.");
   }
@@ -634,6 +576,7 @@ export function startApplication(): ApplicationActions {
         if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
         const firstConnection = state.authenticating;
         teamsConnection.receive(data.teams);
+        favorites.receive(data.favorites);
         const annotations = data.annotations ?? {};
         if (!object(annotations)) throw new RequestFailure("protocol");
         const parsedAnnotations: Record<string, SessionAnnotations> = {};
@@ -728,6 +671,7 @@ export function startApplication(): ApplicationActions {
     state.nativeSessions = [];
     state.machineRegistry = [];
     state.annotations = {};
+    favorites.reset();
     state.inventory = new SessionInventory();
     state.selection = null;
     state.revision++;
@@ -760,9 +704,9 @@ export function startApplication(): ApplicationActions {
     setView("signedIn", false);
     for (const id of ["interrupt-dialog", "inspector-dialog", "annotation-dialog", "restart-dialog", "teams-dialog"]) closeDialog(id);
     resetView();
-    state.status = "all";
+    state.status = "all"; state.starredOnly = false;
     ui["session-search"].value = "";
-    ui["tag-filter"].value = "";
+    state.machineFilter = "all"; state.tagFilter = "";
     setSidebar(false);
     renderAuth();
     notice("auth-error", message);
@@ -772,10 +716,10 @@ export function startApplication(): ApplicationActions {
     ui.token.focus();
   }
 
-  const { clearFilters, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
+  const { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, manualRefresh, requestSync,
-    setPage, setSidebar, setSidebarCollapsed, showSessions, selectSession,
+    setPage, setSidebar, showSessions, selectSession,
     openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession,
     suspend: () => disconnect("", true),
   });
@@ -790,7 +734,7 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
+  return { images, sessionTools, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),

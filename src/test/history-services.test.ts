@@ -197,7 +197,7 @@ test("daemon restart never transmits old durable SDK event bodies upstream", asy
   await until(() => frames.some((frame) => frame.type === "snapshot"));
   await delay(150);
   assert.equal(frames.some((frame) => frame.type === "event"), false);
-  assert.deepEqual(daemon.store.pendingEvents(), []);
+  assert.equal("pendingEvents" in daemon.store, false);
 });
 
 test("history RPC reads every endpoint for disconnected SDK sessions on online daemons with epochs and no stored fallback", async (context) => {

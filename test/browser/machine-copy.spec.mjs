@@ -65,7 +65,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("machine-copy-dark.png") });
       await openMachine(page, OTHER_MACHINE);
       await browse.click();
-      await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
+      await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
       await expect(page.locator("#message")).toHaveValue("Keep this draft when copying an ID.");
       expect((await control(request, "commands")).commands).toHaveLength(0);
     });

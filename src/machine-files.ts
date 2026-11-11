@@ -20,9 +20,12 @@ export class MachineFiles {
   private closed = false;
   constructor(readonly root: string) {}
   async resolve(path = this.root): Promise<string> {
-    const target = await realpath(isAbsolute(path) ? path : resolve(this.root, path));
+    return realpath(isAbsolute(path) ? path : resolve(this.root, path));
+  }
+  async resolveWorkspace(path?: string): Promise<string> {
+    const target = await this.resolve(path);
     const delta = relative(this.root, target);
-    if (delta === ".." || delta.startsWith(`..${sep}`) || isAbsolute(delta)) throw new HttpError(403, "Path is outside this machine's browsing root");
+    if (delta === ".." || delta.startsWith(`..${sep}`) || isAbsolute(delta)) throw new HttpError(403, "Start directory is outside this machine's configured workspace");
     return target;
   }
   private async signature(path: string) {
@@ -77,7 +80,7 @@ export class MachineFiles {
       index.orderKey = orderKey;
     }
     const entries = index.ordered!.slice(query.offset, query.offset + 200);
-    const reply: Directory = { operation: "directory", root: this.root, path, parent: path === this.root ? null : dirname(path),
+    const reply: Directory = { operation: "directory", root: this.root, path, parent: path === dirname(path) ? null : dirname(path),
       revision: index.revision, sort, order, total: index.entries.length, offset: query.offset,
       nextOffset: query.offset + entries.length < index.entries.length ? query.offset + entries.length : null, entries };
     if (Buffer.byteLength(JSON.stringify(reply)) > 512 * 1024) throw new HttpError(429, "Directory page exceeds the transfer budget. Narrow the name filter.");

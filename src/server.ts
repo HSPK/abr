@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import WebSocket, { WebSocketServer } from "ws";
-import { BridgeStore } from "./store.js";
+import { RuntimeStore } from "./runtime-store.js";
 import { closeServer, createHttpService, HttpError, listen } from "./http.js";
-import { commandResult, existingCommand, validateTarget } from "./commands.js";
+import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./commands.js";
 import { authorized, parseWire, sendWire } from "./transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session, type TerminalContent } from "./protocol.js";
 import { HistorySourceError, type HistoryRead } from "./history-source.js";
@@ -20,8 +20,10 @@ import type { WorkspaceCall } from "./machine-workspace-protocol.js";
 import { TeamsConnector } from "./teams-connector.js";
 import type { TeamsTransport } from "./teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams-accounts.js";
+import { PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 
 export interface ServiceOptions {
+  persistence?: PersistenceOptions;
   teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
   teamsIntervalMs?: number;
   teamsAccountRead?: TeamsAccountRead;
@@ -36,9 +38,9 @@ export interface ServiceOptions {
   inspectionRead?: InspectionRead;
   workspaceCall?: WorkspaceCall;
 }
-export interface RunningService {
+export interface RunningService<TStore = RuntimeStore> {
   server: Server;
-  store: BridgeStore;
+  store: TStore;
   close(): Promise<void>;
 }
 interface TerminalWaiter {
@@ -59,7 +61,7 @@ export function validateListen(options: ServiceOptions): void {
 export async function startServer(options: ServiceOptions): Promise<RunningService> {
   validateListen(options);
   await mkdir(options.home, { recursive: true, mode: 0o700 });
-  const store = new BridgeStore(join(options.home, "server.sqlite"), { history: false });
+  const store = await RuntimeStore.open(join(options.home, "server.sqlite"), options.persistence);
   const daemons = new Map<string, WebSocket>();
   const navigationDaemons = new WeakSet<WebSocket>();
   const imageDaemons = new WeakSet<WebSocket>();
@@ -68,6 +70,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const backgroundSessionDaemons = new WeakSet<WebSocket>();
   const forkSessionDaemons = new WeakSet<WebSocket>();
   const terminalDaemons = new WeakSet<WebSocket>();
+  const receiptDaemons = new WeakSet<WebSocket>();
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
@@ -165,23 +168,33 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   }
 
   async function submit(command: Command): Promise<CommandResult> {
-    const duplicate = existingCommand(store, command);
+    const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
     const daemon = daemons.get(session.machineId);
     if (!daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine is offline");
     const result = commandResult(command, "queued");
-    store.addCommand(command, result);
+    const claim = await store.claimCommand(command, result);
+    if (!claim.created) return claim.result;
+    try {
+      const current = validateTarget(store, command);
+      if (daemons.get(current.machineId) !== daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine binding changed before dispatch; nothing was sent.");
+    } catch (error) {
+      const rejected = commandResult(command, "rejected", errorMessage(error));
+      await store.setResult(rejected); return rejected;
+    }
     const timer = setTimeout(() => {
       deliveryTimers.delete(timer);
-      if (store.command(command.id)?.result.status === "queued") {
-        store.setResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried"));
-      }
+      void (async () => {
+        if ((await store.command(command.id))?.result.status === "queued") {
+          await store.setResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried"));
+        }
+      })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
     }, 30000);
     deliveryTimers.add(timer);
     if (!sendWire(daemon, { type: "command", command })) {
       const unknown = commandResult(command, "delivery_unknown", "Machine disconnected during submission; command was not retried");
-      store.setResult(unknown);
+      await store.setResult(unknown);
       return unknown;
     }
     return result;
@@ -198,9 +211,9 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       try {
         browserAuth.authenticate(request, { requireOrigin: true });
       } catch (error) {
-        const status = error instanceof WebAuthError ? error.status : 500;
-        if (!(error instanceof WebAuthError)) console.error("[abr-server] browser authentication failed");
-        socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : status === 401 ? "Unauthorized" : "Internal Server Error"}\r\nConnection: close\r\n\r\n`);
+        const status = error instanceof WebAuthError || error instanceof PersistenceError ? error.status : 500;
+        if (!(error instanceof WebAuthError)) console.error("[abr-server] browser authentication unavailable");
+        socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : status === 401 ? "Unauthorized" : status === 503 ? "Service Unavailable" : "Internal Server Error"}\r\nConnection: close\r\n\r\n`);
         return;
       }
       const target = request.url === "/bridge/browser" ? browserWss : machineTerminals.wss;
@@ -215,7 +228,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   });
   wss.on("connection", (socket) => {
     const registrationTimeout = setTimeout(() => socket.close(1008, "Registration required"), 10000);
-    socket.on("message", (data) => {
+    socket.on("message", async (data) => {
       try {
         const message = parseWire(data);
         let machineId = sessionsBySocket.get(socket);
@@ -253,6 +266,10 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           store.registerMachine(machineId, message.hostname);
           store.offline(machineId);
           for (const session of message.sessions) store.putSession(session);
+          if (message.receiptAcknowledgements) {
+            receiptDaemons.add(socket);
+            sendWire(socket, { type: "result-ack", commandIds: [] });
+          }
           clearTimeout(registrationTimeout);
           return;
         }
@@ -315,13 +332,18 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           store.notifyHistoryChanged(session.id);
           sendWire(socket, { type: "ack", eventId: message.event.id });
         } else if (message.type === "result") {
-          const saved = store.command(message.result.commandId);
-          if (!saved) return;
+          const saved = await store.command(message.result.commandId);
+          if (daemons.get(machineId) !== socket) return;
+          if (!saved) {
+            if (receiptDaemons.has(socket)) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
+            return;
+          }
           const session = store.getSession(saved.command.sessionId);
           if (session?.machineId !== machineId ||
               saved.command.sessionId !== message.result.sessionId ||
               saved.command.generation !== message.result.generation) throw new Error("Command result target mismatch");
-          store.setResult(message.result);
+          await store.setResult(message.result);
+          if (receiptDaemons.has(socket) && daemons.get(machineId) === socket) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
         } else if (message.type === "heartbeat") {
           sendWire(socket, message);
         } else {
@@ -329,6 +351,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
         }
         store.touchMachine(machineId);
       } catch (error) {
+        if (error instanceof PersistenceError) { console.error(`[abr-server] ${error.message}`); return; }
         console.error(`[abr-server] bridge protocol: ${errorMessage(error)}`);
         sendWire(socket, { type: "error", error: "Invalid bridge message" });
         socket.close(1008, "Invalid bridge message");
@@ -336,7 +359,8 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
     });
     socket.on("pong", () => {
       const machineId = sessionsBySocket.get(socket);
-      if (machineId && daemons.get(machineId) === socket) store.touchMachine(machineId);
+      try { if (machineId && daemons.get(machineId) === socket) store.touchMachine(machineId); }
+      catch (error) { if (error instanceof PersistenceError) console.error(`[abr-server] ${error.message}`); else throw error; }
     });
     socket.on("error", (error) => console.error(`[abr-server] socket: ${error.message}`));
     socket.on("close", () => {
@@ -351,9 +375,12 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       sessionsBySocket.delete(socket);
       if (machineId && daemons.get(machineId) === socket) {
         daemons.delete(machineId);
-        store.disconnectMachine(machineId);
-        const offline = store.offline(machineId);
-        store.markUnconfirmed(new Set(offline.map((session) => session.id)), "Machine disconnected before confirming delivery; no automatic retry");
+        try {
+          store.disconnectMachine(machineId);
+          const offline = store.offline(machineId);
+          void store.markUnconfirmed(new Set(offline.map((session) => session.id)), "Machine disconnected before confirming delivery; no automatic retry")
+            .catch(error => console.error(`[abr-server] disconnect receipts: ${errorMessage(error)}`));
+        } catch (error) { if (error instanceof PersistenceError) console.error(`[abr-server] ${error.message}`); else throw error; }
       }
     });
   });
@@ -363,7 +390,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   try {
     await listen(server, options.host, options.port);
     store.offline();
-    store.recoverPending();
+    await store.flush();
   } catch (error) {
     teamsAccounts.close();
     await teams.close();
@@ -380,7 +407,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
     wss.close();
     browserWss.close();
     if (server.listening) await closeServer(server);
-    store.close();
+    await store.closeAsync();
     throw error;
   }
   return {
@@ -406,8 +433,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => browserWss.close(() => resolve()));
       await closeServer(server);
-      store.offline();
-      store.close();
+      try { store.offline(); } finally { await store.closeAsync(); }
     },
   };
 }

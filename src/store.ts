@@ -1,4 +1,4 @@
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync, type SQLInputValue } from "node:sqlite";
 import { chmodSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
@@ -8,12 +8,14 @@ import {
 } from "./protocol.js";
 import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "./event-public.js";
 import { responseIdentity } from "../extensions/copilot/input.mjs";
-import { imageIdentity } from "../extensions/copilot/image-input.mjs";
+import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
+import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage } from "./store-protocol.js";
+import { favoriteKey, favoriteTargetSchema, favoritesSchema, type FavoriteTarget, type FavoriteChange } from "./favorites.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "favorites"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -151,12 +153,60 @@ export class BridgeStore {
   private readonly projectionVersion = "9";
   private readonly changeListeners = new Set<(change: StoreChange) => void>();
   private readonly connectedMachines = new Map<string, { lastSeenAt: string; persistedAt: number }>();
+  private closed = false;
+
+  realtimeSnapshot(): RealtimeSnapshot {
+    let bytes = 0;
+    for (const [table, expression] of [
+      ["sessions", "length(body)"], ["session_annotations", "length(body)"],
+      ["favorites", "length(body)"],
+      ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
+      ["browser_sessions", "length(session_hash)+length(credential_fingerprint)+length(expires_at)"],
+    ]) {
+      const size = this.db.prepare(`SELECT count(*) AS count, coalesce(sum(${expression}),0) AS bytes FROM ${table}`).get()!;
+      bytes += Number(size.bytes) * 2 + Number(size.count) * 256;
+      if (Number(size.count) > 16384 || bytes > MAX_REALTIME_BYTES) throw new Error("Realtime metadata cache exceeds its limit");
+    }
+    return {
+      sessions: this.sessions(), machines: this.machines(), annotations: this.annotations(),
+      browserSessions: this.db.prepare("SELECT session_hash,credential_fingerprint,expires_at FROM browser_sessions").all().map(row => ({
+        sessionHash: String(row.session_hash), credentialFingerprint: String(row.credential_fingerprint), expiresAt: String(row.expires_at),
+      })),
+      pendingBytes: this.pendingPayloadBytes(),
+      favorites: this.favorites(),
+    };
+  }
+
+  saveRealtime(changes: MetadataChange[], beforeCommit?: () => void) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const change of changes) {
+        if (change.kind === "session") {
+          this.run("INSERT INTO sessions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", change.value.id, JSON.stringify(change.value));
+          this.run("INSERT OR IGNORE INTO machines(id) VALUES (?)", change.value.machineId);
+        }
+        else this.run(`INSERT INTO machines(id,hostname,last_seen_at) VALUES (?,?,?)
+          ON CONFLICT(id) DO UPDATE SET hostname=COALESCE(excluded.hostname,machines.hostname), last_seen_at=excluded.last_seen_at`,
+          change.value.id, change.value.hostname ?? null, change.value.lastSeenAt ?? null);
+      }
+      beforeCommit?.();
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    if (changes.length) this.changed({ type: "sessions" });
+  }
+
+  private run(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).run(...values);
+  }
+
+  persistenceStatus() { return { pendingWrites: 0, pendingBytes: 0, blocked: false, failed: false }; }
 
   constructor(path: string, private readonly options: { history?: boolean } = {}) {
     this.db = new DatabaseSync(path);
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.db.exec(`
       PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
       PRAGMA busy_timeout=5000;
       PRAGMA temp_store=MEMORY;
       PRAGMA cache_size=-65536;
@@ -166,6 +216,7 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, body TEXT NOT NULL);
     `);
     if (options.history !== false) this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
@@ -241,6 +292,7 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS commands (
         id TEXT PRIMARY KEY, body TEXT NOT NULL, result TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT ''
       );
+      CREATE INDEX IF NOT EXISTS commands_pending ON commands(id) WHERE json_extract(result,'$.status')='queued';
       CREATE TABLE IF NOT EXISTS connection_deliveries (
         id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
       );
@@ -288,9 +340,8 @@ export class BridgeStore {
 
   putSession(session: Session): void {
     const previous = this.changeListeners.size ? this.getSession(session.id) : undefined;
-    this.db.prepare("INSERT INTO sessions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body")
-      .run(session.id, JSON.stringify(session));
-    this.db.prepare("INSERT OR IGNORE INTO machines(id) VALUES (?)").run(session.machineId);
+    this.run("INSERT INTO sessions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", session.id, JSON.stringify(session));
+    this.run("INSERT OR IGNORE INTO machines(id) VALUES (?)", session.machineId);
     if (!previous || !isDeepStrictEqual({ ...previous, updatedAt: undefined }, { ...session, updatedAt: undefined })) {
       this.changed({ type: "sessions" });
     }
@@ -302,6 +353,7 @@ export class BridgeStore {
   }
 
   private changed(change: StoreChange): void {
+    if (this.closed) return;
     for (const listener of this.changeListeners) {
       try { listener(change); }
       catch {
@@ -326,14 +378,37 @@ export class BridgeStore {
       .map(row => [String(row.session_id), sessionAnnotationsSchema.parse(JSON.parse(String(row.body)))]));
   }
 
+  favorites() {
+    return favoritesSchema.parse({
+      revision: Number(this.db.prepare("SELECT body FROM favorites WHERE key='revision'").get()?.body ?? 0),
+      items: this.db.prepare("SELECT body FROM favorites WHERE key<>'revision' ORDER BY key").all().map(row => JSON.parse(String(row.body))),
+    });
+  }
+
+  setFavorite(target: FavoriteTarget, starred: boolean): FavoriteChange {
+    target = favoriteTargetSchema.parse(target);
+    this.db.exec("BEGIN IMMEDIATE");
+    let revision: number, changed = false;
+    try {
+      this.run("INSERT OR IGNORE INTO favorites VALUES ('revision', '0')");
+      const key = favoriteKey(target);
+      changed = Number(starred
+        ? this.run("INSERT OR IGNORE INTO favorites(key,body) VALUES (?,?)", key, JSON.stringify(target)).changes
+        : this.run("DELETE FROM favorites WHERE key=?", key).changes) > 0;
+      if (changed) this.run("UPDATE favorites SET body=CAST(body AS INTEGER)+1 WHERE key='revision'");
+      revision = Number(this.db.prepare("SELECT body FROM favorites WHERE key='revision'").get()!.body);
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    if (changed) this.changed({ type: "sessions" });
+    return { target, starred, revision };
+  }
+
   setAnnotations(id: string, value: SessionAnnotations): SessionAnnotations | undefined {
     const parsed = sessionAnnotationsSchema.parse(value);
     const next = { ...parsed, revision: parsed.revision + 1 };
     const result = parsed.revision === 0
-      ? this.db.prepare("INSERT OR IGNORE INTO session_annotations(session_id,body,revision) VALUES (?,?,?)")
-        .run(id, JSON.stringify(next), next.revision)
-      : this.db.prepare("UPDATE session_annotations SET body=?, revision=? WHERE session_id=? AND revision=?")
-        .run(JSON.stringify(next), next.revision, id, parsed.revision);
+      ? this.run("INSERT OR IGNORE INTO session_annotations(session_id,body,revision) VALUES (?,?,?)", id, JSON.stringify(next), next.revision)
+      : this.run("UPDATE session_annotations SET body=?, revision=? WHERE session_id=? AND revision=?", JSON.stringify(next), next.revision, id, parsed.revision);
     if (Number(result.changes) !== 1) return undefined;
     this.changed({ type: "sessions" });
     return next;
@@ -359,9 +434,9 @@ export class BridgeStore {
       return;
     }
     const now = new Date();
-    this.db.prepare(`INSERT INTO machines(id,hostname,last_seen_at) VALUES (?,?,?)
-      ON CONFLICT(id) DO UPDATE SET hostname=COALESCE(excluded.hostname,machines.hostname), last_seen_at=excluded.last_seen_at`)
-      .run(id, hostname ?? null, now.toISOString());
+    this.run(`INSERT INTO machines(id,hostname,last_seen_at) VALUES (?,?,?)
+      ON CONFLICT(id) DO UPDATE SET hostname=COALESCE(excluded.hostname,machines.hostname), last_seen_at=excluded.last_seen_at`,
+      id, hostname ?? null, now.toISOString());
     this.connectedMachines.set(id, { lastSeenAt: now.toISOString(), persistedAt: now.getTime() });
     this.changed({ type: "sessions" });
   }
@@ -373,7 +448,7 @@ export class BridgeStore {
     contact.lastSeenAt = now.toISOString();
     // Keep live HTTP reads current without writing every event/pong or refreshing the browser inventory.
     if (now.getTime() - contact.persistedAt >= MACHINE_CONTACT_PERSIST_MS) {
-      this.db.prepare("UPDATE machines SET last_seen_at=? WHERE id=?").run(contact.lastSeenAt, id);
+      this.run("UPDATE machines SET last_seen_at=? WHERE id=?", contact.lastSeenAt, id);
       contact.persistedAt = now.getTime();
     }
   }
@@ -382,7 +457,7 @@ export class BridgeStore {
     const contact = this.connectedMachines.get(id);
     if (!contact) return;
     if (Date.parse(contact.lastSeenAt) !== contact.persistedAt) {
-      this.db.prepare("UPDATE machines SET last_seen_at=? WHERE id=?").run(contact.lastSeenAt, id);
+      this.run("UPDATE machines SET last_seen_at=? WHERE id=?", contact.lastSeenAt, id);
     }
     this.connectedMachines.delete(id);
     this.changed({ type: "sessions" });
@@ -885,11 +960,17 @@ export class BridgeStore {
     return row ? { fingerprint: String(row.fingerprint), receipt: connectionDeliverySchema.parse(JSON.parse(String(row.receipt))) } : undefined;
   }
 
-  claimConnectionDelivery(fingerprint: string, receipt: ConnectionDelivery): boolean {
+  claimConnectionDelivery(fingerprint: string, receipt: ConnectionDelivery, beforeCommit?: () => void): boolean {
     if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error("Invalid connection delivery fingerprint");
     const parsed = connectionDeliverySchema.parse(receipt);
-    return this.db.prepare("INSERT OR IGNORE INTO connection_deliveries(id,fingerprint,receipt) VALUES(?,?,?)")
-      .run(parsed.id, fingerprint, JSON.stringify(parsed)).changes === 1;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const created = this.run("INSERT OR IGNORE INTO connection_deliveries(id,fingerprint,receipt) VALUES(?,?,?)",
+        parsed.id, fingerprint, JSON.stringify(parsed)).changes === 1;
+      beforeCommit?.();
+      this.db.exec("COMMIT");
+      return created;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   settleConnectionDelivery(receipt: ConnectionDelivery): void {
@@ -899,14 +980,32 @@ export class BridgeStore {
       throw new Error("Connection delivery receipt identity changed");
     }
     if (previous.status === "sent") return;
-    this.db.prepare("UPDATE connection_deliveries SET receipt=? WHERE id=?").run(JSON.stringify(parsed), parsed.id);
+    this.run("UPDATE connection_deliveries SET receipt=? WHERE id=?", JSON.stringify(parsed), parsed.id);
   }
 
   addCommand(command: Command, result: CommandResult): void {
     const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
-    this.db.prepare("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)")
-      .run(command.id, row.body, row.result, row.fingerprint);
+    this.run("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)", command.id, row.body, row.result, row.fingerprint);
     this.changed({ type: "commands" });
+  }
+
+  claimCommand(command: Command, result: CommandResult, beforeCommit?: () => void): CommandClaim {
+    const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
+    this.db.exec("BEGIN IMMEDIATE");
+    let existing: StoredCommand | undefined;
+    try {
+      existing = this.command(command.id);
+      if (existing && existing.fingerprint !== row.fingerprint) throw new CommandConflictError("Command ID was already used with different content");
+      if (!existing && result.status === "queued" && command.kind === "prompt" && command.attachments?.length &&
+          this.pendingPayloadBytes() + Buffer.byteLength(row.body) > MAX_PENDING_INPUT_BYTES) {
+        throw new PendingInputError("Too much input is awaiting delivery. Wait before sending more images.");
+      }
+      if (!existing) this.run("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)", command.id, row.body, row.result, row.fingerprint);
+      beforeCommit?.();
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    if (!existing) this.changed({ type: "commands" });
+    return { created: !existing, result: existing?.result ?? result };
   }
 
   setResult(result: CommandResult): boolean {
@@ -920,15 +1019,16 @@ export class BridgeStore {
     if (current.status !== "queued" && result.status === "queued") return false;
     if (current.status === "completed" && result.status !== "completed") return false;
     if (current.status === "accepted" && result.status === "delivery_unknown") return false;
-    const updated = this.db.prepare("UPDATE commands SET result=?,body=? WHERE id=?")
-      .run(JSON.stringify(result), JSON.stringify(result.status === "queued" ? saved.pendingCommand : saved.command), result.commandId).changes === 1;
+    if (isDeepStrictEqual(current, result)) return true;
+    const updated = this.run("UPDATE commands SET result=?,body=? WHERE id=?",
+      JSON.stringify(result), JSON.stringify(result.status === "queued" ? saved.pendingCommand : saved.command), result.commandId).changes === 1;
     if (updated && !isDeepStrictEqual(current, result)) this.changed({ type: "commands" });
     return updated;
   }
 
   markUnconfirmed(sessionIds: ReadonlySet<string>, reason: string): CommandResult[] {
     const results: CommandResult[] = [];
-    for (const row of this.db.prepare("SELECT result FROM commands").all()) {
+    for (const row of this.db.prepare("SELECT result FROM commands WHERE json_extract(result,'$.status')='queued'").iterate()) {
       const result = resultSchema.parse(JSON.parse(String(row.result)));
       if (result.status === "queued" && sessionIds.has(result.sessionId)) {
         const unknown = { ...result, status: "delivery_unknown" as const, error: reason };
@@ -945,10 +1045,21 @@ export class BridgeStore {
       .filter((result) => result.status !== "queued");
   }
 
+  resultPage(after: string): ResultPage {
+    const results: CommandResult[] = [];
+    let bytes = 0, next: string | undefined;
+    for (const row of this.db.prepare("SELECT id,result FROM commands WHERE id>? AND json_extract(result,'$.status')<>'queued' ORDER BY id LIMIT 129").iterate(after)) {
+      const result = resultSchema.parse(JSON.parse(String(row.result))), size = Buffer.byteLength(JSON.stringify(result));
+      if (results.length >= 128 || bytes + size > 1024 * 1024) { next = results.at(-1)!.commandId; break; }
+      results.push(result); bytes += size;
+    }
+    return { results, ...(next ? { next } : {}) };
+  }
+
   saveBrowserSession(sessionHash: string, credentialFingerprint: string, expiresAt: string): void {
     this.pruneExpiredBrowserSessions();
-    this.db.prepare("INSERT INTO browser_sessions VALUES (?, ?, ?) ON CONFLICT(session_hash) DO UPDATE SET credential_fingerprint=excluded.credential_fingerprint, expires_at=excluded.expires_at")
-      .run(sessionHash, credentialFingerprint, expiresAt);
+    this.run("INSERT INTO browser_sessions VALUES (?, ?, ?) ON CONFLICT(session_hash) DO UPDATE SET credential_fingerprint=excluded.credential_fingerprint, expires_at=excluded.expires_at",
+      sessionHash, credentialFingerprint, expiresAt);
   }
 
   validBrowserSession(sessionHash: string, credentialFingerprint: string, now = new Date()): BrowserSession | undefined {
@@ -969,15 +1080,15 @@ export class BridgeStore {
   }
 
   revokeBrowserSession(sessionHash: string): void {
-    this.db.prepare("DELETE FROM browser_sessions WHERE session_hash=?").run(sessionHash);
+    this.run("DELETE FROM browser_sessions WHERE session_hash=?", sessionHash);
   }
 
   pruneExpiredBrowserSessions(now = new Date()): void {
-    this.db.prepare("DELETE FROM browser_sessions WHERE expires_at<=?").run(now.toISOString());
+    this.run("DELETE FROM browser_sessions WHERE expires_at<=?", now.toISOString());
   }
 
   recoverPending(): void {
-    for (const row of this.db.prepare("SELECT result FROM commands").all()) {
+    for (const row of this.db.prepare("SELECT result FROM commands WHERE json_extract(result,'$.status')='queued'").iterate()) {
       const result = resultSchema.parse(JSON.parse(String(row.result)));
       if (result.status === "queued") {
         this.setResult({ ...result, status: "delivery_unknown", error: "Bridge restarted before delivery was confirmed. The command was not retried." });
@@ -986,6 +1097,8 @@ export class BridgeStore {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.changeListeners.clear();
     this.db.close();
   }

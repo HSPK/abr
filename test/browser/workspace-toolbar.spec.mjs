@@ -89,7 +89,7 @@ test("toolbar pages replace session titles and conversation search without creat
 });
 
 for (const width of [1440, 390]) {
-  test(`inline filters occupy sidebar space without trapping keyboard focus at ${width}px`, async ({ page }, info) => {
+  test(`filter popup preserves sidebar geometry and contains keyboard focus at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 });
     await login(page, false);
     const row = await page.evaluate(() => ["session-search", "filter-toggle", "session-add"].map((id) => {
@@ -102,13 +102,15 @@ for (const width of [1440, 390]) {
     const top = await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top);
     await page.locator("#filter-toggle").click();
     await expect(page.locator("#registry-options")).toBeVisible();
-    expect(await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThan(top);
+    expect(await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top)).toBe(top);
     await page.locator('[data-status="working"]').click();
     await expect(page.locator(".session-card")).toHaveCount(1);
     await expect(page.locator("#filter-toggle")).toHaveAttribute("data-active", "true");
+    await expect(page.locator("#registry-options")).toBeHidden();
+    await page.locator("#filter-toggle").click();
     await page.locator("#reset-filters").focus();
     await page.keyboard.press("Tab");
-    await expect(page.locator('[data-status="all"]')).not.toBeFocused();
+    await expect(page.locator("#starred-filter")).toBeFocused();
     const popup = await page.locator("#registry-options").boundingBox();
     expect(popup.x).toBeGreaterThanOrEqual(0);
     expect(popup.x + popup.width).toBeLessThanOrEqual(width);
@@ -122,7 +124,7 @@ for (const width of [1440, 390]) {
     await page.locator("#reset-filters").click();
     await expect(page.locator(".session-card")).toHaveCount(3);
     await page.locator("#session-search").click();
-    await expect(page.locator("#registry-options")).toBeVisible();
+    await expect(page.locator("#registry-options")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }

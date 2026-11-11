@@ -10,6 +10,32 @@ const session = (id, changes = {}) => ({
 });
 const entry = (sequence, type = "assistant.message") => ({ sequence, event: { type, data: { content: `event ${sequence}` } } });
 
+test("starred-only filtering composes with status, machine and tags without including unstarred project peers", () => {
+  const entries = [
+    session("starred-working", { starred: true, activity: "running", tags: ["work"] }),
+    session("project-peer", { activity: "running", tags: ["work"] }),
+    session("starred-idle", { starred: true, tags: ["work"] }),
+    session("starred-other", { starred: true, machineId: "machine-b", activity: "running", tags: ["other"] }),
+  ];
+  const inventory = new SessionInventory(entries);
+  assert.deepEqual(inventory.filter({ starredOnly: true }).map(item => item.id), ["starred-idle", "starred-other", "starred-working"]);
+  const filters = { starredOnly: true, status: "working", machine: "machine-a", tag: "work" };
+  assert.deepEqual(inventory.filter(filters).map(item => item.id), ["starred-working"]);
+  assert.deepEqual(filterSessions(entries, filters).map(item => item.id), ["starred-working"]);
+  assert.equal(inventory.filter({ starredOnly: false }).length, entries.length);
+});
+
+test("starred projects precede all projects and starred sessions lead only their own section", () => {
+  const a = session("a", { cwd: "/alpha" }), z = session("z", { cwd: "/zeta" });
+  const star = session("star", { cwd: "/zeta/", starred: true });
+  const other = session("other", { cwd: "/zeta", machineId: "other-machine" });
+  const groups = [...groupSessionProjects([a, z, star, other], new Set([JSON.stringify([z.machineId, z.cwd])])).values()];
+  assert.deepEqual(groups[0].sessions.map(item => item.id), ["star", "z"]);
+  assert.equal(groups[1].sessions[0], a);
+  assert.equal(groups[2].sessions[0], other);
+  assert.equal(z.starred, undefined);
+});
+
 test("project groups trim only shared directory segments and retain machine identity and original sessions", () => {
   const first = session("first", { cwd: "/home/dev/projects/rl-bridge", machineName: "one" });
   const second = session("second", { cwd: "/home/dev/work/code/rl-bridge", machineName: "one" });

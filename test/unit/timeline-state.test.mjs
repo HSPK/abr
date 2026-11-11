@@ -5,7 +5,31 @@ import { OrderedWindow, BoundedCache, pageCursor, packRows, estimatedBytes } fro
 import { commandId, supportsSecureIds } from "../../web/src/shared/command-id.ts";
 import { conversationGap, conversationAfter } from "../../web/src/domain/model.ts";
 import { TimelineController } from "../../web/src/features/timeline/controller.ts";
-import { cancelHistory, fillViewport } from "../../web/src/features/timeline/history.ts";
+import { cancelHistory, fillViewport, updateLoading } from "../../web/src/features/timeline/history.ts";
+
+test("message sync indicator follows active reads without covering cached history or following Working", () => {
+  const syncing = { hidden: true }, loading = { hidden: true, dataset: {}, firstElementChild: { textContent: "" } };
+  const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, cached: true,
+    loading: false, filling: false, list: { items: [{}] },
+    ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} }, "history-loading": loading, "history-syncing": syncing } };
+  updateLoading.call(timeline);
+  assert.equal(syncing.hidden, false);
+  assert.equal(loading.hidden, true);
+  assert.equal(loading.firstElementChild.textContent, "");
+  timeline.busy = false; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, true);
+  timeline.busy = true; timeline.visible = false; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, true);
+  timeline.visible = true; timeline.session = null; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, true);
+  timeline.session = { id: "next" }; timeline.busy = false; timeline.cached = false; timeline.loading = true;
+  updateLoading.call(timeline);
+  assert.equal(syncing.hidden, true);
+  assert.equal(loading.hidden, false);
+  timeline.busy = true; updateLoading.call(timeline);
+  assert.equal(loading.hidden, false);
+  assert.equal(syncing.hidden, true, "Explicit history loading already supplies the header animation");
+});
 
 test("cancelling prefetch allows the same short reading window to fill again", () => {
   const previous = globalThis.requestAnimationFrame;

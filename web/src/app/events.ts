@@ -27,7 +27,6 @@ interface EventContext {
   requestSync: (change?: SyncChange, delay?: number) => void;
   setPage: (page: Page, focus?: boolean) => void;
   setSidebar: (open: boolean) => void;
-  setSidebarCollapsed: (collapsed: boolean) => void;
   showSessions: () => void;
   selectSession: (id: string) => void;
   openInspector: () => void;
@@ -41,7 +40,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, setSidebarCollapsed, showSessions, selectSession, openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, showSessions, selectSession, openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession } = context;
   let themeRevision = 0;
   function updateFilters() { state.visibleSessions = SESSION_PAGE_SIZE; renderSessions(); }
   ui["auth-form"].addEventListener("submit", (event) => {
@@ -57,17 +56,22 @@ export function bindEvents(context: EventContext) {
     requestSync({ events: true }, 0);
   });
   ui["session-search"].addEventListener("input", updateFilters);
-  ui["tag-filter"].addEventListener("change", updateFilters);
-  ui["machine-filter"].addEventListener("change", updateFilters);
+  function setSessionFilter(kind: "machine" | "tag", value: string | undefined) {
+    const key = kind === "machine" ? "machineFilter" : "tagFilter", next = value ?? (kind === "machine" ? "all" : "");
+    if (state[key] === next) return;
+    state[key] = next; updateFilters();
+  }
+  ui["starred-filter"].addEventListener("click", () => { state.starredOnly = !state.starredOnly; updateFilters(); });
   function clearFilters(machine = "all") {
-    ui["session-search"].value = ""; ui["machine-filter"].value = machine; ui["tag-filter"].value = ""; state.status = "all"; updateFilters();
+    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = ""; state.status = "all"; state.starredOnly = false; updateFilters();
   }
   ui["clear-filters"].addEventListener("click", () => clearFilters());
   ui["reset-filters"].addEventListener("click", () => clearFilters());
   for (const [name, clear] of Object.entries({
     status: () => { state.status = "all"; },
-    machine: () => { ui["machine-filter"].value = "all"; },
-    tag: () => { ui["tag-filter"].value = ""; },
+    machine: () => { state.machineFilter = "all"; },
+    tag: () => { state.tagFilter = ""; },
+    starred: () => { state.starredOnly = false; },
   })) {
     ui[`clear-${name}-filter`].addEventListener("click", () => {
       clear();
@@ -78,7 +82,7 @@ export function bindEvents(context: EventContext) {
   for (const button of ui["status-filters"].querySelectorAll("button")) button.addEventListener("click", () => {
     const status = (["all", "working", "attention", "offline"] as const).find(status => status === button.dataset.status);
     if (!status) throw new Error("Invalid session filter");
-    state.status = status; updateFilters();
+    state.status = status; updateFilters(); layout.setFilters(false);
   });
   ui["more-sessions"].addEventListener("click", () => { state.visibleSessions += SESSION_PAGE_SIZE; renderSessions(); });
   ui["more-machines"].addEventListener("click", () => { state.visibleMachines += SESSION_PAGE_SIZE; renderMachines(); });
@@ -92,15 +96,18 @@ export function bindEvents(context: EventContext) {
     ui["machine-search"].focus({ preventScroll: true });
   });
   const pageTabs = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>("[data-page]")];
+  function navigate(page: Page, focus = false) {
+    if (page === "sessions" && mobile.matches) showSessions();
+    else {
+      setPage(page, focus);
+      if (page === "machines") setView("machinePreview", false);
+      if (page === "sessions") { setView("sidebarPreview", false); setSidebar(false); }
+    }
+    if (focus) ui[`${page}-tab`].focus({ preventScroll: true });
+  }
   for (const tab of pageTabs) tab.addEventListener("click", () => {
-    if (tab.dataset.page === "machines") {
-      const current = state.page === "machines";
-      setPage("machines");
-      if (!mobile.matches) { setView("machinePinned", current ? !view.machinePinned : true); setView("machinePreview", false); }
-    } else if (tab.dataset.page !== "sessions") setPage(pageFor(tab));
-    else if (mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
-    else if (!mobile.matches && state.page === "sessions") setSidebarCollapsed(!state.sidebarCollapsed);
-    else showSessions();
+    if (tab.dataset.page === "sessions" && mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
+    else navigate(pageFor(tab));
   });
   ui["workspace-tabs"].addEventListener("keydown", (event) => {
     if (!(event.target instanceof HTMLElement)) return;
@@ -110,7 +117,7 @@ export function bindEvents(context: EventContext) {
       : event.key === "Home" ? 0 : event.key === "End" ? pageTabs.length - 1 : null;
     if (next === null) return;
     event.preventDefault();
-    setPage(pageFor(pageTabs[next]));
+    navigate(pageFor(pageTabs[next]), true);
   });
   ui["inspector-toggle"].addEventListener("click", () => openInspector());
   ui.message.addEventListener("input", () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); });
@@ -196,7 +203,7 @@ export function bindEvents(context: EventContext) {
   window.addEventListener("pagehide", () => context.suspend());
   window.addEventListener("pageshow", (event) => { if (event.persisted) void restoreSession(); });
 
-  return { clearFilters, renderTheme, cancelInterrupt, confirmInterrupt };
+  return { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt };
 }
 
   function pageFor(element: HTMLElement): Page {

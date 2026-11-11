@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -35,6 +35,37 @@ test("ripgrep searches text with correct Unicode columns, ignores, case and glob
   if (regex.operation !== "search") assert.fail("Expected search");
   assert.equal(regex.matches.length, 1);
   await assert.rejects(workspace.run({ operation: "search", id: randomUUID(), query: "[", regex: true }), /regex|unclosed|pattern/i);
+});
+test("search, source windows and static previews work outside the default folder without expanding asset scope", async context => {
+  const { root, workspace } = await fixture(context);
+  const outside = await mkdtemp(join(tmpdir(), "abr-external-files-"));
+  context.after(() => rm(outside, { recursive: true, force: true }));
+  const project = join(outside, "project"), document = join(project, "report.html");
+  await mkdir(project);
+  await writeFile(document, "<h1>External preview</h1>\n<p>external-search-marker</p>\n");
+  await writeFile(join(project, "style.css"), "h1{color:gray}");
+  await writeFile(join(outside, "private.css"), "body{color:red}");
+  await symlink(outside, join(root, "external-link"));
+  const directory = await workspace.run({ operation: "directory", path: join(root, "external-link", "project"), offset: 0 });
+  assert.ok(directory.operation === "directory");
+  assert.equal(directory.path, await realpath(project));
+  const search = await workspace.run({ operation: "search", id: randomUUID(), path: project, query: "external-search-marker" });
+  assert.ok(search.operation === "search");
+  assert.equal(search.matches.length, 1);
+  assert.equal(search.matches[0]?.line, 2);
+  const file = await workspace.run({ operation: "file-document", path: document });
+  assert.ok(file.operation === "file-document");
+  assert.match(file.content, /External preview/);
+  const window = await workspace.run({ operation: "file-window", path: document, line: 2 });
+  assert.ok(window.operation === "file-window");
+  assert.match(window.content, /external-search-marker/);
+  const asset = { operation: "asset" as const, root: project, base: document, url: "style.css" };
+  const result = await workspace.run(asset);
+  assert.ok(result.operation === "asset");
+  assert.equal(Buffer.from(result.data, "base64").toString(), "h1{color:gray}");
+  await assert.rejects(workspace.run({ ...asset, url: "../private.css" }), /outside the selected folder/);
+  await symlink(join(outside, "private.css"), join(project, "escaped.css"));
+  await assert.rejects(workspace.run({ ...asset, url: "escaped.css" }), /outside the selected folder/);
 });
 test("search cancellation and result limits remain bounded and allow the next search", async context => {
   const { root, workspace } = await fixture(context);

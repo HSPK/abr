@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import type { BridgeStore } from "./store.js";
+import type { StoreAccess } from "./store-protocol.js";
 
 export const WEB_SESSION_COOKIE = "abr_session";
 export const WEB_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
@@ -24,15 +24,15 @@ export interface SameOriginResult {
 export class WebAuth {
   readonly credentialFingerprint: string;
 
-  constructor(private readonly token: string, private readonly store: BridgeStore) {
+  constructor(private readonly token: string, private readonly store: StoreAccess) {
     this.credentialFingerprint = credentialFingerprint(token);
   }
 
-  createSession(request: IncomingMessage): AuthenticatedWebSession & { cookie: string } {
+  async createSession(request: IncomingMessage): Promise<AuthenticatedWebSession & { cookie: string }> {
     const sameOrigin = this.sameOrigin(request, false);
     const secret = randomBytes(WEB_SESSION_SECRET_BYTES).toString("hex");
     const expiresAt = new Date(Date.now() + WEB_SESSION_MAX_AGE_SECONDS * 1000).toISOString();
-    this.store.saveBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint, expiresAt);
+    await this.store.saveBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint, expiresAt);
     return { cookie: sessionCookie(secret, sameOrigin?.secure ?? isDirectTls(request)), expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
@@ -46,9 +46,9 @@ export class WebAuth {
     return { expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
-  revoke(request: IncomingMessage): void {
+  async revoke(request: IncomingMessage): Promise<void> {
     const secret = this.sessionSecret(request);
-    if (secret) this.store.revokeBrowserSession(hashWebSessionSecret(secret));
+    if (secret) await this.store.revokeBrowserSession(hashWebSessionSecret(secret));
   }
 
   clearCookie(request: IncomingMessage): string {

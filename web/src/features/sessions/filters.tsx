@@ -1,31 +1,44 @@
 import { For } from "solid-js";
-import { Button } from "../../components/index.tsx";
+import { Portal } from "solid-js/web";
+import { Button, Icon } from "../../components/index.tsx";
 import { view } from "../../app/state.ts";
+import { SelectControl } from "../../components/select-control.tsx";
+import type { ApplicationActions } from "../../app/contracts.ts";
 
 const statuses = [
-  { value: "all", label: "All" },
-  { value: "working", label: "Working" },
-  { value: "attention", label: "Attention" },
-  { value: "offline", label: "Offline" },
+  { value: "all", label: "All", icon: "grid" },
+  { value: "working", label: "Working", icon: "working" },
+  { value: "attention", label: "Attention", icon: "notifications" },
+  { value: "offline", label: "Offline", icon: "offline" },
 ] as const;
 
-export function SessionFilters() {
-  return <section id="registry-options" class="session-filters" aria-label="Session filters" hidden={!view.filtersOpen}>
+export function SessionFilters(props: { onChange: ApplicationActions["setSessionFilter"] }) {
+  return <Portal><section id="registry-options" class="session-filters" role="dialog" aria-label="Session filters" hidden={!view.filtersOpen}>
+    <div class="filter-heading-row">
+      <h2 class="filter-heading">Filter sessions</h2>
+      <Button id="starred-filter" class="filter-starred-toggle" aria-label="Only starred sessions" aria-pressed={Boolean(view.registry.starredOnly)}>
+        <Icon name="star" /><span>Starred</span>
+      </Button>
+    </div>
     <div id="status-filters" class="status-filters" role="group" aria-label="Filter session status">
       <For each={statuses}>{status => <Button data-status={status.value} aria-pressed={view.registry.status === status.value}>
-        <span>{status.label}</span><span id={`filter-${status.value}`}>{view.registry.counts[status.value] ?? 0}</span>
+        <Icon name={status.icon} /><span class="filter-status-label">{status.label}</span><span id={`filter-${status.value}`} class="filter-status-count">{view.registry.counts[status.value] ?? 0}</span>
       </Button>}</For>
     </div>
     <div class="registry-filters">
-      <label><span>Machine</span><select id="machine-filter">
-        <option value="all">All machines</option>
-        <For each={view.registry.machines}>{machine => <option value={machine.id}>{machine.label}</option>}</For>
-      </select></label>
-      <label><span>Tag</span><select id="tag-filter" disabled={!view.registry.tags.length}>
-        <option value="">All tags</option>
-        <For each={view.registry.tags}>{tag => <option value={tag}>{tag}</option>}</For>
-      </select></label>
+      <div class="session-filter-field"><label for="machine-filter">Machine</label>
+        <SelectControl id="machine-filter" label="Filter by machine" value={view.registry.machineId ?? "all"}
+          options={[{ value: "all", label: "All machines" }, ...view.registry.machines.map(machine => ({ value: machine.id, label: machine.label }))]}
+          onChange={value => props.onChange("machine", value)} disabled={!view.filtersOpen}
+          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+      </div>
+      <div class="session-filter-field"><label for="tag-filter">Tag</label>
+        <SelectControl id="tag-filter" label="Filter by tag" value={view.registry.scopes.tag ?? ""}
+          options={[{ value: "", label: "All tags" }, ...view.registry.tags.map(tag => ({ value: tag, label: tag }))]}
+          onChange={value => props.onChange("tag", value)} disabled={!view.filtersOpen || !view.registry.tags.length}
+          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+      </div>
     </div>
     <Button id="reset-filters" class="button text-button compact" disabled={!view.registry.activeFilters}>Reset filters</Button>
-  </section>;
+  </section></Portal>;
 }

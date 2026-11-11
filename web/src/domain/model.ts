@@ -1,5 +1,6 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
 import { listedSessions } from "../../../src/session-visibility.ts";
+import { projectKey } from "../../../src/favorites.ts";
 import type {
   Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput, ProjectGroup, ProjectSession,
   BridgeEvent, TimelineEntry, TimelineItem, ToolView, ConversationItem, Speaker, AgentRecord,
@@ -39,11 +40,11 @@ export function sessionIndicator(session: SessionIndicatorInput) {
   return { state: "unknown", label: session.status };
 }
 
-export function groupSessionProjects<T extends ProjectSession>(sessions: readonly T[]) {
+export function groupSessionProjects<T extends ProjectSession>(sessions: readonly T[], starred: ReadonlySet<string> = new Set()) {
   const groups = new Map<string, ProjectGroup<T>>();
   for (const session of sessions) {
     const path = session.cwd.replace(/[\\/]+$/, "") || session.cwd;
-    const id = JSON.stringify([session.machineId, path]);
+    const id = projectKey(session.machineId, session.cwd);
     if (!groups.has(id)) groups.set(id, {
       id, path: session.cwd, label: path.split(/[\\/]/).filter(Boolean).at(-1) || path || "No project",
       machine: session.machineName, machineId: session.machineId, sessions: [], fullPath: false,
@@ -52,6 +53,7 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
   }
   const names = new Map<string, ProjectGroup<T>[]>();
   for (const group of groups.values()) {
+    group.sessions.sort((a, b) => Number(Boolean(b.starred)) - Number(Boolean(a.starred)));
     if (!names.has(group.label)) names.set(group.label, []);
     names.get(group.label)!.push(group);
   }
@@ -68,6 +70,7 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
   }
   const projectName = (group: ProjectGroup<T>) => group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project";
   return new Map([...groups].sort(([, left], [, right]) =>
+    Number(starred.has(right.id)) - Number(starred.has(left.id)) ||
     projectName(left).localeCompare(projectName(right), undefined, { numeric: true, sensitivity: "base" }) ||
     left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId)));
 }
@@ -136,9 +139,10 @@ function sessionSearchText(session: Session, hostname = "") {
   return [session.title, session.nativeTitle, ...(session.tags ?? []), session.cwd, session.id, session.nativeSessionId, session.machineId, hostname, session.pid, session.adapter].join(" ").toLowerCase();
 }
 
-function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "" }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {
+function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "", starredOnly = false }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (session: Session) => {
+    if (starredOnly && !session.starred) return false;
     if (source !== "all" && session.adapter !== source) return false;
     if (machine !== "all" && session.machineId !== machine) return false;
     if (tag && !session.tags?.includes(tag)) return false;

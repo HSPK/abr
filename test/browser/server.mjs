@@ -81,8 +81,11 @@ for (const id of [MACHINE, OTHER_MACHINE]) {
   await writeFile(join(root, "README.md"), "# Preview guide\n\n**Markdown works**\n\n![Local logo](assets/logo.svg)\n");
   await writeFile(join(root, "report.html"), '<!doctype html><html><head><link rel="stylesheet" href="assets/report.css"></head><body><h1 id="report-title">Static report</h1><p>HTML preview works</p><img id="local-logo" src="assets/logo.svg" alt="Local logo"><script>window.previewScriptRan=true</script><img src="https://example.invalid/blocked.png" alt="Remote image"></body></html>');
   await writeFile(join(root, ".hidden"), "Hidden fixture file");
+  const external = join(home, `external-${id}`);
+  await mkdir(external);
+  await writeFile(join(external, "outside.txt"), "A readable folder outside the configured default.\nexternal-folder-search-marker\n");
 }
-const service = await startServer({ host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
+const serviceOptions = { host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
   teamsAccountRead: async () => teamsAccounts.map((account, index) => ({
     tenant: OTHER_MACHINE, subscription: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, ...account,
   })), historyRead: async (session, query) => {
@@ -199,17 +202,22 @@ const service = await startServer({ host: "127.0.0.1", port: 18789, token: TEST_
     }
     return workspace.run(query);
   },
-});
-const handlers = service.server.listeners("request");
-service.server.removeAllListeners("request");
-service.server.on("request", (request, response) => {
-  if (request.method === "GET" && request.url === "/test-harness.js") {
-    response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
-    response.end(harness.code);
-    return;
-  }
-  for (const handler of handlers) handler.call(service.server, request, response);
-});
+};
+async function startFixtureService() {
+  const running = await startServer(serviceOptions);
+  const handlers = running.server.listeners("request");
+  running.server.removeAllListeners("request");
+  running.server.on("request", (request, response) => {
+    if (request.method === "GET" && request.url === "/test-harness.js") {
+      response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+      response.end(harness.code);
+      return;
+    }
+    for (const handler of handlers) handler.call(running.server, request, response);
+  });
+  return running;
+}
+let service = await startFixtureService();
 const database = new DatabaseSync(join(home, "server.sqlite"));
 const sockets = new Map();
 let commands = [];
@@ -333,13 +341,15 @@ async function reset(options = {}) {
   machineWorkspaces.clear();
   for (const id of [MACHINE, OTHER_MACHINE]) machineWorkspaces.set(id, await MachineWorkspace.create(join(home, `workspace-${id}`)));
   for (const id of [...sockets.keys()]) await disconnectMachine(id);
+  await service.close();
   database.exec("BEGIN IMMEDIATE");
   try {
-    database.exec("DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
+    database.exec("DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM favorites; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
   }
+  service = await startFixtureService();
   commands = [];
   terminalReads = [];
   terminalContents.clear();
@@ -494,6 +504,7 @@ async function reset(options = {}) {
   }
   journal.addEvents(eventBatch);
   eventBatch = null;
+  await service.store.flush();
 }
 await reset();
 
@@ -554,9 +565,9 @@ const control = createServer((request, response) => {
       if (typeof body.id !== "string" || typeof body.content !== "string") throw new Error("Invalid fixture terminal content");
       terminalContents.set(body.id, body.content);
     } else if (request.url === "/command-result") {
-      const saved = service.store.command(body.commandId);
+      const saved = await service.store.command(body.commandId);
       if (!saved) throw new Error("Unknown fixture command");
-      service.store.setResult({ commandId: saved.command.id, sessionId: saved.command.sessionId, generation: saved.command.generation, status: body.status, ...(body.error ? { error: body.error } : {}), ...(body.output ? { output: body.output } : {}), ...(body.messageId ? { messageId: body.messageId } : {}) });
+      await service.store.setResult({ commandId: saved.command.id, sessionId: saved.command.sessionId, generation: saved.command.generation, status: body.status, ...(body.error ? { error: body.error } : {}), ...(body.output ? { output: body.output } : {}), ...(body.messageId ? { messageId: body.messageId } : {}) });
     } else if (request.url !== "/commands") throw new Error("Unknown fixture action");
     const result = JSON.stringify({ sessions: service.store.sessions(), commands, terminalReads, inspectionReads, teamsSends });
     response.writeHead(200, { "content-type": "application/json", connection: "close" });

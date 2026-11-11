@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { dirname, join } from "node:path";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { newMachineTab, openMachine } from "./panels.mjs";
 
@@ -17,6 +18,33 @@ test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
 });
+for (const width of [1440, 390]) test(`file browsing and search can leave Home and return at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), home = await path.inputValue();
+  const external = join(dirname(home), `external-${MACHINE}`);
+  await path.fill(external); await path.press("Enter");
+  await expect(page.getByRole("treeitem", { name: "outside.txt", exact: true })).toBeVisible();
+  await expect(path).toHaveValue(external);
+  await page.getByRole("treeitem", { name: "outside.txt", exact: true }).click();
+  await expect(page.locator(".cm-content")).toContainText("A readable folder outside the configured default.");
+  await page.getByRole("button", { name: "Search files", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search file contents" }).fill("external-folder-search-marker");
+  await page.getByRole("button", { name: "Run file search" }).click();
+  await expect(page.locator(".file-search-hit")).toHaveCount(1);
+  await page.locator(".file-search-hit").click();
+  await expect(page.locator(".cm-activeLine")).toContainText("external-folder-search-marker");
+  await page.screenshot({ path: info.outputPath("external-folder.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Home folder", exact: true }).click();
+  await expect(path).toHaveValue(home);
+  await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back folder", exact: true }).click();
+  await expect(path).toHaveValue(external);
+  await expect(page.getByRole("treeitem", { name: "outside.txt", exact: true })).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test("nested directory expansion retains row identity and geometry when earlier siblings change", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));

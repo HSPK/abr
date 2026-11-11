@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult, type TerminalContent, type ToolDetails } from "./protocol.js";
 import { authorized } from "./transport.js";
-import type { BridgeStore } from "./store.js";
+import type { StoreAccess } from "./store-protocol.js";
+import { favoriteMutationSchema, projectKey } from "./favorites.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { HistorySourceError, type HistoryQuery, type HistoryRead } from "./history-source.js";
@@ -17,6 +18,7 @@ import { inspectionKindSchema, inspectionSnapshotSchema } from "./session-inspec
 import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, type TeamsService, type TeamsAccounts } from "./teams-protocol.js";
 import { connectionDeliverySchema } from "./connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "./navigation-protocol.js";
+import { PersistenceError } from "./store-persistence.js";
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -45,7 +47,7 @@ export interface HttpOptions {
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
-  store: BridgeStore;
+  store: StoreAccess;
   submit: (command: Command) => Promise<CommandResult>;
   historyRead?: HistoryRead;
   interactionRead?: InteractionRead;
@@ -70,7 +72,7 @@ export function createHttpService(options: HttpOptions): Server {
     void handle(request, response).catch((error: unknown) => {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
-      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError) json(response, error.status, { error: error.message }, redact);
+      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError) json(response, error.status, { error: error.message }, redact);
       else {
         console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
         json(response, 500, { error: "Internal bridge error; consult the service log" }, redact);
@@ -101,7 +103,7 @@ export function createHttpService(options: HttpOptions): Server {
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && url.pathname === "/health") {
-      json(response, 200, { status: "ok", service: options.name, version: "0.1.0" }, redact);
+      json(response, 200, { status: "ok", service: options.name, version: "0.1.0", persistence: options.store.persistenceStatus() }, redact);
       return;
     }
     const assets: Record<string, { file: string; type: string }> = {
@@ -149,7 +151,7 @@ export function createHttpService(options: HttpOptions): Server {
     if (webAuth && url.pathname === "/api/auth/login" && request.method === "POST") {
       webAuth.sameOrigin(request, false);
       if (!authorized(request, options.token)) throw new HttpError(401, "Invalid or missing bearer token");
-      const session = webAuth.createSession(request);
+      const session = await webAuth.createSession(request);
       response.setHeader("set-cookie", session.cookie);
       json(response, 200, { authenticated: true, expiresAt: session.expiresAt, pageStateScope: session.pageStateScope }, redact);
       return;
@@ -161,7 +163,7 @@ export function createHttpService(options: HttpOptions): Server {
     }
     if (webAuth && url.pathname === "/api/auth/logout" && request.method === "POST") {
       const clear = webAuth.clearCookie(request);
-      webAuth.revoke(request);
+      await webAuth.revoke(request);
       response.setHeader("set-cookie", clear);
       json(response, 200, { authenticated: false }, redact);
       return;
@@ -175,7 +177,19 @@ export function createHttpService(options: HttpOptions): Server {
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
-      json(response, 200, { sessions, machines: options.store.machines(), annotations, ...(options.teams ? { teams: options.teams.status() } : {}) }, redact);
+      json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), ...(options.teams ? { teams: options.teams.status() } : {}) }, redact);
+      return;
+    }
+    if (url.pathname === "/api/favorites" && request.method === "PUT") {
+      const parsed = favoriteMutationSchema.safeParse(await body(request, 128 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid favorite target");
+      const { target, starred } = parsed.data;
+      if (starred && !options.store.sessions().some(session => session.adapter === "extension" && (target.kind === "session"
+        ? session.id === target.sessionId : projectKey(session.machineId, session.cwd) === projectKey(target.machineId, target.cwd)))) {
+        throw new HttpError(404, "Favorite target is no longer available");
+      }
+      await options.store.setFavorite(target, starred);
+      json(response, 200, { favorites: options.store.favorites() }, redact);
       return;
     }
     if (url.pathname === "/api/teams/accounts" && request.method === "GET") {
@@ -232,7 +246,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (!session || session.adapter !== "extension") throw new HttpError(404, "Extension session not found");
       const parsed = sessionAnnotationsSchema.safeParse(await body(request));
       if (!parsed.success) throw new HttpError(400, "Invalid annotations: name max 128 characters; up to 8 unique tags of 1–32 characters; revision required");
-      const value = options.store.setAnnotations(id, parsed.data);
+      const value = await options.store.setAnnotations(id, parsed.data);
       if (!value) throw new HttpError(409, "Session annotations changed. Reload them before saving again.");
       json(response, 200, { annotations: value }, redact);
       return;
@@ -478,7 +492,7 @@ export function createHttpService(options: HttpOptions): Server {
     }
     const commandMatch = /^\/api\/commands\/([a-f0-9-]+)$/.exec(url.pathname);
     if (request.method === "GET" && commandMatch?.[1]) {
-      const command = options.store.command(commandMatch[1]);
+      const command = await options.store.command(commandMatch[1]);
       if (!command) throw new HttpError(404, "Command not found");
       json(response, 200, command, redact);
       return;

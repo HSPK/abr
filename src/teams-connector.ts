@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Command, CommandResult, Session } from "./protocol.js";
-import type { BridgeStore } from "./store.js";
+import type { StoreAccess } from "./store-protocol.js";
 import { HistorySourceError, type HistoryRead } from "./history-source.js";
 import { HttpError } from "./http.js";
 import { validateTarget } from "./commands.js";
@@ -15,7 +15,7 @@ import { AccountReadError, type TeamsAccountReader, type TeamsAccountSelection }
 
 interface Options {
   home: string;
-  store: BridgeStore;
+  store: StoreAccess;
   submit: (command: Command) => Promise<CommandResult>;
   historyRead: HistoryRead;
   changed: () => void;
@@ -54,7 +54,7 @@ export class TeamsConnector implements TeamsService {
   private closed = false;
   private readonly healthController = new AbortController();
   private checking: Promise<TeamsHealth> | undefined;
-  private readonly sending = new Map<string, Promise<ConnectionDelivery>>();
+  private readonly sending = new Map<string, { fingerprint: string; promise: Promise<ConnectionDelivery> }>();
   constructor(private readonly options: Options) {
     this.file = new TeamsStateFile(options.home);
     this.unsubscribe = options.store.onChange(change => {
@@ -95,10 +95,22 @@ export class TeamsConnector implements TeamsService {
     const fingerprint = createHash("sha256").update(JSON.stringify([
       "teams", query.expectedRevision, query.sessionId, query.generation, query.text,
     ])).digest("hex");
-    const duplicate = this.options.store.connectionDelivery(query.id);
+    const pending = this.sending.get(query.id);
+    if (pending) {
+      if (pending.fingerprint !== fingerprint) throw new HttpError(409, "Connection message ID was reused for different content");
+      return pending.promise;
+    }
+    if (this.sending.size >= 16) throw new HttpError(429, "Too many Teams messages are awaiting delivery");
+    const promise = this.sendOnce(query, fingerprint).finally(() => this.sending.delete(query.id));
+    this.sending.set(query.id, { fingerprint, promise });
+    this.track(promise.then(() => {}));
+    return promise;
+  }
+  private async sendOnce(query: TeamsSend, fingerprint: string): Promise<ConnectionDelivery> {
+    const duplicate = await this.options.store.connectionDelivery(query.id);
     if (duplicate) {
       if (duplicate.fingerprint !== fingerprint) throw new HttpError(409, "Connection message ID was reused for different content");
-      return this.sending.get(query.id) ?? Promise.resolve(duplicate.receipt);
+      return duplicate.receipt;
     }
     const connection = this.active;
     if (!connection || !this.current(connection) || this.snapshot.status !== "connected" ||
@@ -106,14 +118,14 @@ export class TeamsConnector implements TeamsService {
       throw new HttpError(409, "Teams is not connected to the expected session. Check the connection; nothing was sent.");
     }
     this.target(connection);
-    if (this.sending.size >= 16) throw new HttpError(429, "Too many Teams messages are awaiting delivery");
     const claimed: ConnectionDelivery = { id: query.id, connector: "teams", connectionRevision: connection.revision,
       target: connection.sessionId, createdAt: new Date().toISOString(), status: "delivery_unknown",
       error: "Teams delivery has not been confirmed. No automatic retry." };
-    if (!this.options.store.claimConnectionDelivery(fingerprint, claimed)) throw new HttpError(409, "Connection message was already claimed");
-    const job = (async (): Promise<ConnectionDelivery> => {
+    if (!await this.options.store.claimConnectionDelivery(fingerprint, claimed)) throw new HttpError(409, "Connection message was already claimed");
       let result: ConnectionDelivery;
       try {
+        if (!this.current(connection)) throw new TeamsError("Teams connection changed before delivery; nothing was sent.");
+        this.target(connection);
         await connection.transport.send(connection.agent, query.text, undefined, connection.controller.signal);
         result = { ...claimed, status: "sent" };
         delete result.error;
@@ -123,12 +135,8 @@ export class TeamsConnector implements TeamsService {
         result = { ...claimed, status: rejected ? "rejected" : "delivery_unknown",
           error: error instanceof TeamsError ? error.message.slice(0, 512) : "Teams delivery unconfirmed. No automatic retry." };
       }
-      this.options.store.settleConnectionDelivery(result);
+      await this.options.store.settleConnectionDelivery(result);
       return result;
-    })().finally(() => this.sending.delete(query.id));
-    this.sending.set(query.id, job);
-    this.track(job.then(() => {}));
-    return job;
   }
   private update(patch: Partial<TeamsStatus>) {
     this.snapshot = { ...this.snapshot, ...patch, sequence: this.snapshot.sequence + 1 };
@@ -285,7 +293,7 @@ export class TeamsConnector implements TeamsService {
         sessionId: session.id, generation: session.generation,
         ...(message.text.trimStart().startsWith("/") ? { kind: "slash" as const, text: message.text } :
           { kind: "prompt" as const, text: message.text, mode: "immediate" as const }) };
-      if (this.options.store.command(command.id)) {
+      if (await this.options.store.command(command.id)) {
         await this.reply(connection, message, "This Teams message was already handled. It was not resent."); return;
       }
       validateTarget(this.options.store, command);
@@ -296,7 +304,7 @@ export class TeamsConnector implements TeamsService {
       const deadline = Date.now() + 32000;
       while (result.status === "queued" && Date.now() < deadline) {
         await delay(this.options.intervalMs ?? 500, undefined, { signal });
-        result = this.options.store.command(command.id)?.result ?? result;
+        result = (await this.options.store.command(command.id))?.result ?? result;
       }
       signal.throwIfAborted();
       if (result.status === "rejected") { await this.reply(connection, message, result.error ?? "Copilot rejected this request."); return; }

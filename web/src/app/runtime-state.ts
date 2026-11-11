@@ -8,7 +8,7 @@ export type Page = "sessions" | "machines" | "notifications";
 export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
-export interface NamedSession extends Session { nativeTitle: string; tags: string[]; unread?: boolean; manualUnread?: boolean }
+export interface NamedSession extends Session { nativeTitle: string; tags: string[]; unread?: boolean; manualUnread?: boolean; starred?: boolean }
 export interface Draft { text: string; mode: InputMode }
 export function draftKey(target: SessionTarget) { return `${target.id}\0${target.generation}`; }
 export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, previous?: SessionTarget) {
@@ -74,6 +74,9 @@ export interface RuntimeState {
   canSend: boolean;
   visibleSessions: number;
   status: SessionFilter;
+  starredOnly: boolean;
+  machineFilter: string;
+  tagFilter: string;
   inventory: SessionInventory;
   confirmation: SessionTarget | null;
   sidebarOpen: boolean;
@@ -91,7 +94,8 @@ export function createRuntimeState(): RuntimeState {
     selection: null, revision: 0, inputVersion: 0, drafts: new Map(), readResponses: new Map(), manualUnread: new Set(), forceSessions: true, syncEvents: false,
     syncCommands: false, timer: null, syncPromise: null, syncController: null, manualRefresh: "",
     syncQueued: false, sending: false, controllers: new Set(), pendingCommands: new Map(),
-    feedbackCommandId: null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all",
+    feedbackCommandId: null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all", starredOnly: false,
+    machineFilter: "all", tagFilter: "",
     inventory: new SessionInventory(), confirmation: null, sidebarOpen: false, sidebarCollapsed: false,
     page: "sessions", visibleMachines: SESSION_PAGE_SIZE,
     viewVisible: document.visibilityState === "visible",

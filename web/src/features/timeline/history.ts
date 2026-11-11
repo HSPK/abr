@@ -15,6 +15,7 @@ export const cancelled = (error: unknown) => validObject(error) && (error.kind =
 export function updateLoading(this: TimelineController) {
   const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.ui.events.scrollTop < 48);
   const status = this.ui["history-loading"];
+  const syncing = Boolean(this.session && this.visible && this.busy);
   this.ui.events.setAttribute("aria-busy", String(Boolean(waiting)));
   this.ui.events.dataset.navigating = String(this.historySequence !== undefined);
   this.ui.events.dataset.cacheState = this.cached ? "restored" : "fresh";
@@ -23,6 +24,7 @@ export function updateLoading(this: TimelineController) {
   if (!text) throw new Error("History loading status is missing its label");
   text.textContent = this.cached ? "" : status.dataset.edge === "older" ? "Loading earlier messages…" : "Loading conversation…";
   status.hidden = this.cached || !this.visible || !waiting || !this.list.items.length;
+  this.ui["history-syncing"].hidden = !syncing || !status.hidden;
 }
 
 export async function sync(this: TimelineController, session: Session, externalSignal?: AbortSignal) {
@@ -37,6 +39,7 @@ export async function sync(this: TimelineController, session: Session, externalS
   const version = this.version;
   const signal = this.signal(externalSignal);
   this.busy = true;
+  this.updateLoading();
   try {
     if (!this.booted && !this.usersBooted && session.adapter === "extension") {
       let legacy = false;

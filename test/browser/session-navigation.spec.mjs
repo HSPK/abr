@@ -80,7 +80,7 @@ test("Info inspects the right-clicked session without retargeting the conversati
 test("collapsed navigation previews a selectable panel without resizing or pinning the conversation", async ({ page }, info) => {
   await login(page);
   await page.locator("#message").fill("Preserved draft");
-  await page.locator("#sessions-tab").click();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.evaluate(() => {
     window.__sidebarOpacity = [];
@@ -98,7 +98,8 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await expect(page.locator("#session-panel")).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   expect(await page.evaluate(() => window.__sidebarOpacity.some(value => value > 0 && value < 1))).toBe(true);
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Pin sessions");
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Sessions");
+  await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Pin sessions");
   const after = await page.locator(".history-panel").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
   await expect(page.locator("#session-search")).not.toBeFocused();
@@ -119,8 +120,14 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await page.keyboard.press("Escape");
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#sessions-tab").click();
+  await expect(page.locator("#app")).toHaveClass(/sidebar-collapsed/);
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.mouse.move(900, 600);
+  await page.locator("#sessions-tab").hover();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#app")).not.toHaveClass(/sidebar-collapsed/);
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Unpin sessions");
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Sessions");
+  await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Unpin sessions");
   await expect(page.locator("#session-add .icon-plus")).toBeVisible();
 });
 

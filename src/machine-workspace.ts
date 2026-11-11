@@ -88,7 +88,7 @@ export class MachineWorkspace {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       if (this.opened.has(query.id) || this.opening.has(query.id)) throw new HttpError(409, "This ID belongs to an existing terminal.");
       const source = operation === "session-fork" ? query.source : undefined;
-      const cwd = await this.files.resolve(source ? this.launcher.forkSource(source).cwd : query.operation === "session-open" ? query.cwd : undefined);
+      const cwd = await this.files.resolveWorkspace(source ? this.launcher.forkSource(source).cwd : query.operation === "session-open" ? query.cwd : undefined);
       if (!(await stat(cwd)).isDirectory()) throw new HttpError(400, "Session working directory must be a directory");
       if (this.closed) throw new HttpError(409, "Machine workspace is stopping");
       if (!this.backgroundIds.has(query.id) && this.backgroundIds.size >= 4096) throw new HttpError(429, "Background launch handle limit reached");
@@ -126,7 +126,7 @@ export class MachineWorkspace {
     if (this.terminals.size + this.opening.size >= TERMINAL_LIMIT || this.opened.size >= 4096) throw new HttpError(429, "Terminal limit reached. Close an existing terminal.");
     this.opening.add(query.id);
     try {
-      const cwd = await this.files.resolve(query.cwd);
+      const cwd = await this.files.resolveWorkspace(query.cwd);
       if (!(await stat(cwd)).isDirectory()) throw new HttpError(400, "Terminal working directory must be a directory");
       const pty = await import("node-pty");
       if (this.closed || this.opened.has(query.id)) throw new HttpError(409, "Terminal was closed while opening");

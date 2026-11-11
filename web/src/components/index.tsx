@@ -5,6 +5,7 @@ import { view, setView, closeDialog, openDialog, type SessionRow } from "../app/
 import { groupSessionProjects, sessionIndicator } from "../domain/model.ts";
 import type { ApplicationActions } from "../app/contracts.ts";
 import { InventoryRow } from "./inventory.tsx";
+import { favoriteKey, type FavoriteTarget } from "../../../src/favorites.ts";
 
 export { Button };
 
@@ -25,6 +26,9 @@ export function Icon(props: IconProps) {
     clock: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
     agents: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
     pin: "M9 3h6m-5 0v6l-4 4v2h12v-2l-4-4V3m-2 12v7",
+    star: "m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L2.9 9.6l6.3-.9L12 3Z",
+    working: "M12 3a9 9 0 1 1-9 9M12 7v5l3 2",
+    offline: "m4 4 16 16M8 3.9a9 9 0 0 1 12.1 12.1M16 20.1A9 9 0 0 1 3.9 8",
     more: "M5 12h.01M12 12h.01M19 12h.01",
     ellipsis: "M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm8 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm8 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
     logout: "M10 5H5v14h5m5-12 5 5-5 5m-6-5h11",
@@ -128,28 +132,42 @@ export function Notice(props: NoticeProps) {
     hidden={!view.notices[props.id]}>{view.notices[props.id]}</p>;
 }
 
-export interface SessionActionsProps { actions: Pick<ApplicationActions, "selectSession"> }
+export interface SessionActionsProps { actions: Pick<ApplicationActions, "selectSession" | "toggleFavorite"> }
 export function SessionList(props: SessionActionsProps) {
-  const groups = createMemo(() => groupSessionProjects(view.registry.sessions));
+  const groups = createMemo(() => groupSessionProjects(view.registry.sessions, new Set(view.starredProjects)));
   const collapsed = createMemo(() => new Set(view.collapsedProjects));
   return <For each={[...groups().keys()]}>{id => <ProjectGroup group={groups().get(id)!} collapsed={collapsed().has(id)} actions={props.actions} />}</For>;
 }
 
+function StarButton(props: { target: FavoriteTarget; starred: boolean; label: string; actions: SessionActionsProps["actions"] }) {
+  const busy = () => view.favoriteBusy.includes(favoriteKey(props.target));
+  return <Button class="favorite-toggle" aria-label={`${props.starred ? "Unstar" : "Star"} ${props.label}`}
+    title={props.starred ? "Remove star" : "Star"} aria-pressed={props.starred} aria-busy={busy()} disabled={busy()}
+    onClick={event => { event.stopPropagation(); void props.actions.toggleFavorite(props.target); }}>
+    <Icon name="star" />
+  </Button>;
+}
+function StarMark() { return <span class="star-marker" role="img" aria-label="Starred"><Icon name="star" /></span>; }
+
 type ProjectGroupData = ReturnType<typeof groupSessionProjects<SessionRow>> extends Map<string, infer Group> ? Group : never;
 function ProjectGroup(props: SessionActionsProps & { group: ProjectGroupData; collapsed: boolean }) {
   const collapsed = createMemo(() => props.collapsed);
+  const starred = () => view.starredProjects.includes(props.group.id);
   const toggle = () => setView("collapsedProjects", collapsed()
     ? view.collapsedProjects.filter(id => id !== props.group.id) : [...view.collapsedProjects, props.group.id]);
-  return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId}>
+  return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId} data-starred={starred()}>
     <div class="project-heading"><Button class="project-toggle" data-full-path={props.group.fullPath} aria-expanded={!collapsed()} onClick={toggle}>
-      <Icon name="chevron" /><span class="project-identity"><span class="project-name">{props.group.label}</span>
+      <Icon name="chevron" /><Show when={starred()}><StarMark /></Show><span class="project-identity"><span class="project-name">{props.group.label}</span>
         <Show when={view.registry.multiMachine}><span class="project-machine">{props.group.machine}</span></Show>
       </span>
-    </Button></div>
+    </Button><StarButton target={{ kind: "project", machineId: props.group.machineId, cwd: props.group.path }}
+      starred={starred()} label={`project ${props.group.label}`} actions={props.actions} /></div>
     <div class="project-sessions" hidden={collapsed()}><For each={props.group.sessions}>{session =>
       <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
         data-draft-state={session.draftState} selected={session.selected} onClick={() => props.actions.selectSession(session.id)}
-        title={session.title} avatar={<span class="session-source-icon" />} indicator={sessionIndicator(session)} />
+        title={session.title} tooltip={session.title} avatar={<span class="session-source-icon" />} indicator={sessionIndicator(session)}
+        data-starred={session.starred} titlePrefix={<Show when={session.starred}><StarMark /></Show>}
+        action={<StarButton target={{ kind: "session", sessionId: session.id }} starred={session.starred} label={`session ${session.title}`} actions={props.actions} />} />
     }</For></div>
   </section>;
 }

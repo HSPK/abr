@@ -89,7 +89,7 @@ test("machine pin and hover preview reuse session behavior without changing draf
   await page.locator("#message").fill("Preserved through machine pinning");
   await page.locator("#machines-tab").click();
   await openMachine(page, MACHINE);
-  await page.locator("#machines-tab").click();
+  await page.locator("#machine-pin").click();
   await expect(page.locator("#machine-panel")).toBeHidden();
   expect(await page.locator("#machine-panel").evaluate(element => element.inert)).toBe(true);
   const before = await page.locator(".machine-detail").boundingBox();
@@ -106,8 +106,13 @@ test("machine pin and hover preview reuse session behavior without changing draf
   await expect(page.locator(".machine-target-footer")).toContainText("review-node");
   await expect(page.locator("#message")).toHaveValue("Preserved through machine pinning");
   await page.locator("#machines-tab").click();
+  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
+  await expect(page.locator("#machine-panel")).toBeHidden();
+  await page.mouse.move(900, 600);
+  await page.locator("#machines-tab").hover();
+  await page.locator("#machine-pin").click();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await page.locator("#machines-tab").click();
+  await page.locator("#machine-pin").click();
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.machinePinned)).toBe(false);
   await page.reload();
   await expect(page.locator("#machines-page")).toBeVisible();

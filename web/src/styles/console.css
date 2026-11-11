@@ -92,7 +92,7 @@
 .project-toggle { display: flex; align-items: center; gap: 6px; min-height: 28px; width: 100%; padding: 5px 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 12px; text-align: left; }
 .project-toggle:hover { background: transparent; color: var(--text); }
 .project-toggle svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; transition: transform 140ms var(--ease-out); }
-.project-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.project-toggle[aria-expanded="false"] .icon-chevron { transform: rotate(-90deg); }
 .project-identity { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; }
 .project-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; line-height: 18px; }
 .project-machine { margin-left: auto; max-width: 90px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; line-height: 16px; }

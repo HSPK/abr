@@ -17,6 +17,9 @@ export interface SelectControlProps {
   required?: boolean;
   invalid?: boolean;
   describedBy?: string;
+  popupOwner?: string;
+  contentClass?: string;
+  sameWidth?: boolean;
 }
 
 export function SelectControl(props: SelectControlProps) {
@@ -32,17 +35,17 @@ export function SelectControl(props: SelectControlProps) {
     open={open()} onOpenChange={setOpen} disabled={props.disabled} required={props.required}
     validationState={props.invalid ? "invalid" : "valid"} disallowEmptySelection
     placeholder={props.placeholder ?? "Choose…"} modal={false} preventScroll={false}
-    placement="bottom-start" gutter={6} sameWidth
-    itemComponent={item => <Select.Item item={item.item} class="select-control-option">
+    placement="bottom-start" gutter={6} sameWidth={props.sameWidth ?? true}
+    itemComponent={item => <Select.Item item={item.item} class="select-control-option" data-value={item.item.rawValue.value}>
       <Select.ItemLabel>{item.item.rawValue.label}</Select.ItemLabel>
       <Select.ItemIndicator><Icon name="check" /></Select.ItemIndicator>
     </Select.Item>}>
-    <Select.Trigger id={props.id} class="select-control-trigger" aria-label={props.label}
+    <Select.Trigger id={props.id} class="select-control-trigger" aria-label={props.label} data-value={props.value}
       aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}>
       <Select.Value<Option>>{state => state.selectedOption().label}</Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
-    <Select.Portal><Select.Content class="select-control-content" data-kb-top-layer="">
+    <Select.Portal><Select.Content class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
       <Select.Listbox class="select-control-options" aria-label={props.label} />
     </Select.Content></Select.Portal>
   </Select>;

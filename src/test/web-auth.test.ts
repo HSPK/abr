@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import WebSocket from "ws";
-import { type RunningService } from "../server.js";
+import type { HistoryFixtureService as RunningService } from "./history-fixture.js";
 import { startHistoryFixtureServer as startServer } from "./history-fixture.js";
 import { credentialFingerprint, hashWebSessionSecret, WEB_SESSION_COOKIE } from "../web-auth.js";
 
@@ -208,11 +208,11 @@ test("expiration, revocation and token rotation invalidate browser sessions", as
   });
   const base = origin(service.server);
   const expired = await login(base, token);
-  service.store.saveBrowserSession(hashWebSessionSecret(expired.value), credentialFingerprint(token), new Date(Date.now() - 1000).toISOString());
+  await service.store.saveBrowserSession(hashWebSessionSecret(expired.value), credentialFingerprint(token), new Date(Date.now() - 1000).toISOString());
   assert.equal((await fetch(`${base}/api/auth/session`, { headers: { cookie: cookieHeader(expired.value) } })).status, 401);
 
   const revoked = await login(base, token);
-  service.store.revokeBrowserSession(hashWebSessionSecret(revoked.value));
+  await service.store.revokeBrowserSession(hashWebSessionSecret(revoked.value));
   assert.equal((await fetch(`${base}/api/auth/session`, { headers: { cookie: cookieHeader(revoked.value) } })).status, 401);
 
   const rotatedCookie = await login(base, token);

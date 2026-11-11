@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
 
 const OTHER_SESSION = `${OTHER_MACHINE}:extension:archive`;
 async function control(request, action, data = {}) {
@@ -47,7 +47,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.locator("#session-search").fill("");
       await page.locator("#filter-toggle").click();
-      await page.locator("#machine-filter").selectOption(OTHER_MACHINE);
+      await chooseSessionFilter(page, "machine", OTHER_MACHINE);
       await page.keyboard.press("Escape");
       await expect(page.locator("#machine-scope-label")).toContainText(OTHER_MACHINE_HOSTNAME);
       await expect(page.locator(".card-machine")).toHaveCount(0);

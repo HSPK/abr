@@ -122,21 +122,55 @@ test("old daemon capabilities cannot enable a foreground terminal fallback", asy
   await expect(page.locator("#new-session-dialog")).not.toContainText("abr terminal");
 });
 
-test("navigation icons own pinning and machine header has neither pin nor Add", async ({ page, request }) => {
+test("navigation tabs preserve pinning and explicit sidebar controls own pin changes", async ({ page, request }) => {
   await setup(page, request);
   await expect(page.locator("#sidebar-toggle")).toHaveCount(0);
   await page.locator("#sessions-tab").click();
-  await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
+  await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
   await page.locator("#sessions-tab").click();
   await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
+  await page.locator("#session-pin").click();
+  await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
   await page.locator("#machines-tab").click();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
+  await page.locator("#machines-tab").click();
+  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
+  await page.locator("#machine-pin").click();
+  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
+  await page.locator("#notifications-tab").click();
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#sessions-tab").click();
+  // Include the delayed hover-open window, not just the immediate click result.
+  await page.waitForTimeout(250);
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#sessions-tab").press("ArrowRight");
+  await expect(page.locator("#machine-panel")).toBeHidden();
+  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
+  await page.locator("#machines-tab").press("ArrowLeft");
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.mouse.move(900, 600);
+  await page.locator("#sessions-tab").hover();
+  await expect(page.locator("#session-pin")).toBeVisible();
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Sessions");
+  await page.locator("#session-pin").click();
+  await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
   await page.locator("#machines-tab").click();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await page.locator("#machines-tab").click();
+  await expect(page.locator("#machines-tab")).toHaveAttribute("title", "Machines");
+  await expect(page.locator("#machine-panel")).toBeHidden();
+  await page.mouse.move(900, 600);
+  await page.locator("#machines-tab").hover();
+  await page.locator("#machine-pin").click();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await expect(page.locator("#machine-pin")).toHaveCount(0);
-  await expect(page.locator("#machine-panel").getByRole("button", { name: /Add|New|Pin|Unpin/ })).toHaveCount(0);
+  await page.locator("#machines-tab").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
+  await expect(page.locator("#machine-panel").getByRole("button", { name: /Add|New/ })).toHaveCount(0);
 });
 
 test("uncertain session creation is not automatically repeated or allowed to consume the current draft", async ({ page, request }) => {

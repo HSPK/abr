@@ -9,6 +9,13 @@ export async function openWorkspaceControls(page) {
   if (await page.locator("#workspace-controls").isHidden()) await page.locator("#workspace-menu-toggle").click();
 }
 
+export async function chooseSessionFilter(page, kind, value) {
+  if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+  if (await page.locator("#registry-options").isHidden()) await page.locator("#filter-toggle").click();
+  await page.locator(`#${kind}-filter`).click();
+  await page.locator(`.session-filter-select-menu [role="option"][data-value=${JSON.stringify(value)}]`).click();
+}
+
 export async function chooseMachineStatus(page, status) {
   const label = { all: "All states", online: "Online", offline: "Offline" }[status];
   if (!label) throw new Error("Unknown machine filter fixture");

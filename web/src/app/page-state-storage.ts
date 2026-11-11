@@ -24,6 +24,7 @@ export const pageStateSchema = z.object({
   theme: z.enum(["light", "dark"]).nullable(),
   query: z.string().max(65536), machine: z.string().max(128), tag: z.string().max(32),
   status: z.enum(["all", "working", "attention", "offline"]),
+  starredOnly: z.boolean().optional(),
   machineQuery: z.string().max(65536), machineStatus: z.enum(["all", "online", "offline"]),
   visibleSessions: z.number().int().min(1).max(100000), visibleMachines: z.number().int().min(1).max(100000),
   sidebarScroll: position, machineScroll: position, userIndexOpen: z.boolean(),

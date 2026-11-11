@@ -1,9 +1,10 @@
 import { BridgeStore } from "../store.js";
 import { HistorySourceError, type HistoryRead } from "../history-source.js";
-import { startServer, type ServiceOptions, type RunningService } from "../server.js";
+import { startServer, type ServiceOptions } from "../server.js";
 
 /** Synthetic test content lives only in this isolated in-memory journal, never the service database. */
-export async function startHistoryFixtureServer(options: ServiceOptions): Promise<RunningService> {
+export type HistoryFixtureService = Awaited<ReturnType<typeof startHistoryFixtureServer>>;
+export async function startHistoryFixtureServer(options: ServiceOptions) {
   const memory = new BridgeStore(":memory:");
   const historyRead: HistoryRead = async (session, query) => {
     let data;
@@ -26,16 +27,13 @@ export async function startHistoryFixtureServer(options: ServiceOptions): Promis
   memory.onChange((change) => {
     if (change.type === "events") service.store.notifyHistoryChanged(change.sessionId);
   });
-  const historyMethods = new Set([
-    "addEvent", "addEvents", "history", "events", "userMessages", "search", "sync",
-    "publicEvent", "toolDetails", "cacheToolDetails", "pendingEvents", "acknowledge",
-  ]);
-  const store = new Proxy(service.store, {
-    get(target, key) {
-      const owner = typeof key === "string" && historyMethods.has(key) ? memory : target;
-      const value: unknown = Reflect.get(owner, key);
-      return typeof value === "function" ? value.bind(owner) : value;
-    },
+  const store = Object.assign(service.store, {
+    addEvent: memory.addEvent.bind(memory), addEvents: memory.addEvents.bind(memory),
+    history: memory.history.bind(memory), events: memory.events.bind(memory),
+    userMessages: memory.userMessages.bind(memory), search: memory.search.bind(memory), sync: memory.sync.bind(memory),
+    publicEvent: memory.publicEvent.bind(memory), toolDetails: memory.toolDetails.bind(memory),
+    cacheToolDetails: memory.cacheToolDetails.bind(memory), pendingEvents: memory.pendingEvents.bind(memory),
+    acknowledge: memory.acknowledge.bind(memory),
   });
   return { ...service, store, async close() { await service.close(); memory.close(); } };
 }

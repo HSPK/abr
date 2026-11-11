@@ -129,6 +129,9 @@ export function MachinesPage(props: { actions: MachineActions }) {
     <div class="machine-sidebar-shell"><InventorySidebar id="machine-panel" ref={sidebar} class="machine-sidebar" aria-label="Machine browser">
       <InventoryToolbar searchId="machine-search" label="Search machines by name or ID" icon={<Icon name="search" />}>
         <Button class="button icon-button" aria-label="Filter machines" aria-expanded={filters()} onClick={() => setFilters(!filters())}><Icon name="filter" /></Button>
+        <Button id="machine-pin" class="button icon-button pin-button" hidden={view.compact}
+          aria-label={view.machinePinned ? "Unpin machines" : "Pin machines"} title={view.machinePinned ? "Unpin machines" : "Pin machines"}
+          aria-pressed={view.machinePinned} onClick={() => { setView("machinePinned", !view.machinePinned); setView("machinePreview", false); }}><Icon name="pin" /></Button>
       </InventoryToolbar>
       <div class="machine-filters" hidden={!filters()}>
         <SelectControl id="machine-status-filter" label="Machine status" value={view.machine.status}
@@ -191,7 +194,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
                 options={[12, 13, 14, 16].map(size => ({ value: String(size), label: `${size} px` }))}
                 onChange={value => { if (value) updateSettings({ fontSize: Number(value) }); }} />
             </dd></div>
-            <div><dt>File access</dt><dd>Read-only, within {details()?.root ?? "the configured browsing root"}</dd></div>
+            <div><dt>File access</dt><dd>Read-only, any path accessible to the daemon user.</dd></div>
             <div><dt>Terminal</dt><dd>Independent shell running as the daemon user. Not a Copilot terminal or a filesystem sandbox.</dd></div></dl>
           <dl class="machine-summary machine-overview-grid machine-launch-settings"><div><dt>New sessions</dt><dd>
             <SessionLaunchSettingsPanel machineId={selected()!} online={machine()!.connected} actions={props.actions}

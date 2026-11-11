@@ -67,13 +67,14 @@ export class PageState {
     if (saved) {
       state.drafts = new Map(saved.drafts.map(draft => [draftKey(draft), { text: draft.text, mode: draft.mode }]));
       state.status = saved.status;
+      state.starredOnly = saved.starredOnly ?? false;
       state.visibleSessions = saved.visibleSessions; state.visibleMachines = saved.visibleMachines;
       setView("collapsedProjects", saved.collapsedProjects);
       setView("machinePinned", saved.machinePinned ?? true);
       setView("machinePanelWidth", saved.machinePanelWidth ?? null);
       setView("sessionPanel", saved.sessionPanel ?? "");
       setView("sessionPanelWidth", saved.sessionPanelWidth ?? null);
-      ui["session-search"].value = saved.query; ui["machine-filter"].value = saved.machine; ui["tag-filter"].value = saved.tag;
+      ui["session-search"].value = saved.query; state.machineFilter = saved.machine; state.tagFilter = saved.tag;
       ui["machine-search"].value = saved.machineQuery; setView("machine", "status", saved.machineStatus);
       if (saved.theme) document.documentElement.dataset.theme = saved.theme;
       else delete document.documentElement.dataset.theme;
@@ -193,7 +194,8 @@ export class PageState {
       filtersOpen: layout.filtersOpen, collapsedProjects: [...view.collapsedProjects],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
-      query: ui["session-search"].value, machine: ui["machine-filter"].value, tag: ui["tag-filter"].value, status: state.status,
+      query: ui["session-search"].value, machine: state.machineFilter, tag: state.tagFilter, status: state.status,
+      starredOnly: state.starredOnly,
       machineQuery: ui["machine-search"].value, machineStatus: machineStatus === "online" || machineStatus === "offline" ? machineStatus : "all",
       visibleSessions: state.visibleSessions, visibleMachines: state.visibleMachines,
       sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : this.previous?.sidebarScroll ?? 0,

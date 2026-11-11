@@ -1,6 +1,7 @@
 import { HttpError } from "./http.js";
 import type { Command, CommandResult, Session } from "./protocol.js";
 import { commandFingerprint, type BridgeStore } from "./store.js";
+import type { StoreAccess } from "./store-protocol.js";
 import { promptSyntaxError } from "../extensions/copilot/input.mjs";
 import { MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
 
@@ -19,7 +20,14 @@ export function existingCommand(store: BridgeStore, command: Command): CommandRe
   return existing.result;
 }
 
-export function validateTarget(store: BridgeStore, command: Command): Session {
+export async function existingCommandAsync(store: StoreAccess, command: Command): Promise<CommandResult | undefined> {
+  const existing = await store.command(command.id);
+  if (!existing) return undefined;
+  if (existing.fingerprint !== commandFingerprint(command)) throw new HttpError(409, "Command ID was already used with different content");
+  return existing.result;
+}
+
+export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingPayloadBytes">, command: Command): Session {
   const session = store.getSession(command.sessionId);
   if (!session) throw new HttpError(404, "Session not found");
   if (session.adapter !== "extension") throw new HttpError(403, "Only extension sessions are supported");

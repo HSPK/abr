@@ -4,6 +4,9 @@ import type { UserNavigationActions } from "../features/timeline/navigation-mode
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/machine-workspace-protocol.ts";
 
 export interface ApplicationActions {
+  toggleSessionPin(): void;
+  setSessionFilter(kind: "machine" | "tag", value: string | undefined): void;
+  toggleFavorite(target: import("../../../src/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
   sessionRestart: import("../features/sessions/restart.tsx").SessionRestart;
   sessionTools: import("../features/session-tools/controller.ts").SessionToolsController;

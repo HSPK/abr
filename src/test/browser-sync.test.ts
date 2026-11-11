@@ -12,6 +12,7 @@ import { commandResult } from "../commands.js";
 import { startDaemon } from "../daemon.js";
 import { sessionKey, type BridgeEvent, type Command, type Session } from "../protocol.js";
 import { type RunningService } from "../server.js";
+import type { HistoryFixtureService } from "./history-fixture.js";
 import { startHistoryFixtureServer as startServer } from "./history-fixture.js";
 import { BridgeStore, type StoreChange, type SyncPage } from "../store.js";
 import { credentialFingerprint, hashWebSessionSecret, WebAuth, WEB_SESSION_COOKIE } from "../web-auth.js";
@@ -74,7 +75,7 @@ async function quiet(...inboxes: Inbox[]): Promise<void> {
   for (const inbox of inboxes) assert.deepEqual(inbox.frames, [], "Idle or unrelated clients receive no notification");
 }
 
-async function fixture(context: TestContext, beforeClose?: () => Promise<void>): Promise<{ service: RunningService; base: string; home: string; cookie: string }> {
+async function fixture(context: TestContext, beforeClose?: () => Promise<void>): Promise<{ service: HistoryFixtureService; base: string; home: string; cookie: string }> {
   const home = await mkdtemp(join(process.cwd(), ".abr-browser-sync-"));
   const service = await startServer({ host: "127.0.0.1", port: 0, token: TOKEN, home });
   context.after(async () => {
@@ -210,14 +211,14 @@ test("browser notifications scope one selected session, coalesce flags, and stay
   await quiet(a, b, inventory);
 
   const command: Command = { id: randomUUID(), sessionId: "session-a", generation: "generation", kind: "interrupt" };
-  service.store.addCommand(command, commandResult(command, "queued"));
+  await service.store.addCommand(command, commandResult(command, "queued"));
   service.store.addEvents([event(), event("session-b")]);
   service.store.putSession({ ...target, activity: "running" });
   for (const inbox of [a, b]) {
     assert.deepEqual(await inbox.next("changed"), { type: "changed", sessions: true, events: true, commands: true });
   }
   assert.deepEqual(await inventory.next("changed"), { ...COMMANDS, sessions: true });
-  service.store.setResult(commandResult(command, "accepted"));
+  await service.store.setResult(commandResult(command, "accepted"));
   for (const inbox of [a, b, inventory]) assert.deepEqual(await inbox.next("changed"), COMMANDS);
 
   // Pending changes for an old selection must not refresh the newly selected session.
@@ -318,8 +319,8 @@ test("revocation and expiration prevent already queued pushes without waiting fo
     const closed = once(inbox.socket, "close");
     service.store.addEvent(event());
     const hash = hashWebSessionSecret(cookie.slice(cookie.indexOf("=") + 1));
-    if (expire) service.store.saveBrowserSession(hash, credentialFingerprint(TOKEN), "2000-01-01T00:00:00.000Z");
-    else service.store.revokeBrowserSession(hash);
+    if (expire) await service.store.saveBrowserSession(hash, credentialFingerprint(TOKEN), "2000-01-01T00:00:00.000Z");
+    else await service.store.revokeBrowserSession(hash);
     const [code] = await closed as [number];
     assert.equal(code, 4401);
     assert.deepEqual(inbox.frames, []);
@@ -346,7 +347,7 @@ test("malformed, binary and command browser frames close instead of executing wo
     assert.equal((await closed as [number])[0], 1008);
     assert.deepEqual(inbox.frames, []);
   }
-  assert.equal(service.store.command(command.id), undefined);
+  assert.equal(await service.store.command(command.id), undefined);
 });
 
 class ControlledSocket extends EventEmitter {
@@ -495,7 +496,7 @@ test("extension history hints and durable command receipts flow into bounded bro
   const rejected = await fetch(`${base}/api/commands`, { method: "POST", headers, body: JSON.stringify({ ...command, generation: "stale" }) });
   assert.equal(rejected.status, 409);
   await rejected.arrayBuffer();
-  assert.equal(service.store.command(command.id), undefined);
+  assert.equal(await service.store.command(command.id), undefined);
   const submitted = await fetch(`${base}/api/commands`, { method: "POST", headers, body: JSON.stringify(command) });
   assert.equal(submitted.status, 202);
   await submitted.arrayBuffer();

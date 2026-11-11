@@ -1,24 +1,26 @@
 import { createEffect, onCleanup } from "solid-js";
 import { view, setView } from "./state.ts";
-import type { UIElements } from "../shared/dom.ts";
+import { popupContains, type UIElements } from "../shared/dom.ts";
 
 export function bindSidebarPreview(ui: UIElements, update: () => void) {
   bindInventoryPreview({
     trigger: ui["sessions-tab"], panel: ui["session-panel"], update,
     enabled: () => view.signedIn && !view.compact && view.page === "sessions" && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean),
     visible: () => view.sidebarPreview, setVisible: value => setView("sidebarPreview", value),
-    blocked: () => view.contextOpen,
+    blocked: () => view.contextOpen || view.filtersOpen,
+    related: () => view.filtersOpen ? ui["registry-options"] : null,
   });
 }
 
 export function bindInventoryPreview(options: {
   trigger: HTMLElement; panel: HTMLElement; enabled(): boolean; visible(): boolean;
   setVisible(value: boolean): void; blocked(): boolean; update?(): void;
+  related?(): HTMLElement | null;
 }) {
   const hover = matchMedia("(hover: hover) and (pointer: fine)");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const inside = (target: EventTarget | null) => target instanceof Node &&
-    (options.trigger.contains(target) || options.panel.contains(target));
+    (options.trigger.contains(target) || options.panel.contains(target) || popupContains(options.related?.(), target));
   const enabled = () => hover.matches && options.enabled();
   function cancel() { clearTimeout(timer); timer = undefined; }
   function close() {
@@ -61,6 +63,8 @@ export function bindInventoryPreview(options: {
   };
   options.trigger.addEventListener("pointerenter", open);
   options.trigger.addEventListener("pointerleave", leave);
+  // A click must not leave a delayed hover preview queued behind navigation.
+  options.trigger.addEventListener("click", cancel);
   options.panel.addEventListener("pointerenter", cancel);
   options.panel.addEventListener("pointerleave", leave);
   document.addEventListener("focusout", focusout);
@@ -73,6 +77,7 @@ export function bindInventoryPreview(options: {
     cancel();
     options.trigger.removeEventListener("pointerenter", open);
     options.trigger.removeEventListener("pointerleave", leave);
+    options.trigger.removeEventListener("click", cancel);
     options.panel.removeEventListener("pointerenter", cancel);
     options.panel.removeEventListener("pointerleave", leave);
     document.removeEventListener("focusout", focusout);

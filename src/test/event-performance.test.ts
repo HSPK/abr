@@ -261,6 +261,6 @@ test("tool detail endpoint reads native details dynamically without a persistent
   assert.equal((await fresh.json() as { tool: { output: string } }).tool.output, "recovered output 2");
   const filtered = await fetch(`${base}/api/sessions/${encodeURIComponent(s.id)}/tool-calls/recover-call?generation=g1`, { headers: { authorization: `Bearer ${token}` } });
   assert.equal(filtered.status, 409);
-  assert.throws(() => service.store.toolDetails(s.id, "recover-call"), /Persistent history is disabled/);
+  assert.equal("toolDetails" in service.store, false);
   socket.close();
 });

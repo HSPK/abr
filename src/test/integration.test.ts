@@ -135,11 +135,11 @@ test("pending requests cross both authenticated hops and responses unblock SDK a
   await assert.rejects(() => client.submit({ ...command, response: { action: "deny" } }), /409/);
   assert.equal((await fetch(url.replace(target.generation, "stale"), { headers })).status, 409);
   for (const store of [server.store, daemon.store]) {
-    const saved = store.command(command.id);
+    const saved = await store.command(command.id);
     assert.ok(saved);
     assert.equal("response" in saved.command, false);
     assert.doesNotMatch(JSON.stringify(saved), /private-review|requestFingerprint/);
-    assert.equal(store.pendingEvents().length, 0);
+    assert.equal("pendingEvents" in store, false);
   }
   const empty = await (await fetch(url, { headers })).json() as InteractionSnapshot;
   assert.deepEqual(empty.requests, []);
@@ -214,7 +214,7 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   await assert.rejects(() => startDaemon({
     host: "127.0.0.1", port: Number(new URL(origin(daemon.server)).port),
     token: daemonToken, home, machineId: session.machineId,
-  }), /EADDRINUSE/);
+  }), /EADDRINUSE|running writer/);
   assert.equal((await client.sessions())[0]?.connected, true);
   await until(async () => messages, (items) => items.some((message) => message.type === "registered"));
   const command = { id: randomUUID(), sessionId: session.id, generation, kind: "prompt" as const, text: "fixture prompt\n第二行" };
@@ -271,7 +271,7 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
   socket.send(JSON.stringify({ type: "event", event }));
   await until(async () => messages, (items) => items.filter((message) => message.type === "ack" && message.eventId === event.id).length === 2);
   await assert.rejects(() => client.history(session.id), /Native|native|history/);
-  assert.equal(daemon.store.pendingEvents().length, 0);
+  assert.equal("pendingEvents" in daemon.store, false);
   socket.send(JSON.stringify({ type: "event", event: {
     ...event, id: randomUUID(), type: "session.title_changed", data: { title: "Renamed SDK session" },
   } }));
@@ -507,6 +507,6 @@ test("command receipts reconcile after restart but obsolete event journals are n
   await until(() => client.sessions(), (items) => items.some((item) => item.connected));
   await until(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   await assert.rejects(() => client.history(session.id), /Native|native|history/);
-  assert.equal(daemon.store.pendingEvents().length, 0);
+  assert.equal("pendingEvents" in daemon.store, false);
   assert.equal(frames.filter((frame) => frame.type === "command").length, 1);
 });

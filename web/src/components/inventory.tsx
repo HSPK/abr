@@ -1,4 +1,4 @@
-import { createMemo, splitProps, type JSX } from "solid-js";
+import { createMemo, splitProps, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 
 interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "title" | "children"> {
@@ -9,16 +9,21 @@ interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElem
   meta?: JSX.Element;
   titleClass?: string;
   tooltip?: string;
+  titlePrefix?: JSX.Element;
+  action?: JSX.Element;
 }
 export function InventoryRow(props: InventoryRowProps) {
-  const [local, attributes] = splitProps(props, ["title", "selected", "avatar", "indicator", "meta", "titleClass", "tooltip", "class"]);
+  const [local, attributes] = splitProps(props, ["title", "selected", "avatar", "indicator", "meta", "titleClass", "tooltip", "class", "titlePrefix", "action"]);
   const indicator = createMemo(() => local.indicator);
-  return <Button {...attributes} class={`inventory-row ${local.class ?? ""}`} aria-pressed={local.selected}>
+  const row = <Button {...attributes} class={`inventory-row ${local.class ?? ""}`} aria-pressed={local.selected}>
     <span class="session-avatar inventory-avatar" aria-hidden="true">{local.avatar}</span>
+    {local.titlePrefix}
     <span class={`card-title inventory-title ${local.titleClass ?? ""}`} title={local.tooltip}>{local.title}</span>
     {local.meta}
+    <Show when={local.action}><span class="inventory-action-space" aria-hidden="true" /></Show>
     <span class="session-indicator" role="img" aria-label={indicator().label} data-state={indicator().state} />
   </Button>;
+  return <Show when={local.action} fallback={row}><div class="inventory-row-shell">{row}{local.action}</div></Show>;
 }
 
 export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement>) {

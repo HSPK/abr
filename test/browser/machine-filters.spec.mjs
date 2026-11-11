@@ -79,7 +79,7 @@ for (const width of [1440, 390, 320]) {
       await query.fill("22222222");
       await openMachine(page, OTHER_MACHINE);
       await page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true }).click();
-      await expect(page.locator("#machine-filter")).toHaveValue(OTHER_MACHINE);
+      await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
       await expect(page.locator("#message")).toHaveValue("Keep this draft while finding a machine.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.locator("#machines-tab").click();

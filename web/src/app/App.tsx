@@ -22,12 +22,15 @@ import "../styles/style.css";
 import "../styles/console.css";
 import "../features/machines/machines.css";
 import "../features/machines/explorer.css";
+import "../features/sessions/favorites.css";
 
 export function App() {
   let actions: ApplicationActions;
   const owner = getOwner();
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(); })));
-  const callbacks: Pick<ApplicationActions, "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "contextFor" | "contextAction"> = {
+  const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "contextFor" | "contextAction"> = {
+    setSessionFilter: (kind, value) => actions.setSessionFilter(kind, value),
+    toggleFavorite: target => actions.toggleFavorite(target),
     selectSession: (id: string) => actions.selectSession(id),
     browseMachine: (id: string) => actions.browseMachine(id),
     setMachineStatus: (status: string | undefined) => actions.setMachineStatus(status),
@@ -67,7 +70,7 @@ export function App() {
             <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
               <For each={["notifications", "sessions", "machines"]}>{page =>
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
-                  title={!view.compact && view.page === page && page !== "notifications" ? `${page === "sessions" ? view.sidebarCollapsed ? "Pin" : "Unpin" : view.machinePinned ? "Unpin" : "Pin"} ${page}` : page[0].toUpperCase() + page.slice(1)}
+                  title={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
                   aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page ? 0 : -1} data-page={page}>
                   <Icon name={page === "sessions" ? "messages" : page} />
@@ -87,16 +90,21 @@ export function App() {
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Session browser" tabIndex="-1" hidden={view.page !== "sessions"}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
-                title="Filter sessions" aria-expanded={view.filtersOpen} aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
+                title="Filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
               <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
                 onClick={() => openDialog("new-session-dialog")}><Icon name="plus" /></Button>
+              <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
+                aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"} title={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
+                aria-pressed={!view.sidebarCollapsed} onClick={() => actions.toggleSessionPin()}><Icon name="pin" /></Button>
             </InventoryToolbar>
             <div id="session-browser" class="session-browser">
-              <SessionFilters />
-              <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters || view.filtersOpen}>
-                <For each={["status", "machine", "tag"]}>{name =>
+              <SessionFilters onChange={callbacks.setSessionFilter} />
+              <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters}>
+                <For each={["status", "starred", "machine", "tag"]}>{name =>
                   <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]} title={name === "machine" ? view.registry.machineId : undefined}>
                     <Button id={`clear-${name}-filter`} class="button active-filter-chip" aria-label={`Clear ${name} filter`}>
+                      <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>
+                      <Show when={name === "starred"}><Icon name="star" /></Show>
                       <span id={`${name}-scope-label`}>{view.registry.scopes[name]}</span><Icon name="close" />
                     </Button>
                   </div>
@@ -134,7 +142,10 @@ export function App() {
                         <span role="status" aria-label="Session status">{view.target.status}</span>
                       </span>
                     </div>
-                    <div class="history-status-slot"><div id="history-loading" class="history-loading" role="status" hidden><span>Loading conversation…</span></div></div>
+                    <div class="history-status-slot">
+                      <div id="history-loading" class="history-loading" role="status" hidden><span>Loading conversation…</span></div>
+                      <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
+                    </div>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" title="Reload" hidden><Icon name="refresh" /></Button>
                     <Button class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
                   </div>
