@@ -75,6 +75,9 @@ abr daemon run --workspace-root /path/to/projects
 
 The workspace is the default browsing/start directory, not a sandbox; file access
 follows OS permissions. New background sessions default to tmux and `--yolo`.
+Choose **Herdr** in New/Fork session to select the default or an existing session,
+or create a named session; select or create a Space, and name the new tab. Existing session configuration and
+focus are preserved.
 
 ## Connect to a different server
 
@@ -104,6 +107,15 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
 
 - Select a session in the browser to read history and send messages. Enter sends;
   Shift+Enter adds a newline. Stars, search and filters organize the session list.
+  Local file links open the original file in a new tab through port **7790**
+  (`server run --file-port` to change it). Relative paths use the session's working
+  directory; files stream without a file-size cap or HTML modification.
+  When using HTTPS, also put the file port behind a TLS reverse proxy.
+  Model selection loads the session's current catalog; use **Refresh models** to
+  retry or fetch changes. Existing sessions need the updated abr extension loaded.
+- Settings provides PWA installation and notification permissions (HTTPS or localhost).
+  Enable **Notify when finish** in a session's menu for continuous Working → Idle
+  alerts while abr is open. Click a notification to open its session.
 - Use `abr session list`, `abr session info <session>` or `abr session send
   <session> "message"` from the CLI. See `abr --help` for more commands.
 - `server run` and `daemon run` stay in the foreground. Existing systemd user units

@@ -3,9 +3,10 @@ import { detailSnapshot } from "./tool-details.mjs";
 import { createHash } from "node:crypto";
 import { projectEnvironment } from "./environment-inspection.mjs";
 import { projectContext } from "./context-inspection.mjs";
+import { modelReasoningOptions } from "./input.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context"];
+const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models"];
 export function projectInspection(kind, value, secrets = []) {
   let shortened = false;
   const clean = (value, limit) => {
@@ -20,7 +21,20 @@ export function projectInspection(kind, value, secrets = []) {
   }));
   if (!object(value)) throw new Error("Missing SDK snapshot");
   let rows, total, plan, notice, context;
-  if (kind === "context") {
+  if (kind === "models") {
+    if (!Array.isArray(value.list)) throw new Error("Missing model catalog");
+    total = value.list.length;
+    const models = new Map();
+    for (const source of value.list.slice(0, 256)) {
+      if (!object(source) || typeof source.id !== "string" || !/^[^\s\u0000-\u001f\u007f]{1,512}$/u.test(source.id)) continue;
+      const id = clean(source.id, 512);
+      if (id !== source.id) continue;
+      const name = clean(source.name, 512)?.trim() || id;
+      models.set(id, { id, name, ...modelReasoningOptions(source),
+        ...(typeof source.capabilities?.supports?.vision === "boolean" ? { supportsImages: source.capabilities.supports.vision } : {}) });
+    }
+    rows = [...models.values()].slice(0, 128);
+  } else if (kind === "context") {
     context = projectContext(value, clean);
     ({ rows, total } = context);
   } else if (["mcp", "lsp", "skills"].includes(kind)) {
@@ -114,7 +128,7 @@ export function projectInspection(kind, value, secrets = []) {
   return snapshot;
 }
 
-export function createInspectionReads(session, secrets = [], timeoutMs = 3000) {
+export function createInspectionReads(session, secrets = [], timeoutMs = 3000, onSnapshot = () => {}) {
   const rpc = session.rpc;
   const readers = {
     todos: typeof rpc?.plan?.readSqlTodos === "function" ? () => rpc.plan.readSqlTodos() : undefined,
@@ -125,6 +139,7 @@ export function createInspectionReads(session, secrets = [], timeoutMs = 3000) {
     lsp: typeof rpc?.lsp?.list === "function" ? () => rpc.lsp.list({}) : undefined,
     skills: typeof rpc?.skills?.list === "function" ? () => rpc.skills.list() : undefined,
     context: typeof rpc?.metadata?.getContextAttribution === "function" ? () => rpc.metadata.getContextAttribution() : undefined,
+    models: typeof rpc?.model?.list === "function" ? () => rpc.model.list() : undefined,
   };
   const available = kinds.filter(kind => readers[kind]);
   const batches = new Map(available.map(kind => [kind,
@@ -137,10 +152,11 @@ export function createInspectionReads(session, secrets = [], timeoutMs = 3000) {
         reply({ ...frame, type: "session-inspection-result", status: "error", httpStatus: 409, error: "This SDK does not expose the requested data" });
         return;
       }
-      batch.read({ ...frame, type: "interaction-read-request" }, result => reply({
-        ...result, type: "session-inspection-result", kind: frame.kind,
-        ...(result.status === "error" ? { error: "Session data is unavailable" } : {}),
-      }));
+      batch.read({ ...frame, type: "interaction-read-request" }, result => {
+        if (result.status === "ok") onSnapshot(result.snapshot);
+        reply({ ...result, type: "session-inspection-result", kind: frame.kind,
+          ...(result.status === "error" ? { error: "Session data is unavailable" } : {}) });
+      });
     },
     close() { for (const batch of batches.values()) batch.close(); },
   };

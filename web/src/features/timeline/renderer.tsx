@@ -20,8 +20,10 @@ import { formatDuration, formatTimestamp } from "../../shared/format.ts";
 import { copyText } from "../../shared/clipboard.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { renderCitations } from "./citations.ts";
+import { localFileReference } from "../../../../src/local-report-protocol.ts";
 
 export interface RendererOptions {
+  localLink?: (sessionId: string, href: string) => string | null;
   readImage?: ReadMessageImage;
   running?: () => boolean;
   onToolOpen?: (entry: TimelineItem, force?: boolean) => void;
@@ -42,7 +44,7 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
-export function createRenderer(getSecret: () => string, notify: (message: string) => void, { onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, running = () => false }: RendererOptions = {}) {
+export function createRenderer(getSecret: () => string, notify: (message: string) => void, { onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false }: RendererOptions = {}) {
   const safe = (value: unknown) => cleanText(value, getSecret());
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
@@ -78,7 +80,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     catch { announce("Clipboard access was denied. Select and copy the text manually."); return; }
     announce(label);
   }
-  function markdown(value: unknown, citations?: unknown) {
+  function markdown(value: unknown, citations?: unknown, sessionId?: string) {
     const tableSources = new Map<string, string>();
     const renderer = new marked.Renderer();
     renderer.table = function (token) {
@@ -90,16 +92,20 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td"],
       ALLOWED_ATTR: ["href", "title", "start", "data-abr-table"],
+      ALLOWED_URI_REGEXP: /^(?:(?:https?|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
     renderCitations(fragment, citations, safe(value).length, safe);
     for (const anchor of fragment.querySelectorAll("a")) {
       try {
         const href = anchor.getAttribute("href");
-        const url = href && new URL(href, location.origin);
+        const local = href && localFileReference(href);
+        const destination = local ? sessionId && localLink?.(sessionId, href!) : href;
+        const url = destination && new URL(destination, location.origin);
         if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
           anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue;
         }
         anchor.href = url.href;
+        if (local) { anchor.classList.add("local-report-link"); anchor.title = `Open local file: ${local.path}`; }
         anchor.target = "_blank";
         anchor.rel = "noopener noreferrer";
         anchor.referrerPolicy = "no-referrer";
@@ -172,7 +178,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     let touch: { id: number; x: number; y: number } | null = null;
     const assistant = () => props.entry.event.type === "assistant.message";
     const content = createMemo(() => safe(props.entry.messageText ?? messageText(props.entry.event.data)));
-    const rendered = createMemo(() => assistant() ? markdown(content(), props.entry.event.data.citations) : content());
+    const rendered = createMemo(() => assistant() ? markdown(content(), props.entry.event.data.citations, props.entry.event.sessionId) : content());
     const automatic = createMemo(() => props.entry.isUserMessage ? automaticInput(content()) : undefined);
     const notification = () => automatic()?.kind === "notification";
     const showHeader = () => !notification() && (!assistant() || props.entry.showAssistantHeader !== false);

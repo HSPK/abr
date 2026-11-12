@@ -48,17 +48,19 @@ test("mobile retains touch navigation, an inset composer and message markers", a
   await expect(page.locator("#target-title, #target-status, #event-search")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("mobile-conversation.png") });
   await page.locator("#workspace-menu-toggle").click();
-  await expect(page.locator("#workspace-controls")).toBeVisible();
+  await expect(page.locator("#settings-page")).toBeVisible();
   await expect(page.locator("#connection-origin")).toContainText("127.0.0.1");
   await expect(page.locator("#connection-latency")).toContainText("WebSocket latency");
   await expect(page.locator("#transport-status")).toHaveText("HTTP · Not encrypted in transit");
   await page.locator("#theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: info.outputPath("mobile-controls-dark.png") });
-  await page.locator("#inspector-toggle").click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
   await page.locator("#inspector-close").click();
-  await expect(page.locator("#workspace-menu-toggle")).toBeFocused();
+  await expect(page.locator("#sessions-tab")).toBeFocused();
 });
 
 test("mobile message navigation survives toolbar page switches", async ({ page, request }, info) => {

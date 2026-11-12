@@ -70,7 +70,6 @@ for (const width of [1440, 390]) test(`large conversation navigation is bounded,
   await match.click();
   await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0420");
   await expect(page.locator("#user-index-panel")).toBeHidden();
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator('.message-marker[aria-current="location"]')).toContainText("User request 0420");
   await page.locator("#user-index-close").click();

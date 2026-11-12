@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { completionNoticeSchema } from "../domain/completion-notifications.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
 const maximumLength = 1_000_000;
@@ -13,7 +14,8 @@ export const pageStateSchema = z.object({
   manualUnread: z.array(z.string().min(1).max(512)).max(512).optional(),
   sessionPanel: z.enum(["", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().min(220).max(480).nullable().optional(),
-  page: z.enum(["sessions", "machines", "notifications"]),
+  page: z.enum(["sessions", "machines", "notifications", "settings"]),
+  completionNotices: z.array(completionNoticeSchema).max(100).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),

@@ -8,10 +8,10 @@ import { stripVTControlCharacters } from "node:util";
 import { isUserMessage } from "./message-content.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
 import { agentFields, eventData, metadata, taskCompletionMessage } from "./event-data.mjs";
-import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput, responseIdentity, modelReasoningOptions } from "./input.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput, responseIdentity } from "./input.mjs";
 import { createInteractions } from "./interactions.mjs";
 import { createInteractionReads } from "./interaction-reads.mjs";
-import { createInspectionReads } from "./session-inspection.mjs";
+import { createInspectionReads, projectInspection } from "./session-inspection.mjs";
 import extensionManifest from "./version.json" with { type: "json" };
 import { imageIdentity, MAX_COMMAND_BYTES, MAX_PENDING_INPUT_BYTES } from "./image-input.mjs";
 
@@ -289,7 +289,15 @@ export async function startBridge({
   registration.capabilities.interactions = interactions.supported;
   registration.pendingInteractions = interactions.pendingCount;
   const interactionReads = createInteractionReads(() => interactions.snapshot(), { timeoutMs: metadataTimeoutMs });
-  const inspectionReads = createInspectionReads(session, secrets, metadataTimeoutMs);
+  function acceptModels(snapshot) {
+    if (stopped || snapshot.kind !== "models") return;
+    registration.models = snapshot.rows;
+    for (const model of snapshot.rows) modelNames.set(model.id, model.name);
+    while (modelNames.size > 256) modelNames.delete(modelNames.keys().next().value);
+    if (registration.model) Object.assign(registration, modelMetadata(registration.model));
+    publishMetadata();
+  }
+  const inspectionReads = createInspectionReads(session, secrets, metadataTimeoutMs, acceptModels);
   if (inspectionReads.kinds.length) registration.capabilities.inspection = inspectionReads.kinds;
 
   function currentMetadata() {
@@ -894,19 +902,7 @@ export async function startBridge({
         metadataWarning("model.list", "model catalog not supplied");
         return;
       }
-      const options = new Map();
-      for (const item of catalog.list.slice(0, 256)) {
-        if (!object(item)) continue;
-        const id = publicModel(item.id);
-        const name = publicModel(item.name);
-        if (id) {
-          modelNames.set(id, name ?? id);
-          options.set(id, { id, name: name ?? id, ...modelReasoningOptions(item),
-            ...(typeof item.capabilities?.supports?.vision === "boolean" ? { supportsImages: item.capabilities.supports.vision } : {}) });
-        }
-      }
-      registration.models = [...options.values()].slice(0, 128);
-      if (registration.model) Object.assign(registration, modelMetadata(registration.model));
+      acceptModels(projectInspection("models", catalog, secrets));
     }),
   ]);
   if (!stopped && !registration.usage.context) {

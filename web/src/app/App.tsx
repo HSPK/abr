@@ -9,6 +9,7 @@ import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { ContextSurface } from "../components/context-menu.tsx";
 import { SessionDialogs } from "../components/session-dialogs.tsx";
 import { NotificationsPage } from "../pages/inventory-pages.tsx";
+import { SettingsPage } from "../features/settings/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
@@ -72,9 +73,9 @@ export function App() {
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
                   title={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
-                  aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page ? 0 : -1} data-page={page}>
+                  aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
                   <Icon name={page === "sessions" ? "messages" : page} />
-                  <Show when={page === "notifications" && view.notifications.sessions.length}><span class="notification-dot" aria-label="Needs attention" /></Show>
+                  <Show when={page === "notifications" && (view.notifications.sessions.length || view.notifications.unread)}><span class="notification-dot" aria-label="Unread notifications" /></Show>
                 </Button>
               }</For>
             </div>
@@ -84,7 +85,7 @@ export function App() {
               <Button id="refresh" class="button icon-button" title={`Refresh ${view.page}`}
                 aria-label={view.refreshing === "queued" ? "Refresh queued" : view.refreshing ? `Refreshing ${view.page}` : `Refresh ${view.page}`}
                 aria-busy={Boolean(view.refreshing)} disabled={Boolean(view.refreshing) || !view.signedIn}><Icon name="refresh" /></Button>
-              <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Workspace controls" title="Settings" aria-expanded="false" aria-controls="workspace-controls"><Icon name="settings" /></Button>
+              <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Session browser" tabIndex="-1" hidden={view.page !== "sessions"}>
@@ -125,7 +126,8 @@ export function App() {
             <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
           <div id="workspace-pages" class="workspace-pages">
-          <NotificationsPage actions={callbacks} />
+          <NotificationsPage actions={() => actions} />
+          <SettingsPage actions={() => actions} />
           <section id="sessions-page" class="session-page" role="tabpanel" aria-labelledby="sessions-tab" hidden={view.page !== "sessions"}>
           <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
@@ -147,6 +149,10 @@ export function App() {
                       <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
                     </div>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" title="Reload" hidden><Icon name="refresh" /></Button>
+                    <Button id="inspector-toggle" class="button icon-button" aria-label="Session details" title="Session details" hidden={view.compact}
+                      aria-controls="inspector-dialog" aria-expanded={Boolean(view.dialogs["inspector-dialog"])}><Icon name="info" /></Button>
+                    <Button id="user-index-toggle" class="button icon-button" aria-label="Browse user messages" title="User messages"
+                      aria-expanded="false" aria-controls="user-message-rail" hidden={!view.controls.userNavigation}><Icon name="messages" /></Button>
                     <Button class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
@@ -217,15 +223,6 @@ export function App() {
     <div class="global-notices">
       <div id="signout-notice" class="notice signout-notice" role="alert" hidden={!view.notices["signout-notice"]}><p>Sign out could not be confirmed. This browser may still be signed in.</p><Button id="signout-retry" class="button secondary" disabled={view.auth.busy}>{view.auth.signingOut ? "Signing out…" : "Retry sign out"}</Button></div></div>
     <aside id="user-message-preview" class="user-message-preview" role="tooltip" hidden><time id="user-preview-time" /><div id="user-preview-text" /></aside>
-    <section id="workspace-controls" class="workspace-controls" aria-label="Workspace controls" tabIndex="-1" hidden>
-      <div class="connection-details"><strong>Server connection</strong><code id="connection-origin">{location.origin}</code><span id="transport-status">{location.protocol === "https:" ? "HTTPS / WSS · Encrypted in transit" : "HTTP · Not encrypted in transit"}</span><span id="connection-latency">{view.connection.label}</span></div>
-      <div id="menu-actions" class="menu-actions">
-        <Button id="inspector-toggle" class="button" aria-label="Session details" aria-controls="inspector-dialog" aria-expanded={Boolean(view.dialogs["inspector-dialog"])} hidden={!view.selected}><Icon name="info" />Session details</Button>
-        <Button id="user-index-toggle" class="button" aria-label="Browse user messages" aria-expanded="false" aria-controls="user-message-rail" hidden={!view.controls.userNavigation}><Icon name="messages" />User messages</Button>
-        <Button id="theme-toggle" class="button" aria-label={view.theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}><Icon id="theme-sun" name="sun" hidden={view.theme === "dark"} /><Icon id="theme-moon" name="moon" hidden={view.theme !== "dark"} />Appearance</Button>
-        <Button id="disconnect" class="button" disabled={view.auth.busy}><Icon name="logout" />{view.auth.signout}</Button>
-      </div>
-    </section>
     <section id="slash-suggestions" class="slash-suggestions" aria-label="Slash commands" hidden><div id="slash-list" role="listbox" aria-label="Available slash commands" /></section>
   </>;
 }

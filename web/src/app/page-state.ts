@@ -57,6 +57,7 @@ export class PageState {
     this.saved = this.storage.read(scope);
     this.options.state.readResponses = new Map(this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.saved?.manualUnread ?? []);
+    this.options.state.completionNotices = this.saved?.completionNotices ?? [];
     this.previous = this.saved;
     this.reading = this.saved?.reading ?? null;
   }
@@ -187,6 +188,7 @@ export class PageState {
       }),
       readResponses: [...state.readResponses],
       manualUnread: [...state.manualUnread],
+      completionNotices: state.completionNotices,
       sessionPanel: view.sessionPanel, sessionPanelWidth: view.sessionPanelWidth,
       page: state.page, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
       machinePinned: view.machinePinned,

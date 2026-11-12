@@ -56,4 +56,16 @@ test("extension-only inventory and persistent annotations keep native metadata i
   assert.equal(reset.status, 200);
   assert.deepEqual((await inventory()).annotations[session.id], { name: "", tags: [], revision: 2 });
   assert.equal((await fetch(endpoint(), { method: "PUT", headers, body: JSON.stringify(value) })).status, 409);
+  const watch = await fetch(endpoint(), { method: "PUT", headers,
+    body: JSON.stringify({ name: "", tags: [], revision: 2, notifyWhenFinish: true }) });
+  assert.equal(watch.status, 200);
+  const legacyEdit = await fetch(endpoint(), { method: "PUT", headers,
+    body: JSON.stringify({ name: "Keep subscription", tags: ["work"], revision: 3 }) });
+  assert.equal(legacyEdit.status, 200);
+  await service.close();
+  service = await startServer({ host: "127.0.0.1", port: 0, token, home });
+  assert.deepEqual((await inventory()).annotations[session.id], { name: "Keep subscription", tags: ["work"], revision: 4, notifyWhenFinish: true });
+  assert.equal((await fetch(endpoint(), { method: "PUT", headers,
+    body: JSON.stringify({ name: "Keep subscription", tags: ["work"], revision: 4, notifyWhenFinish: false }) })).status, 200);
+  assert.equal((await inventory()).annotations[session.id]?.notifyWhenFinish, false);
 });

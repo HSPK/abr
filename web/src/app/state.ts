@@ -1,7 +1,7 @@
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 
-export type WorkspacePage = "notifications" | "sessions" | "machines";
+export type WorkspacePage = "notifications" | "sessions" | "machines" | "settings";
 export type SessionPanelKind = "" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface SessionRow {
   id: string;
@@ -106,7 +106,7 @@ export interface UIState {
   sessionPanel: SessionPanelKind;
   sessionPanelWidth: number | null;
   editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
-  notifications: { sessions: NotificationRow[] };
+  notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
   auth: { busy: boolean; required: boolean; restoreLabel: string; label: string; signout: string; signingOut?: boolean };
   connection: { connected: boolean; reconnecting: boolean; label: string };
@@ -146,7 +146,7 @@ function initialView(): UIState { return {
   sessionPanel: "",
   sessionPanelWidth: null,
   editor: { mode: "name", busy: false, title: "", conflict: false },
-  notifications: { sessions: [] },
+  notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
   auth: { busy: true, required: false, restoreLabel: "Restoring session…", label: "Checking session...", signout: "Sign in" },
   connection: { connected: false, reconnecting: false, label: "Checking saved session" },

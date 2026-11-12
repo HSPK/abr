@@ -156,6 +156,7 @@ test("advertised environment and context inspections work over the actual extens
         userDisabledServers: [], projectProblems: [], warnings: [], pluginWarnings: [] }) },
     };
   });
+
   const sessionId = `${f.config.machineId}:extension:${f.session.sessionId}`;
   for (const kind of ["mcp", "lsp", "skills", "context"]) {
     const requestId = randomUUID();
@@ -170,6 +171,29 @@ test("advertised environment and context inspections work over the actual extens
   f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId: randomUUID(),
     sessionId, generation: "stale", kind: "context" }));
   assert.equal((await closed)[0], 3008);
+});
+
+test("model refresh recovers an empty startup catalog over the extension socket and publishes fresh metadata", async context => {
+  let calls = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: { getCurrent: async () => ({ modelId: "model-a" }), list: async () => {
+      if (++calls === 1) throw new Error("Initial catalog unavailable");
+      return { list: [{ id: "model-a", name: `Fresh catalog ${calls}`, supportedReasoningEfforts: ["low", "high"] }] };
+    } } };
+  });
+  assert.equal(Boolean(f.bridge.registration.models), false);
+  assert.ok(f.bridge.registration.capabilities.inspection?.includes("models"));
+  const sessionId = `${f.config.machineId}:extension:${f.session.sessionId}`;
+  for (const count of [2, 3]) {
+    const requestId = randomUUID();
+    f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId, sessionId, generation: f.bridge.generation, kind: "models" }));
+    const result = await until(() => f.frames.find(({ frame }) => frame.type === "session-inspection-result" && frame.requestId === requestId)?.frame, Boolean);
+    assert.ok(result?.type === "session-inspection-result" && result.status === "ok" && result.snapshot.kind === "models");
+    assert.equal(result.snapshot.rows[0]?.name, `Fresh catalog ${count}`);
+    assert.equal(f.bridge.registration.models?.[0]?.name, `Fresh catalog ${count}`);
+  }
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.connections.at(-1)!.readyState, WebSocket.OPEN);
 });
 
 test("foreground idle clears working while background tasks survive and continuation restores it", async context => {
@@ -443,7 +467,7 @@ test("installed entrypoint joins when imported by a host bootstrap rather than e
   });
   const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
   assert.equal(sessions[0]?.nativeSessionId, "host-bootstrap-fixture", diagnostics);
-  assert.equal(sessions[0]?.extensionVersion, "0.1.13");
+  assert.equal(sessions[0]?.extensionVersion, "0.1.14");
 });
 
 test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
@@ -1524,7 +1548,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.13");
+  assert.equal(registered.extensionVersion, "0.1.14");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1537,7 +1561,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.13");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.14");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

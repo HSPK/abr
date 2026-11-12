@@ -28,7 +28,6 @@ export interface UIElements {
   "session-tags": HTMLInputElement;
   "input-mode": HTMLButtonElement;
   "tool-find-input": HTMLInputElement;
-  "model-id": HTMLInputElement;
   "machine-filter": HTMLButtonElement;
   "tag-filter": HTMLButtonElement;
   "machine-status-filter": HTMLButtonElement;

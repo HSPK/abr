@@ -36,6 +36,7 @@ export interface NavigationView {
   previewOrdinal: number | null;
   dragging: boolean;
   loading: boolean;
+  loadingDirection: "older" | "newer" | null;
   error: string;
   query: string;
   offset: number;
@@ -46,7 +47,7 @@ export interface NavigationView {
 }
 const initial = (): NavigationView => ({
   open: false, total: null, buckets: [], currentSequence: null, previewOrdinal: null,
-  dragging: false, loading: false, error: "", query: "", offset: 0, matched: null,
+  dragging: false, loading: false, loadingDirection: null, error: "", query: "", offset: 0, matched: null,
   first: null, last: null, hasMore: false,
 });
 export const [navigationView, setNavigationView] = createStore<NavigationView>(initial());
@@ -60,6 +61,5 @@ export interface UserNavigationActions {
   pointerLeave(): void;
   keyDown(event: KeyboardEvent): void;
   search(value: string): void;
-  page(direction: -1 | 1): void;
   retry(): void;
 }

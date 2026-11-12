@@ -1,6 +1,6 @@
 interface ContextBase { epoch: number; selection?: string }
 export type ContextTarget = ContextBase & (
-  | { kind: "session"; id: string; generation: string; cwd: string; unread?: boolean; restart?: boolean; fork?: boolean; teams?: boolean; teamsConnected?: boolean }
+  | { kind: "session"; id: string; generation: string; cwd: string; unread?: boolean; restart?: boolean; fork?: boolean; teams?: boolean; teamsConnected?: boolean; notifyWhenFinish?: boolean }
   | { kind: "project"; cwd?: string }
   | { kind: "message"; text: string; code?: string | null }
   | { kind: "tool"; key?: string; text?: string | null; revision: number }
@@ -8,4 +8,4 @@ export type ContextTarget = ContextBase & (
 );
 export type ContextAction = "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
   "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "sessions" | "machines" |
-  "notifications" | "refresh" | "tool-details" | "mark-read" | "mark-unread" | "restart" | "fork" | "teams";
+  "notifications" | "refresh" | "tool-details" | "mark-read" | "mark-unread" | "restart" | "fork" | "teams" | "notify-finish";

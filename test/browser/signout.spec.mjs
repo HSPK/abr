@@ -136,7 +136,6 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("filters-above-notice.png"), fullPage: true });
       await page.keyboard.press("Escape");
       await page.locator("#sessions-tab").click();
-      await page.locator("#workspace-menu-toggle").click();
       await page.locator("#user-index-toggle").click();
       await page.locator("#user-index-close").click();
       await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);

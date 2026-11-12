@@ -30,7 +30,7 @@ export function sessions() {
     connected: true, updatedAt: new Date().toISOString(),
     ...(adapter === "extension" ? { user: { login: "fixture-user", displayName: "Fixture User", host: "github.example" }, model: "gpt-fixture", modelName: "Fixture model" } : {}),
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: INPUT_CAPABILITIES,
-      inspection: ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context"] }, ...overrides,
+      inspection: ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models"] }, ...overrides,
   });
   return [
     make(MACHINE, "extension", "payments", "Payments API", "running", { pid: 4201, cwd: "/workspace/services/payments-api" }),

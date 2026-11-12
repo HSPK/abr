@@ -405,7 +405,9 @@ export class BridgeStore {
 
   setAnnotations(id: string, value: SessionAnnotations): SessionAnnotations | undefined {
     const parsed = sessionAnnotationsSchema.parse(value);
-    const next = { ...parsed, revision: parsed.revision + 1 };
+    const row = this.db.prepare("SELECT body FROM session_annotations WHERE session_id=?").get(id);
+    const previous = row ? sessionAnnotationsSchema.parse(JSON.parse(String(row.body))) : undefined;
+    const next = { ...previous, ...parsed, revision: parsed.revision + 1 };
     const result = parsed.revision === 0
       ? this.run("INSERT OR IGNORE INTO session_annotations(session_id,body,revision) VALUES (?,?,?)", id, JSON.stringify(next), next.revision)
       : this.run("UPDATE session_annotations SET body=?, revision=? WHERE session_id=? AND revision=?", JSON.stringify(next), next.revision, id, parsed.revision);

@@ -9,15 +9,13 @@ interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElem
   meta?: JSX.Element;
   titleClass?: string;
   tooltip?: string;
-  titlePrefix?: JSX.Element;
   action?: JSX.Element;
 }
 export function InventoryRow(props: InventoryRowProps) {
-  const [local, attributes] = splitProps(props, ["title", "selected", "avatar", "indicator", "meta", "titleClass", "tooltip", "class", "titlePrefix", "action"]);
+  const [local, attributes] = splitProps(props, ["title", "selected", "avatar", "indicator", "meta", "titleClass", "tooltip", "class", "action"]);
   const indicator = createMemo(() => local.indicator);
   const row = <Button {...attributes} class={`inventory-row ${local.class ?? ""}`} aria-pressed={local.selected}>
     <span class="session-avatar inventory-avatar" aria-hidden="true">{local.avatar}</span>
-    {local.titlePrefix}
     <span class={`card-title inventory-title ${local.titleClass ?? ""}`} title={local.tooltip}>{local.title}</span>
     {local.meta}
     <Show when={local.action}><span class="inventory-action-space" aria-hidden="true" /></Show>

@@ -121,7 +121,7 @@ export class RuntimeStore {
   }
   setAnnotations(id: string, value: SessionAnnotations) {
     const parsed = sessionAnnotationsSchema.parse(value);
-    const settled = this.reserveCache("a:" + id, { ...parsed, revision: parsed.revision + 1 });
+    const settled = this.reserveCache("a:" + id, { ...parsed, notifyWhenFinish: parsed.notifyWhenFinish ?? false, revision: parsed.revision + 1 });
     return this.persistence.call("setAnnotations", [id, parsed], result => {
       if (result) { this.cache(this.annotationCache, "a:", id, result); this.changed({ type: "sessions" }); }
     }, settled);

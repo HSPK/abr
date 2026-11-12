@@ -3,16 +3,14 @@
 .favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity 140ms var(--ease-out), background-color 140ms var(--ease-out); }
 .inventory-row-shell > .favorite-toggle { position: absolute; right: 27px; top: 8px; }
 .favorite-toggle .ui-icon { width: 15px; height: 15px; }
-.favorite-toggle[aria-pressed="true"] .ui-icon, .star-marker .ui-icon { fill: currentColor; }
+.favorite-toggle[aria-pressed="true"] .ui-icon { fill: currentColor; }
 .favorite-toggle:hover, .favorite-toggle:focus-visible { color: var(--text); background: var(--surface); }
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
+.favorite-toggle[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 .starred-scope .icon-star { fill: currentColor; }
 .inventory-row-shell:hover > .favorite-toggle, .inventory-row-shell:focus-within > .favorite-toggle,
 .project-heading:hover > .favorite-toggle, .project-heading:focus-within > .favorite-toggle { opacity: 1; pointer-events: auto; }
 .favorite-toggle:disabled { cursor: progress; }
-.star-marker { display: inline-flex; flex: 0 0 auto; color: var(--star-color); }
-.star-marker .ui-icon { width: 12px; height: 12px; }
-.project-toggle .star-marker .ui-icon { fill: currentColor; }
 @media (hover: none), (pointer: coarse) {
   .favorite-toggle { opacity: 1; pointer-events: auto; width: 36px; height: 36px; flex-basis: 36px; }
   .inventory-action-space { flex-basis: 32px; }

@@ -142,12 +142,12 @@ export function SessionList(props: SessionActionsProps) {
 function StarButton(props: { target: FavoriteTarget; starred: boolean; label: string; actions: SessionActionsProps["actions"] }) {
   const busy = () => view.favoriteBusy.includes(favoriteKey(props.target));
   return <Button class="favorite-toggle" aria-label={`${props.starred ? "Unstar" : "Star"} ${props.label}`}
+    data-session-id={props.target.kind === "session" ? props.target.sessionId : undefined}
     title={props.starred ? "Remove star" : "Star"} aria-pressed={props.starred} aria-busy={busy()} disabled={busy()}
     onClick={event => { event.stopPropagation(); void props.actions.toggleFavorite(props.target); }}>
     <Icon name="star" />
   </Button>;
 }
-function StarMark() { return <span class="star-marker" role="img" aria-label="Starred"><Icon name="star" /></span>; }
 
 type ProjectGroupData = ReturnType<typeof groupSessionProjects<SessionRow>> extends Map<string, infer Group> ? Group : never;
 function ProjectGroup(props: SessionActionsProps & { group: ProjectGroupData; collapsed: boolean }) {
@@ -157,7 +157,7 @@ function ProjectGroup(props: SessionActionsProps & { group: ProjectGroupData; co
     ? view.collapsedProjects.filter(id => id !== props.group.id) : [...view.collapsedProjects, props.group.id]);
   return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId} data-starred={starred()}>
     <div class="project-heading"><Button class="project-toggle" data-full-path={props.group.fullPath} aria-expanded={!collapsed()} onClick={toggle}>
-      <Icon name="chevron" /><Show when={starred()}><StarMark /></Show><span class="project-identity"><span class="project-name">{props.group.label}</span>
+      <Icon name="chevron" /><span class="project-identity"><span class="project-name">{props.group.label}</span>
         <Show when={view.registry.multiMachine}><span class="project-machine">{props.group.machine}</span></Show>
       </span>
     </Button><StarButton target={{ kind: "project", machineId: props.group.machineId, cwd: props.group.path }}
@@ -166,7 +166,7 @@ function ProjectGroup(props: SessionActionsProps & { group: ProjectGroupData; co
       <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
         data-draft-state={session.draftState} selected={session.selected} onClick={() => props.actions.selectSession(session.id)}
         title={session.title} tooltip={session.title} avatar={<span class="session-source-icon" />} indicator={sessionIndicator(session)}
-        data-starred={session.starred} titlePrefix={<Show when={session.starred}><StarMark /></Show>}
+        data-starred={session.starred}
         action={<StarButton target={{ kind: "session", sessionId: session.id }} starred={session.starred} label={`session ${session.title}`} actions={props.actions} />} />
     }</For></div>
   </section>;

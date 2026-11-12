@@ -15,6 +15,7 @@ import { markResponseRead, MAX_READ_RESPONSES } from "../domain/response-read-st
 import { SessionRestart } from "../features/sessions/restart.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
+import { modelCatalogView } from "../features/composer/model-catalog.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   state: RuntimeState;
@@ -37,9 +38,11 @@ interface SessionActionsContext {
   setPage: (page: Page, focus?: boolean) => void;
   manualRefresh: (change: SyncChange) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
+  toggleFinishNotification(id: string): Promise<void>;
 }
 
 export function createSessionActions(context: SessionActionsContext) {
+  const toggleFinishNotification = context.toggleFinishNotification;
   const { state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, persist } = context;
   let modelTarget: SessionTarget | null = null;
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
@@ -55,7 +58,7 @@ export function createSessionActions(context: SessionActionsContext) {
     setComposerPanel("");
   }
   function toggleUsage() {
-    layout.setMenu(false, false);
+    layout.close();
     setComposerPanel(view.composerPanel === "usage" ? "" : "usage");
   }
   function openModel() {
@@ -63,7 +66,7 @@ export function createSessionActions(context: SessionActionsContext) {
     const session = confirmedTarget();
     if (!session || !view.controls.modelEnabled || !view.controls.canChangeModel) return;
     modelTarget = { id: session.id, generation: session.generation };
-    layout.setMenu(false, false);
+    layout.close();
     notice("model-error");
     setComposerPanel("model");
   }
@@ -76,9 +79,11 @@ export function createSessionActions(context: SessionActionsContext) {
       notice("model-error", "The target or connection changed. Reopen model selection for the current session.");
       return;
     }
-    if (!model || /\s/.test(model)) { notice("model-error", "Enter a single model ID without spaces."); return; }
+    const option = modelCatalogView.binding === `${session.id}\0${session.generation}` ? modelCatalogView.rows.find(item => item.id === model) : undefined;
+    if (!option || modelCatalogView.loading || !model || /\s/.test(model)) {
+      notice("model-error", "Refresh the model list and select an available model."); return;
+    }
     if (reasoningEffort !== undefined) {
-      const option = session.models?.find(item => item.id === model);
       if (!option?.supportedReasoningEfforts?.length || reasoningEffort !== null && !option.supportedReasoningEfforts.includes(reasoningEffort)) {
         notice("model-error", "Choose a reasoning effort advertised by this model."); return;
       }
@@ -107,6 +112,7 @@ export function createSessionActions(context: SessionActionsContext) {
     const edit = annotationEdit;
     if (!edit || view.editor.busy || view.editor.conflict) return;
     const value = {
+      ...edit.snapshot,
       name: edit.mode === "name" ? ui["session-name"].value.trim() : edit.snapshot.name,
       tags: edit.mode === "tags" ? ui["session-tags"].value.split(",").map(tag => tag.trim()).filter(Boolean) : edit.snapshot.tags,
       revision: edit.snapshot.revision,
@@ -168,7 +174,8 @@ export function createSessionActions(context: SessionActionsContext) {
       if (session) return { ...base, kind: "session", id: session.id, generation: session.generation,
         cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session),
         fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
-        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
+        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session),
+        notifyWhenFinish: state.annotations[session.id]?.notifyWhenFinish === true };
     }
     const project = target?.closest<HTMLElement>(".project-group");
     if (project) return { ...base, kind: "project", cwd: project.dataset.project };
@@ -199,6 +206,7 @@ export function createSessionActions(context: SessionActionsContext) {
       openForkDialog({ sessionId: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd, title: session.title });
     }
     else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
+    else if (action === "notify-finish" && context.kind === "session") void toggleFinishNotification(context.id);
     else if ((action === "mark-read" || action === "mark-unread") && context.kind === "session") {
       const session = state.sessions.find(item => item.id === context.id);
       if (!session) return;

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import { Button, Icon, Notice } from "../../components/index.tsx";
 import { view } from "../../app/state.ts";
@@ -7,6 +7,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { formatClock, formatDuration, outputRate } from "../../shared/format.ts";
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
+import { modelCatalogView as catalog } from "./model-catalog.ts";
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
@@ -52,34 +53,40 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
 }
 
 function ModelChoices(props: { actions: () => ApplicationActions }) {
-  let manualModel: HTMLInputElement | undefined;
   const [selected, setSelected] = createSignal(view.controls.modelId ?? "");
   const [effort, setEffort] = createSignal<string | null>(view.controls.reasoningEffort ?? null);
   const effortGroup = createUniqueId();
-  const model = createMemo(() => view.controls.models.find(item => item.id === selected()));
+  const model = createMemo(() => catalog.rows.find(item => item.id === selected()));
   const efforts = () => model()?.supportedReasoningEfforts ?? [];
+  createEffect(() => {
+    if (!catalog.loaded || catalog.loading) return;
+    if (!catalog.rows.some(item => item.id === selected())) { setSelected(""); setEffort(null); }
+    else if (effort() !== null && !efforts().includes(effort()!)) setEffort(null);
+  });
   function apply() {
-    props.actions().applyModel(view.controls.models.length ? selected() : manualModel?.value ?? "", efforts().length ? effort() : undefined);
+    if (model() && !catalog.loading) props.actions().applyModel(selected(), efforts().length ? effort() : undefined);
   }
   return <>
         <div class="model-picker-grid">
-        <section class="model-picker-list"><h3>Model</h3>
-        <Show when={view.controls.models.length} fallback={
-          <div class="manual-model">
-            <label class="visually-hidden" for="model-id">Model ID</label>
-            <input id="model-id" autocomplete="off" maxLength={256} placeholder="Model ID" disabled={!view.controls.modelEnabled}
-              ref={element => { manualModel = element; element.value = view.controls.modelId ?? ""; }}
-              onKeyDown={event => {
-                if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); apply(); }
-              }} />
-          </div>
-        }>
+        <section class="model-picker-list"><div class="model-list-heading"><h3>Model</h3>
+          <Button class="button icon-button model-refresh" aria-label="Refresh models" title="Refresh models"
+            disabled={!catalog.supported || !catalog.online || catalog.loading} aria-busy={catalog.loading}
+            onClick={() => void props.actions().refreshModels()}><Icon name="refresh" /></Button>
+        </div>
+        <Show when={catalog.rows.length} fallback={<p class="field-help model-catalog-empty" role="status">
+          {catalog.loading ? "Loading models…" : catalog.error || (!catalog.supported
+            ? "Update abr and reload this session's extension to fetch models."
+            : !catalog.online ? "Reconnect this session to load models." : "No models returned. Refresh to try again.")}
+        </p>}>
           <div class="model-options" role="group" aria-label="Available models">
-            <For each={view.controls.models}>{model => <Button class="button model-option"
+            <For each={catalog.rows}>{model => <Button class="button model-option"
               aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
               onClick={() => { setSelected(model.id); setEffort(model.id === view.controls.modelId ? view.controls.reasoningEffort ?? null : null); }}>{model.name}</Button>}</For>
           </div>
         </Show>
+        <Show when={catalog.rows.length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>
+        <Show when={catalog.rows.length && !catalog.supported}><p class="field-help">Reload the updated abr extension to enable model refresh.</p></Show>
+        <Show when={catalog.truncated}><p class="field-help">The model list is shortened.</p></Show>
         </section>
         <Show when={efforts().length}>
           <div class="reasoning-options" role="radiogroup" aria-label="Reasoning effort">
@@ -101,7 +108,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
         </Show>
         </div>
         <Notice id="model-error" class="notice danger" alert />
-        <div class="model-apply"><Button class="button secondary" aria-label="Use model" disabled={!view.controls.modelEnabled} onClick={apply}>Apply</Button></div>
+        <div class="model-apply"><Button class="button secondary" aria-label="Use model" disabled={!view.controls.modelEnabled || catalog.loading || !model()} onClick={apply}>Apply</Button></div>
   </>;
 }
 

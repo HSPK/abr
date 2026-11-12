@@ -122,9 +122,6 @@
 .conversation-identity { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .conversation-heading h1 { flex: 0 1 auto; min-width: 0; font-size: 13px; line-height: 20px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-status { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: 20px; white-space: nowrap; }
-.menu-actions > .button { flex: 1 1 100%; width: 100%; justify-content: flex-start; gap: 10px; }
-.menu-actions #disconnect { flex: 1 1 100%; }
-.menu-actions .button { min-height: 40px; }
 .notifications-page > .empty-workspace { flex: 1; min-height: 0; }
 .notifications-page .empty-workspace svg { width: 28px; height: 28px; fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .notification-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; width: 100%; }
@@ -143,7 +140,7 @@
 .context-menu { z-index: 90; min-width: 190px; max-width: calc(100vw - 16px); max-height: calc(var(--viewport-height, 100dvh) - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
 .context-menu[data-expanded] { transform-origin: top left; animation: menu-in 140ms var(--ease-out); }
 .context-menu[data-closed] { pointer-events: none; animation: menu-out 100ms ease-in; }
-#workspace-controls:not([hidden]), #slash-suggestions:not([hidden]) { animation: menu-in 140ms var(--ease-out); }
+#slash-suggestions:not([hidden]) { animation: menu-in 140ms var(--ease-out); }
 .modal[data-expanded] { animation: dialog-in 170ms var(--ease-out); }
 .dialog-backdrop[data-expanded] { animation: veil-in 150ms ease-out; }
 @keyframes menu-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
@@ -239,8 +236,6 @@
 .effort-option[data-selected="true"] .effort-check { opacity: 1; }
 .model-apply { display: flex; flex: 0 0 auto; justify-content: flex-end; padding-top: 6px; }
 .model-apply .button { min-height: 28px; padding: 4px 8px; font-size: 11px; }
-.manual-model { display: flex; gap: 8px; }
-.manual-model input { flex: 1; min-width: 0; }
 .usage-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-size: 11px; overflow-wrap: anywhere; }
 .usage-note { grid-column: 1 / -1; }
 .usage-details section { display: grid; gap: 6px; }
@@ -264,7 +259,6 @@
 .modal .dialog-actions { padding: 12px 0 0; }
 .confirmation-dialog > p, .confirmation-dialog > .dialog-target, .confirmation-dialog > .dialog-actions, .confirmation-dialog > form { margin: 12px 16px; }
 .confirmation-dialog > p { font-size: 13px; line-height: 1.7; }
-#model-id { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
 .tool-detail-dialog { width: min(720px, calc(100vw - 24px)); }
 .tool-detail-dialog .modal-heading { gap: 6px; padding: 6px 10px; }
 .tool-detail-dialog .modal-heading .tool-tab-list { flex: 1; min-width: 0; padding: 0; border: 0; }
@@ -318,7 +312,6 @@
   .sidebar-toolbar .icon-button { min-width: 44px; min-height: 44px; }
   .system-bar { padding-bottom: 0; }
   .context-item { min-height: 44px; font-size: 14px; }
-  .menu-actions .button { min-height: 44px; }
   .machine-toolbar { height: auto; padding: 10px; gap: 8px; }
   #machine-search { max-width: none; min-height: 44px; }
   .machine-status-control { width: 100%; min-width: 0; }
@@ -377,3 +370,9 @@
 @media (any-pointer: coarse), (max-width: 820px) {
   .project-heading > .project-toggle { min-height: 44px; }
 }
+.model-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.model-list-heading h3 { margin: 0; }
+.model-refresh { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
+.model-refresh[aria-busy="true"] .ui-icon { animation: refresh-turn .9s linear infinite; }
+.model-catalog-empty { padding: 8px; }
+@media (prefers-reduced-motion: reduce) { .model-refresh[aria-busy="true"] .ui-icon { animation: none; } }

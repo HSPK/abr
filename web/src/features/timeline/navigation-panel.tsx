@@ -11,7 +11,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
     nav.previewOrdinal !== null ? `Message ${nav.previewOrdinal} of ${nav.total}` :
       current() && current()!.end > current()!.start ? `Messages ${current()!.start} to ${current()!.end} of ${nav.total}` :
         `Message ${ordinal()} of ${nav.total}`;
-  const range = () => nav.query
+  const range = () => nav.query.trim()
     ? `${nav.matched ?? "…"} ${nav.matched === 1 ? "result" : "results"}`
     : nav.total === null ? "Recent messages" : nav.first === null ? `${nav.total} messages` : `${nav.first}–${nav.last} / ${nav.matched ?? nav.total}`;
   return <nav id="user-message-rail" class="user-message-rail" aria-label="User message navigation"
@@ -37,7 +37,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
       <Show when={nav.loading && nav.total === null}><span class="overview-loading" aria-hidden="true" /></Show>
       <Show when={!nav.loading && nav.total === null}><span class="overview-marker overview-placeholder" aria-hidden="true" /></Show>
     </div>
-    <span id="user-overview-help" class="visually-hidden">Arrow keys preview messages. Enter jumps. Drag to preview, then release to jump. Click a message range to choose a question.</span>
+    <span id="user-overview-help" class="visually-hidden">Arrow keys preview messages. Enter jumps. Drag to preview, then release to jump. Click to open the message list at that question. Scroll the list in either direction for more messages.</span>
     <div id="user-index-panel" class="user-index-panel" hidden={!nav.open} role="dialog" aria-modal="false" aria-labelledby="user-index-heading">
       <div class="user-index-heading"><h2 id="user-index-heading">Messages</h2>
         <span class="navigation-summary">{range()}</span>
@@ -47,16 +47,18 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
         <input id="user-index-search" type="search" aria-label="Find a question" placeholder="Find a question…" maxLength={256}
           autocomplete="off" spellcheck={false}
           value={nav.query} onInput={event => props.actions().search(event.currentTarget.value)} />
-        <span class="navigation-busy" hidden={!nav.loading} role="status" aria-label="Loading message index" />
+        <span class="navigation-busy" hidden={!nav.loading || nav.loadingDirection !== null} role="status" aria-label="Loading message index" />
       </div>
       <Show when={nav.error}><div class="navigation-error" role="alert"><span>{nav.error}</span>
         <Button class="button compact" onClick={() => props.actions().retry()}>Retry</Button></div></Show>
-      <div id="user-message-markers" class="user-message-markers"><p id="user-index-empty" class="empty-copy">Loading messages…</p></div>
-      <div class="user-index-paging" hidden={nav.offset === 0 && !nav.hasMore}>
-        <Button class="button compact" disabled={nav.loading || nav.offset === 0 || nav.total === null}
-          aria-label="Previous message page" onClick={() => props.actions().page(-1)}>Previous</Button>
-        <Button class="button compact" disabled={nav.loading || !nav.hasMore}
-          aria-label="Next message page" onClick={() => props.actions().page(1)}>Next</Button>
+      <div class="user-index-list">
+        <div id="user-message-markers" class="user-message-markers"><p id="user-index-empty" class="empty-copy">Loading messages…</p></div>
+        <For each={["older", "newer"] as const}>{direction =>
+          <div class="navigation-edge-loading" data-direction={direction} hidden={nav.loadingDirection !== direction}
+            role="status" aria-label={direction === "older" ? "Loading earlier messages" : "Loading later messages"}>
+            <span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
+          </div>
+        }</For>
       </div>
     </div>
   </nav>;

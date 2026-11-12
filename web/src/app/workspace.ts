@@ -17,7 +17,6 @@ function containFocus(event: KeyboardEvent, container: HTMLElement) {
 export class WorkspaceLayout {
   declare ui: UIElements;
   declare mobile: MediaQueryList;
-  declare menuOpen: boolean;
   declare resizeFrame: number | null;
   declare sidebarWidth: number | null;
   declare sidebarFrame: number | null;
@@ -33,7 +32,6 @@ export class WorkspaceLayout {
   constructor(ui: UIElements) {
     this.ui = ui;
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
-    this.menuOpen = false;
     this.resizeFrame = null;
     this.sidebarWidth = null;
     this.sidebarFrame = null;
@@ -91,14 +89,9 @@ export class WorkspaceLayout {
       event.preventDefault();
       event.stopPropagation();
     });
-    ui["workspace-menu-toggle"].addEventListener("click", () => this.setMenu(ui["workspace-controls"].hidden));
     ui["filter-toggle"].addEventListener("click", () => this.setFilters(!this.filtersOpen));
-    ui["workspace-controls"].addEventListener("click", (event) => {
-      if (event.target instanceof Element && event.target.closest("#inspector-toggle, #disconnect")) this.setMenu(false, false);
-    });
     document.addEventListener("pointerdown", (event) => {
       if (!(event.target instanceof Node)) return;
-      if (!ui["workspace-controls"].contains(event.target) && !ui["workspace-menu-toggle"].contains(event.target)) this.setMenu(false, false);
       if (!popupContains(ui["registry-options"], event.target) && !ui["filter-toggle"].contains(event.target)) this.setFilters(false, false);
     });
     document.addEventListener("keydown", (event) => {
@@ -109,14 +102,10 @@ export class WorkspaceLayout {
         return;
       }
       if (this.filtersOpen && event.target instanceof Node && ui["registry-options"].contains(event.target)) containFocus(event, ui["registry-options"]);
-      if (!this.menuOpen) return;
-      if (event.key === "Escape") { event.preventDefault(); this.setMenu(false); }
-      else containFocus(event, ui["workspace-controls"]);
     });
     this.mobile.addEventListener("change", () => {
       this.composerResize.cancel();
       this.finishSidebarResize(true);
-      this.setMenu(false, false);
       this.setFilters(false, false);
       this.updateViewport();
     });
@@ -139,34 +128,7 @@ export class WorkspaceLayout {
     this.updateViewport();
   }
 
-  setMenu(open: boolean, restoreFocus = true) {
-    if (open) this.setFilters(false, false);
-    this.menuOpen = open;
-    this.ui["workspace-controls"].hidden = !open;
-    this.ui["workspace-menu-toggle"].setAttribute("aria-expanded", String(this.menuOpen));
-    if (this.menuOpen) {
-      const panel = this.ui["workspace-controls"];
-      (panel.querySelector<HTMLButtonElement>("button:not([hidden]):not(:disabled)") ?? panel).focus({ preventScroll: true });
-    } else if (restoreFocus) this.ui["workspace-menu-toggle"].focus({ preventScroll: true });
-    this.positionMenu();
-  }
-
-  positionMenu() {
-    if (!this.menuOpen) return;
-    const panel = this.ui["workspace-controls"];
-    const anchor = this.ui["workspace-menu-toggle"].getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const lower = (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight);
-    const preferred = this.mobile.matches ? anchor.bottom + 6 : anchor.top - panel.offsetHeight - 6;
-    const top = Math.max((viewport?.offsetTop ?? 0) + 8, Math.min(preferred, lower - panel.offsetHeight - 8));
-    panel.style.top = `${top}px`;
-    panel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - panel.offsetWidth - 8))}px`;
-    panel.style.right = "auto";
-    panel.style.bottom = "auto";
-  }
-
   setFilters(open: boolean, restoreFocus = true) {
-    if (open) this.setMenu(false, false);
     const changed = this.filtersOpen !== open;
     setView("filtersOpen", open);
     if (open) requestAnimationFrame(() => {
@@ -189,7 +151,6 @@ export class WorkspaceLayout {
   close() {
     this.composerResize.cancel();
     this.finishSidebarResize(true);
-    this.setMenu(false, false);
     this.setFilters(false, false);
   }
 
@@ -255,7 +216,6 @@ export class WorkspaceLayout {
     if (width !== this.lastSidebarWidth) {
       this.lastSidebarWidth = width;
       this.resizeComposer();
-      this.positionMenu();
       document.dispatchEvent(new Event("abr:layout"));
     }
   }
@@ -295,7 +255,6 @@ export class WorkspaceLayout {
       this.applySidebarWidth();
       this.resizeComposer();
     }
-    this.positionMenu();
     if (this.filtersOpen) this.setFilters(true, false);
   }
 }

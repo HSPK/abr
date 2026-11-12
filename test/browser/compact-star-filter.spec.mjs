@@ -26,8 +26,8 @@ for (const width of [1440, 390, 320]) {
         expect(rgb[0]).toBeGreaterThan(rgb[1]);
         expect(rgb[1]).toBeGreaterThan(rgb[2] * 2);
       }
-      await yellow(card.locator(".star-marker"));
-      await yellow(page.locator('.project-group[data-project="/workspace/docs"] .project-heading .star-marker'));
+      await yellow(card.locator("..").locator(".favorite-toggle"));
+      await yellow(page.locator('.project-group[data-project="/workspace/docs"] .project-heading .favorite-toggle'));
       await page.screenshot({ path: info.outputPath("yellow-stars.png"), animations: "disabled" });
       await page.locator("#filter-toggle").click();
       const popup = page.getByRole("dialog", { name: "Session filters", exact: true });
@@ -47,7 +47,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("compact-star-filter.png"), animations: "disabled" });
       if (width === 1440) {
         await page.emulateMedia({ colorScheme: "dark" });
-        await yellow(card.locator(".star-marker"));
+        await yellow(card.locator("..").locator(".favorite-toggle"));
         await page.screenshot({ path: info.outputPath("compact-star-filter-dark.png"), animations: "disabled" });
       }
       await popup.locator('[data-status="working"]').click();

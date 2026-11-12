@@ -224,7 +224,6 @@ test("the right-hand indicator does not snap back to live messages during a manu
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Response 0119");
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "120");
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   const markers = page.locator("#user-message-markers");
   await expect(markers).toHaveAttribute("data-total-items", "24");

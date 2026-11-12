@@ -11,7 +11,7 @@ import { SessionLauncher } from "../session-launcher.js";
 import { MachineWorkspace } from "../machine-workspace.js";
 import { sessionManagerName } from "../session-launch-profiles.js";
 import { SessionLaunchSettingsFile } from "../session-launch-settings.js";
-import { workspaceQuerySchema, type SessionLauncherKind, type TmuxTarget } from "../machine-workspace-protocol.js";
+import { workspaceQuerySchema, type SessionLauncherKind, type TmuxTarget, type HerdrTarget } from "../machine-workspace-protocol.js";
 const exec = promisify(execFile);
 
 interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean }
@@ -31,7 +31,7 @@ setInterval(()=>{},1000);
   const options = { executable, copilotHome: nativeHome, extensionInstalled: async () => true, serviceScope: true, environment };
   const launcher = new SessionLauncher(home, options);
   const workspaces: MachineWorkspace[] = [];
-  const ids: string[] = [], sockets = new Set<string>();
+  const ids: string[] = [], sockets = new Set<string>(), herdrSessions = new Set<string>();
   const started = async (id: string): Promise<Started> => {
     for (let count = 0; count < 150; count++) {
       try { return JSON.parse(await readFile(join(cwd, `launched-${id}.json`), "utf8")) as Started; }
@@ -42,6 +42,7 @@ setInterval(()=>{},1000);
   };
   t.after(async () => {
     for (const workspace of workspaces) workspace.close();
+    for (const session of herdrSessions) await exec("herdr", ["--session", session, "server", "stop"], { env: environment, timeout: 5000 }).catch(() => {});
     for (const id of ids) {
       try {
         const data = JSON.parse(await readFile(join(cwd, `launched-${id}.json`), "utf8")) as Started;
@@ -56,17 +57,38 @@ setInterval(()=>{},1000);
   const available = (await launcher.capabilities()).launchers.find(item => item.id === mode)?.available;
   if (!available) { t.skip(`${mode} with independent systemd user units is unavailable`); return; }
   const workspace = await MachineWorkspace.create(root, launcher); workspaces.push(workspace);
-  const launch = async (target?: TmuxTarget) => {
+  const launch = async (target?: TmuxTarget, herdr?: HerdrTarget) => {
     const id = randomUUID(); ids.push(id);
     sockets.add(target?.mode === "shared" ? target.socket : sessionManagerName(id));
-    const query = { operation: "session-open" as const, id, launcher: mode, cwd, ...(target ? { tmux: target } : {}) };
+    if (herdr) { assert.ok(herdr.session.startsWith("abr-test-")); herdrSessions.add(herdr.session); }
+    const query = { operation: "session-open" as const, id, launcher: mode, cwd, ...(target ? { tmux: target } : {}), ...(herdr ? { herdr } : {}) };
     const reply = await workspace.run(query);
     assert.equal(reply.operation, "session-open");
     if (reply.operation !== "session-open") throw new Error("Wrong reply");
     return { query, reply, child: await started(id) };
   };
-  return { root, cwd, home, nativeHome, executable, options, launcher, workspace, workspaces, ids, sockets, launch, started };
+  return { root, cwd, home, nativeHome, executable, options, launcher, workspace, workspaces, ids, sockets, launch, started, environment };
 }
+
+test("shared Herdr starts an isolated test server then adds tabs without touching its configuration", async t => {
+  const f = await fixture(t, "herdr"); if (!f) return;
+  const session = `abr-test-${randomUUID().slice(0, 8)}`;
+  const first = await f.launch(undefined, { session, sessionMode: "new", space: { mode: "new", name: "Test space" }, tab: "First tab" });
+  assert.deepEqual(first.child.args, [`--session-id=${first.query.id}`, "--yolo"]);
+  const record = JSON.parse(await readFile(join(f.home, "session-launches", `${first.query.id}.json`), "utf8"));
+  const { workspaceId, paneId } = record.herdrLocation;
+  const tabsBefore = JSON.parse((await exec("herdr", ["--session", session, "tab", "list", "--workspace", workspaceId], { env: f.environment })).stdout);
+  assert.ok(tabsBefore.result.tabs.some((tab: { label: string }) => tab.label === "First tab"), JSON.stringify(tabsBefore.result.tabs));
+  const second = await f.launch(undefined, { session, sessionMode: "existing", space: { mode: "existing", id: workspaceId }, tab: "Second tab" });
+  assert.deepEqual(second.child.args, [`--session-id=${second.query.id}`, "--yolo"]);
+  assert.equal(second.child.home, f.home); assert.equal(second.child.nativeHome, f.nativeHome);
+  const tabs = JSON.parse((await exec("herdr", ["--session", session, "tab", "list", "--workspace", workspaceId], { env: f.environment })).stdout);
+  assert.deepEqual(tabs.result.tabs.map((tab: { label: string }) => tab.label), ["First tab", "Second tab"]);
+  const firstPane = JSON.parse((await exec("herdr", ["--session", session, "pane", "get", paneId], { env: f.environment })).stdout);
+  assert.equal(firstPane.result.pane.pane_id, paneId);
+  assert.doesNotThrow(() => process.kill(first.child.pid, 0));
+  assert.equal((await readdir(join(f.home, "session-launches"))).some(name => name.endsWith(".toml")), false);
+});
 
 for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a client PTY and survives workspace replacement`, async t => {
   const f = await fixture(t, mode); if (!f) return;

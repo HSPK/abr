@@ -122,10 +122,12 @@ test("late image decoding cannot cross a selection and old extensions cannot acc
 
 test("model controls preserve image drafts and a new generation does not inherit them", async ({ page, request }) => {
   await setup(page, request);
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", truncated: false, total: 1,
+    rows: [{ id: "other-model", name: "Other model" }] } });
   await page.locator("#message").fill("My caption");
   await choose(page, await png(page));
   await page.locator("#model-settings").click();
-  await page.locator("#model-id").fill("other-model");
+  await page.getByRole("button", { name: "Other model", exact: true }).click();
   await page.getByRole("button", { name: "Use model", exact: true }).click();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");

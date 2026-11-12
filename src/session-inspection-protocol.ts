@@ -1,12 +1,19 @@
 import { z } from "zod";
 
-export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context"]);
+export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models"]);
 export type InspectionKind = z.infer<typeof inspectionKindSchema>;
 const text = (size: number) => z.string().max(size);
 const common = { truncated: z.boolean(), total: z.number().int().min(0) };
 const moment = text(128).optional();
 const tokens = z.number().finite().nonnegative();
+export const modelOptionSchema = z.object({
+  id: z.string().min(1).max(512), name: z.string().min(1).max(512),
+  supportedReasoningEfforts: z.array(z.string().regex(/^[a-z0-9_-]{1,64}$/i)).max(16).optional(),
+  defaultReasoningEffort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).optional(),
+  supportsImages: z.boolean().optional(),
+});
 export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("models"), ...common, rows: z.array(modelOptionSchema.strict()).max(128) }).strict(),
   z.object({ kind: z.literal("context"), ...common, summary: z.object({
     totalTokens: tokens, limit: tokens, promptTokenLimit: tokens, bufferTokens: tokens, compactionThreshold: tokens,
     modelId: text(256), modelSource: text(64), compactions: tokens,

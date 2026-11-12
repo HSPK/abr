@@ -111,6 +111,10 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!canRestart()} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.teams} onSelect={() => run("teams")}><Icon name="teams" />{sessionContext()?.teamsConnected ? "Disconnect Teams" : "Connect Teams"}</ContextMenu.Item>
+          <ContextMenu.CheckboxItem class="context-item" closeOnSelect checked={Boolean(sessionContext()?.notifyWhenFinish)}
+            onChange={() => run("notify-finish")}><Icon name="notifications" />Notify when finish
+            <ContextMenu.ItemIndicator><Icon name="check" /></ContextMenu.ItemIndicator>
+          </ContextMenu.CheckboxItem>
           <ContextMenu.Item class="context-item" onSelect={() => run((context() as { unread?: boolean })?.unread ? "mark-read" : "mark-unread")}>
             <Icon name={(context() as { unread?: boolean })?.unread ? "mail-open" : "mail"} />
             {(context() as { unread?: boolean })?.unread ? "Mark as read" : "Mark as unread"}

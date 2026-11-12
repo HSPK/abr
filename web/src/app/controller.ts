@@ -34,6 +34,9 @@ import { MessageImageReader } from "../features/timeline/message-image-cache.ts"
 import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-input.ts";
 import { renderRegistry } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
+import { BrowserPwa } from "../features/pwa/platform.ts";
+import { CompletionNotifications } from "../features/notifications/controller.ts";
+import { ModelCatalog } from "../features/composer/model-catalog.ts";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
@@ -44,6 +47,11 @@ export function startApplication(): ApplicationActions {
   const state = createRuntimeState();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
+  const modelCatalog = new ModelCatalog(request, disconnect);
+  const pwa: BrowserPwa = new BrowserPwa(target => completions.open(target), notify);
+  const completions: CompletionNotifications = new CompletionNotifications({ state, request, pwa, notify, disconnect, select: selectSession,
+    persist: () => pageState?.schedule(), refresh: () => { rebuildInventory(); renderSessions(); } });
+  let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +66,10 @@ export function startApplication(): ApplicationActions {
   } });
   // API responses redact the server credential; browser requests use an HttpOnly session cookie.
   const render = createRenderer(() => "", notify, {
+    localLink: (id, href) => {
+      const session = state.sessions.find(item => item.id === id);
+      return state.authenticated && session ? `/local-report?${new URLSearchParams({ session: id, generation: session.generation, href, origin: location.origin })}` : null;
+    },
     readImage: (entry, image, signal) => messageImages.read(entry, image, timeline.historyEpoch, signal),
     running: () => view.controls.running === true,
     onToolOpen: (item, force) => timeline.openTool(item, force),
@@ -91,6 +103,7 @@ export function startApplication(): ApplicationActions {
     onStatus: (status) => {
       state.socketStatus = status;
       if (["disconnected", "connecting"].includes(status.state) && state.authenticated && !state.authenticating) {
+        completions.tracker.clear();
         state.online = false;
         state.connectionMessage = "Reconnecting";
       }
@@ -117,6 +130,7 @@ export function startApplication(): ApplicationActions {
   const { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, openInspector,
+    toggleFinishNotification: id => completions.toggle(id),
     persist: () => pageState?.schedule(),
   });
 
@@ -189,6 +203,7 @@ export function startApplication(): ApplicationActions {
   const { restoreSession, signIn, signOut } = createAuth({ state, ui, request, disconnect, renderAuth, controls, notice, connection,
     activate: scope => {
       pageState?.activate(scope);
+      pwa.activate(scope);
       connection("Connecting"); renderAuth(); browserConnection.start();
       requestSync({ sessions: true, events: true, commands: true });
     },
@@ -276,6 +291,7 @@ export function startApplication(): ApplicationActions {
 
   function setPage(page: Page, focus = true) {
     if (state.page === page) return;
+    if (page === "settings" && state.page !== "settings") settingsReturnPage = state.page;
     storeDraft();
     layout.close();
     input.close();
@@ -289,20 +305,25 @@ export function startApplication(): ApplicationActions {
       if (page === "machines") renderMachines();
     });
     if (page === "sessions") { layout.resizeComposer(); updateReaders(); markCurrentResponseRead(); }
-    if (focus) ui[`${page}-tab`].focus({ preventScroll: true });
+    if (focus) ui[page === "settings" ? "workspace-menu-toggle" : `${page}-tab`].focus({ preventScroll: true });
+  }
+
+  function closeSettings() {
+    setPage(settingsReturnPage, false);
+    ui["workspace-menu-toggle"].focus({ preventScroll: true });
   }
 
   function openInspector(id?: string) {
-    const fromSettings = id === undefined;
+    const fromToolbar = id === undefined;
     id ??= state.selection?.id;
     if (!id || !state.sessions.some(session => session.id === id)) { notify("This session is no longer available."); return; }
-    inspectorOpener = fromSettings ? ui["workspace-menu-toggle"] :
+    inspectorOpener = fromToolbar ? ui["inspector-toggle"] :
       document.querySelector<HTMLElement>(`.session-card[data-session-id="${CSS.escape(id)}"]`);
     inspectorId = id;
     resetInspectorCopy();
     renderInspector();
     setSidebar(false);
-    layout.setMenu(false, false);
+    layout.close();
     openDialog("inspector-dialog");
     ui["session-inspector"].scrollTop = 0;
     ui["inspector-close"].focus();
@@ -372,6 +393,7 @@ export function startApplication(): ApplicationActions {
     images.configure(target, Boolean(ready && !changingModel && session?.capabilities.prompt));
     interactions.setSession(session ?? null, responseReady);
     sessionTools.setSession(session ?? null, responseReady);
+    modelCatalog.setSession(session ?? null, responseReady);
     state.canSend = Boolean(ready && !changingModel && session?.capabilities.prompt && (ui.message.value.trim() || target && images.has(target)) && images.canSend && input.valid && ui.message.value.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
     const model = safe(currentModelName(session));
     setView("usage", reconcile(session?.usage ?? null));
@@ -588,6 +610,7 @@ export function startApplication(): ApplicationActions {
         state.machineRegistry = data.machines;
         state.annotations = parsedAnnotations;
         rebuildInventory();
+        completions.observe();
         if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
         adoptGeneration();
         renderSessions();
@@ -597,6 +620,7 @@ export function startApplication(): ApplicationActions {
       }
       state.online = true;
       state.authenticating = false;
+      pwa.flushNavigation();
       setView("signedIn", true);
       renderAuth();
       const selected = currentSession();
@@ -622,6 +646,7 @@ export function startApplication(): ApplicationActions {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
       state.online = false;
+      completions.tracker.clear();
       state.forceSessions ||= refreshInventory;
       state.syncEvents ||= refreshEvents;
       state.syncCommands ||= refreshPending;
@@ -653,7 +678,10 @@ export function startApplication(): ApplicationActions {
   }
 
   function disconnect(message = "", preservePage = false) {
+    modelCatalog.clear();
     pageState?.deactivate(preservePage);
+    pwa.deactivate(preservePage); completions.clear();
+    state.completionNotices = [];
     state.epoch++;
     clearTimeout(state.timer ?? undefined);
     state.timer = null;
@@ -721,7 +749,7 @@ export function startApplication(): ApplicationActions {
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, manualRefresh, requestSync,
     setPage, setSidebar, showSessions, selectSession,
     openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession,
-    suspend: () => disconnect("", true),
+    suspend: () => disconnect("", true), closeSettings,
   });
   onDialogClose("inspector-dialog", () => {
     resetInspectorCopy();
@@ -734,7 +762,8 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
+  return { images, sessionTools, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+    setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),

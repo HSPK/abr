@@ -84,6 +84,14 @@ export class MachineWorkspace {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       return { operation, settings: await this.launcher.settings.write(query.settings) };
     }
+    if (operation === "herdr-workspaces") {
+      if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
+      return this.launcher.herdrWorkspaces(query.session);
+    }
+    if (operation === "herdr-sessions") {
+      if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
+      return this.launcher.herdrSessions();
+    }
     if (operation === "session-open" || operation === "session-fork") {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       if (this.opened.has(query.id) || this.opening.has(query.id)) throw new HttpError(409, "This ID belongs to an existing terminal.");
@@ -93,7 +101,7 @@ export class MachineWorkspace {
       if (this.closed) throw new HttpError(409, "Machine workspace is stopping");
       if (!this.backgroundIds.has(query.id) && this.backgroundIds.size >= 4096) throw new HttpError(429, "Background launch handle limit reached");
       this.backgroundIds.add(query.id);
-      return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source);
+      return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source, query.herdr);
     }
     if (operation === "info") return { operation, root: this.root, shell: this.shell, hostname: hostname(),
       platform: platform(), arch: arch(), uptimeSeconds: uptime(), terminalLimit: TERMINAL_LIMIT,
@@ -101,8 +109,9 @@ export class MachineWorkspace {
     if (operation === "directory") return this.files.directory(query);
     if (operation === "file") return this.files.file(query.path);
     if (operation === "file-document") return this.files.file(query.path, undefined, 262144);
+    if (operation === "file-serve") return this.files.serve(query);
     if (operation === "file-window") return this.files.file(query.path, query.line);
-    if (operation === "file-capabilities") return { operation, search: this.canSearch, assets: true, lineWindows: true };
+    if (operation === "file-capabilities") return { operation, search: this.canSearch, assets: true, lineWindows: true, fileServing: true };
     if (operation === "asset") return this.files.asset(query.root, query.base, query.url);
     if (operation === "search-cancel") return this.search.cancel(query.id);
     if (operation === "search") {

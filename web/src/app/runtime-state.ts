@@ -4,7 +4,7 @@ import type { ConnectionStatus } from "../shared/connection.ts";
 import type { InputMode } from "../features/composer/controller.ts";
 
 export const MAX_PENDING_COMMANDS = 100;
-export type Page = "sessions" | "machines" | "notifications";
+export type Page = "sessions" | "machines" | "notifications" | "settings";
 export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
@@ -50,6 +50,7 @@ export interface RuntimeState {
   nativeSessions: Session[];
   machineRegistry: Machine[];
   annotations: Record<string, SessionAnnotations>;
+  completionNotices: import("../domain/completion-notifications.ts").CompletionNotice[];
   connectionMessage: string;
   socketStatus: ConnectionStatus;
   selection: Selection | null;
@@ -89,7 +90,7 @@ export interface RuntimeState {
 export function createRuntimeState(): RuntimeState {
   return {
     authenticated: false, authRequired: false, restoring: true, authBusy: false, signingOut: false, epoch: 0,
-    authenticating: false, online: false, sessions: [], nativeSessions: [], machineRegistry: [], annotations: {},
+    authenticating: false, online: false, sessions: [], nativeSessions: [], machineRegistry: [], annotations: {}, completionNotices: [],
     connectionMessage: "Checking saved session", socketStatus: { state: "disconnected", latencyMs: null },
     selection: null, revision: 0, inputVersion: 0, drafts: new Map(), readResponses: new Map(), manualUnread: new Set(), forceSessions: true, syncEvents: false,
     syncCommands: false, timer: null, syncPromise: null, syncController: null, manualRefresh: "",

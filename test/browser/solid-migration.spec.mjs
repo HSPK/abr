@@ -13,7 +13,11 @@ async function login(page) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
 }
-test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+test.beforeEach(async ({ request }) => {
+  await control(request, "reset");
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", truncated: false, total: 2,
+    rows: [{ id: "gpt-fixture", name: "Fixture model" }, { id: "fixture-next", name: "Next fixture model" }] } });
+});
 
 test("model changes submit a native control command without replacing a draft or claiming a new model", async ({ page, request }) => {
   await login(page);
@@ -23,7 +27,7 @@ test("model changes submit a native control command without replacing a draft or
   await page.locator("#model-settings").click();
   await expect(page.getByRole("dialog", { name: "Model selection" })).toBeVisible();
   await expect(page.locator(".modal, .dialog-backdrop")).toHaveCount(0);
-  await page.locator("#model-id").fill("fixture-next");
+  await page.getByRole("button", { name: "Next fixture model", exact: true }).click();
   await page.getByRole("button", { name: "Use model", exact: true }).click();
   await expect(page.locator("#message")).toHaveValue("An existing draft");
   await expect(page.locator("#composer-model")).toHaveText("Fixture model");
@@ -31,13 +35,13 @@ test("model changes submit a native control command without replacing a draft or
   const { commands } = await control(request, "commands");
   expect(commands).toHaveLength(1);
   expect(commands[0]).toMatchObject({ kind: "slash", text: "/model fixture-next", sessionId: PAYMENTS, generation: "generation-1" });
-  await expect(page.locator("#command-feedback")).toContainText("slash command API");
+  await expect(page.locator("#command-feedback")).toBeHidden();
 });
 
 test("inline model selection blocks a stale generation and unsupported capability disables the action", async ({ page, request }) => {
   await login(page);
   await page.locator("#model-settings").click();
-  await page.locator("#model-id").fill("fixture-next");
+  await page.getByRole("button", { name: "Next fixture model", exact: true }).click();
   await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
   await expect(page.getByRole("dialog", { name: "Model selection" })).toBeHidden();
   await expect(page.locator("#generation-notice")).toHaveCount(0);

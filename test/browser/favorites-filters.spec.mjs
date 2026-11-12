@@ -33,7 +33,11 @@ for (const width of [1440, 390, 320]) {
       await expect(star).toHaveCSS("opacity", "1");
       await star.click();
       await expect(card).toHaveAttribute("data-starred", "true");
-      await expect(card.getByRole("img", { name: "Starred", exact: true })).toBeVisible();
+      await expect(row.locator(".favorite-toggle")).toHaveAttribute("aria-pressed", "true");
+      await expect(card.locator(".star-marker")).toHaveCount(0);
+      await page.locator("#session-search").click();
+      await expect(row.locator(".favorite-toggle")).toHaveCSS("opacity", "1");
+      await expect(row.locator(".icon-star")).toHaveCount(1);
       await expect(card).toHaveAttribute("aria-pressed", "false");
       const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
       await expect(group.locator(".session-card").first()).toHaveAttribute("data-session-id", PAYMENTS);
@@ -41,6 +45,9 @@ for (const width of [1440, 390, 320]) {
       await group.getByRole("button", { name: "Star project payments-api", exact: true }).click();
       await expect(page.locator(".project-group").first()).toHaveAttribute("data-project", "/workspace/services/payments-api");
       await expect(group.locator(".project-toggle")).toHaveAttribute("aria-expanded", "true");
+      await expect(group.locator(".project-toggle .icon-star")).toHaveCount(0);
+      await page.locator("#session-search").click();
+      await expect(group.locator(".project-heading .favorite-toggle")).toHaveCSS("opacity", "1");
       await expect(page.locator("#message")).toHaveValue("Preserve my draft");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Documentation build");
       await page.screenshot({ path: info.outputPath("starred-workspace.png"), animations: "disabled" });

@@ -4,7 +4,7 @@ import type { HistoryQuery } from "./history-source.js";
 import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./interaction-protocol.js";
 import { workspaceRequestSchema, workspaceResultSchema } from "./machine-workspace-protocol.js";
 import { terminalControlWireSchema, terminalOutputWireSchema } from "./machine-terminal-protocol.js";
-import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema } from "./session-inspection-protocol.js";
+import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
   "idle", "running", "waiting_input", "waiting_permission", "unknown",
@@ -28,7 +28,7 @@ export const capabilitiesSchema = z.object({
   terminal: z.boolean(),
   input: inputCapabilitiesSchema.optional(),
   interactions: z.boolean().optional(),
-  inspection: z.array(inspectionKindSchema).max(8).optional(),
+  inspection: z.array(inspectionKindSchema).max(9).optional(),
 });
 export const sessionUserSchema = z.object({
   login: z.string().min(1).max(128).regex(/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i),
@@ -41,12 +41,7 @@ export const sessionMetadataSchema = z.object({
   model: z.string().trim().min(1).max(512).optional(),
   modelName: z.string().trim().min(1).max(512).optional(),
   reasoningEffort: z.string().min(1).max(64).optional(),
-  models: z.array(z.object({
-    id: z.string().min(1).max(512), name: z.string().min(1).max(512),
-    supportedReasoningEfforts: z.array(z.string().regex(/^[a-z0-9_-]{1,64}$/i)).max(16).optional(),
-    defaultReasoningEffort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).optional(),
-    supportsImages: z.boolean().optional(),
-  })).max(128).optional(),
+  models: z.array(modelOptionSchema).max(128).optional(),
   usage: z.object({
     context: z.object({
       currentTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -98,6 +93,7 @@ export const sessionAnnotationsSchema = z.object({
   tags: z.array(annotationText.min(1).max(32).refine(tag => !tag.includes(","), "Tags cannot contain commas")).max(8)
     .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, "Tags must be unique"),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
+  notifyWhenFinish: z.boolean().optional(),
 }).strict();
 export type SessionAnnotations = z.infer<typeof sessionAnnotationsSchema>;
 export const registrationSchema = sessionSchema.omit({

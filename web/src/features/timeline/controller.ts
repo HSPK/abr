@@ -114,8 +114,8 @@ export class TimelineController {
       preserveFocus: true,
       render: (item, existing) => this.renderMarker(item, existing),
       dispose: render.disposeEvent,
-      onScroll: () => this.hidePreview(),
-      onLayout: () => this.navigation?.position(),
+      onScroll: position => { this.hidePreview(); this.navigation?.scroll(position); },
+      onLayout: () => this.navigation?.listLayout(),
     });
     this.navigation = new UserNavigation(this);
     const fontLayout = () => { render.clearToolMeasurements(); this.list.requestLayout(); };

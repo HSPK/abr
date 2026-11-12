@@ -19,6 +19,7 @@ import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSch
 import { connectionDeliverySchema } from "./connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "./navigation-protocol.js";
 import { PersistenceError } from "./store-persistence.js";
+import { reportRequestSchema } from "./local-report-protocol.js";
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -44,6 +45,7 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
+  openLocalFile?: (session: import("./protocol.js").Session, href: string, request: IncomingMessage, origin: string) => Promise<string>;
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
@@ -108,6 +110,11 @@ export function createHttpService(options: HttpOptions): Server {
     }
     const assets: Record<string, { file: string; type: string }> = {
       "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
+      "/manifest.webmanifest": { file: "../web/manifest.webmanifest", type: "application/manifest+json" },
+      "/sw.js": { file: "./web/sw.js", type: "text/javascript; charset=utf-8" },
+      "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
+      "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
+      "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
       "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
       "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
       "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
@@ -220,6 +227,21 @@ export function createHttpService(options: HttpOptions): Server {
         return;
       }
       throw new HttpError(405, "Method not allowed");
+    }
+    if (request.method === "GET" && url.pathname === "/local-report") {
+      webAuth?.sameOrigin(request, false);
+      const id = url.searchParams.get("session"), parsed = reportRequestSchema.safeParse({
+        href: url.searchParams.get("href"), generation: url.searchParams.get("generation"),
+      });
+      if (!id || id.length > 512) throw new HttpError(400, "Invalid session identifier");
+      if (!parsed.success) throw new HttpError(400, "Invalid local report request");
+      const session = options.store.getSession(id);
+      if (!session || session.adapter !== "extension") throw new HttpError(404, "Session not found");
+      if (session.generation !== parsed.data.generation) throw new HttpError(409, "Session changed. Reopen the report link.");
+      if (!options.openLocalFile) throw new HttpError(409, "Local file serving is not enabled on this server.");
+      const location = await options.openLocalFile(session, parsed.data.href, request, url.searchParams.get("origin") ?? "");
+      response.writeHead(302, { location, "cache-control": "no-store", "referrer-policy": "no-referrer" }); response.end();
+      return;
     }
     const workspace = /^\/api\/machines\/([^/]+)\/workspace$/.exec(url.pathname);
     if (request.method === "POST" && workspace?.[1]) {

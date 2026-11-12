@@ -214,7 +214,7 @@ for (const width of [390, 320]) {
     await page.locator("#machines-tab").click();
     await expect(page.locator("#machines-page")).toBeVisible();
     await page.locator("#workspace-menu-toggle").click();
-    await expect(page.locator("#workspace-controls")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("#settings-page")).toBeInViewport({ ratio: 1 });
     await page.locator("#theme-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     expect(await page.locator(".session-card[aria-pressed=true]").evaluate(element => getComputedStyle(element).color)).toBe("rgb(237, 237, 237)");

@@ -30,6 +30,11 @@ try {
   }
   await writeFile(new URL("favicon.ico", assets), Buffer.concat([header, ...images]));
   await writeFile(new URL("abr-pinned.svg", assets), monochrome);
+  for (const size of [180, 192, 512]) {
+    await page.setViewportSize({ width: size, height: size });
+    await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${raster}`);
+    await writeFile(new URL(`abr-app-${size}.png`, assets), await page.locator("svg").screenshot({ omitBackground: true }));
+  }
 } finally {
   await browser.close();
 }

@@ -10,6 +10,9 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": backend,
+      "/sw.js": backend,
+      "/manifest.webmanifest": backend,
+      "/local-report": backend,
       "/bridge/browser": { target: backend, ws: true },
       "/bridge/machine-terminal": { target: backend, ws: true },
       "/fonts": backend,

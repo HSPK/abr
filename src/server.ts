@@ -21,6 +21,7 @@ import { TeamsConnector } from "./teams-connector.js";
 import type { TeamsTransport } from "./teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams-accounts.js";
 import { PersistenceError, type PersistenceOptions } from "./store-persistence.js";
+import { LocalFileServer } from "./local-file-server.js";
 
 export interface ServiceOptions {
   persistence?: PersistenceOptions;
@@ -29,6 +30,7 @@ export interface ServiceOptions {
   teamsAccountRead?: TeamsAccountRead;
   host: string;
   port: number;
+  filePort?: number;
   token: string;
   home: string;
   allowRemote?: boolean;
@@ -40,6 +42,7 @@ export interface ServiceOptions {
 }
 export interface RunningService<TStore = RuntimeStore> {
   server: Server;
+  fileServer?: Server;
   store: TStore;
   close(): Promise<void>;
 }
@@ -99,7 +102,9 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const teams = new TeamsConnector({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
+  const files = options.filePort === undefined ? undefined : new LocalFileServer(options.token, store, options.workspaceCall ?? machineWorkspace.call);
   const server = createHttpService({
+    ...(files ? { openLocalFile: files.open.bind(files) } : {}),
     token: options.token, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
     terminal, interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
@@ -107,7 +112,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       if (query.operation === "session-fork" && (!daemon || !forkSessionDaemons.has(daemon))) {
         throw new HttpError(409, "Update the owning daemon for independent session forks.");
       }
-      if (["session-capabilities", "session-open", "session-launch-settings"].includes(query.operation) &&
+      if (["session-capabilities", "session-open", "session-launch-settings", "herdr-workspaces", "herdr-sessions"].includes(query.operation) &&
           daemon?.readyState === WebSocket.OPEN && !backgroundSessionDaemons.has(daemon)) {
         if (query.operation === "session-capabilities") return { operation: query.operation, available: false, reason: "Update the owning daemon for background sessions." };
         throw new HttpError(409, "Update the owning daemon for background sessions.");
@@ -389,9 +394,11 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const terminalHeartbeat = heartbeatSockets(machineTerminals.wss, socket => machineTerminals.authenticate(socket));
   try {
     await listen(server, options.host, options.port);
+    if (files) await files.start(options.host, options.filePort!);
     store.offline();
     await store.flush();
   } catch (error) {
+    await files?.close();
     teamsAccounts.close();
     await teams.close();
     clearInterval(heartbeat);
@@ -411,8 +418,9 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
     throw error;
   }
   return {
-    server, store,
+    server, store, ...(files ? { fileServer: files.server } : {}),
     async close() {
+      await files?.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

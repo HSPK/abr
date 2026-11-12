@@ -12,7 +12,6 @@ async function login(page, incomplete = false) {
   if (!incomplete) await expect(page.locator(".overview-marker")).toHaveCount(3);
 }
 async function openIndex(page) {
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
 }

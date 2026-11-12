@@ -5,6 +5,7 @@ import { printFields, printJson } from "./cli-output.js";
 export interface ServiceOptions {
   host?: string;
   port?: number;
+  filePort?: number;
   allowRemote?: boolean;
   server?: string;
   tokenFile?: string;
@@ -18,7 +19,7 @@ function port(value: string) {
 }
 function runtimeOptions(command: Command, name: ServiceName) {
   command.option("--host <host>", "Listen address").option("--port <port>", "Listen port", port);
-  if (name === "server") command.option("--allow-remote", "Allow remote binding");
+  if (name === "server") command.option("--allow-remote", "Allow remote binding").option("--file-port <port>", "Local file serving port", port, 7790);
   else command.option("--server <url>", "Central server origin")
     .option("--token-file <path>", "Server token file")
     .option("--workspace-root <directory>", "Enable machine file browsing and independent terminals, starting in this directory")

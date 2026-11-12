@@ -118,6 +118,52 @@ test("SDK inspection reads coalesce and timed-out work is not duplicated", async
   reads.close();
 });
 
+test("model catalog reads recover after SDK errors and return fresh reasoning options without prompts", async () => {
+  let calls = 0;
+  const reads = createInspectionReads({ rpc: { model: { getCurrent: async () => ({ modelId: "model" }), list: async () => {
+    calls++;
+    if (calls === 1) throw new Error("private-auth-failure");
+    return { list: [{ id: `model-${calls}`, name: "Fresh model", supportedReasoningEfforts: ["low", "high"],
+      defaultReasoningEffort: "high", capabilities: { supports: { vision: true } }, privateKey: "never-expose" }] };
+  } } } }, [], 100);
+  const read = () => new Promise<InspectionResult>(resolve => reads.read({
+    type: "session-inspection-request", requestId: randomUUID(), sessionId: "session", generation: "one", kind: "models",
+  }, resolve));
+  const failed = await read(); assert.equal(failed.status, "error"); assert.doesNotMatch(JSON.stringify(failed), /private-auth/);
+  await delay(0);
+  const recovered = await read();
+  assert.ok(recovered.status === "ok" && recovered.snapshot.kind === "models");
+  assert.deepEqual(recovered.snapshot.rows, [{ id: "model-2", name: "Fresh model", supportedReasoningEfforts: ["low", "high"], defaultReasoningEffort: "high", supportsImages: true }]);
+  await delay(0);
+  const fresh = await read();
+  assert.ok(fresh.status === "ok" && fresh.snapshot.kind === "models");
+  assert.equal(fresh.snapshot.rows[0]?.id, "model-3");
+  assert.doesNotMatch(JSON.stringify(fresh), /privateKey|never-expose/);
+  reads.close();
+});
+test("timed-out model reads never publish late metadata or multiply SDK calls", async () => {
+  let resolve!: (value: { list: { id: string }[] }) => void, calls = 0, published = 0;
+  const reads = createInspectionReads({ rpc: { model: { getCurrent: async () => ({}), list: () => {
+    calls++; return new Promise(done => { resolve = done; });
+  } } } }, [], 10, () => { published++; });
+  const read = () => new Promise<InspectionResult>(done => reads.read({
+    type: "session-inspection-request", requestId: randomUUID(), sessionId: "session", generation: "one", kind: "models",
+  }, done));
+  const result = await read(); assert.equal(result.status, "error");
+  await read(); assert.equal(calls, 1);
+  resolve({ list: [{ id: "late" }] }); await delay(0); assert.equal(published, 0);
+  const next = read(); await delay(0); assert.equal(calls, 2);
+  resolve({ list: [{ id: "fresh" }] }); assert.equal((await next).status, "ok"); assert.equal(published, 1);
+  reads.close();
+});
+test("model projection bounds catalogs and refuses altered or malformed selectable IDs", () => {
+  const result = projectInspection("models", { list: [{ id: "secret-model" }, { id: "bad\nid" }, ...Array.from({ length: 300 }, (_, id) => ({ id: `m-${id}` }))] }, ["secret-model"]);
+  assert.ok(result.kind === "models");
+  assert.equal(result.rows.length, 128); assert.equal(result.truncated, true);
+  assert.ok(result.rows.every(row => row.id.startsWith("m-")));
+  assert.equal(inspectionSnapshotSchema.safeParse(result).success, true);
+});
+
 test("MCP and skill projections whitelist metadata, redact details and remain bounded", () => {
   const mcp = projectInspection("mcp", { servers: [
     { name: "github", displayName: "GitHub", enabled: true, source: "builtin", live: { status: "connected", toolsLoaded: true },

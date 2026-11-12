@@ -21,38 +21,28 @@ async function login(page, select = true) {
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 for (const width of [1440, 390]) {
-  test(`workspace controls keep keyboard focus inside their desktop or mobile content at ${width}px`, async ({ page, request }, info) => {
+  test(`settings panel supports keyboard return without changing the draft at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 844 });
     await login(page);
     const toggle = page.locator("#workspace-menu-toggle");
-    const panel = page.locator("#workspace-controls");
-    const first = width > 820 ? panel : page.locator("#inspector-toggle");
-    const last = width > 820 ? panel : page.locator("#disconnect");
+    const panel = page.locator("#settings-page");
     await toggle.click();
     await expect(panel).toBeVisible();
-    await expect(first).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
-    await expect(last).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(first).toBeFocused();
-    await expect(first).toHaveCSS("outline-width", "0px");
-    if (width > 820) {
-      await page.screenshot({ path: info.outputPath("workspace-controls-keyboard-light.png") });
-      await page.locator("#theme-toggle").click();
-      await expect(panel).toBeHidden();
-      await toggle.press("Enter");
-      await expect(first).toBeFocused();
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    }
-    await page.screenshot({ path: info.outputPath("workspace-controls-keyboard.png") });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await page.locator("#theme-toggle").focus();
+    await expect(page.locator("#theme-toggle")).toHaveCSS("outline-width", "0px");
+    await page.locator("#theme-toggle").click();
+    await expect(panel).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.screenshot({ path: info.outputPath("settings-keyboard.png") });
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
     await expect(toggle).toBeFocused();
     await toggle.press("Enter");
-    await expect(first).toBeFocused();
-    await page.locator("#message").click();
+    await expect(panel).toBeVisible();
+    await page.getByRole("button", { name: "Close settings" }).click();
     await expect(panel).toBeHidden();
-    await expect(page.locator("#message")).toBeFocused();
+    await expect(toggle).toBeFocused();
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
 }

@@ -87,7 +87,6 @@ test("a bundled window from another session is rejected before it can populate t
     await route.fulfill({ response, json: data });
   });
   await login(page);
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator(".navigation-error")).toContainText("Message index unavailable");
   await expect(page.locator("#user-index-panel")).not.toContainText("Wrong session preview");
@@ -114,7 +113,6 @@ for (const count of [20, 120]) test(`opening the index reuses ${count === 20 ? "
   });
   await login(page);
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", String(count));
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator(".navigation-summary")).toHaveText(count === 20 ? "1–20 / 20" : "97–120 / 120");
   await expect(page.locator(".message-marker").filter({ hasText: `User request ${String(count - 1).padStart(4, "0")}` })).toBeVisible();
@@ -122,7 +120,6 @@ for (const count of [20, 120]) test(`opening the index reuses ${count === 20 ? "
   await expect(page.locator(".navigation-error")).toHaveCount(0);
   expect(reads).toBe(0);
   await page.locator("#user-index-close").click();
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator(".navigation-summary")).toHaveText(count === 20 ? "1–20 / 20" : "97–120 / 120");
   await expect(page.locator(".message-marker").filter({ hasText: `User request ${String(count - 1).padStart(4, "0")}` })).toBeVisible();
@@ -133,7 +130,6 @@ test("the empty message label appears only after a complete empty user history i
   await login(page);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "0");
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await expect(page.locator("#user-index-empty")).toBeVisible();
   await expect(page.locator("#user-index-empty")).toHaveText("No user messages.");
@@ -329,7 +325,6 @@ test("an initially invisible tail still seeds live history for returning from an
   } }));
   await login(page);
   await expect(page.locator("#events")).toContainText("Recent answer");
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#user-index-toggle").click();
   await page.getByRole("button", { name: /^Jump to user message: Old question / }).click();
   await expect.poll(() => reads.includes("after:2")).toBe(true);

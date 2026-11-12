@@ -4,6 +4,11 @@ import type { UserNavigationActions } from "../features/timeline/navigation-mode
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/machine-workspace-protocol.ts";
 
 export interface ApplicationActions {
+  refreshModels(): Promise<void>;
+  pwa: import("../features/pwa/platform.ts").BrowserPwa;
+  closeSettings(): void;
+  openCompletion(notice: import("../domain/completion-notifications.ts").CompletionNotice): void;
+  dismissCompletion(key: string): void;
   toggleSessionPin(): void;
   setSessionFilter(kind: "machine" | "tag", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/favorites.ts").FavoriteTarget): Promise<void>;

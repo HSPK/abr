@@ -6,8 +6,9 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { machineError } from "../machines/types.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
-import { tmuxTargetSchema, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, herdrTargetSchema, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/machine-workspace-protocol.ts";
 import { TmuxTargetFields } from "./launch-settings.tsx";
+import { HerdrTargetFields } from "./herdr-target.tsx";
 import "./create.css";
 
 type Capabilities = Extract<WorkspaceReply, { operation: "session-capabilities" }>;
@@ -22,6 +23,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [directory, setDirectory] = createSignal("");
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [tmux, setTmux] = createSignal<TmuxTarget>({ mode: "isolated" });
+  const [herdr, setHerdr] = createSignal<HerdrTarget>({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" });
+  const [herdrReady, setHerdrReady] = createSignal(false);
   const [capabilities, setCapabilities] = createSignal<Capabilities>();
   const [loading, setLoading] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
@@ -34,6 +37,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const launcherLabels = { tmux: "tmux", herdr: "Herdr" };
   const launchers = () => capabilities()?.launchers ?? [];
   const launcherAvailable = () => launchers().some(item => item.id === launcher() && item.available);
+  const targetReady = () => launcher() !== "herdr" || Boolean(capabilities()?.herdrSessionSelection && herdrReady() && herdrTargetSchema.safeParse(herdr()).success);
   const forkAvailable = () => !forkTarget() || Boolean(capabilities()?.fork &&
     props.actions().sessionAvailable(forkTarget()!.sessionId, forkTarget()!.generation));
   let version = 0;
@@ -41,11 +45,13 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     if (!isOpen) { version++; setForkTarget(undefined); return; }
     setMachine(forkTarget()?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
     setCreating(false); setAttempted(false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setWaiting(false); setError("");
+    setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
   }));
   createEffect(() => {
     const id = machine();
     if (!opened() || !id || launch()) return;
     const token = ++version, controller = new AbortController();
+    setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
     setCapabilities(undefined); setLoading(true); setError("");
     setDirectory(forkTarget()?.cwd ?? (view.target.machineId === id ? view.target.path ?? "" : ""));
     void props.actions().machineRequest(id, { operation: "session-capabilities" }, controller.signal).then(reply => {
@@ -71,7 +77,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   });
   async function create(event: SubmitEvent) {
     event.preventDefault();
-    if (!opened() || attempted() || launch() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !machines().some(item => item.id === machine())) return;
+    if (!opened() || attempted() || launch() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !machines().some(item => item.id === machine())) return;
     if (!forkAvailable()) { setError("The source session disconnected or changed, or this daemon does not support Fork. Reopen Fork."); return; }
     if (!supportsSecureIds()) { setError("Secure randomness is unavailable in this browser."); return; }
     const target = tmuxTargetSchema.safeParse(tmux());
@@ -82,7 +88,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       const reply = await props.actions().machineRequest(machineId, { ...(source
         ? { operation: "session-fork" as const, source: { sessionId: source.sessionId, generation: source.generation } }
         : { operation: "session-open" as const, cwd }), id, launcher: launcher(),
-        ...(launcher() === "tmux" && target.success ? { tmux: target.data } : {}) });
+        ...(launcher() === "tmux" && target.success ? { tmux: target.data } : {}),
+        ...(launcher() === "herdr" ? { herdr: herdrTargetSchema.parse(herdr()) } : {}) });
       if (token !== version || !opened() || (reply.operation !== "session-open" && reply.operation !== "session-fork")) return;
       setLaunch({ reply,
         sessionId: sessionKey(machineId, "extension", reply.nativeSessionId) });
@@ -96,18 +103,27 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     <Show when={launch()} fallback={<form class="new-session-form" onSubmit={create}>
       <Show when={forkTarget()}>{source => <p class="field-help">Copy saved history from <strong>{source().title}</strong> into a separate background session.
         The original session stays open. Project files are shared; this does not create a worktree.</p>}</Show>
-      <label for="new-session-machine">Machine</label>
-      <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}
-        options={machines().map(item => ({ value: item.id, label: item.hostname || item.id }))}
-        onChange={setMachine} />
-      <label for="new-session-directory">Working directory</label>
-      <input id="new-session-directory" value={directory()} placeholder={capabilities()?.root ?? "Directory on the selected machine"}
-        disabled={attempted() || loading() || Boolean(forkTarget())} onInput={event => setDirectory(event.currentTarget.value)} />
-      <label for="new-session-launcher">Launch in</label>
-      <SelectControl id="new-session-launcher" label="Launch in" value={launcher()} disabled={attempted() || loading()}
-        options={launchers().map(item => ({ value: item.id, label: `${launcherLabels[item.id]}${item.available ? "" : " · Unavailable"}`, disabled: !item.available }))}
-        onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
+      <div class="new-session-grid">
+        <div class="new-session-field"><label for="new-session-machine">Machine</label>
+          <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}
+            options={machines().map(item => ({ value: item.id, label: item.hostname || item.id }))} onChange={setMachine} />
+        </div>
+        <div class="new-session-field"><label for="new-session-launcher">Launch in</label>
+          <SelectControl id="new-session-launcher" label="Launch in" value={launcher()} disabled={attempted() || loading()}
+            options={launchers().map(item => ({ value: item.id, label: `${launcherLabels[item.id]}${item.available ? "" : " · Unavailable"}`, disabled: !item.available }))}
+            onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
+        </div>
+        <div class="new-session-field new-session-wide"><label for="new-session-directory">Working directory</label>
+          <input id="new-session-directory" value={directory()} placeholder={capabilities()?.root ?? "Directory on the selected machine"}
+            disabled={attempted() || loading() || Boolean(forkTarget())} onInput={event => setDirectory(event.currentTarget.value)} />
+        </div>
+      </div>
       <Show when={launcher() === "tmux" && capabilities()?.background}><TmuxTargetFields value={tmux()} change={setTmux} disabled={attempted() || loading()} /></Show>
+      <Show when={launcher() === "herdr" && capabilities()?.herdrSessionSelection}>
+        <HerdrTargetFields machineId={machine()} value={herdr()} change={setHerdr} actions={props.actions}
+          disabled={attempted() || loading()} ready={setHerdrReady} />
+      </Show>
+      <Show when={launcher() === "herdr" && capabilities() && !capabilities()?.herdrSessionSelection}><p class="field-help">Update the daemon to choose an existing or new Herdr session.</p></Show>
       <Show when={!machines().length}><p class="field-help">Connect a machine first.</p></Show>
       <Show when={capabilities()?.reason}><p class="field-help">{capabilities()?.reason}</p></Show>
       <Show when={capabilities()?.available && !capabilities()?.background}><p class="field-help">Update the daemon for background sessions.</p></Show>
@@ -115,7 +131,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       <Show when={forkTarget() && capabilities()?.fork && !forkAvailable()}><p class="field-help">The source session disconnected or changed. Reopen Fork.</p></Show>
       <Show when={error()}><p class="notice danger" role="alert">{error()}</p></Show>
       <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
-      <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !forkAvailable() || !machines().some(item => item.id === machine())}>
+      <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
         {creating() ? "Starting…" : forkTarget() ? "Fork session" : "Create session"}
       </Button>
     </form>}>

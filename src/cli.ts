@@ -104,7 +104,7 @@ registerServiceCommands(program, "server", async options => {
     const { startServer } = await import("./server.js");
     const config = await loadConfig();
     const service = await startServer({ ...config.server, host: options.host ?? config.server.host,
-      port: options.port ?? config.server.port, home: configHome(), allowRemote: options.allowRemote ?? false });
+      port: options.port ?? config.server.port, filePort: options.filePort ?? 7790, home: configHome(), allowRemote: options.allowRemote ?? false });
     await hold(service, "Server");
   });
 

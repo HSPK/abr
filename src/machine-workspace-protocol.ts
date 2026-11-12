@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FILE_SERVE_CHUNK_BYTES } from "./local-report-protocol.js";
 
 const path = z.string().max(4096).refine(value => !value.includes("\0"));
 const id = z.string().uuid();
@@ -12,6 +13,20 @@ export const tmuxTargetSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("shared"), socket: managerName, session: managerName }).strict(),
 ]);
 export type TmuxTarget = z.infer<typeof tmuxTargetSchema>;
+export const herdrSessionSchema = z.union([z.literal(""), managerName]);
+const herdrLabel = z.string().trim().min(1).max(128).refine(value => !/[\u0000-\u001f\u007f]/u.test(value));
+export const herdrWorkspaceIdSchema = z.string().regex(/^w[0-9A-Za-z]{1,32}$/);
+export const herdrTargetSchema = z.object({
+  session: herdrSessionSchema,
+  sessionMode: z.enum(["existing", "new"]).optional(),
+  space: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("new"), name: herdrLabel }).strict(),
+    z.object({ mode: z.literal("existing"), id: herdrWorkspaceIdSchema }).strict(),
+  ]),
+  tab: herdrLabel,
+}).strict().refine(value => value.sessionMode !== "new" || value.session !== "" && value.session !== "default",
+  "Enter a new named Herdr session");
+export type HerdrTarget = z.infer<typeof herdrTargetSchema>;
 export const forkSourceSchema = z.object({ sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128) }).strict();
 export type ForkSource = z.infer<typeof forkSourceSchema>;
 export const sessionLaunchSettingsSchema = z.object({
@@ -21,16 +36,20 @@ export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("info") }).strict(),
   z.object({ operation: z.literal("session-capabilities") }).strict(),
+  z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema }).strict(),
+  z.object({ operation: z.literal("herdr-sessions") }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
   z.object({ operation: z.literal("session-open"), id, cwd: path.optional(), launcher: sessionLauncherKindSchema.default("tmux"),
-    tmux: tmuxTargetSchema.optional() }).strict(),
+    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
   z.object({ operation: z.literal("session-fork"), id, source: forkSourceSchema, launcher: sessionLauncherKindSchema.default("tmux"),
-    tmux: tmuxTargetSchema.optional() }).strict(),
+    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
   z.object({ operation: z.literal("directory"), path: path.optional(), offset: cursor.max(100000).default(0),
     revision: z.string().max(128).optional(), q: z.string().max(256).optional(), hidden: z.boolean().optional(),
     sort: z.enum(["name", "size", "modified"]).optional(), order: z.enum(["asc", "desc"]).optional(), refresh: z.boolean().optional() }).strict(),
   z.object({ operation: z.literal("file"), path }).strict(),
   z.object({ operation: z.literal("file-document"), path }).strict(),
+  z.object({ operation: z.literal("file-serve"), path, cwd: path, root: path.optional(),
+    offset: cursor, length: cursor.max(FILE_SERVE_CHUNK_BYTES), revision: z.string().max(256).optional() }).strict(),
   z.object({ operation: z.literal("file-window"), path, line: cursor.min(1).max(10000000) }).strict(),
   z.object({ operation: z.literal("file-capabilities") }).strict(),
   z.object({ operation: z.literal("asset"), root: path, base: path, url: z.string().min(1).max(4096) }).strict(),
@@ -42,8 +61,13 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
 ]);
 export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
-    background: z.literal(true).optional(), fork: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
+    background: z.literal(true).optional(), fork: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),
+    herdrSessionSelection: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
     launchers: z.array(z.object({ id: sessionLauncherKindSchema, available: z.boolean(), reason: z.string().max(512).optional() }).strict()).max(2).optional() }).strict(),
+  z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema, running: z.boolean(),
+    spaces: z.array(z.object({ id: herdrWorkspaceIdSchema, name: herdrLabel }).strict()).max(256) }).strict(),
+  z.object({ operation: z.literal("herdr-sessions"),
+    sessions: z.array(z.object({ name: herdrSessionSchema, running: z.boolean() }).strict()).max(256) }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
   z.object({ operation: z.literal("session-open"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
     attach: z.string().min(1).max(8192) }).strict(),
@@ -60,9 +84,11 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
     }).strict()).max(200) }).strict(),
   z.object({ operation: z.literal("file"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean() }).strict(),
   z.object({ operation: z.literal("file-document"), path, content: z.string().max(262144), size: cursor, truncated: z.boolean(), binary: z.boolean() }).strict(),
+  z.object({ operation: z.literal("file-serve"), path, root: path, name: z.string().min(1).max(1024), mime: z.string().max(128),
+    size: cursor, offset: cursor, revision: z.string().max(256), data: z.string().max(Math.ceil(FILE_SERVE_CHUNK_BYTES / 3) * 4) }).strict(),
   z.object({ operation: z.literal("file-window"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean(),
     startLine: cursor.min(1) }).strict(),
-  z.object({ operation: z.literal("file-capabilities"), search: z.boolean(), assets: z.boolean(), lineWindows: z.boolean() }).strict(),
+  z.object({ operation: z.literal("file-capabilities"), search: z.boolean(), assets: z.boolean(), lineWindows: z.boolean(), fileServing: z.boolean().optional() }).strict(),
   z.object({ operation: z.literal("asset"), path, mime: z.string().max(128), size: cursor.max(524288), data: z.string().max(700000) }).strict(),
   z.object({ operation: z.literal("search"), id, path, truncated: z.boolean(), cancelled: z.boolean(),
     notice: z.string().max(512).optional(), matches: z.array(z.object({

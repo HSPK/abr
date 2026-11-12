@@ -2,9 +2,52 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { navigationBuckets, ordinalAtPosition } from "../../web/src/features/timeline/navigation-model.ts";
 import { UserNavigation } from "../../web/src/features/timeline/user-navigation.ts";
+import { mergeNavigationWindow, MAX_NAVIGATION_ENTRIES } from "../../web/src/features/timeline/navigation-window.ts";
 
 const entry = (ordinal, sequence = ordinal) => ({ ordinal, sequence, id: String(ordinal), sessionId: "session",
   generation: "native:epoch", timestamp: "2026-01-01T00:00:00.000Z", preview: `Question ${ordinal}` });
+const window = (offset, count = 48, matched = 1000) => ({
+  offset, entries: Array.from({ length: count }, (_, index) => entry(offset + index + 1)),
+  total: matched, matched, highWatermark: matched, hasMore: offset + count < matched,
+});
+
+test("infinite index windows merge contiguous pages in either direction and reject mixed positions", () => {
+  const middle = window(48);
+  const both = mergeNavigationWindow(mergeNavigationWindow(middle, window(96), "newer"), window(0), "older");
+  assert.equal(both.offset, 0);
+  assert.equal(both.entries.length, 144);
+  assert.deepEqual(both.entries.map(entry => entry.ordinal), Array.from({ length: 144 }, (_, index) => index + 1));
+  assert.throws(() => mergeNavigationWindow(middle, window(200), "newer"), /Noncontiguous/);
+  const conflict = window(48); conflict.entries[0] = { ...conflict.entries[0], id: "replacement" };
+  assert.throws(() => mergeNavigationWindow(middle, conflict, "refresh"), /order changed/);
+  const unordered = window(96); unordered.entries[0] = entry(48);
+  assert.throws(() => mergeNavigationWindow(middle, unordered, "newer"), /order changed/);
+});
+
+test("index retention stays bounded while preserving an anchor after a scroll direction reversal", () => {
+  const full = window(48, MAX_NAVIGATION_ENTRIES);
+  const next = window(48 + MAX_NAVIGATION_ENTRIES);
+  const atTop = mergeNavigationWindow(full, next, "newer", full.entries[0].id);
+  assert.equal(atTop.entries.length, MAX_NAVIGATION_ENTRIES);
+  assert.equal(atTop.entries[0].id, full.entries[0].id);
+  const atBottom = mergeNavigationWindow(full, next, "newer", full.entries.at(-1).id);
+  assert.equal(atBottom.offset, 96);
+  assert.equal(atBottom.entries.length, MAX_NAVIGATION_ENTRIES);
+  const prepended = mergeNavigationWindow(atBottom, window(48), "older", atBottom.entries.at(-1).id);
+  assert.ok(prepended.entries.some(entry => entry.id === atBottom.entries.at(-1).id));
+  assert.equal(prepended.entries.length, MAX_NAVIGATION_ENTRIES);
+});
+
+test("search windows use matched offsets rather than original message ordinals and retain newer totals", () => {
+  const first = { ...window(0, 3, 5), total: 100, highWatermark: 100, entries: [entry(3), entry(30), entry(60)] };
+  const second = { ...window(3, 2, 5), total: 101, highWatermark: 101, entries: [entry(80), entry(100)] };
+  const merged = mergeNavigationWindow(first, second, "newer");
+  assert.deepEqual(merged.entries.map(entry => entry.ordinal), [3, 30, 60, 80, 100]);
+  assert.equal(merged.hasMore, false);
+  const refreshed = mergeNavigationWindow(merged, first, "refresh");
+  assert.equal(refreshed.highWatermark, 101);
+  assert.equal(refreshed.total, 101);
+});
 
 test("frequent timeline refreshes cannot postpone the first overview request indefinitely", context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });

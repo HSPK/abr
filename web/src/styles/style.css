@@ -72,18 +72,11 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .workspace-tab { padding: 0 12px; min-height: 44px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 13px; }
 .workspace-tab[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 500; }
 .workspace-tab:hover, .workspace-tab:focus-visible { background: var(--surface); text-decoration: none; }
-.workspace-controls { position: fixed; right: 8px; width: min(310px, calc(100vw - 16px)); max-height: calc(var(--viewport-height, 100dvh) - 64px); padding: 8px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); z-index: 60; }
-.workspace-controls:focus-visible { background: var(--surface); }
-.connection-details { display: grid; gap: 6px; padding: 10px 8px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.connection-details strong { color: var(--text); font-weight: 500; }
 .global-notices { position: fixed; top: calc(var(--viewport-top, 0px) + 56px + env(safe-area-inset-top)); right: 12px; width: min(420px, calc(100vw - 24px)); max-height: calc(var(--viewport-height, 100dvh) - 72px); overflow: auto; display: grid; gap: 8px; z-index: 24; }
 .global-notices > .notice { border: 1px solid var(--line); border-radius: var(--radius); }
 .signout-notice { align-items: flex-start; }
 .signout-notice > p { flex: 1 1 220px; }
 .signout-notice > button { flex: 0 0 auto; }
-.menu-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.menu-actions #inspector-toggle, .menu-actions #user-index-toggle { flex: 1 1 100%; justify-content: flex-start; width: auto; }
-.menu-actions #disconnect { width: 100%; justify-content: flex-start; }
 .connection-dot { display: inline-flex; align-items: center; justify-content: center; position: relative; width: 22px; height: 28px; border-radius: var(--radius); }
 .connection-light { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .connection-dot.connected .connection-light { background: var(--connected); }

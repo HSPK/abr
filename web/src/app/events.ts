@@ -37,6 +37,7 @@ interface EventContext {
   disconnect: (message?: string) => void;
   restoreSession: () => Promise<void>;
   suspend: () => void;
+  closeSettings: () => void;
 }
 
 export function bindEvents(context: EventContext) {
@@ -150,11 +151,14 @@ export function bindEvents(context: EventContext) {
     void sendCommand("interrupt", expected);
   }
   ui["user-index-toggle"].addEventListener("click", () => { layout.close(); setSidebar(false); });
-  ui["workspace-menu-toggle"].addEventListener("click", () => { timeline.setIndexOpen(false); setSidebar(false); });
+  ui["workspace-menu-toggle"].addEventListener("click", () => setPage("settings"));
   ui.app.addEventListener("click", (event) => { if (mobile.matches && state.sidebarOpen && event.target instanceof Element && !event.target.closest("#session-panel,#navigation-rail")) setSidebar(false); });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
+    if (event.key === "Escape" && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {
+      event.preventDefault(); context.closeSettings(); return;
+    }
     if (event.key === "Escape" && state.sidebarOpen && mobile.matches) {
       setSidebar(false);
       ui["sessions-tab"].focus();
@@ -174,6 +178,7 @@ export function bindEvents(context: EventContext) {
   function renderTheme() {
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
     setView("theme", dark ? "dark" : "light");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#171717" : "#ededed");
   }
   function applyTheme(theme?: "light" | "dark") {
     const root = document.documentElement;

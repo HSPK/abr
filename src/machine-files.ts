@@ -1,10 +1,11 @@
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, dirname, join, sep, extname } from "node:path";
+import { isAbsolute, relative, resolve, dirname, basename, join, sep, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { platform } from "node:os";
 import { HttpError } from "./http.js";
 import type { WorkspaceQuery, WorkspaceReply } from "./machine-workspace-protocol.js";
+import { FILE_SERVE_CHUNK_BYTES } from "./local-report-protocol.js";
 
 type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 type Entry = Directory["entries"][number];
@@ -154,6 +155,36 @@ export class MachineFiles {
       return line ? { operation: "file-window", ...data, startLine } : { operation: limit > 65536 ? "file-document" : "file", ...data };
     } finally { await file.close(); }
   }
+  async serve(query: Extract<WorkspaceQuery, { operation: "file-serve" }>): Promise<Extract<WorkspaceReply, { operation: "file-serve" }>> {
+    if (!isAbsolute(query.cwd)) throw new HttpError(400, "Session working directory is unavailable");
+    const path = await this.resolve(isAbsolute(query.path) ? query.path : resolve(query.cwd, query.path));
+    const root = query.root ? await this.resolve(query.root) : dirname(path);
+    if (query.root && root !== query.root) throw new HttpError(409, "Served directory changed. Reopen the link.");
+    const within = (value: string) => {
+      const delta = relative(root, value);
+      if (delta === ".." || delta.startsWith(`..${sep}`) || isAbsolute(delta)) throw new HttpError(403, "File is outside the served directory");
+    };
+    within(path);
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat({ bigint: true }), size = Number(info.size);
+      if (!info.isFile() || !Number.isSafeInteger(size)) throw new HttpError(400, "Only regular files can be served");
+      if (platform() === "linux") within(await realpath(`/proc/self/fd/${file.fd}`));
+      const revision = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+      if (query.revision && query.revision !== revision) throw new HttpError(409, "File changed during transfer. Reload it.");
+      const length = Math.min(FILE_SERVE_CHUNK_BYTES, query.length, Math.max(0, size - query.offset));
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = length ? await file.read(buffer, 0, length, query.offset) : { bytesRead: 0 };
+      if (bytesRead) {
+        const after = await file.stat({ bigint: true });
+        if (after.size !== info.size || after.mtimeNs !== info.mtimeNs || after.ctimeNs !== info.ctimeNs) {
+          throw new HttpError(409, "File changed during transfer. Reload it.");
+        }
+      }
+      return { operation: "file-serve", path, root, name: basename(path), mime: servedFileType(path), size,
+        offset: query.offset, revision, data: buffer.subarray(0, bytesRead).toString("base64") };
+    } finally { await file.close(); }
+  }
   async asset(rootPath: string, basePath: string, url: string): Promise<Extract<WorkspaceReply, { operation: "asset" }>> {
     const root = await this.resolve(rootPath), base = await this.resolve(basePath);
     const within = (value: string) => {
@@ -176,13 +207,29 @@ export class MachineFiles {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
-      if (!info.isFile() || info.size > 512 * 1024) throw new HttpError(400, "Preview assets must be regular files no larger than 512 KiB");
+      const limit = 512 * 1024;
+      if (!info.isFile() || info.size > limit) throw new HttpError(400, "Preview assets must be regular files no larger than 512 KiB");
       if (platform() === "linux") within(await this.resolve(await realpath(`/proc/self/fd/${file.fd}`)));
-      const buffer = Buffer.alloc(512 * 1024 + 1);
+      const buffer = Buffer.alloc(Math.min(info.size + 1, limit + 1));
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > 512 * 1024) throw new HttpError(400, "Preview asset grew beyond the size limit");
-      return { operation: "asset", path, mime, size: bytesRead, data: buffer.subarray(0, bytesRead).toString("base64") };
+      if (bytesRead > limit) throw new HttpError(400, "Preview asset grew beyond the size limit");
+      const data = { path, mime, size: bytesRead, data: buffer.subarray(0, bytesRead).toString("base64") };
+      return { operation: "asset", ...data };
     } finally { await file.close(); }
   }
+
   close() { this.closed = true; this.cache.clear(); }
+}
+
+function servedFileType(path: string) {
+  const types: Record<string, string> = {
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json",
+    ".map": "application/json", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".wasm": "application/wasm",
+    ".pdf": "application/pdf", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg",
+  };
+  return types[extname(path).toLowerCase()] ?? "application/octet-stream";
 }

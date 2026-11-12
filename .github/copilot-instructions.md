@@ -106,6 +106,8 @@ belong in the HTTP asset map.
   remain confined to the selected folder; retain OS checks and bounded reads.
 - Fork/start receipts prevent repeated processes. tmux/Herdr run outside the
   daemon service group; independent machine PTYs end with the daemon.
+  Herdr targets are exact-session-bound (empty means default); create a new tab,
+  never dispatch through a focused pane or replace shared Herdr configuration.
   Fork via Copilot's API and resume the returned UUID, preserving the original.
 - Teams stays server-side, account/tenant-pinned and exact-session-bound.
   Explicit account selection must not change Azure CLI's default or fall back
@@ -130,6 +132,9 @@ anchored popup with spaced inline chips, and the
 message rail centered. Account for message spacing in virtual geometry.
 
 Sanitize Markdown and sandbox file previews; do not load arbitrary remote images.
+Local file links use a separate authenticated file-serving origin, not an inline
+preview. Stream bounded chunks, preserve source bytes, confine relative assets to
+the served directory and never expose abr APIs or credentials on the file origin.
 Avatars use the authenticated bounded proxy. Preserve DOM IDs, accessible names,
 data attributes, keyboard containment, reading anchors and reduced-motion behavior.
 

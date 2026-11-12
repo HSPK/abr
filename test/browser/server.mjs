@@ -84,8 +84,28 @@ for (const id of [MACHINE, OTHER_MACHINE]) {
   const external = join(home, `external-${id}`);
   await mkdir(external);
   await writeFile(join(external, "outside.txt"), "A readable folder outside the configured default.\nexternal-folder-search-marker\n");
+  const reports = join(root, "reports");
+  await mkdir(reports);
+  await writeFile(join(reports, "interactive.html"), `<!doctype html><html><head><title>Fixture local report</title>
+<link rel="stylesheet" href="./report.css"></head><body>
+<h1>Interactive local report</h1><p id="inline">Waiting</p><p id="external-script">Waiting</p><p id="data">Waiting</p>
+<button id="increment" onclick="document.getElementById('count').textContent=String(++window.count)">Increment</button><span id="count">0</span>
+<p id="isolation"></p><div id="chart">Local chart</div><img id="local-image" src="./pixel.svg">
+<script>window.count=0;document.getElementById('inline').textContent='Inline JavaScript ready';
+document.getElementById('isolation').textContent=window.opener===null?'Separate origin':'Unexpected opener';
+</script><script src="./report.js"></script></body></html>`);
+  await writeFile(join(reports, "report.js"), `document.getElementById('external-script').textContent='Local JavaScript ready';
+fetch('./data.json').then(response=>response.json()).then(data=>document.getElementById('data').textContent=data.label);`);
+  await writeFile(join(reports, "report.css"), "#chart { color: rgb(12, 34, 56); }");
+  await writeFile(join(reports, "pixel.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="green"/></svg>');
+  await writeFile(join(reports, "data.json"), JSON.stringify({ label: "Local report data" }));
+  await writeFile(join(reports, "module.mjs"), "export const message='Module ready';");
+  await writeFile(join(reports, "large.html"), '<!doctype html><h1>Large report</h1><p id="module-result"></p><p id="root-data"></p>' +
+    "<script type='module'>import {message} from './module.mjs';document.getElementById('module-result').textContent=message;" +
+    "fetch('/data.json').then(r=>r.json()).then(data=>document.getElementById('root-data').textContent=data.label);</script>" +
+    "<!--" + "large report ".repeat(200000) + "--><p id='large-tail'>End of large original file</p>");
 }
-const serviceOptions = { host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
+const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
   teamsAccountRead: async () => teamsAccounts.map((account, index) => ({
     tenant: OTHER_MACHINE, subscription: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, ...account,
   })), historyRead: async (session, query) => {
@@ -132,6 +152,10 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home
     const saved = inspectionSnapshots.get(`${session.id}:${kind}`);
     if (saved) return saved;
     const common = { kind, truncated: false };
+    if (kind === "models") {
+      const rows = session.models ?? [{ id: "gpt-fixture", name: "Fixture model" }];
+      return { ...common, rows, total: rows.length };
+    }
     if (kind === "todos") return { ...common, total: 2, rows: [
       { id: "review", title: `Review ${session.nativeSessionId}`, description: "Compare the recorded source data.", status: "in_progress" },
       { id: "baseline", title: "Keep baseline behavior", status: "done" },
@@ -176,9 +200,16 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, token: TEST_TOKEN, home
     if (!sockets.has(id)) throw new HttpError(409, "Machine is offline");
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
-    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, root: workspace.root,
+    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, herdrTargets: true, herdrSessionSelection: true, root: workspace.root,
       settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" } },
       launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
+    if (query.operation === "herdr-sessions") return { operation: query.operation, sessions: [
+      { name: "", running: true }, { name: "dev", running: true }, { name: "slow", running: true }, { name: "saved", running: false },
+    ] };
+    if (query.operation === "herdr-workspaces") return { operation: query.operation, session: query.session,
+      running: !["new-server", "saved"].includes(query.session), spaces: ["new-server", "saved"].includes(query.session) ? [] : [
+        { id: "w1", name: "Development" }, { id: "w2", name: "Review" }, { id: "wA", name: "Research" },
+      ] };
     if (query.operation === "session-launch-settings") {
       if (query.settings.revision !== (launchSettings.get(id)?.revision ?? 0)) throw new HttpError(409, "Launch settings changed");
       const settings = { ...query.settings, revision: query.settings.revision + 1 };
