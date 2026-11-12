@@ -39,7 +39,8 @@ abr ext status
 
 Reload the extension in existing Copilot sessions, or start a new session.
 Use `abr ext install --project` for project-scoped installation.
-Copilot and its daemon must use the same `ABR_HOME`.
+Copilot and its daemon must use the same `ABR_HOME` and `COPILOT_HOME` (if customized).
+The Copilot home directory can be a symbolic link.
 
 ## Start the server
 

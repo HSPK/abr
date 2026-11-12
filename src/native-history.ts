@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, watchFile, unwatchFile, type Stats } from "node:fs";
-import { lstat, open, type FileHandle } from "node:fs/promises";
+import { lstat, open, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -180,9 +180,16 @@ function requireCurrentUser(path: string, info: Stats): void {
   }
 }
 
-async function privateDirectory(path: string, description: string): Promise<void> {
+async function privateDirectory(path: string, description: string, allowLinked = false): Promise<void> {
   let info: Stats;
-  try { info = await lstat(path); }
+  try {
+    info = await lstat(path);
+    if (allowLinked && info.isSymbolicLink()) {
+      requireCurrentUser(path, info);
+      // Keep the configured path so watchers and identity checks observe link changes.
+      info = await stat(path);
+    }
+  }
   catch (error) {
     if (missing(error)) throw new MissingJournal(`${description} is missing`);
     throw error;
@@ -213,7 +220,7 @@ async function openJournal(nativeSessionId: string, home: string | undefined): P
   if (!contained(root, stateRoot) || !contained(stateRoot, sessionDirectory) || !contained(sessionDirectory, path)) {
     throw new UnavailableJournal("Refusing unsafe native history path");
   }
-  await privateDirectory(root, "Copilot home");
+  await privateDirectory(root, "Copilot home", true);
   await privateDirectory(stateRoot, "Copilot session-state directory");
   await privateDirectory(sessionDirectory, "Copilot session directory");
 
@@ -235,7 +242,7 @@ async function openJournal(nativeSessionId: string, home: string | undefined): P
     if (opened.dev !== info.dev || opened.ino !== info.ino || !opened.isFile()) {
       throw new UnavailableJournal("Native history journal changed while opening");
     }
-    await privateDirectory(root, "Copilot home");
+    await privateDirectory(root, "Copilot home", true);
     await privateDirectory(stateRoot, "Copilot session-state directory");
     await privateDirectory(sessionDirectory, "Copilot session directory");
     const current = await lstat(path);
@@ -477,7 +484,7 @@ export class NativeHistoryReader {
       if (!uuid.test(nativeSessionId)) return "unknown";
       const root = copilotHome(this.home);
       const stateRoot = join(root, "session-state");
-      await privateDirectory(root, "Copilot home");
+      await privateDirectory(root, "Copilot home", true);
       await privateDirectory(stateRoot, "Copilot session-state directory");
       try {
         await privateDirectory(join(stateRoot, nativeSessionId), "Copilot session directory");

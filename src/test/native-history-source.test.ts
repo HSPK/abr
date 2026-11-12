@@ -565,6 +565,82 @@ test("source failures are not empty history, ownership is exact, and errors cont
   });
 });
 
+test("linked Copilot homes support history, tool details, directory state and live appends", async context => {
+  const f = await fixture(context);
+  const linked = join(f.home, "linked-home"), home = join(f.home, "linked-chain");
+  await symlink(".", linked, "dir");
+  await symlink("linked-home", home, "dir");
+  const changes: string[] = [];
+  const reader = new NativeHistoryReader({ copilotHome: home, canReadToolDetails: async () => true,
+    watchIntervalMs: 20, onChange: id => changes.push(id) });
+  context.after(() => reader.close());
+  const first = event("user.message", { content: "Through linked home" });
+  await f.write([first, event("tool.execution_complete", { toolCallId: "linked-tool", success: true, result: { content: "Linked output" } })]);
+  assert.equal(await reader.directoryState(f.session.nativeSessionId), "present");
+  assert.equal(await reader.directoryState(randomUUID()), "missing");
+  const initial = await reader.read(f.session, { operation: "history", options: {} });
+  assert.equal((initial.data as HistoryPage).events[0]?.event.id, first.id);
+  const details = await reader.toolDetails(f.session.nativeSessionId, "linked-tool");
+  assert.equal(details.status, "found");
+  assert.equal(details.details.output, "Linked output");
+  await delay(50); changes.length = 0;
+  const next = event("assistant.message", { content: "Appended through real home" });
+  await appendFile(f.path, JSON.stringify(next) + "\n");
+  for (let count = 0; changes.length === 0 && count < 100; count++) await delay(20);
+  assert.ok(changes.includes(f.session.nativeSessionId));
+  const refreshed = await reader.read(f.session, { operation: "history", historyEpoch: initial.historyEpoch, options: {} });
+  assert.equal(refreshed.historyEpoch, initial.historyEpoch);
+  assert.equal((refreshed.data as HistoryPage).events.at(-1)?.event.id, next.id);
+});
+
+test("retargeting a linked Copilot home signals changes and rejects the previous history epoch", async context => {
+  const f = await fixture(context);
+  const home = join(f.home, "linked-home"), replacement = join(f.home, "replacement");
+  await symlink(".", home, "dir");
+  const changes: string[] = [];
+  const reader = new NativeHistoryReader({ copilotHome: home, watchIntervalMs: 20, onChange: id => changes.push(id) });
+  context.after(() => reader.close());
+  await f.write([event("user.message", { content: "Original home" })]);
+  const initial = await reader.read(f.session, { operation: "history", options: {} });
+  const directory = join(replacement, "session-state", f.session.nativeSessionId);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const next = event("user.message", { content: "Replacement home" });
+  await writeFile(join(directory, "events.jsonl"), JSON.stringify(next) + "\n", { mode: 0o600 });
+  await delay(50); changes.length = 0;
+  const newLink = join(f.home, "new-link");
+  await symlink("replacement", newLink, "dir");
+  await rename(newLink, home);
+  for (let count = 0; changes.length === 0 && count < 100; count++) await delay(20);
+  assert.ok(changes.includes(f.session.nativeSessionId));
+  await assert.rejects(reader.read(f.session, { operation: "history", historyEpoch: initial.historyEpoch, options: {} }),
+    sourceError(409, "history_changed"));
+  const refreshed = await reader.read(f.session, { operation: "history", options: {} });
+  assert.notEqual(refreshed.historyEpoch, initial.historyEpoch);
+  assert.deepEqual((refreshed.data as HistoryPage).events.map(item => item.event.id), [next.id]);
+});
+
+test("linked homes still reject missing or non-directory targets and linked session paths", async context => {
+  const f = await fixture(context), home = join(f.home, "linked-home");
+  const reader = new NativeHistoryReader({ copilotHome: home });
+  context.after(() => reader.close());
+  await symlink("missing", home, "dir");
+  assert.equal(await reader.directoryState(f.session.nativeSessionId), "unknown");
+  await assert.rejects(reader.read(f.session, { operation: "history", options: {} }), sourceError(502));
+  await rm(home);
+  await f.write([event("user.message", { content: "Original" })]);
+  await symlink(f.path, home);
+  await assert.rejects(reader.read(f.session, { operation: "history", options: {} }), /Expected Copilot home to be a directory/);
+  await rm(home); await symlink(".", home, "dir");
+  for (const [path, description] of [
+    [f.path, "native history journal"], [f.directory, "Copilot session directory"], [join(f.home, "session-state"), "Copilot session-state directory"],
+  ] as const) {
+    await rename(path, `${path}.actual`);
+    await symlink(`${path}.actual`, path);
+    await assert.rejects(reader.read(f.session, { operation: "history", options: {} }), new RegExp(`Refusing linked ${description}`));
+    await rm(path); await rename(`${path}.actual`, path);
+  }
+});
+
 test("stat invalidations observe delayed native flushes and remain bounded, idle and disposable", async (context) => {
   const changes: string[] = [];
   const f = await fixture(context, { maxCachedSessions: 1, watchIntervalMs: 20, onChange: (id) => changes.push(id) });
