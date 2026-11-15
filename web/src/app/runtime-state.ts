@@ -59,6 +59,7 @@ export interface RuntimeState {
   drafts: Map<string, Draft>;
   readResponses: Map<string, string>;
   manualUnread: Set<string>;
+  recentSessions: string[];
   forceSessions: boolean;
   syncEvents: boolean;
   syncCommands: boolean;
@@ -92,7 +93,7 @@ export function createRuntimeState(): RuntimeState {
     authenticated: false, authRequired: false, restoring: true, authBusy: false, signingOut: false, epoch: 0,
     authenticating: false, online: false, sessions: [], nativeSessions: [], machineRegistry: [], annotations: {}, completionNotices: [],
     connectionMessage: "Checking saved session", socketStatus: { state: "disconnected", latencyMs: null },
-    selection: null, revision: 0, inputVersion: 0, drafts: new Map(), readResponses: new Map(), manualUnread: new Set(), forceSessions: true, syncEvents: false,
+    selection: null, revision: 0, inputVersion: 0, drafts: new Map(), readResponses: new Map(), manualUnread: new Set(), recentSessions: [], forceSessions: true, syncEvents: false,
     syncCommands: false, timer: null, syncPromise: null, syncController: null, manualRefresh: "",
     syncQueued: false, sending: false, controllers: new Set(), pendingCommands: new Map(),
     feedbackCommandId: null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all", starredOnly: false,

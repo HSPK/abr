@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 async function login(page) {
   await page.goto("/");
@@ -136,7 +137,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("filters-above-notice.png"), fullPage: true });
       await page.keyboard.press("Escape");
       await page.locator("#sessions-tab").click();
-      await page.locator("#user-index-toggle").click();
+      await openUserIndex(page);
       await page.locator("#user-index-close").click();
       await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);
     }

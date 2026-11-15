@@ -71,13 +71,14 @@ for (const width of [1440, 390, 320]) test(`machine settings share overview alig
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
   expect(await geometry(page.locator("#machine-settings"))).toEqual(overview);
   await page.getByLabel("Default directory", { exact: true }).fill("/workspace/custom");
-  await page.getByLabel("Show hidden files").check();
+  await expect(page.getByLabel("Show hidden files")).toBeChecked();
+  await page.getByLabel("Show hidden files").uncheck();
   await page.locator("#terminal-font-size").click();
   await page.getByRole("option", { name: "16 px", exact: true }).click();
   await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
   await expect(page.getByLabel("Default directory", { exact: true })).toHaveValue("/workspace/custom");
-  await expect(page.getByLabel("Show hidden files")).toBeChecked();
+  await expect(page.getByLabel("Show hidden files")).not.toBeChecked();
   await expect(page.locator("#terminal-font-size")).toHaveText("16 px");
   expect(await page.locator("#machine-settings").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("machine-settings.png"), fullPage: true, animations: "disabled" });

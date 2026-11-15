@@ -70,4 +70,5 @@ export function registerSessionCommands(program: CliCommand, clientFor: ClientFa
       printReceipt(await client.interrupt(session), options.json);
     });
   group.addHelpText("after", "\nReceipts confirm delivery, not completion. No automatic retries.");
+  return group;
 }

@@ -86,23 +86,107 @@ test("a previous session's response cannot clear the new session's sync indicato
   } finally { releaseOld(); releaseNew(); }
 });
 
-test("a failed message read ends its sync indicator rather than leaving a permanent spinner", async ({ page, request }) => {
+test("a failed message read keeps its sync indicator visible until the retry succeeds", async ({ page, request }) => {
   await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#history-syncing")).toBeHidden();
-  let release, entered = false, failed = false;
-  const pending = new Promise(resolve => { release = resolve; });
+  let release, releaseRetry, entered = false, retryEntered = false, failed = false;
+  const pending = new Promise(resolve => { release = resolve; }), retry = new Promise(resolve => { releaseRetry = resolve; });
   await page.route("**/api/sessions/**/sync?*", async route => {
-    if (!route.request().url().includes("payments") || failed) return route.continue();
-    entered = true; await pending; failed = true;
-    await route.fulfill({ status: 503, json: { error: "Synthetic read failure" } });
+    if (!route.request().url().includes("payments")) return route.continue();
+    if (!failed) {
+      entered = true; await pending; failed = true;
+      await route.fulfill({ status: 503, json: { error: "Synthetic read failure" } });
+      return;
+    }
+    retryEntered = true; await retry; await route.continue();
   });
   try {
     await control(request, "events", { prefix: "Read failure" });
     await expect.poll(() => entered).toBe(true);
     await expect(page.locator("#history-syncing")).toBeVisible();
     release();
-    await expect(page.locator("#history-syncing")).toBeHidden();
+    await expect.poll(() => retryEntered).toBe(true);
+    await expect(page.locator("#history-syncing")).toBeVisible();
     await expect(page.locator("#events")).toContainText("Retry strategy");
+    releaseRetry();
+    await expect(page.locator("#events")).toContainText("Read failure");
+    await expect(page.locator("#history-syncing")).toBeHidden();
+  } finally { release(); releaseRetry(); }
+});
+
+test("inventory-only updates show pending message sync while inventory is delayed", async ({ page, request }) => {
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  const indicator = page.locator("#history-syncing");
+  await expect(indicator).toBeHidden();
+  let release, entered = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions", async route => {
+    entered = true; await pending; await route.continue();
+  });
+  try {
+    await control(request, "session", { id: PAYMENTS, patch: { title: "Updated payments title" } });
+    await expect.poll(() => entered).toBe(true);
+    await expect(indicator).toBeVisible();
+    await expect(page.locator("#events")).toContainText("Retry strategy");
+    release();
+    await expect(page.locator(".conversation-heading h1")).toHaveText("Updated payments title");
+    await expect(indicator).toBeHidden();
   } finally { release(); }
+});
+
+test("slow interaction reads do not hold up new messages", async ({ page, request }) => {
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  let release, entered = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/interactions?**", async route => {
+    entered = true; await pending; await route.continue();
+  });
+  try {
+    await control(request, "interactions", { requests: [] });
+    await expect.poll(() => entered).toBe(true);
+    await expect(page.locator("#history-syncing")).toBeHidden();
+    await control(request, "events", { prefix: "Messages bypass the slow interaction read" });
+    await expect(page.locator("#events")).toContainText("Messages bypass the slow interaction read", { timeout: 3000 });
+    await expect(page.locator("#history-syncing")).toBeHidden();
+  } finally { release(); }
+});
+
+test("reconnection stays visible until missed messages have been fetched", async ({ page, request }) => {
+  let transport, allow = true;
+  const waiting = [];
+  await page.routeWebSocket("**/bridge/browser", socket => {
+    transport = socket;
+    if (allow) socket.connectToServer(); else waiting.push(socket);
+  });
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+  const indicator = page.locator("#history-syncing");
+  await expect(indicator).toBeHidden();
+  await page.locator("#message").fill("Keep this draft through reconnect");
+  let release, entered = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/sync?**", async route => {
+    entered = true; await pending; await route.continue();
+  });
+  try {
+    allow = false;
+    transport.close({ code: 1012, reason: "Delayed reconnect fixture" });
+    await expect.poll(() => waiting.length).toBeGreaterThan(0);
+    await expect(indicator).toBeVisible();
+    await control(request, "events", { prefix: "Arrived during disconnect" });
+    allow = true;
+    for (const socket of waiting) socket.close({ code: 1012, reason: "Reconnect allowed" });
+    await expect.poll(() => entered).toBe(true);
+    await expect(indicator).toBeVisible();
+    await expect(page.locator("#events")).toContainText("Retry strategy");
+    release();
+    await expect(page.locator("#events")).toContainText("Arrived during disconnect");
+    await expect(indicator).toBeHidden();
+    await expect(page.locator("#message")).toHaveValue("Keep this draft through reconnect");
+  } finally { allow = true; release(); }
 });

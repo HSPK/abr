@@ -7,5 +7,5 @@ export type ContextTarget = ContextBase & (
   | { kind: "workspace" }
 );
 export type ContextAction = "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
-  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "sessions" | "machines" |
+  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "sessions" | "machines" |
   "notifications" | "refresh" | "tool-details" | "mark-read" | "mark-unread" | "restart" | "fork" | "teams" | "notify-finish";

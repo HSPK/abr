@@ -129,7 +129,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .machine-copy { min-width: 64px; }
 .machines-table .machine-actions { text-align: right; }
 .session-panel { position: relative; min-width: 0; min-height: 0; display: flex; background: var(--panel); border-right: 1px solid var(--line); }
-.sidebar-resize { position: absolute; top: 0; bottom: 0; right: -6px; width: 12px; cursor: col-resize; touch-action: none; z-index: 35; }
+.sidebar-resize { position: absolute; top: 0; bottom: 0; right: calc(-1 * var(--canvas-gap)); width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 35; }
 .sidebar-resize::after { content: ""; position: absolute; top: calc(50% - 12px); left: calc(50% - 1.5px); width: 3px; height: 24px; border-radius: 999px; background: transparent; }
 .sidebar-resize:hover::after, .sidebar-resize:focus-visible::after { background: var(--muted); }
 .sidebar-resizing, .sidebar-resizing * { cursor: col-resize !important; user-select: none; }
@@ -440,7 +440,6 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); z-index: 100; color: var(--bg); background: var(--text); padding: 8px 13px; border-radius: var(--radius); font-size: 12px; text-align: center; }
 .mobile-only { display: none; }
 @media (min-width: 821px) and (any-pointer: coarse) {
-  #user-index-toggle { display: inline-flex; width: auto; min-height: 44px; padding-inline: 10px; }
   #user-index-close { min-height: 44px; }
   .tool-detail-dialog .button { min-width: 44px; min-height: 44px; }
   .tool-detail-dialog .icon-button { width: 44px; height: 44px; }
@@ -468,8 +467,8 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
   .icon-button { width: 44px; height: 44px; flex: 0 0 44px; }
   .registry-header .icon-button { width: 44px; height: 44px; min-height: 44px; flex-basis: 44px; }
   .button svg { width: 18px; height: 18px; }
-  #session-add:focus-visible, #user-index-toggle:focus-visible, #workspace-menu-toggle:focus-visible,
-  #session-add:active, #user-index-toggle:active, #workspace-menu-toggle:active { background: var(--hover); }
+  #session-add:focus-visible, #workspace-menu-toggle:focus-visible,
+  #session-add:active, #workspace-menu-toggle:active { background: var(--hover); }
   .message-marker:active, .session-card:active { background: var(--hover); }
   .connection-dot { height: 32px; width: 14px; }
   .connection-light { width: 5px; height: 5px; }

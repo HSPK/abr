@@ -52,6 +52,8 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
     offset: cursor, length: cursor.max(FILE_SERVE_CHUNK_BYTES), revision: z.string().max(256).optional() }).strict(),
   z.object({ operation: z.literal("file-window"), path, line: cursor.min(1).max(10000000) }).strict(),
   z.object({ operation: z.literal("file-capabilities") }).strict(),
+  z.object({ operation: z.literal("git-status"), path }).strict(),
+  z.object({ operation: z.literal("git-lines"), cwd: path, path }).strict(),
   z.object({ operation: z.literal("asset"), root: path, base: path, url: z.string().min(1).max(4096) }).strict(),
   z.object({ operation: z.literal("search"), id, path: path.optional(), query: z.string().min(1).max(512).refine(value => !/[\0\r\n]/.test(value)),
     regex: z.boolean().optional(), caseSensitive: z.boolean().optional(), hidden: z.boolean().optional(), glob: z.string().max(256).refine(value => !value.includes("\0")).optional() }).strict(),
@@ -89,6 +91,14 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("file-window"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean(),
     startLine: cursor.min(1) }).strict(),
   z.object({ operation: z.literal("file-capabilities"), search: z.boolean(), assets: z.boolean(), lineWindows: z.boolean(), fileServing: z.boolean().optional() }).strict(),
+  z.object({ operation: z.literal("git-status"), root: path, branch: z.string().max(512),
+    entries: z.array(z.object({
+      path, status: z.string().min(1).max(2), staged: z.boolean(), unstaged: z.boolean(),
+      untracked: z.boolean(), conflicted: z.boolean(),
+    }).strict()).max(10000) }).strict(),
+  z.object({ operation: z.literal("git-lines"), path, lines: z.array(z.object({
+    start: cursor.min(1), end: cursor.min(1), status: z.enum(["added", "modified", "deleted"]),
+  }).strict()).max(100000) }).strict(),
   z.object({ operation: z.literal("asset"), path, mime: z.string().max(128), size: cursor.max(524288), data: z.string().max(700000) }).strict(),
   z.object({ operation: z.literal("search"), id, path, truncated: z.boolean(), cancelled: z.boolean(),
     notice: z.string().max(512).optional(), matches: z.array(z.object({

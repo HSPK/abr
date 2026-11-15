@@ -458,7 +458,8 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     // Preserve the existing blank space below a short reading window when older content is prepended.
     const slack = this.following ? 0 : Math.min(this.layoutHeight, Math.max(0, scrollTop + this.layoutHeight - this.totalHeight));
     const top = `${this.prefix[firstRow]}px`;
-    const bottom = `${Math.max(0, this.totalHeight - this.prefix[lastRow]) + slack}px`;
+    // Rounding down the scroll extent can repeatedly clamp a subpixel reading anchor.
+    const bottom = `${Math.ceil(Math.max(0, this.totalHeight - this.prefix[lastRow]) + slack)}px`;
     if (this.top.style.height !== top) this.top.style.height = top;
     if (this.bottom.style.height !== bottom) this.bottom.style.height = bottom;
   }

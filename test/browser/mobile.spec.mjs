@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 test.use({ isMobile: true, hasTouch: true });
 
@@ -72,7 +73,7 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Turn 3 detail 349");
   await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#user-index-toggle").click();
+  await openUserIndex(page);
   await expect(page.locator("#user-message-rail")).toBeVisible();
   const marker = page.getByRole("button", { name: "Jump to user message: User request 1" });
   await expect(marker).toBeVisible();
@@ -113,7 +114,7 @@ test("keyboard paging keeps working when focused user markers leave the virtual 
   await page.locator("#message").fill("Keep the selected draft while browsing the index.");
   const historyTop = await page.locator("#events").evaluate((element) => element.scrollTop);
   await page.locator("#workspace-menu-toggle").tap();
-  await page.locator("#user-index-toggle").tap();
+  await openUserIndex(page);
   const index = page.locator("#user-message-markers");
   const rail = page.locator("#user-message-rail");
   await expect(rail).toHaveClass(/is-open/);

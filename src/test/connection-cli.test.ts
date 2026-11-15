@@ -130,7 +130,7 @@ test("connection CLI checks without sending and sends exact text directly to the
   assert.ok(paths.every(path => ["/api/teams", "/api/teams/check", "/api/teams/send"].includes(path)));
 });
 
-test("connection command groups expose only explicit Teams check and send operations", async () => {
+test("connection command groups expose explicit Teams operations and reject local daemon connections", async () => {
   const cli = async (...args: string[]) => (await execute(process.execPath, [cliPath, ...args], { timeout: 5000 })).stdout;
   assert.match(await cli("--help"), /conn.*External connections/);
   assert.match(await cli("conn", "--help"), /teams.*Teams connection/);

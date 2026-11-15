@@ -16,7 +16,7 @@ import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
 import { machineError, machineTabLabel, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
 
 type Info = Extract<WorkspaceReply, { operation: "info" }>;
-const defaults: MachineSettings = { directory: "", fontSize: 14, showHidden: false };
+const defaults: MachineSettings = { directory: "", fontSize: 14, showHidden: true };
 export function MachinesPage(props: { actions: MachineActions }) {
   const [selected, setSelected] = createSignal<string | null>(null);
   const [tabs, setTabs] = createSignal<MachineTab[]>([]);

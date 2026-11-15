@@ -108,6 +108,7 @@
 .session-source-icon { width: 16px; height: 16px; background: currentColor; mask: url("/assets/copilot.svg") center / contain no-repeat; -webkit-mask: url("/assets/copilot.svg") center / contain no-repeat; }
 .session-indicator { display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; margin-inline: 3px; border: 2px solid var(--muted); border-radius: 50%; }
 .session-indicator[data-state="working"] { background: light-dark(#15803d, #4ade80); border-color: light-dark(#15803d, #4ade80); }
+.session-indicator[data-state="waiting"] { background: light-dark(#2563eb, #60a5fa); border-color: light-dark(#2563eb, #60a5fa); }
 .session-indicator[data-state="idle"] { border-color: light-dark(#2563eb, #60a5fa); }
 .session-indicator[data-state="attention"] { background: light-dark(#dc2626, #f87171); border-color: light-dark(#dc2626, #f87171); }
 .session-indicator[data-state="draft"] { background: light-dark(#ca8a04, #facc15); border-color: light-dark(#ca8a04, #facc15); }
@@ -299,7 +300,6 @@
   .system-bar { flex-direction: row; gap: 4px; margin: 0 4px 0 auto; padding: 0; }
   .conversation-heading { padding: 2px 10px; min-height: 48px; }
   .history-status-slot { flex-basis: 18px; width: 18px; }
-  .history-loading > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sidebar-toolbar { padding: 6px 8px; min-height: 52px; }
   .session-panel { inset: calc(var(--canvas-top) + var(--navigation-height) + var(--canvas-gap)) auto var(--canvas-bottom) var(--canvas-left); width: min(var(--sidebar-width, 320px), calc(100% - var(--canvas-left) - var(--canvas-right))); height: calc(100% - var(--canvas-top) - var(--canvas-bottom) - var(--navigation-height) - var(--canvas-gap)); margin: 0; padding: 0;
     opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-6px);

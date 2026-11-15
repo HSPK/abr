@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -224,7 +225,7 @@ test("the right-hand indicator does not snap back to live messages during a manu
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Response 0119");
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "120");
-  await page.locator("#user-index-toggle").click();
+  await openUserIndex(page);
   const markers = page.locator("#user-message-markers");
   await expect(markers).toHaveAttribute("data-total-items", "24");
   await expect(markers).toHaveCSS("overscroll-behavior-y", "contain");

@@ -312,12 +312,12 @@ export class TeamsConnector implements TeamsService {
         await this.reply(connection, message, "Delivery unconfirmed. Check abr; no automatic retry will occur."); return;
       }
       if (command.kind === "slash") { await this.reply(connection, message, result.output ?? "Command accepted by Copilot."); return; }
-      if (!result.messageId) { await this.reply(connection, message, "Input accepted. Open abr to view the result; native message identity is unavailable."); return; }
+      if (!result.messageId) { await this.reply(connection, message, "Input was accepted, but its native input identity is unavailable. Select this session in abr to read recorded replies; do not resend the input."); return; }
       const follow = teamsReply({ read: this.options.historyRead, session: () => this.target(connection), head,
         messageId: result.messageId, signal, ...(this.options.intervalMs === undefined ? {} : { intervalMs: this.options.intervalMs }),
         waiting: () => this.reply(connection, message, "Copilot needs your input or approval. Open abr or the local CLI to respond.") })
         .then(answer => this.reply(connection, message, answer))
-        .catch(async () => { if (!signal.aborted) await this.reply(connection, message, "The native reply is unavailable. Open abr; nothing was resent."); })
+        .catch(async () => { if (!signal.aborted) await this.reply(connection, message, "Input was accepted, but its recorded reply could not be read. Select this session in abr to retry native history reads; the input was not resent."); })
         .finally(finished);
       following = true;
       this.track(follow);
@@ -325,8 +325,8 @@ export class TeamsConnector implements TeamsService {
       if (signal.aborted) return;
       await this.reply(connection, message, error instanceof HttpError || error instanceof TeamsError
         ? error.message : error instanceof HistorySourceError
-          ? "Native history is unavailable. This message was not submitted to Copilot. Open abr to check the session."
-          : "The request or native reply could not be confirmed. Open abr; nothing was automatically retried.");
+          ? "Native history could not be read before delivery. This message was not submitted to Copilot. Select this session in abr to check history availability."
+          : "Delivery or reply state could not be confirmed. Select this session in abr to inspect its receipt and native history before sending again; no automatic retry occurred.");
     } finally { if (!following) finished(); }
   }
   async close() {

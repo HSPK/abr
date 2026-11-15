@@ -20,20 +20,129 @@ async function select(page, id) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-test("foreground idle removes the message running mark without finishing background tasks", async ({ page, request }) => {
+test("background work uses Waiting until it settles without retaining the foreground running mark", async ({ page, request }) => {
   await login(page);
   await expect(page.getByRole("img", { name: "Copilot is working" })).toHaveCount(1);
-  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
-  await expect(page.locator(".conversation-status [role=status]")).toHaveText("Idle");
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "waiting" } });
+  await expect(page.locator(".conversation-status [role=status]")).toHaveText("Waiting");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveAttribute("data-state", "waiting");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveCSS("background-color", "rgb(37, 99, 235)");
   await expect(page.getByRole("img", { name: "Copilot is working" })).toHaveCount(0);
   await page.getByRole("button", { name: "Session tools", exact: true }).click();
   await page.getByRole("button", { name: "Choose session panel" }).click();
   await page.getByRole("menuitem", { name: "Tasks", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toContainText("Build frontend");
   await expect(page.locator('#session-tools-panel [data-tool-status="running"]')).not.toHaveCount(0);
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await expect(page.locator(".conversation-status [role=status]")).toHaveText("Idle");
   await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
   await expect(page.locator(".conversation-status [role=status]")).toHaveText("Working");
   await expect(page.getByRole("img", { name: "Copilot is working" })).toHaveCount(1);
+});
+
+test("session actions open Files and resize handles occupy the gutters", async ({ page }) => {
+  await login(page);
+  const sidebar = page.locator("#session-panel"), sidebarResize = page.locator("#sidebar-resize");
+  const sidebarGeometry = await page.evaluate(() => {
+    const panel = document.getElementById("session-panel").getBoundingClientRect();
+    const handle = document.getElementById("sidebar-resize").getBoundingClientRect();
+    const gap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-gap"));
+    return { center: handle.left + handle.width / 2, expected: panel.right + gap / 2 };
+  });
+  expect(Math.abs(sidebarGeometry.center - sidebarGeometry.expected)).toBeLessThanOrEqual(1);
+  await expect(sidebar).toBeVisible();
+  await expect(sidebarResize).toBeVisible();
+
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  await expect(page.locator("#session-tools-panel")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".session-files > .file-pane-note")).toHaveCount(0);
+  const refresh = page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true });
+  await expect(refresh).toHaveCSS("width", "24px");
+  await expect(refresh.locator(".ui-icon")).toHaveCSS("width", "14px");
+  const toolResize = page.getByRole("separator", { name: "Resize session tools" });
+  expect(Number(await toolResize.getAttribute("aria-valuemax"))).toBeGreaterThan(480);
+  const toolGeometry = await page.evaluate(() => {
+    const panel = document.getElementById("session-tools-panel").getBoundingClientRect();
+    const handle = document.querySelector(".session-tools-resize").getBoundingClientRect();
+    const gap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-gap"));
+    return { center: handle.left + handle.width / 2, expected: panel.left - gap / 2 };
+  });
+  expect(Math.abs(toolGeometry.center - toolGeometry.expected)).toBeLessThanOrEqual(1);
+  await toolResize.focus();
+  await page.keyboard.press("End");
+  const fileResize = page.getByRole("separator", { name: "Resize session file list" });
+  await expect(fileResize).toBeVisible();
+  const before = Number(await fileResize.getAttribute("aria-valuenow"));
+  await fileResize.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(fileResize).toHaveAttribute("aria-valuenow", String(before + 10));
+});
+
+test("untracked files, including hidden files, show green U badges in both views", async ({ page }) => {
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON(), root = query.path;
+    if (query.operation === "git-status") {
+      return route.fulfill({ json: { operation: "git-status", root, branch: "main", entries: [
+        { path: `${root}/.new.ts`, status: "?", staged: false, unstaged: true, untracked: true, conflicted: false },
+        { path: `${root}/edited.ts`, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false },
+      ] } });
+    }
+    if (query.operation === "directory") {
+      return route.fulfill({ json: { operation: "directory", root, path: root, parent: null, revision: "git-badges",
+        total: 2, sort: "name", order: "asc", offset: 0, nextOffset: null,
+        entries: ["edited.ts", ".new.ts"].filter(name => query.hidden || !name.startsWith("."))
+          .map(name => ({ name, path: `${root}/${name}`, kind: "file", size: 10, modified: null })),
+      } });
+    }
+    return route.continue();
+  });
+  await login(page);
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const change = page.locator(".session-change-row").filter({ hasText: ".new.ts" });
+  await expect(change.locator("abbr")).toHaveText("U");
+  await expect(change.locator("abbr")).toHaveAttribute("title", "Untracked");
+  await expect(change.locator("strong")).toHaveCSS("color", "rgb(37, 122, 62)");
+  await page.getByRole("button", { name: "Repository", exact: true }).click();
+  const file = page.getByRole("treeitem", { name: /^\.new\.ts\b/ });
+  await expect(file.locator(".file-tree-status")).toHaveText("U");
+  await expect(file.locator(".file-tree-status")).toHaveCSS("color", "rgb(37, 122, 62)");
+  await expect(file.locator(".file-tree-name")).toHaveCSS("color", "rgb(37, 122, 62)");
+  await expect(page.getByRole("treeitem", { name: /^edited\.ts\b/ }).locator(".file-tree-status")).toHaveText("M");
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await expect(change.locator("abbr")).toHaveText("U");
+});
+
+test("Ctrl+K searches recent sessions, current messages, and native commands", async ({ page }) => {
+  await login(page);
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#global-search-dialog")).toBeVisible();
+  const results = page.locator(".global-search-result");
+  await expect(results.first()).toContainText("Payments API");
+  await expect(results.first()).toContainText("payments-api");
+  await expect(results.first()).toContainText("Working");
+
+  const input = page.locator("#global-search-input");
+  await input.fill("Documentation");
+  await expect(results).toHaveCount(1);
+  await expect(results.first()).toContainText("Documentation build");
+
+  await page.getByRole("tab", { name: "Messages" }).click();
+  await input.fill("payment retry");
+  await expect(results.first()).toContainText("Review the payment retry implementation");
+  await results.first().click();
+  await expect(page.locator("#global-search-dialog")).toBeHidden();
+
+  await page.keyboard.press("Control+k");
+  await page.getByRole("tab", { name: "Commands" }).click();
+  await input.fill("status");
+  await expect(results.first()).toContainText("/status");
+  await results.first().click();
+  await expect(page.locator("#message")).toHaveValue("/status");
+  await expect(page.locator("#message")).toBeFocused();
 });
 
 test("switching restores cached messages immediately and validates rewritten history", async ({ page, request }) => {
@@ -87,27 +196,55 @@ test("a prompt appears before HTTP completes, stays pending and merges only its 
   } finally { release?.(); }
 });
 
-test("accepted prompts do not create a second echo or put new activity under an old reply", async ({ page, request }, info) => {
+for (const width of [1440, 390]) test(`accepted idle prompts stay visible until native history replaces them at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
   await login(page);
   const text = "One new user message, not two";
-  await page.locator("#message").fill(text);
-  await page.locator("#message").press("Enter");
-  let command;
-  await expect.poll(async () => { const data = await control(request, "commands"); command = data.commands[0]; return data.commands.length; }).toBe(1);
-  await expect(page.locator(".local-message-status")).toHaveCount(0);
-  await expect(page.locator("#events")).not.toContainText("Accepted");
-  await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
-  await expect(page.locator("#interrupt")).toBeVisible();
-  await expect(page.locator(".running-mark")).toHaveCount(0);
-  await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
-  await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
-  await expect(page.locator(".running-mark")).toHaveCount(0);
-  await control(request, "events", { type: "assistant.message", data: { content: "This is the new reply.", phase: "commentary" } });
-  await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(1);
-  await expect(page.locator(".event.assistant").filter({ hasText: "Retry strategy" }).locator(".running-mark")).toHaveCount(0);
-  await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
-  await page.screenshot({ path: info.outputPath("one-message-current-turn.png"), animations: "disabled" });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => {
+    if (route.request().method() === "POST") await pending;
+    await route.continue();
+  });
+  try {
+    await page.locator("#message").fill(text);
+    await page.locator("#message").press("Enter");
+    await expect(page.locator(".local-message-status")).toHaveText("Sending…");
+    await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
+    await page.evaluate(text => {
+      const events = document.getElementById("events");
+      window.__sentCounts = [1];
+      window.__sentObserver = new MutationObserver(() => window.__sentCounts.push(
+        [...events.querySelectorAll(".event.user")].filter(element => element.textContent.includes(text)).length));
+      window.__sentObserver.observe(events, { childList: true, subtree: true, characterData: true });
+    }, text);
+    release();
+    let command;
+    await expect.poll(async () => { const data = await control(request, "commands"); command = data.commands[0]; return data.commands.length; }).toBe(1);
+    await expect(page.locator(".local-message-status")).toHaveText("Sent");
+    await expect(page.locator("#history-syncing")).toBeHidden();
+    await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
+    await expect(page.locator("#events")).not.toContainText("Accepted");
+    await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
+    await expect(page.locator("#interrupt")).toBeVisible();
+    await expect(page.locator(".running-mark")).toHaveCount(0);
+    await expect(page.locator(".local-message-status")).toHaveText("Sent");
+    await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
+    await expect(page.locator(".local-message-status")).toHaveCount(0);
+    await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
+    await expect(page.locator(".running-mark")).toHaveCount(0);
+    await control(request, "events", { type: "assistant.message", data: { content: "This is the new reply.", phase: "commentary" } });
+    await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(1);
+    await expect(page.locator(".event.assistant").filter({ hasText: "Retry strategy" }).locator(".running-mark")).toHaveCount(0);
+    await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
+    expect(await page.evaluate(() => window.__sentCounts.every(count => count === 1))).toBe(true);
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+    await page.screenshot({ path: info.outputPath("one-message-current-turn.png"), animations: "disabled" });
+  } finally {
+    release();
+    await page.evaluate(() => window.__sentObserver?.disconnect());
+  }
 });
 
 test("project order stays alphabetical when session activity and drafts change", async ({ page, request }) => {

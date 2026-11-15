@@ -18,7 +18,7 @@ export function printFields(title: string, fields: readonly Field[], note?: stri
 export function printJson(value: unknown) { console.log(JSON.stringify(value, null, 2)); }
 
 export function printSessions(sessions: readonly Session[]) {
-  const states = { idle: "idle", running: "working", waiting_input: "input", waiting_permission: "approval", unknown: "idle" };
+  const states = { idle: "idle", running: "working", waiting: "waiting", waiting_input: "input", waiting_permission: "approval", unknown: "idle" };
   const lines = sessions.flatMap(session => {
     const state = !session.connected ? "offline" : session.pendingInteractions
       ? session.activity === "waiting_permission" ? "approval" : "input" : states[session.activity];

@@ -7,7 +7,7 @@ import { terminalControlWireSchema, terminalOutputWireSchema } from "./machine-t
 import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
-  "idle", "running", "waiting_input", "waiting_permission", "unknown",
+  "idle", "running", "waiting", "waiting_input", "waiting_permission", "unknown",
 ]);
 export const extensionVersionSchema = z.string().max(64).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 export const inputModeSchema = z.enum(["auto", "enqueue", "immediate"]);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { navigationBuckets, ordinalAtPosition } from "../../web/src/features/timeline/navigation-model.ts";
+import { navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal } from "../../web/src/features/timeline/navigation-model.ts";
 import { UserNavigation } from "../../web/src/features/timeline/user-navigation.ts";
 import { mergeNavigationWindow, MAX_NAVIGATION_ENTRIES } from "../../web/src/features/timeline/navigation-window.ts";
 
@@ -67,7 +67,7 @@ test("frequent timeline refreshes cannot postpone the first overview request ind
 test("overview geometry follows message order rather than record byte sizes", () => {
   const buckets = navigationBuckets({ total: 3, highWatermark: 10000001,
     samples: [entry(1, 1), entry(2, 10000000), entry(3, 10000001)] }, 48);
-  assert.deepEqual(buckets.map(bucket => bucket.position), [0, 50, 100]);
+  assert.deepEqual(buckets.map(bucket => bucket.position), [-12, 0, 12]);
   assert.deepEqual(buckets.map(bucket => [bucket.start, bucket.end]), [[1, 1], [2, 2], [3, 3]]);
   assert.equal(ordinalAtPosition(-100, 100, 400, 100000), 1);
   assert.equal(ordinalAtPosition(1000, 100, 400, 100000), 100000);
@@ -76,12 +76,44 @@ test("overview geometry follows message order rather than record byte sizes", ()
 
 test("limited tick capacity covers the entire overview without gaps and retains endpoints", () => {
   const overview = { total: 100000, highWatermark: 100000,
-    samples: Array.from({ length: 48 }, (_, index) => entry(1 + Math.round(index * 99999 / 47))) };
+    samples: Array.from({ length: 48 }, (_, index) => entry(index === 47 ? 100000 : 1 + index * 2048)) };
   const buckets = navigationBuckets(overview, 12);
-  assert.equal(buckets.length, 12);
+  assert.equal(buckets.length, 11);
   assert.equal(buckets[0].start, 1);
   assert.equal(buckets.at(-1).end, 100000);
-  for (let index = 1; index < buckets.length; index++) assert.equal(buckets[index].start, buckets[index - 1].end + 1);
+  for (let index = 1; index < buckets.length; index++) {
+    assert.equal(buckets[index].start, buckets[index - 1].end + 1);
+    assert.equal(buckets[index].position - buckets[index - 1].position, 12);
+    if (index < buckets.length - 1) assert.equal(buckets[index].start - buckets[index - 1].start, 5 * 2048);
+  }
   assert.deepEqual(navigationBuckets({ total: 0, highWatermark: 0, samples: [] }, 48), []);
-  assert.equal(navigationBuckets({ total: 1, highWatermark: 1, samples: [entry(1)] }, 48)[0].position, 50);
+  assert.equal(navigationBuckets({ total: 1, highWatermark: 1, samples: [entry(1)] }, 48)[0].position, 0);
+  assert.equal(navigationBuckets(overview, 1).length, 1);
+});
+
+test("overview sampling uses a fixed stride with only a final endpoint exception", () => {
+  assert.deepEqual(navigationSampleIndices(0, 48), []);
+  assert.deepEqual(navigationSampleIndices(2, 48), [0, 1]);
+  assert.deepEqual(navigationSampleIndices(15, 6), [0, 3, 6, 9, 12, 14]);
+  assert.deepEqual(navigationSampleIndices(15, 2), [0, 14]);
+  assert.deepEqual(navigationSampleIndices(15, 1), [0]);
+  const bounded = navigationSampleIndices(1000, 1000);
+  assert.ok(bounded.length <= 48);
+  assert.equal(bounded.at(-1), 999);
+  for (let index = 1; index < bounded.length - 1; index++) assert.equal(bounded[index] - bounded[index - 1], 22);
+});
+
+test("fixed-spacing ticks and pointer positions identify the same messages including skipped ordinals", () => {
+  const buckets = navigationBuckets({ total: 100, highWatermark: 100, samples: [1, 33, 65, 97, 100].map(value => entry(value)) }, 48);
+  for (const height of [60, 200]) {
+    for (const bucket of buckets) {
+      assert.equal(ordinalAtPosition(20 + height / 2 + bucket.position, 20, height, 100, buckets), bucket.start);
+    }
+    for (let ordinal = 1; ordinal <= 100; ordinal++) {
+      const position = positionAtOrdinal(ordinal, height, 100, buckets);
+      assert.equal(ordinalAtPosition(20 + position, 20, height, 100, buckets), ordinal);
+    }
+    assert.equal(ordinalAtPosition(-100, 20, height, 100, buckets), 1);
+    assert.equal(ordinalAtPosition(1000, 20, height, 100, buckets), 100);
+  }
 });

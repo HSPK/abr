@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 const times = ["2026-09-14T08:30:15.000Z", "2026-09-15T10:00:05.000Z", "2026-09-15T10:00:40.000Z"];
 test.use({ locale: "en-US", timezoneId: "UTC" });
@@ -12,7 +13,7 @@ async function login(page, incomplete = false) {
   if (!incomplete) await expect(page.locator(".overview-marker")).toHaveCount(3);
 }
 async function openIndex(page) {
-  await page.locator("#user-index-toggle").click();
+  await openUserIndex(page);
   await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
 }
 test.beforeEach(async ({ request }) => {

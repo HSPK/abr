@@ -6,7 +6,8 @@ import { mergeNavigationWindow, type WindowMerge } from "./navigation-window.ts"
 import type { ScrollPosition } from "./virtual-list.ts";
 import {
   navigationView as view, setNavigationView as setView, resetNavigationView,
-  navigationBuckets, ordinalAtPosition, NAVIGATION_PAGE_SIZE,
+  navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal, NAVIGATION_PAGE_SIZE,
+  NAVIGATION_MARKER_SPACING, MAX_NAVIGATION_MARKERS,
   type NavigationEntry, type UserOverview, type UserWindow, type UserNavigationActions,
 } from "./navigation-model.ts";
 
@@ -64,10 +65,13 @@ export class UserNavigation implements UserNavigationActions {
         : ["ArrowDown", "PageDown", "End"].includes(event.key) ? "newer" : null;
       if (direction) { this.scrollDirection = direction; this.scheduleFill(); }
     });
-    new ResizeObserver(() => {
+    const resize = new ResizeObserver(() => {
       if (this.drag && Math.abs(this.track.clientHeight - this.drag.height) > 1) this.pointerCancel();
       this.layout();
-    }).observe(this.track);
+    });
+    resize.observe(this.track);
+    const container = this.timeline.ui["user-message-rail"].parentElement;
+    if (container) resize.observe(container);
     for (const event of ["resize", "scroll"]) window.visualViewport?.addEventListener(event, () => this.position());
     window.addEventListener("resize", () => this.position());
     document.addEventListener("abr:layout", () => this.position());
@@ -137,9 +141,7 @@ export class UserNavigation implements UserNavigationActions {
     if (newUsers) this.windows.clear();
     if (this.localComplete()) {
       const users = t.users.entries;
-      const count = Math.min(48, users.length);
-      const samples = Array.from({ length: count }, (_, index) => {
-        const position = count <= 1 ? 0 : Math.floor(index * (users.length - 1) / (count - 1));
+      const samples = navigationSampleIndices(users.length, MAX_NAVIGATION_MARKERS).map(position => {
         const entry = users[position]!;
         return { ...entry, ordinal: position + 1, timestamp: entry.timestamp!, generation: entry.generation! };
       });
@@ -219,15 +221,15 @@ export class UserNavigation implements UserNavigationActions {
   layout() {
     if (!this.timeline.visible) return;
     if (this.drag) { this.position(); return; }
-    const total = this.overview?.total ?? Math.min(48, this.timeline.users.entries.length);
-    const height = `${Math.max(44, Math.min(576, total * 12))}px`;
     const rail = this.timeline.ui["user-message-rail"];
-    if (rail.style.getPropertyValue("--user-overview-height") !== height) rail.style.setProperty("--user-overview-height", height);
-    const capacity = Math.max(2, Math.floor(this.track.clientHeight / 12));
+    const available = Math.max(0, (rail.parentElement?.clientHeight ?? 0) - 24);
+    const capacity = Math.max(1, Math.min(MAX_NAVIGATION_MARKERS, Math.floor(available / NAVIGATION_MARKER_SPACING)));
     if (!this.drag && this.overview && (capacity !== this.layoutCapacity || this.layoutOverview !== this.overview)) {
       this.layoutCapacity = capacity; this.layoutOverview = this.overview;
       setView("buckets", navigationBuckets(this.overview, capacity));
     }
+    const height = `${Math.min(available, Math.max(44, view.buckets.length * NAVIGATION_MARKER_SPACING))}px`;
+    if (rail.style.getPropertyValue("--user-overview-height") !== height) rail.style.setProperty("--user-overview-height", height);
     this.position();
   }
 
@@ -239,7 +241,6 @@ export class UserNavigation implements UserNavigationActions {
     t.indexOpen = next;
     setView("open", next);
     t.ui["user-message-rail"].classList.toggle("is-open", next);
-    t.ui["user-index-toggle"].setAttribute("aria-expanded", String(next));
     t.userList.setVisible(next && t.visible);
     this.hidePreview();
     if (!next) {
@@ -610,7 +611,7 @@ export class UserNavigation implements UserNavigationActions {
     this.track.setPointerCapture(event.pointerId);
     setView("dragging", true);
     this.previewY = event.clientY;
-    this.previewOrdinal(ordinalAtPosition(event.clientY, rect.top, rect.height, this.overview.total), false);
+    this.previewOrdinal(ordinalAtPosition(event.clientY, rect.top, rect.height, this.overview.total, view.buckets), false);
   }
   pointerMove(event: PointerEvent) {
     if (!this.overview?.total || event.pointerType === "touch" && !this.drag) return;
@@ -623,14 +624,14 @@ export class UserNavigation implements UserNavigationActions {
       const total = this.drag?.total ?? this.overview?.total ?? 0;
       if (!total) return;
       this.previewY = this.pointerY;
-      this.previewOrdinal(ordinalAtPosition(this.pointerY, rect.top, rect.height, total));
+      this.previewOrdinal(ordinalAtPosition(this.pointerY, rect.top, rect.height, total, view.buckets));
     });
   }
   pointerUp(event: PointerEvent) {
     const drag = this.drag;
     if (!drag || drag.id !== event.pointerId) return;
     cancelAnimationFrame(this.pointerFrame); this.pointerFrame = 0;
-    const ordinal = ordinalAtPosition(event.clientY, drag.top, drag.height, drag.total);
+    const ordinal = ordinalAtPosition(event.clientY, drag.top, drag.height, drag.total, view.buckets);
     this.drag = null;
     if (this.track.hasPointerCapture(event.pointerId)) this.track.releasePointerCapture(event.pointerId);
     setView({ dragging: false, previewOrdinal: ordinal });
@@ -653,6 +654,7 @@ export class UserNavigation implements UserNavigationActions {
   keyDown(event: KeyboardEvent) {
     const total = this.overview?.total;
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this.intent++; this.pendingWindow = null; this.hidePreview(); return; }
+    if (event.key === "ArrowRight") { event.preventDefault(); this.setOpen(true); return; }
     if (!total && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); this.setOpen(true); return; }
     if (!total) return;
     const current = view.previewOrdinal ?? this.currentOrdinal();
@@ -666,7 +668,8 @@ export class UserNavigation implements UserNavigationActions {
     else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.confirm(current); return; }
     else return;
     event.preventDefault();
-    this.previewY = this.track.getBoundingClientRect().top + this.track.clientHeight * (ordinal - 1) / Math.max(1, total - 1);
+    this.previewY = this.track.getBoundingClientRect().top +
+      positionAtOrdinal(ordinal, this.track.clientHeight, total, view.buckets);
     this.previewOrdinal(Math.max(1, Math.min(total, ordinal)));
   }
 

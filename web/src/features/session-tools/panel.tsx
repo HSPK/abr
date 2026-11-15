@@ -7,9 +7,10 @@ import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionToolsView, inspectionForPanel } from "./controller.ts";
 import { formatDuration } from "../../shared/format.ts";
+import { SessionFiles } from "./files.tsx";
 import "./panel.css";
 
-const panels = [{ id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
+const panels = [{ id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
   { id: "tasks", label: "Tasks", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
   { id: "mcp", label: "MCP", icon: "plug" }, { id: "lsp", label: "LSP", icon: "code" },
   { id: "memory", label: "Memory", icon: "memory" }, { id: "skills", label: "Skills", icon: "skills" }] as const;
@@ -38,7 +39,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   const slot = () => { const selected = kind(); return selected ? sessionToolsView.slots[selected] : undefined; };
   const title = () => panels.find(panel => panel.id === view.sessionPanel)?.label ?? "";
   const available = () => { const selected = kind(); return selected !== "" && sessionToolsView.available.includes(selected); };
-  const status = () => view.sessionPanel === "memory" ? "" : !sessionToolsView.online ? "Offline" : !available() ? "Unavailable"
+  const status = () => view.sessionPanel === "memory" || view.sessionPanel === "files" ? "" : !sessionToolsView.online ? "Offline" : !available() ? "Unavailable"
     : slot()?.error || (!slot()?.data && slot()?.loading ? "Loading…" : "");
   const notice = () => { const data = slot()?.data; return data?.kind === "lsp" ? data.notice : undefined; };
   createEffect(() => { view.sessionPanel; sessionToolsView.binding; setQuery(""); setSearchOpen(false); });
@@ -135,9 +136,9 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         </DropdownMenu.Content></DropdownMenu.Portal>
       </DropdownMenu></h2>
         <div class="session-tools-actions">
-          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools"
+          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files"}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
-          <Button class="button icon-button" aria-label="Refresh session tools" disabled={!available() || !sessionToolsView.online || slot()?.loading}
+          <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"} disabled={!available() || !sessionToolsView.online || slot()?.loading}
             onClick={() => props.actions().sessionTools.refresh()}><Icon name="refresh" /></Button>
           <Button class="button icon-button" aria-label="Close session tools" onClick={close}><Icon name="close" /></Button>
         </div>
@@ -148,7 +149,10 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         <InventoryToolbar searchId="session-tools-search" label={`Search ${title()}`} icon={<Icon name="search" />} value={query()}
           onInput={event => setQuery(event.currentTarget.value)} />
       </div></Show>
-      <div class="registry-scroll session-tools-list">
+      <Show when={view.sessionPanel === "files" && sessionToolsView.binding} keyed>{binding =>
+        <SessionFiles actions={props.actions} binding={binding} />
+      }</Show>
+      <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files"}>
         <Show when={available()} fallback={<p class="empty-copy">{view.sessionPanel === "memory"
           ? "This Copilot SDK does not expose memory entries yet."
           : "This session does not expose this panel. Update the CLI or reload the updated abr extension."}</p>}>

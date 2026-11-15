@@ -1,0 +1,183 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { MessageRecovery } from "../../web/src/features/timeline/message-recovery.ts";
+import { BoundedCache, OrderedWindow } from "../../web/src/features/timeline/state.ts";
+
+function fixture(context, request) {
+  const event = { id: "reply", sessionId: "session", generation: "native:epoch", type: "assistant.message",
+    data: { content: "Compact body", contentTruncated: true, phase: "final_answer" } };
+  const item = { key: "event:reply", sequence: 50, event }, tasks = [], reads = [], errors = [], windows = [];
+  const t = {
+    session: { id: "session", generation: "extension-1", adapter: "extension", connected: true },
+    visible: true, booted: true, mainTail: true, activeSequence: null, pendingJump: null, version: 1,
+    historyEpoch: "epoch", sourceUnavailable: false, rangedHistory: true,
+    pendingDetails: new Map(), fullEvents: new BoundedCache(10), window: new OrderedWindow(80), live: new OrderedWindow(80),
+    list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item] },
+    ui: { "history-source-message": {}, "history-source-notice": { hidden: true } },
+    active(version) { return this.version === version; },
+    acceptSource(result) { assert.equal(result.historyEpoch, this.historyEpoch); },
+    signal: () => new AbortController().signal,
+    path(suffix) { return `/api/sessions/session/${suffix}${suffix.includes("?") ? "&" : "?"}historyEpoch=${this.historyEpoch}`; },
+    request: async (path, options) => { reads.push(path); return request(path, options); },
+    schedulePaint() {},
+    queueDetail(key, run) {
+      this.pendingDetails.set(key, true);
+      tasks.push(async () => { try { await run(); } finally { this.pendingDetails.delete(key); } });
+    },
+    cancelHistory() { this.filling = false; },
+    async loadHistory(direction, sequence, options) {
+      windows.push({ direction, sequence, options });
+      this.window.replace([{ sequence, event }]);
+      this.mainTail = false;
+    },
+    onError: error => errors.push(error),
+  };
+  const recovery = new MessageRecovery(t);
+  context.after(() => recovery.clear());
+  const full = { sequence: 50, historyEpoch: "epoch", event: { ...event, data: { content: "Full native reply", phase: "final_answer" } } };
+  return { t, item, recovery, full, reads, errors, windows, flush: async () => { while (tasks.length) await tasks.shift()(); } };
+}
+
+test("lazy body recovery retries network reads, coalesces requests and never touches commands", async context => {
+  let calls = 0, f;
+  f = fixture(context, async () => {
+    if (++calls === 1) throw { kind: "network" };
+    return f.full;
+  });
+  f.recovery.visible(f.item); f.recovery.visible(f.item);
+  await f.flush();
+  const failed = f.t.fullEvents.peek("reply");
+  assert.match(failed.error, /Retrying history only/);
+  assert.ok(failed.retryAt > Date.now());
+  f.recovery.refresh();
+  assert.equal(calls, 1, "Backoff prevents immediate duplicate reads");
+  f.t.fullEvents.set("reply", { ...failed, retryAt: 0 });
+  f.t.visible = false;
+  f.recovery.refresh();
+  assert.equal(calls, 1, "Hidden views pause automatic reads");
+  f.t.visible = true;
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+  f.recovery.refresh(); f.recovery.visible(f.item);
+  assert.equal(calls, 2);
+  assert.ok(f.reads.every(path => path === "/api/sessions/session/events/reply?sequence=50&historyEpoch=epoch"));
+});
+
+test("a missing lastResponse outside the tail loads a contiguous reading window without splicing the live source", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.filling = true;
+  f.recovery.refresh(); f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.windows.length, 1);
+  assert.equal(f.windows[0].sequence, 50);
+  assert.deepEqual(f.windows[0].options.readingAnchor, { key: "event:reply", offset: 0 });
+  assert.equal(f.t.live.entries.length, 0);
+  assert.equal(f.t.window.entries[0].event.id, "reply");
+  f.t.mainTail = true;
+  f.recovery.refresh();
+  assert.equal(f.reads.length, 1, "Repeated opening does not manufacture another command or reread a resolved reply");
+});
+
+test("a read completing after a user starts historical reading cannot move that reading window", async context => {
+  let resolve;
+  const f = fixture(context, () => new Promise(done => { resolve = done; }));
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.recovery.refresh();
+  const pending = f.flush();
+  f.t.mainTail = false;
+  f.t.activeSequence = 12;
+  resolve(f.full);
+  await pending;
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.activeSequence, 12);
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+});
+
+test("late old-generation message details are discarded instead of populating the new binding", async context => {
+  let resolve;
+  const f = fixture(context, () => new Promise(done => { resolve = done; }));
+  f.recovery.load(f.item);
+  const pending = f.flush();
+  f.t.session = { ...f.t.session, generation: "extension-2" };
+  f.t.version++;
+  f.t.fullEvents.clear();
+  f.recovery.clear();
+  resolve(f.full);
+  await pending;
+  assert.equal(f.t.fullEvents.peek("reply"), undefined);
+  assert.equal(f.windows.length, 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test("a superseded lastResponse hint cannot move the window or leave an owned loading placeholder behind", async context => {
+  let resolve;
+  const f = fixture(context, () => new Promise(done => { resolve = done; }));
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.recovery.refresh();
+  const pending = f.flush();
+  f.t.session.lastResponse = { id: "new-reply", completed: false };
+  resolve(f.full);
+  await pending;
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.fullEvents.peek("reply"), undefined);
+  assert.deepEqual(f.errors, []);
+});
+
+test("confirmed missing native history is distinct from a temporary failure and retries when the session reconnects", async context => {
+  let calls = 0, f;
+  f = fixture(context, async () => {
+    if (++calls === 1) throw { kind: "http", status: 404, code: "history_missing" };
+    return f.full;
+  });
+  f.t.session = { ...f.t.session, lastResponse: { id: "reply", completed: true },
+    connected: false, nativeDirectory: "missing", processState: "missing" };
+  f.recovery.load(f.item);
+  await f.flush();
+  const missing = f.t.fullEvents.peek("reply");
+  assert.match(missing.error, /Restore that history/);
+  assert.equal(missing.retryAt, undefined, "Known absent source is not presented as an in-progress reply");
+  f.recovery.refresh();
+  assert.equal(calls, 1);
+  f.t.session = { ...f.t.session, connected: true, nativeDirectory: "present", processState: "present" };
+  f.recovery.reconnect(); f.recovery.refresh();
+  await f.flush();
+  assert.equal(calls, 2);
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+});
+
+test("permission failures remain explicit and require a new read rather than automatic endless polling", async context => {
+  let calls = 0;
+  const f = fixture(context, async () => { calls++; throw { kind: "http", status: 403 }; });
+  f.recovery.load(f.item);
+  await f.flush();
+  assert.match(f.t.fullEvents.peek("reply").error, /Retry the history read/);
+  assert.equal(f.t.fullEvents.peek("reply").retryAt, undefined);
+  f.recovery.refresh();
+  assert.equal(calls, 1);
+  assert.equal(f.errors[0].status, 403);
+});
+
+test("restored authoritative history unblocks a missing reply even before the extension reconnects", async context => {
+  let calls = 0, f;
+  f = fixture(context, async () => {
+    if (++calls === 1) throw { kind: "http", status: 404, code: "history_missing" };
+    return f.full;
+  });
+  f.t.session = { ...f.t.session, lastResponse: { id: "reply", completed: true },
+    connected: false, nativeDirectory: "missing", processState: "missing" };
+  f.recovery.load(f.item);
+  await f.flush();
+  assert.equal(f.t.fullEvents.peek("reply").sourceMissing, true);
+  f.recovery.sourceRecovered();
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+  assert.equal(f.t.session.connected, false);
+});

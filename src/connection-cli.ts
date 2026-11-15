@@ -1,9 +1,11 @@
 import type { Command as CliCommand } from "commander";
 import type { AbrClient } from "./client.js";
 import { printFields, printJson } from "./cli-output.js";
+import { display } from "./resource-cli.js";
+import { selectSession } from "./session-cli.js";
 
 interface ConnectionClientOptions { server?: string; tokenFile?: string }
-type ConnectionClient = Pick<AbrClient, "teamsCheck" | "teamsSend">;
+type ConnectionClient = Pick<AbrClient, "teamsCheck" | "teamsSend" | "teamsStatus" | "teamsAccounts" | "teamsControl" | "sessions">;
 type ClientFactory = (options: ConnectionClientOptions) => Promise<ConnectionClient>;
 
 export function registerConnectionCommands(program: CliCommand, clientFor: ClientFactory) {
@@ -11,6 +13,30 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
     .option("--server <url>", "Server origin")
     .option("--token-file <path>", "Access token file");
   const teams = connections.command("teams").description("Teams connection");
+  for (const operation of ["status", "accounts"] as const) {
+    teams.command(operation).description(operation === "status" ? "Show Teams connection" : "List available Azure accounts")
+      .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
+        const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>(), client = await clientFor(options);
+        display("Teams", operation === "status" ? await client.teamsStatus() : await client.teamsAccounts(), options.json);
+      });
+  }
+  teams.command("connect").description("Connect Teams to an exact session and optional Azure account")
+    .argument("<session>", "Session ID or unique match").option("--account <id>", "Exact account ID from accounts")
+    .option("--json", "Output JSON").action(async (target: string, _options, command: CliCommand) => {
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>(), client = await clientFor(options);
+      const session = selectSession(await client.sessions(), target);
+      if (!session.connected || !session.capabilities.read || !session.capabilities.prompt) throw new Error("Session is unavailable for Teams");
+      const result = await client.teamsControl("connect", session, options.account);
+      display("Teams connection receipt", result, options.json);
+      if (result.status === "error") process.exitCode = 1;
+    });
+  teams.command("disconnect").description("Disconnect the current revision-bound Teams connection")
+    .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
+      const result = await (await clientFor(options)).teamsControl("disconnect");
+      display("Teams connection receipt", result, options.json);
+      if (result.status === "error") process.exitCode = 1;
+    });
   teams.command("check").description("Check Teams connection, Azure account and service without sending messages")
     .option("--json", "Output JSON")
     .action(async (_options, command: CliCommand) => {

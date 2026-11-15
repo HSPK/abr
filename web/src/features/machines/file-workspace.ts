@@ -4,11 +4,14 @@ import { commandId } from "../../shared/command-id.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import type { Directory, FileEntry } from "./file-model.ts";
 
-export interface OpenFile { path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number; targetLine?: number; column?: number }
+export interface OpenFile {
+  path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number;
+  targetLine?: number; column?: number;
+  gitLines?: { start: number; end: number; status: "added" | "modified" | "deleted" }[];
+}
 export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
 interface Branch { data?: Directory; entries: FileEntry[]; busy: boolean; error?: string }
 type SearchReply = Extract<WorkspaceReply, { operation: "search" }>;
-const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path || "Folder";
 
 export function createFileWorkspace(actions: MachineActions, machineId: string, initialPath: string | undefined, hidden: () => boolean) {
   const [root, setRoot] = createSignal(initialPath ?? "");
@@ -35,16 +38,19 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
   const patch = (path: string, value: Branch) => setBranches(previous => new Map(previous).set(path, value));
   const rows = createMemo(() => {
     const result: TreeRow[] = [], data = branches(), open = expanded();
-    const stack: TreeRow[] = [{ id: id(root()), path: root(), name: basename(root()), depth: 0, kind: "directory" }];
-    while (stack.length) {
-      const row = stack.pop()!; result.push(row);
-      if (row.kind !== "directory" || !open.has(row.path) || row.depth >= 64) continue;
-      const branch = data.get(row.path);
-      if (branch?.data?.nextOffset != null) stack.push({ id: id(`more\0${row.path}`), path: row.path, name: "Load more", kind: "more", depth: row.depth + 1, parent: row.path });
+    const stack: TreeRow[] = [];
+    function appendChildren(path: string, depth: number) {
+      const branch = data.get(path), parent = depth > 0 ? { parent: path } : {};
+      if (branch?.data?.nextOffset != null) stack.push({ id: id(`more\0${path}`), path, name: "Load more", kind: "more", depth, ...parent });
       for (let index = (branch?.entries.length ?? 0) - 1; index >= 0; index--) {
         const entry = branch!.entries[index]!;
-        stack.push({ id: id(entry.path), path: entry.path, name: entry.name, kind: entry.kind, depth: row.depth + 1, parent: row.path });
+        stack.push({ id: id(entry.path), path: entry.path, name: entry.name, kind: entry.kind, depth, ...parent });
       }
+    }
+    appendChildren(root(), 0);
+    while (stack.length) {
+      const row = stack.pop()!; result.push(row);
+      if (row.kind === "directory" && open.has(row.path) && row.depth < 63) appendChildren(row.path, row.depth + 1);
     }
     return result;
   });
@@ -169,12 +175,16 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     root, branches, rows, expanded, activePath, setActivePath, document, opening, error, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, changeRoot, navigateRoot, load, runSearch, cancelSearch,
+    setGitLines(path: string, lines: NonNullable<OpenFile["gitLines"]>) {
+      const current = document();
+      if (current?.path === path) setDocument({ ...current, gitLines: lines });
+    },
     clearFile() { fileVersion++; fileController?.abort(); setDocument(undefined); setError(""); setOpening(false); },
     refresh() {
       rootVersion++; rootController?.abort(); setChangingRoot(false);
       version++;
       for (const controller of requests.values()) controller.abort();
-      requests.clear(); queue.length = 0; ids.clear(); setBranches(new Map());
+      requests.clear(); queue.length = 0;
       for (const path of new Set([root(), ...expanded()])) load(path, false, true);
     },
     activate(value: boolean) {

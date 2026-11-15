@@ -66,7 +66,7 @@ test("toolbar pages replace session titles and conversation search without creat
   await page.locator("#machines-tab").click();
   await expect(page.locator("#machine-list .machine-row")).toHaveCount(2);
   await expect(page.locator("#sessions-page")).toBeHidden();
-  await expect(page.locator("#inspector-toggle")).toBeHidden();
+  await expect(page.locator("#inspector-toggle")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("machines-toolbar.png") });
   await expect(page.locator("#connect-tab, #connect-page")).toHaveCount(0);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");

@@ -107,6 +107,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={context()?.kind === "session"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!canRestart()} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>

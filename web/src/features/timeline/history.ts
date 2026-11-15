@@ -15,7 +15,7 @@ export const cancelled = (error: unknown) => validObject(error) && (error.kind =
 export function updateLoading(this: TimelineController) {
   const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.ui.events.scrollTop < 48);
   const status = this.ui["history-loading"];
-  const syncing = Boolean(this.session && this.visible && this.busy);
+  const syncing = Boolean(this.session && this.visible && (this.busy || this.syncPending || this.reconnecting));
   this.ui.events.setAttribute("aria-busy", String(Boolean(waiting)));
   this.ui.events.dataset.navigating = String(this.historySequence !== undefined);
   this.ui.events.dataset.cacheState = this.cached ? "restored" : "fresh";
@@ -28,14 +28,18 @@ export function updateLoading(this: TimelineController) {
 }
 
 export async function sync(this: TimelineController, session: Session, externalSignal?: AbortSignal) {
-  if (!this.session || this.session.id !== session.id || !session.capabilities.read || this.busy) return;
-  if (this.sourceUnavailable && performance.now() < this.sourceRetryAt) { this.moreSync = false; return; }
+  if (!this.session || this.session.id !== session.id || !session.capabilities.read) return;
   if (session.adapter !== "extension" && session.generation !== this.session.generation) return;
   const activityChanged = this.session.activity !== session.activity;
   const generationChanged = this.session.generation !== session.generation;
+  const reconnected = !this.session.connected && session.connected;
   const identityChanged = JSON.stringify(this.session.user) !== JSON.stringify(session.user);
-  const sourceWasUnavailable = this.sourceUnavailable || !this.ui["history-source-notice"].hidden;
+  if (generationChanged) this.select(session);
+  else if (reconnected) this.retrySource();
   this.session = { ...session };
+  if (this.busy) return;
+  if (this.sourceUnavailable && performance.now() < this.sourceRetryAt) { this.moreSync = false; return; }
+  const sourceWasUnavailable = this.sourceUnavailable || !this.ui["history-source-notice"].hidden;
   const version = this.version;
   const signal = this.signal(externalSignal);
   this.busy = true;
@@ -63,12 +67,15 @@ export async function sync(this: TimelineController, session: Session, externalS
         this.usersEarlier = users.hasEarlier;
         this.booted = this.usersBooted = true;
         if (this.activeSequence === null) {
+          const retained = this.sourceResetView;
           this.window.replace(page.events);
           this.historyBefore = page.scanBefore === undefined ? null : { oldest: this.window.oldest, cursor: page.scanBefore };
           this.windowReady = true;
           this.hasEarlier = page.hasEarlier;
           this.loading = false;
-          this.paint(true);
+          this.mainTail = retained?.follow ?? true;
+          this.paint(this.mainTail, retained?.anchor);
+          this.sourceResetView = null;
         }
         this.paintUsers(true);
         this.stateChanged();
@@ -97,12 +104,15 @@ export async function sync(this: TimelineController, session: Session, externalS
         this.booted = true;
         // A user jump owns the reading window, even if the initial live-tail request finishes later.
         if (this.activeSequence === null) {
+          const retained = this.sourceResetView;
           this.window.replace(page.events);
           this.historyBefore = page.scanBefore === undefined ? null : { oldest: this.window.oldest, cursor: page.scanBefore };
           this.windowReady = true;
           this.hasEarlier = page.hasEarlier;
           this.loading = false;
-          this.paint(true);
+          this.mainTail = retained?.follow ?? true;
+          this.paint(this.mainTail, retained?.anchor);
+          this.sourceResetView = null;
         }
         this.stateChanged();
         this.fillViewport();
@@ -178,7 +188,7 @@ export async function sync(this: TimelineController, session: Session, externalS
   } catch (error) {
     if (this.active(version)) throw error;
   } finally {
-    if (this.active(version)) { this.busy = false; this.stateChanged(); }
+    if (this.active(version)) { this.busy = false; this.stateChanged(); this.messageRecovery.refresh(); }
   }
 }
 
@@ -190,7 +200,8 @@ export function historyPath(this: TimelineController, direction: Direction | nul
 }
 
 export async function loadHistory(this: TimelineController, direction: Direction | null, sequence?: number,
-  { follow = false, restoreSequence = null, readingAnchor }: { follow?: boolean; restoreSequence?: number | null; readingAnchor?: ReadingAnchor } = {}) {
+  { follow = false, restoreSequence = null, readingAnchor, recoverReply = false }:
+  { follow?: boolean; restoreSequence?: number | null; readingAnchor?: ReadingAnchor; recoverReply?: boolean } = {}) {
   if (!this.visible || !this.session || this.sourceUnavailable || this.filling || (sequence === undefined && (this.loading || !this.booted))) return;
   const version = this.version;
   const revision = ++this.historyRevision;
@@ -248,6 +259,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
     if (this.active(version) && revision === this.historyRevision && !cancelled(error)) {
       if (sequence !== undefined) {
         this.activate(restoreSequence);
+        if (recoverReply) this.mainTail = true;
         if (!this.windowReady && this.booted) {
           this.window.replace(this.live.entries);
           this.windowReady = true;

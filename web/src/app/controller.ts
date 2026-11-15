@@ -31,6 +31,7 @@ import { createAuth } from "./auth.ts";
 import { bindSidebarPreview } from "./sidebar-preview.ts";
 import { SessionToolsController } from "../features/session-tools/controller.ts";
 import { MessageImageReader } from "../features/timeline/message-image-cache.ts";
+import { createGlobalSearchActions } from "../features/global-search/actions.ts";
 import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-input.ts";
 import { renderRegistry } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
@@ -103,10 +104,11 @@ export function startApplication(): ApplicationActions {
     onStatus: (status) => {
       state.socketStatus = status;
       if (["disconnected", "connecting"].includes(status.state) && state.authenticated && !state.authenticating) {
+        timeline.setReconnecting(true);
         completions.tracker.clear();
         state.online = false;
         state.connectionMessage = "Reconnecting";
-      }
+      } else if (status.state === "connected" || !state.authenticated) timeline.setReconnecting(false);
       renderConnection();
       controls();
     },
@@ -130,6 +132,7 @@ export function startApplication(): ApplicationActions {
   const { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, openInspector,
+    openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     toggleFinishNotification: id => completions.toggle(id),
     persist: () => pageState?.schedule(),
   });
@@ -314,11 +317,9 @@ export function startApplication(): ApplicationActions {
   }
 
   function openInspector(id?: string) {
-    const fromToolbar = id === undefined;
     id ??= state.selection?.id;
     if (!id || !state.sessions.some(session => session.id === id)) { notify("This session is no longer available."); return; }
-    inspectorOpener = fromToolbar ? ui["inspector-toggle"] :
-      document.querySelector<HTMLElement>(`.session-card[data-session-id="${CSS.escape(id)}"]`);
+    inspectorOpener = ui["session-actions-toggle"];
     inspectorId = id;
     resetInspectorCopy();
     renderInspector();
@@ -506,6 +507,10 @@ export function startApplication(): ApplicationActions {
   function selectSession(id: string, restored?: Selection) {
     const session = state.sessions.find((item) => item.id === id);
     if (!session) { notify("That session is no longer available."); return; }
+    if (!restored) {
+      state.recentSessions = [id, ...state.recentSessions.filter(item => item !== id)].slice(0, 100);
+      pageState?.schedule();
+    }
     if (!restored && state.manualUnread.delete(id)) { rebuildInventory(); renderSessions(); pageState?.schedule(); }
     setPage("sessions", false);
     setView("sidebarPreview", false);
@@ -624,6 +629,7 @@ export function startApplication(): ApplicationActions {
       setView("signedIn", true);
       renderAuth();
       const selected = currentSession();
+      const timelineVersion = timeline.version;
       const reconcileDelivery = timeline.outbox.awaitingNative(selected ?? null);
       const release = reconcileDelivery ? timeline.publication.hold() : () => {};
       try {
@@ -635,10 +641,11 @@ export function startApplication(): ApplicationActions {
         if (refreshPending || reconcileDelivery) await refreshCommands(epoch, signal);
       } finally { release(); }
       if (timeline.moreSync) { state.syncQueued = true; state.syncEvents = true; }
+      if (refreshEvents && !state.syncEvents && !state.forceSessions && timeline.version === timelineVersion) timeline.setSyncPending(false);
       if (epoch !== state.epoch || signal.aborted) return;
       await pageState?.afterSync();
       markCurrentResponseRead();
-      if (state.page === "sessions" && state.viewVisible) await interactions.sync(signal);
+      if (state.page === "sessions" && state.viewVisible) void interactions.sync(signal);
       if (epoch !== state.epoch || signal.aborted) return;
       connection("Connected", "good");
       controls();
@@ -657,10 +664,11 @@ export function startApplication(): ApplicationActions {
   }
 
   function requestSync(change: SyncChange = {}, delay = 40) {
+    if (!state.authenticated) return;
     state.forceSessions ||= change.sessions === true;
     state.syncEvents ||= change.events === true;
     state.syncCommands ||= change.commands === true;
-    if (!state.authenticated) return;
+    if (state.syncEvents || state.forceSessions) timeline.setSyncPending(true);
     state.syncQueued = true;
     if (state.syncPromise || state.sending || state.timer) return;
     state.timer = setTimeout(() => {
@@ -762,11 +770,12 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+  return { images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
     setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
+    ...createGlobalSearchActions({ state, timeline, request, ui, currentSession }),
     teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField, cancelInterrupt, confirmInterrupt,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

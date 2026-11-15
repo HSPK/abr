@@ -149,8 +149,19 @@ for (const width of [1440, 390]) {
         const epoch = new URL(request.url()).searchParams.get("historyEpoch");
         if (epoch) epochs.add(epoch);
       });
+      let releaseReload, reloadEntered = false;
+      const reload = new Promise(resolve => { releaseReload = resolve; });
+      await page.route("**/api/sessions/**/bootstrap?*", async route => {
+        if (!new URL(route.request().url()).pathname.includes("payments")) return route.continue();
+        reloadEntered = true; await reload; await route.continue();
+      });
       await control(request, "native-history", { replace: true });
+      await expect.poll(() => reloadEntered).toBe(true);
       await expect(page.locator("#tool-dialog")).toBeHidden();
+      await expect(page.locator("#events")).toContainText("Retry strategy");
+      await expect(page.locator("#history-source-notice")).toBeHidden();
+      await expect(page.locator("#history-syncing")).toBeVisible();
+      releaseReload();
       await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
       await expect(page.locator("#events")).not.toContainText("Retry strategy");
       await expect(page.locator(".overview-marker")).toHaveCount(1);
@@ -162,6 +173,7 @@ for (const width of [1440, 390]) {
       expect(epochs.size).toBeGreaterThan(0);
       await page.screenshot({ path: info.outputPath("native-source-rewritten.png"), fullPage: true });
       expect((await control(request, "commands")).commands).toHaveLength(0);
+      releaseReload();
     });
   });
 }

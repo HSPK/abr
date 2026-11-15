@@ -1,7 +1,9 @@
 export async function openUserIndex(page) {
   if (await page.locator("#user-index-panel").isHidden()) {
-    if (!await page.locator("#user-index-toggle").isVisible()) await page.locator("#sessions-tab").click();
-    await page.locator("#user-index-toggle").click();
+    if (await page.locator("#sessions-page").isHidden() || await page.locator("#sessions-tab").getAttribute("aria-expanded") === "true") {
+      await page.locator("#sessions-tab").click();
+    }
+    await page.locator("#user-overview").press("ArrowRight");
   }
 }
 

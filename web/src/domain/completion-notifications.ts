@@ -7,7 +7,7 @@ export const completionNoticeSchema = z.object({
 }).strict();
 export type CompletionNotice = z.infer<typeof completionNoticeSchema>;
 interface Observation { generation: string; connected: boolean; working: boolean; watching: boolean }
-const working = (session: Session) => session.activity === "running" && !session.pendingInteractions;
+const working = (session: Session) => ["running", "waiting"].includes(session.activity) && !session.pendingInteractions;
 export class CompletionTracker {
   private previous = new Map<string, Observation>();
   clear() { this.previous.clear(); }

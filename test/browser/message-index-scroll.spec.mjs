@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { chromium, test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function setup(page, request, turns = 1500) {
@@ -12,7 +12,24 @@ async function setup(page, request, turns = 1500) {
 }
 async function openAt(page, ordinal, total) {
   const rail = page.locator("#user-overview"), bounds = await rail.boundingBox();
-  const y = total <= 1 ? bounds.height / 2 : (ordinal - 1) * bounds.height / (total - 1);
+  const y = await rail.evaluate((rail, { ordinal, total }) => {
+    const rect = rail.getBoundingClientRect();
+    const markers = [...rail.querySelectorAll(".overview-marker[data-start]")];
+    const center = marker => {
+      const box = marker.getBoundingClientRect();
+      return box.top + box.height / 2 - rect.top;
+    };
+    if (markers.length > 1) {
+      if (ordinal <= Number(markers[0].dataset.start)) return center(markers[0]);
+      for (let index = 1; index < markers.length; index++) {
+        const previous = markers[index - 1], next = markers[index];
+        const start = Number(previous.dataset.start), end = Number(next.dataset.start);
+        if (ordinal <= end) return center(previous) + (ordinal - start) * (center(next) - center(previous)) / (end - start);
+      }
+      return center(markers.at(-1));
+    }
+    return total <= 1 ? rect.height / 2 : (ordinal - 1) * rect.height / (total - 1);
+  }, { ordinal, total });
   await rail.evaluate(node => node.addEventListener("pointerup", () => {
     window.__indexTarget = Number(node.getAttribute("aria-valuenow"));
   }, { once: true }));
@@ -76,6 +93,39 @@ test("bar clicks place first, boundary and last messages at the top even in a sh
     expect(Math.abs((await firstVisible(page)).top)).toBeLessThan(2);
     await page.locator("#user-index-close").click();
   }
+});
+
+test.describe("high-density message index", () => {
+  for (const width of [1440, 390]) test(`opening the index near its end stays still at ${width}px`, async ({ request, baseURL }) => {
+    const browser = await chromium.launch({ args: ["--force-device-scale-factor=2"] });
+    try {
+      const page = await browser.newPage({ baseURL, viewport: { width, height: 900 }, deviceScaleFactor: 2 });
+      const total = 100;
+      await setup(page, request, total);
+      for (const ordinal of [total - 1, total]) {
+        await openAt(page, ordinal, total);
+        await expect.poll(async () => (await firstVisible(page))?.ordinal).toBe(ordinal);
+        const samples = await page.evaluate(async ordinal => {
+          const list = document.getElementById("user-message-markers"), panel = document.getElementById("user-index-panel");
+          const samples = [];
+          for (let frame = 0; frame < 90; frame++) {
+            await new Promise(requestAnimationFrame);
+            const row = list.querySelector(`.message-marker[data-user-ordinal="${ordinal}"]`);
+            samples.push({ panelTop: panel.getBoundingClientRect().top, rowTop: row?.getBoundingClientRect().top,
+              top: list.scrollTop, height: list.clientHeight, scrollHeight: list.scrollHeight });
+          }
+          return samples;
+        }, ordinal);
+        expect(samples.every(sample => sample.rowTop !== undefined)).toBe(true);
+        for (const key of ["panelTop", "rowTop", "top", "scrollHeight"]) {
+          const values = samples.map(sample => sample[key]);
+          expect(Math.max(...values) - Math.min(...values), `${key}: ${JSON.stringify(samples.filter((_, index) => index % 15 === 0))}`).toBeLessThan(2);
+        }
+        expect(Math.abs((await firstVisible(page)).top)).toBeLessThan(2);
+        await page.locator("#user-index-close").click();
+      }
+    } finally { await browser.close(); }
+  });
 });
 
 test("search results also scroll continuously and ignore a previous query's delayed page", async ({ page, request }) => {

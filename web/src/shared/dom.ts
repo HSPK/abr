@@ -39,6 +39,7 @@ export interface UIElements {
   "sessions-tab": HTMLButtonElement;
   "machines-tab": HTMLButtonElement;
   "workspace-menu-toggle": HTMLButtonElement;
+  "session-actions-toggle": HTMLButtonElement;
   "filter-toggle": HTMLButtonElement;
   "clear-status-filter": HTMLButtonElement;
   "clear-machine-filter": HTMLButtonElement;
@@ -60,8 +61,6 @@ export interface UIElements {
   "confirm-interrupt": HTMLButtonElement;
   "inspector-close": HTMLButtonElement;
   "signout-retry": HTMLButtonElement;
-  "inspector-toggle": HTMLButtonElement;
-  "user-index-toggle": HTMLButtonElement;
   "theme-toggle": HTMLButtonElement;
   "tool-dialog-close": HTMLButtonElement;
   "tool-find-close": HTMLButtonElement;

@@ -73,7 +73,8 @@ for (const id of [MACHINE, OTHER_MACHINE]) {
   await mkdir(join(root, "src", "nested", "deeper"), { recursive: true });
   await writeFile(join(root, "src", "nested", "deeper", "leaf.txt"), "Deep file preview");
   await writeFile(join(root, "src", "search.ts"), Array.from({ length: 1600 }, (_, index) =>
-    index === 1233 ? "export const message = 'rg-target-needle';" : `// source line ${index + 1}`).join("\n"));
+    index === 0 ? "export const visibleMessage = 'syntax-highlight';" :
+      index === 1233 ? "export const message = 'rg-target-needle';" : `// source line ${index + 1}`).join("\n"));
   await mkdir(join(root, "assets"), { recursive: true });
   await writeFile(join(root, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#185aa0"/></svg>');
   await writeFile(join(root, "assets", "colors.css"), "#report-title{color:rgb(24,90,160)}");
@@ -577,11 +578,26 @@ const control = createServer((request, response) => {
         `${body.prefix ?? "New event"} ${i}`, body.data ?? {});
       journal.addEvents(eventBatch);
       eventBatch = null;
+    } else if (request.url === "/reply-recovery") {
+      const session = service.store.getSession(PAYMENTS), messageId = randomUUID(), replyId = randomUUID(), commandId = randomUUID();
+      const entry = (type, data, id = randomUUID()) => ({ id, sessionId: session.id, generation: session.generation,
+        type, timestamp: new Date().toISOString(), data });
+      journal.addEvents([
+        entry("user.message", { content: "Create the worktree once", messageId }),
+        entry("assistant.message", { content: `${"Native recorded answer. ".repeat(400)}Recovered worktree reply end.`, phase: "final_answer" }, replyId),
+        ...Array.from({ length: body.trailing ?? 0 }, (_, index) => entry("tool.execution_start",
+          { toolName: "view", toolCallId: `recovery-tool-${index}` })),
+      ]);
+      await service.store.addCommand({ id: commandId, sessionId: session.id, generation: session.generation,
+        kind: "prompt", text: "Create the worktree once" }, { commandId, sessionId: session.id, generation: session.generation,
+        status: "accepted", messageId });
+      putSession({ ...session, pid: undefined, title: "Create Worktree for rlb-patch-data", activity: "idle", lastResponse: { id: replyId, completed: true } });
     } else if (request.url === "/native-history") {
       const id = body.id ?? PAYMENTS;
       if (!service.store.getSession(id)) throw new Error("Unknown fixture history source");
       if (body.unavailable === true) unavailableHistory.set(id, body.reason ?? "Copilot native history is unavailable in this fixture.");
       else if (body.unavailable === false) unavailableHistory.delete(id);
+      if (body.rotate === true) historyEpoch = randomUUID();
       if (body.replace === true) {
         journal.close();
         journal = new BridgeStore(":memory:");

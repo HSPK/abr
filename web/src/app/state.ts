@@ -2,7 +2,7 @@ import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 
 export type WorkspacePage = "notifications" | "sessions" | "machines" | "settings";
-export type SessionPanelKind = "" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
+export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface SessionRow {
   id: string;
   generation: string;

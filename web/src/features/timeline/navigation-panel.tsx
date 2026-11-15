@@ -19,7 +19,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
     <div id="user-overview" class="user-overview" role="slider" tabIndex={0} aria-label="Conversation overview"
       aria-orientation="vertical" aria-valuemin={1} aria-valuemax={Math.max(1, nav.total ?? 1)}
       aria-valuenow={ordinal()} aria-valuetext={description()} aria-disabled={nav.total === 0}
-      aria-controls="events" aria-describedby="user-overview-help"
+      aria-controls="events user-index-panel" aria-describedby="user-overview-help" aria-keyshortcuts="ArrowRight" aria-haspopup="dialog"
       onPointerDown={event => props.actions().pointerDown(event)}
       onPointerMove={event => props.actions().pointerMove(event)}
       onPointerUp={event => props.actions().pointerUp(event)}
@@ -29,7 +29,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
       onBlur={() => props.actions().pointerLeave()}
       onKeyDown={event => props.actions().keyDown(event)}>
       <For each={nav.buckets}>{bucket =>
-        <span class="overview-marker" aria-hidden="true" style={{ top: `${bucket.position}%` }}
+        <span class="overview-marker" aria-hidden="true" style={{ top: `calc(50% + ${bucket.position}px)` }}
           data-start={bucket.start} data-end={bucket.end}
           data-current={current()?.start === bucket.start}
           data-preview={nav.previewOrdinal !== null && nav.previewOrdinal >= bucket.start && nav.previewOrdinal <= bucket.end} />
@@ -37,7 +37,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
       <Show when={nav.loading && nav.total === null}><span class="overview-loading" aria-hidden="true" /></Show>
       <Show when={!nav.loading && nav.total === null}><span class="overview-marker overview-placeholder" aria-hidden="true" /></Show>
     </div>
-    <span id="user-overview-help" class="visually-hidden">Arrow keys preview messages. Enter jumps. Drag to preview, then release to jump. Click to open the message list at that question. Scroll the list in either direction for more messages.</span>
+    <span id="user-overview-help" class="visually-hidden">Up and down arrows preview messages. Enter jumps. Right arrow opens the message list. Drag to preview, then release to jump. Click to open the message list at that question. Scroll the list in either direction for more messages.</span>
     <div id="user-index-panel" class="user-index-panel" hidden={!nav.open} role="dialog" aria-modal="false" aria-labelledby="user-index-heading">
       <div class="user-index-heading"><h2 id="user-index-heading">Messages</h2>
         <span class="navigation-summary">{range()}</span>

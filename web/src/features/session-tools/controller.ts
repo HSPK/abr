@@ -13,10 +13,10 @@ const slots = (): Record<InspectionKind, Slot> => ({
   todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(),
 });
 export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | "" {
-  return panel === "agents" ? "tasks" : panel === "memory" ? "" : panel;
+  return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" ? "" : panel;
 }
 export const [sessionToolsView, setTools] = createStore({
-  binding: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 480, overlay: false,
+  binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, overlay: false,
   slots: slots(),
 });
 export class SessionToolsController {
@@ -46,10 +46,10 @@ export class SessionToolsController {
     if (binding !== sessionToolsView.binding) {
       this.clear();
       setView("usagePage", "summary");
-      setTools("binding", binding);
     }
     this.session = session;
     this.ready = ready;
+    setTools({ binding, machineId: session?.machineId ?? "", root: session?.cwd ?? "" });
     setTools("online", Boolean(session?.connected && ready));
     setTools("available", reconcile(session?.capabilities.inspection ?? []));
     this.sync();
@@ -68,7 +68,7 @@ export class SessionToolsController {
     const grid = document.querySelector<HTMLElement>(".operation-grid");
     if (!grid?.clientWidth) return;
     const overlay = view.compact || grid.clientWidth <= 620;
-    const max = Math.max(220, Math.min(480, overlay ? grid.clientWidth : grid.clientWidth - 332));
+    const max = Math.max(220, Math.min(720, overlay ? grid.clientWidth : grid.clientWidth - 360));
     const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (overlay ? 320 : 300)));
     setTools({ width, maxWidth: max, overlay });
     const root = document.documentElement, value = `${width}px`;
@@ -137,6 +137,6 @@ export class SessionToolsController {
     for (const controller of this.pending.values()) controller.abort();
     this.pending.clear(); this.nextRead.clear(); this.failures.clear();
     this.session = null; this.ready = false;
-    setTools({ binding: "", available: [], online: false, slots: slots() });
+    setTools({ binding: "", machineId: "", root: "", available: [], online: false, slots: slots() });
   }
 }

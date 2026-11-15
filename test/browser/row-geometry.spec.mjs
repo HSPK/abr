@@ -69,6 +69,13 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#history-loading")).toHaveAttribute("data-edge", "older");
       await expect(page.locator("#history-loading")).toBeVisible();
       await expect(page.locator("#history-loading")).toHaveText("Loading earlier messages…");
+      await expect(page.locator("#history-loading span")).toHaveCSS("clip-path", "inset(50%)");
+      await expect(page.locator("#history-loading span")).toHaveCSS("width", "1px");
+      const spinner = await page.locator("#history-loading").evaluate(element => {
+        const style = getComputedStyle(element, "::before");
+        return { width: style.width, height: style.height, animation: style.animationName };
+      });
+      expect(spinner).toEqual({ width: "10px", height: "10px", animation: "running-orbit" });
       await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
       const waiting = await viewport.evaluate((element) => {
         const tool = element.querySelector(".tool-call"), badge = tool.querySelector(".tool-badge");

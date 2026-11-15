@@ -21,7 +21,6 @@ export interface TimelineUI {
   "user-overview": HTMLElement;
   "user-index-panel": HTMLElement;
   "user-index-search": HTMLInputElement;
-  "user-index-toggle": HTMLButtonElement;
   "user-index-close": HTMLButtonElement;
   "user-message-preview": HTMLElement;
   "user-preview-time": HTMLElement;
@@ -83,7 +82,15 @@ export interface SyncPage extends HistorySource {
   users: UserPage;
   highWatermark?: number;
 }
-export interface MessageDetail extends HistorySource { event?: BridgeEvent; error?: string; loading?: boolean }
+export interface MessageDetail extends HistorySource {
+  event?: BridgeEvent;
+  sequence?: number;
+  error?: string;
+  loading?: boolean;
+  failures?: number;
+  retryAt?: number;
+  sourceMissing?: boolean;
+}
 export interface ToolDetailResponse extends HistorySource { status: string; tool?: ToolView; error?: string }
 export interface ToolDetail {
   revision: string;
@@ -138,6 +145,7 @@ export interface TimelineState {
   list: VirtualList<TimelineItem>;
   userList: VirtualList<UserMessageItem>;
   busy: boolean;
+  syncPending: boolean;
   loading: boolean;
   filling: boolean;
   booted: boolean;

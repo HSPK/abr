@@ -8,6 +8,7 @@ import { MachineFileSearch } from "./machine-file-search.js";
 import { MachineTerminal, type OutputChannel } from "./machine-terminal.js";
 import type { TerminalControl, TerminalSink } from "./machine-terminal-protocol.js";
 import type { SessionLauncher } from "./session-launcher.js";
+import { gitLines, gitStatus } from "./machine-git.js";
 
 const TERMINAL_LIMIT = 8;
 export class MachineWorkspace {
@@ -112,6 +113,15 @@ export class MachineWorkspace {
     if (operation === "file-serve") return this.files.serve(query);
     if (operation === "file-window") return this.files.file(query.path, query.line);
     if (operation === "file-capabilities") return { operation, search: this.canSearch, assets: true, lineWindows: true, fileServing: true };
+    if (operation === "git-status") {
+      const cwd = await this.files.resolveWorkspace(query.path);
+      return { operation, ...await gitStatus(cwd) };
+    }
+    if (operation === "git-lines") {
+      const cwd = await this.files.resolveWorkspace(query.cwd);
+      const path = await this.files.resolve(query.path);
+      return { operation, path, lines: await gitLines(cwd, path) };
+    }
     if (operation === "asset") return this.files.asset(query.root, query.base, query.url);
     if (operation === "search-cancel") return this.search.cancel(query.id);
     if (operation === "search") {

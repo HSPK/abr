@@ -6,12 +6,64 @@ import { dirname, join, parse } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import WebSocket from "ws";
 import { MachineWorkspace } from "../machine-workspace.js";
 import { startDaemon } from "../daemon.js";
 import { startServer } from "../server.js";
 import type { WorkspaceQuery, WorkspaceReply } from "../machine-workspace-protocol.js";
 import type { TerminalEvent, TerminalSink } from "../machine-terminal-protocol.js";
+
+const exec = promisify(execFile);
+
+test("machine workspace reports bounded Git status for a session repository", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-git-status-"));
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => { workspace.close(); await rm(root, { recursive: true, force: true }); });
+  await exec("git", ["init", "-q", root]);
+  await exec("git", ["-C", root, "config", "user.email", "abr@example.invalid"]);
+  await exec("git", ["-C", root, "config", "user.name", "abr test"]);
+  await writeFile(join(root, "tracked.txt"), "before\n");
+  await exec("git", ["-C", root, "add", "tracked.txt"]);
+  await exec("git", ["-C", root, "commit", "-qm", "initial"]);
+  await writeFile(join(root, "tracked.txt"), "after\n");
+  await writeFile(join(root, "new.txt"), "new\n");
+  const reply = await workspace.run({ operation: "git-status", path: root });
+  assert.equal(reply.operation, "git-status");
+  if (reply.operation !== "git-status") return;
+  assert.equal(reply.root, await realpath(root));
+  assert.deepEqual(reply.entries.map(entry => [entry.path.slice(reply.root.length + 1), entry.status, entry.untracked]).sort(), [
+    ["new.txt", "?", true],
+    ["tracked.txt", "M", false],
+  ]);
+});
+
+test("machine workspace reports staged and unstaged Git line ranges", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-git-lines-"));
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => { workspace.close(); await rm(root, { recursive: true, force: true }); });
+  await exec("git", ["init", "-q", root]);
+  await exec("git", ["-C", root, "config", "user.email", "abr@example.invalid"]);
+  await exec("git", ["-C", root, "config", "user.name", "abr test"]);
+  const path = join(root, "tracked.txt");
+  await writeFile(path, "one\ntwo\nthree\nfour\n");
+  await exec("git", ["-C", root, "add", "tracked.txt"]);
+  await exec("git", ["-C", root, "commit", "-qm", "initial"]);
+  await writeFile(path, "one staged\ntwo\nthree\nfour\nadded\n");
+  await exec("git", ["-C", root, "add", "tracked.txt"]);
+  await writeFile(path, "one staged\ntwo\nfour\nadded\nunstaged\n");
+  const reply = await workspace.run({ operation: "git-lines", cwd: root, path });
+  assert.equal(reply.operation, "git-lines");
+  if (reply.operation !== "git-lines") return;
+  assert.equal(reply.path, await realpath(path));
+  assert.deepEqual(reply.lines, [
+    { start: 1, end: 1, status: "modified" },
+    { start: 2, end: 2, status: "deleted" },
+    { start: 4, end: 4, status: "added" },
+    { start: 5, end: 5, status: "added" },
+  ]);
+});
 
 test("machine browsing is read-only and bounded but not restricted to its default directory", async context => {
   const home = await mkdtemp(join(tmpdir(), "abr-workspace-"));

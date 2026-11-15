@@ -34,6 +34,7 @@ interface SessionActionsContext {
   renderTarget: () => void;
   selectSession: (id: string) => void;
   openInspector: (id?: string) => void;
+  openSessionFiles: (id: string) => void;
   showSessions: () => void;
   setPage: (page: Page, focus?: boolean) => void;
   manualRefresh: (change: SyncChange) => void;
@@ -43,7 +44,7 @@ interface SessionActionsContext {
 
 export function createSessionActions(context: SessionActionsContext) {
   const toggleFinishNotification = context.toggleFinishNotification;
-  const { state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, persist } = context;
+  const { state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
   let modelTarget: SessionTarget | null = null;
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
@@ -198,6 +199,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
     else if (action === "open" && context.kind === "session") selectSession(context.id);
+    else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
     else if (action === "info" && context.kind === "session") openInspector(context.id);
     else if (action === "restart" && context.kind === "session") sessionRestart.open(context);
     else if (action === "fork" && context.kind === "session") {

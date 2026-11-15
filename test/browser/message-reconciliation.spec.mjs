@@ -49,7 +49,8 @@ async function assertUnmatched(page, command, status) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { deferCommands: true }); });
 
-for (const status of ["accepted", "completed"]) test(`${status} without an SDK message ID keeps a normal user message marked Sent`, async ({ page, request }, info) => {
+for (const activity of ["running", "idle"]) for (const status of ["accepted", "completed"]) test(`${status} without an SDK message ID keeps a ${activity} session's user message marked Sent`, async ({ page, request }, info) => {
+  await control(request, "session", { id: PAYMENTS, patch: { activity } });
   await login(page);
   const text = `Keep the ${status} input until native history arrives`;
   const command = await send(page, request, text);

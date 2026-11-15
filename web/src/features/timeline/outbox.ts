@@ -31,7 +31,7 @@ export class Outbox {
     rememberOutgoingImages(command.id, command.attachments ?? []);
     this.entries.set(command.id, { command: { ...command, attachments: undefined }, attachmentCount: command.attachments?.length ?? 0, timestamp: new Date().toISOString(), status: "sending",
       images: (command.attachments ?? []).map((image, index) => ({ index, name: image.name ?? `Image ${index + 1}`, mimeType: image.mimeType })),
-      pending: session.activity === "running" || command.mode === "enqueue", user: session.user,
+      pending: ["running", "waiting"].includes(session.activity) || command.mode === "enqueue", user: session.user,
       nativeCursor, nativeEpoch, identityUnavailable: false });
   }
   update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}) {
@@ -40,8 +40,7 @@ export class Outbox {
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
     if (result.messageId) item.messageId = result.messageId;
-    if ((item.messageId && this.observed.peek(this.identity(item.command.sessionId, item.messageId))) ||
-        (!item.pending && !item.messageId && (status === "accepted" || status === "completed"))) this.entries.delete(id);
+    if (item.messageId && this.observed.peek(this.identity(item.command.sessionId, item.messageId))) this.entries.delete(id);
   }
   private followsSubmission(item: LocalPrompt, entry: TimelineEntry, epoch: string | null) {
     return item.command.sessionId === entry.event.sessionId && (epoch !== item.nativeEpoch || entry.sequence > item.nativeCursor);
@@ -88,8 +87,7 @@ export class Outbox {
   }
   project(session: Session | null): TimelineItem[] {
     if (!session) return [];
-    return [...this.entries.values()].filter(item => item.command.sessionId === session.id && item.command.generation === session.generation &&
-      (item.pending || item.status !== "completed" && item.status !== "accepted"))
+    return [...this.entries.values()].filter(item => item.command.sessionId === session.id && item.command.generation === session.generation)
       .map((item, index) => {
         const status = item.status === "delivery_unknown" ? "Delivery unconfirmed"
           : item.status === "accepted" || item.status === "completed" ? "Sent"

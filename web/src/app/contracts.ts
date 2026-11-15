@@ -2,8 +2,15 @@ import type { ContextAction, ContextTarget } from "./context-types.ts";
 import type { PendingInteraction, InteractionResponse } from "../../../src/interaction-protocol.ts";
 import type { UserNavigationActions } from "../features/timeline/navigation-model.ts";
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/machine-workspace-protocol.ts";
+import type { NavigationEntry } from "../../../src/navigation-protocol.ts";
+
+export interface GlobalSessionResult {
+  id: string; title: string; project: string; machine: string; status: string;
+}
+export interface GlobalCommandResult { name: string; description: string; usage: string }
 
 export interface ApplicationActions {
+  notify(message: string): void;
   refreshModels(): Promise<void>;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
   closeSettings(): void;
@@ -38,4 +45,9 @@ export interface ApplicationActions {
   confirmInterrupt(): void;
   respondToInteraction(request: PendingInteraction, response: InteractionResponse): Promise<void>;
   refreshInteractions(): Promise<void>;
+  globalSessions(query: string): GlobalSessionResult[];
+  globalMessages(query: string, signal?: AbortSignal): Promise<NavigationEntry[]>;
+  globalCommands(query: string): GlobalCommandResult[];
+  openGlobalMessage(sequence: number): void;
+  useGlobalCommand(usage: string): void;
 }

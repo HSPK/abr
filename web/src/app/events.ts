@@ -120,7 +120,6 @@ export function bindEvents(context: EventContext) {
     event.preventDefault();
     navigate(pageFor(pageTabs[next]), true);
   });
-  ui["inspector-toggle"].addEventListener("click", () => openInspector());
   ui.message.addEventListener("input", () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); });
   ui["message-form"].addEventListener("submit", (event) => {
     event.preventDefault();
@@ -150,7 +149,6 @@ export function bindEvents(context: EventContext) {
     closeDialog("interrupt-dialog");
     void sendCommand("interrupt", expected);
   }
-  ui["user-index-toggle"].addEventListener("click", () => { layout.close(); setSidebar(false); });
   ui["workspace-menu-toggle"].addEventListener("click", () => setPage("settings"));
   ui.app.addEventListener("click", (event) => { if (mobile.matches && state.sidebarOpen && event.target instanceof Element && !event.target.closest("#session-panel,#navigation-rail")) setSidebar(false); });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));

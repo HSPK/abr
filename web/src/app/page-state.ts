@@ -5,6 +5,7 @@ import type { InputComposer } from "../features/composer/controller.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { view, setView } from "./state.ts";
 import { PageStateStorage, type SavedPageState } from "./page-state-storage.ts";
+import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
 
 interface PageStateOptions {
   state: RuntimeState;
@@ -40,6 +41,7 @@ export class PageState {
     this.storage = new PageStateStorage(() => window.sessionStorage, options.notify);
     for (const event of ["input", "change", "click", "keydown", "pointerup"]) document.addEventListener(event, () => this.schedule(), true);
     document.addEventListener("abr:layout", () => this.schedule());
+    document.addEventListener("abr:page-state", () => this.schedule());
     document.addEventListener("scroll", () => this.schedule(), true);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
     for (const event of ["wheel", "pointerdown", "keydown"]) options.ui.events.addEventListener(event, () => {
@@ -57,6 +59,8 @@ export class PageState {
     this.saved = this.storage.read(scope);
     this.options.state.readResponses = new Map(this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.saved?.manualUnread ?? []);
+    this.options.state.recentSessions = this.saved?.recentSessions ?? [];
+    restoreSessionFileStates(this.saved?.sessionFileStates ?? []);
     this.options.state.completionNotices = this.saved?.completionNotices ?? [];
     this.previous = this.saved;
     this.reading = this.saved?.reading ?? null;
@@ -188,6 +192,8 @@ export class PageState {
       }),
       readResponses: [...state.readResponses],
       manualUnread: [...state.manualUnread],
+      recentSessions: state.recentSessions,
+      sessionFileStates: savedSessionFileStates(),
       completionNotices: state.completionNotices,
       sessionPanel: view.sessionPanel, sessionPanelWidth: view.sessionPanelWidth,
       page: state.page, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,

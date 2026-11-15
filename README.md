@@ -118,12 +118,87 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   Enable **Notify when finish** in a session's menu for continuous Working → Idle
   alerts while abr is open. Click a notification to open its session.
 - Use `abr session list`, `abr session info <session>` or `abr session send
-  <session> "message"` from the CLI. See `abr --help` for more commands.
+  <session> "message"` from the CLI. Session targets accept a native ID or unique
+  full-ID match; ambiguous targets fail without sending anything.
+- Create/fork background sessions, inspect live session data and manage machine
+  files from the same CLI (examples below). Machine targets accept a full ID,
+  exact hostname or unique ID match, including machines with no sessions.
 - `server run` and `daemon run` stay in the foreground. Existing systemd user units
   support commands such as `abr server restart` and `abr daemon status`, plus
   `start`/`stop`. These do not install units; put persistent runtime flags in the unit.
 - Daemon restart ends independent machine terminals, not tmux background sessions.
   Server restart disconnects Teams; reconnect it explicitly.
+
+```sh
+abr machine list
+abr session launch capabilities <machine>
+abr session create <machine> --cwd /path/to/project --json
+abr session fork <session> --launcher tmux
+abr session launch settings <machine>
+abr session launch settings <machine> --revision 0 --tmux-mode shared \
+  --tmux-socket work --tmux-session agents
+abr session launch herdr-sessions <machine>
+abr session launch herdr-workspaces <machine> --herdr-session ""
+abr session create <machine> --launcher herdr --herdr-session "" \
+  --herdr-new-space Research --herdr-tab Agent
+abr session history <session> --tail --limit 50
+abr session search <session> "deployment"
+abr session inspect <session> models
+abr session requests <session> --json
+abr session respond <session> <request-id> --fingerprint <hash> \
+  --response '{"action":"allow_once"}'
+abr session annotations <session>
+abr session annotations <session> --revision 0 --name Research --tags work,review
+abr session star <session>
+abr session stars
+abr session receipt <command-uuid> --json
+abr machine workspace info <machine>
+abr machine file list <machine> --path /path/to/project
+abr machine file read <machine> /path/to/project/README.md
+abr machine file search <machine> "TODO" --path /path/to/project
+abr machine file download <machine> /path/to/report.pdf --output ./report.pdf
+abr machine terminal open <machine> --cwd /path/to/project
+abr machine terminal list <machine>
+abr machine terminal close <machine> <terminal-uuid>
+abr conn teams accounts
+abr conn teams connect <session> --account <account-id>
+abr conn teams status
+abr conn teams disconnect
+```
+
+Resource groups accept `--server <url>`, `--token-file <path>` and `--local`
+(Teams is server-only). Every new command supports `--json`; see each command's
+`--help` for paging, launcher and validation options. History and file listing
+return one bounded page with continuation/epoch metadata, never silently fetch
+everything. Launch and delivery receipts are not task completion; no mutation
+retries automatically, including after an unconfirmed network outcome. Launches
+return native and full session identities, but never print attach shell commands.
+Independent terminal interaction remains in the browser.
+
+See the [API/CLI capability matrix](docs/cli-api-coverage.md) for all exposed
+operations and intentionally internal/browser-only endpoints.
+
+### Recorded reply recovery
+
+An accepted command receipt confirms delivery, not completion. If a reply cannot
+be displayed, select its session in abr: opening or refreshing reads Copilot's
+authoritative native history, including a recorded last reply outside the initial
+tail. Temporary history/RPC and message-body failures retry reads with bounded
+backoff; reconnecting resumes them automatically. Old generations and native
+epochs are rejected rather than mixed, and active historical reading is preserved.
+These paths never resend a prompt, replay a command, or change its receipt.
+
+If both the native directory and session process are confirmed missing, abr
+explains that the recorded reply requires restoring that history; a receipt alone
+cannot reconstruct its body. **Reload** retries history reads, not delivery.
+CLI inspection is also read-only:
+
+```sh
+abr session info <session> --json
+abr session history <session> --tail --json
+abr session event <session> <native-reply-event-id> --json
+abr session receipt <command-uuid> --json
+```
 
 ## Development
 

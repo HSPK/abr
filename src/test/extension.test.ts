@@ -221,6 +221,22 @@ test("foreground idle clears working while background tasks survive and continua
     "Foreground idle must not fabricate completion of background work");
 });
 
+test("foreground idle reports waiting while background shells remain and idle only after they settle", async context => {
+  let tasks = [{ id: "shell-1", type: "shell", status: "running" }];
+  const f = await fixture(context, {}, session => {
+    session.rpc = { tasks: { list: async () => ({ tasks }) } };
+  });
+  f.session.emit("assistant.turn_start", { turnId: "foreground" });
+  f.session.emit("assistant.idle", {});
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "waiting"), Boolean);
+  assert.equal(f.bridge.registration.activity, "waiting");
+  tasks = [{ id: "shell-1", type: "shell", status: "completed" }];
+  f.session.emit("session.background_tasks_changed", {});
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "idle"), Boolean);
+  assert.equal(f.bridge.registration.activity, "idle");
+  assert.ok(!f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.background_tasks_changed"));
+});
+
 test("native task completion emits a lightweight assistant reply hint without copying the summary", async context => {
   const f = await fixture(context);
   const event = f.session.emit("session.task_complete", { summary: "PRIVATE_SUMMARY_BODY", success: true });
@@ -467,7 +483,7 @@ test("installed entrypoint joins when imported by a host bootstrap rather than e
   });
   const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
   assert.equal(sessions[0]?.nativeSessionId, "host-bootstrap-fixture", diagnostics);
-  assert.equal(sessions[0]?.extensionVersion, "0.1.14");
+  assert.equal(sessions[0]?.extensionVersion, "0.1.15");
 });
 
 test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
@@ -1548,7 +1564,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.14");
+  assert.equal(registered.extensionVersion, "0.1.15");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1561,7 +1577,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.14");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.15");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

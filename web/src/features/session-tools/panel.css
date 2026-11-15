@@ -27,11 +27,53 @@
 [data-progress="running"] > summary .session-tool-dot { background: light-dark(#b8860b, #d6aa40); border-color: light-dark(#b8860b, #d6aa40); }
 [data-progress="failed"] > summary .session-tool-dot { background: #d34b42; border-color: #d34b42; }
 .session-tool-row pre { margin: 0; padding: 4px 12px 12px 23px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; }
-.session-tools-resize { position: absolute; left: -7px; top: 8px; bottom: 8px; width: 12px; cursor: col-resize; touch-action: none; z-index: 20; }
+.session-tools-resize { position: absolute; left: calc(-1 * var(--canvas-gap)); top: 8px; bottom: 8px; width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 20; }
 .session-tools-resize::after { content: ""; position: absolute; top: calc(50% - 12px); left: calc(50% - 1.5px); width: 3px; height: 24px; border-radius: 999px; background: transparent; }
 .session-tools-resize:hover::after, .session-tools-resize:focus-visible::after, .session-tools-resizing .session-tools-resize::after { background: var(--muted); }
 .session-tools-resizing, .session-tools-resizing * { cursor: col-resize !important; user-select: none; }
 .session-tools-backdrop { display: none; }
+.session-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.session-files-branch { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font: 10px var(--mono); text-align: right; }
+.session-files-folder { flex: 0 0 auto; }
+.session-files-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.session-files-status-host { order: 1; flex: 0 0 auto; min-width: 0; }
+.session-files-status-host .file-document-footer { width: 100%; }
+.session-files-list { position: relative; display: flex; flex-direction: column; flex: 0 0 var(--session-file-list-width, 260px); min-width: 0; min-height: 0; border-right: 1px solid var(--line); overflow: visible; }
+.session-files-list > :not(.pane-resize) { min-width: 0; }
+.session-files-list > .file-tree-scroll { flex: 1; }
+.session-files-preview { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.session-change-list { flex: 1; min-height: 0; overflow: auto; padding: 4px; }
+.session-change-row { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 34px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; }
+.session-change-row:hover, .session-change-row:focus-visible, .session-change-row[aria-pressed="true"] { background: var(--hover); outline: none; }
+.session-change-row > .ui-icon { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted); }
+.session-change-row > span { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.session-change-row strong, .session-change-row small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.session-change-row strong { font-size: 12px; font-weight: 400; }
+.session-change-row small { color: var(--muted); font-size: 9px; }
+.session-change-row abbr, .file-tree-status { flex: 0 0 auto; color: light-dark(#9a6700, #e2c08d); font: 600 10px var(--mono); text-decoration: none; }
+.session-change-row[data-git-status="A"] abbr, .session-change-row[data-git-status="?"] abbr, .session-change-row[data-git-status="U"] abbr,
+.session-change-row[data-git-status="A"] strong, .session-change-row[data-git-status="?"] strong, .session-change-row[data-git-status="U"] strong,
+.file-tree-row:has(.file-tree-status[data-git-status="A"]) .file-tree-name,
+.file-tree-row:has(.file-tree-status[data-git-status="?"]) .file-tree-name,
+.file-tree-row:has(.file-tree-status[data-git-status="U"]) .file-tree-name,
+.file-tree-status[data-git-status="A"], .file-tree-status[data-git-status="?"], .file-tree-status[data-git-status="U"] { color: light-dark(#257a3e, #73c991); }
+.session-change-row[data-git-status="D"] abbr, .session-change-row[data-git-status="D"] strong,
+.file-tree-row:has(.file-tree-status[data-git-status="D"]) .file-tree-name,
+.file-tree-status[data-git-status="D"] { color: light-dark(#b42318, #f48771); }
+.session-change-row[data-git-status="R"] abbr, .session-change-row[data-git-status="R"] strong,
+.file-tree-row:has(.file-tree-status[data-git-status="R"]) .file-tree-name,
+.file-tree-status[data-git-status="R"] { color: light-dark(#6456b7, #b4a0ff); }
+.session-change-row[data-git-status="M"] strong,
+.file-tree-row:has(.file-tree-status[data-git-status="M"]) .file-tree-name { color: light-dark(#9a6700, #e2c08d); }
+.session-file-scope { display: flex; gap: 2px; flex: 0 0 auto; }
+.session-file-scope .button { min-height: 26px; padding: 3px 6px; font-size: 10px; }
+.session-file-scope [aria-pressed="true"] { background: var(--hover); color: var(--text); }
+.session-files-refresh { flex: 0 0 auto; }
+.session-file-divider { width: 1px; align-self: stretch; margin-block: 4px; background: var(--line); }
+.session-files[data-compact="true"] .session-files-list { flex: 1; min-width: 0; border-right: 0; }
+.session-files[data-compact="true"][data-document="false"] .session-files-preview,
+.session-files[data-compact="true"][data-document="true"] .session-files-list { display: none; }
+.session-files[data-compact="true"] .file-document-footer .file-explorer-back { display: inline-flex; }
 .quota-usage > .usage-heading { align-items: center; }
 .quota-usage h3 { margin: 0; }
 .quota-usage .quota-refresh { width: 20px; height: 20px; min-height: 20px; padding: 3px; color: var(--muted); }

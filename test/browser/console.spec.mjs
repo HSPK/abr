@@ -16,7 +16,7 @@ async function login(page) {
 }
 async function select(page, name = "Payments API") {
   if (await page.locator("#registry-options").isVisible()) await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await page.locator(".session-card").filter({ hasText: name }).click();
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toHaveText(name);
 }
 async function openOptions(page, id) {
@@ -433,7 +433,9 @@ test("session details remain on demand at all sizes and keep keyboard focus cont
   await login(page);
   await select(page);
   await expect(page.locator("#session-inspector")).toBeHidden();
-  await page.locator("#inspector-toggle").click();
+  await expect(page.locator("#inspector-toggle")).toHaveCount(0);
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
   await expect(page.locator("#target-source")).toHaveText("Copilot SDK");
   await expect(page.locator("#target-pid")).toHaveText("PID 4201");
@@ -441,13 +443,14 @@ test("session details remain on demand at all sizes and keep keyboard focus cont
   expect(await page.evaluate(() => document.activeElement.closest('[role="dialog"]')?.id)).toBe("inspector-dialog");
   await page.keyboard.press("Escape");
   await expect(page.locator("#inspector-dialog")).toBeHidden();
-  await expect(page.locator("#inspector-toggle")).toBeFocused();
-  await page.locator("#inspector-toggle").click();
+  await expect(page.getByRole("button", { name: "Session actions" })).toBeFocused();
+  await page.getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.locator("#inspector-dialog")).toBeVisible();
   await page.locator("#inspector-close").click();
   await expect(page.locator("#session-inspector")).toBeHidden();
-  await expect(page.locator("#inspector-toggle")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Session actions" })).toBeFocused();
 });
 
 test("the default interface chrome is compact, monochrome and free of left accent strips", async ({ page, request }) => {

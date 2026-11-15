@@ -1,5 +1,5 @@
 .user-message-rail { position: absolute; top: 12px; bottom: 12px; right: 0; margin-block: auto; z-index: 2; display: flex; flex-direction: column; gap: 4px; width: 30px; height: min(var(--user-overview-height, 44px), calc(100% - 24px)); min-height: 0; }
-.user-overview { position: relative; flex: 1; min-height: 24px; width: 30px; touch-action: none; user-select: none; cursor: pointer; border-radius: var(--radius); outline: none; }
+.user-overview { position: relative; flex: 1; min-height: 0; width: 30px; touch-action: none; user-select: none; cursor: pointer; border-radius: var(--radius); outline: none; }
 .user-overview:focus-visible { background: var(--hover); }
 .overview-marker { position: absolute; left: 15px; right: 6px; height: 2px; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .55; pointer-events: none; transition: left 100ms ease, opacity 100ms ease; }
 .overview-marker[data-current="true"] { left: 8px; right: 4px; height: 3px; background: var(--text); opacity: 1; }

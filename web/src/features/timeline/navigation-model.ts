@@ -3,6 +3,8 @@ import type { NavigationEntry, UserOverview, UserWindow } from "../../../../src/
 export type { NavigationEntry, UserOverview, UserWindow };
 
 export const NAVIGATION_PAGE_SIZE = 48;
+export const NAVIGATION_MARKER_SPACING = 12;
+export const MAX_NAVIGATION_MARKERS = 48;
 export interface NavigationBucket {
   entry: NavigationEntry;
   start: number;
@@ -11,21 +13,53 @@ export interface NavigationBucket {
   position: number;
 }
 
+export function navigationSampleIndices(length: number, capacity: number): number[] {
+  if (!length) return [];
+  const count = Math.max(1, Math.min(MAX_NAVIGATION_MARKERS, Math.floor(capacity)));
+  if (count === 1) return [0];
+  const stride = Math.max(1, Math.ceil((length - 1) / (count - 1)));
+  const indices = Array.from({ length: Math.floor((length - 1) / stride) + 1 }, (_, index) => index * stride);
+  if (indices.at(-1) !== length - 1) indices.push(length - 1);
+  return indices;
+}
+
 export function navigationBuckets(overview: UserOverview, capacity: number): NavigationBucket[] {
-  const count = Math.max(2, Math.min(48, Math.floor(capacity)));
-  const source = overview.samples;
-  const samples = source.length <= count ? source : Array.from({ length: count }, (_, index) =>
-    source[Math.floor(index * (source.length - 1) / (count - 1))]!);
+  const samples = navigationSampleIndices(overview.samples.length, capacity).map(index => overview.samples[index]!);
   return samples.map((entry, index) => ({
     entry, start: entry.ordinal, end: (samples[index + 1]?.ordinal ?? overview.total + 1) - 1,
     nextSequence: samples[index + 1]?.sequence ?? Infinity,
-    position: overview.total <= 1 ? 50 : (entry.ordinal - 1) * 100 / (overview.total - 1),
+    position: (index - (samples.length - 1) / 2) * NAVIGATION_MARKER_SPACING,
   }));
 }
 
-export function ordinalAtPosition(y: number, top: number, height: number, total: number) {
+export function ordinalAtPosition(y: number, top: number, height: number, total: number, buckets: NavigationBucket[] = []) {
   if (total <= 1 || height <= 0) return 1;
+  if (buckets.length > 1) {
+    const position = y - top - height / 2;
+    if (position <= buckets[0]!.position) return buckets[0]!.start;
+    for (let index = 1; index < buckets.length; index++) {
+      const next = buckets[index]!, previous = buckets[index - 1]!;
+      if (position <= next.position) {
+        return previous.start + Math.round((position - previous.position) * (next.start - previous.start) / NAVIGATION_MARKER_SPACING);
+      }
+    }
+    return total;
+  }
   return 1 + Math.round(Math.max(0, Math.min(1, (y - top) / height)) * (total - 1));
+}
+
+export function positionAtOrdinal(ordinal: number, height: number, total: number, buckets: NavigationBucket[]) {
+  if (buckets.length > 1) {
+    if (ordinal <= buckets[0]!.start) return height / 2 + buckets[0]!.position;
+    for (let index = 1; index < buckets.length; index++) {
+      const next = buckets[index]!, previous = buckets[index - 1]!;
+      if (ordinal <= next.start) {
+        return height / 2 + previous.position + (ordinal - previous.start) * NAVIGATION_MARKER_SPACING / (next.start - previous.start);
+      }
+    }
+    return height / 2 + buckets.at(-1)!.position;
+  }
+  return total <= 1 ? height / 2 : height * Math.max(0, Math.min(1, (ordinal - 1) / (total - 1)));
 }
 
 export interface NavigationView {
@@ -61,5 +95,6 @@ export interface UserNavigationActions {
   pointerLeave(): void;
   keyDown(event: KeyboardEvent): void;
   search(value: string): void;
+  choose(sequence: number): void;
   retry(): void;
 }

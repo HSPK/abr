@@ -55,6 +55,7 @@ test("project groups trim only shared directory segments and retain machine iden
 test("session indicators distinguish activity and drafts while prioritizing human intervention", () => {
   const working = { status: "Working", statusTone: "active", draftState: "" };
   assert.deepEqual(sessionIndicator(working), { state: "working", label: "Working" });
+  assert.deepEqual(sessionIndicator({ ...working, status: "Waiting", statusTone: "waiting" }), { state: "waiting", label: "Waiting" });
   assert.deepEqual(sessionIndicator({ ...working, status: "Idle", statusTone: "idle" }), { state: "idle", label: "Idle" });
   assert.deepEqual(sessionIndicator({ ...working, draftState: "draft" }), { state: "draft", label: "Draft" });
   assert.deepEqual(sessionIndicator({ ...working, status: "Input required", statusTone: "warn", draftState: "draft" }), { state: "attention", label: "Input required" });
@@ -71,6 +72,7 @@ test("orange completion status requires an unread completed reply and never over
   assert.equal(sessionStatus({ ...completed, unread: false }).tone, "idle");
   assert.equal(sessionStatus({ ...completed, lastResponse: { id: "reply", completed: false } }).tone, "idle");
   assert.equal(sessionStatus({ ...completed, activity: "running" }).tone, "active");
+  assert.deepEqual(sessionStatus({ ...completed, activity: "waiting" }), { label: "Waiting", tone: "waiting" });
   assert.equal(sessionStatus({ ...completed, pendingInteractions: 1 }).tone, "warn");
   assert.equal(sessionStatus({ ...completed, activity: "waiting_permission" }).tone, "warn");
   assert.equal(sessionStatus({ ...completed, connected: false }).tone, "offline");
@@ -83,6 +85,7 @@ test("connected unknown activity displays idle without overriding attention or r
   assert.deepEqual(sessionStatus({ ...connected, connected: false }), { label: "Offline", tone: "offline" });
   assert.deepEqual(sessionStatus({ ...connected, pendingInteractions: 1 }), { label: "Input required", tone: "warn" });
   assert.deepEqual(sessionStatus({ ...connected, activity: "running" }), { label: "Working", tone: "active" });
+  assert.deepEqual(sessionStatus({ ...connected, activity: "waiting" }), { label: "Waiting", tone: "waiting" });
   assert.deepEqual(sessionStatus({ ...connected, activity: "waiting_permission" }), { label: "Approval required", tone: "warn" });
 });
 

@@ -14,6 +14,9 @@ import { registerSessionCommands } from "./session-cli.js";
 import { registerConnectionCommands } from "./connection-cli.js";
 import { formatBytes, printFields, printJson } from "./cli-output.js";
 import { plainTerminalText } from "./terminal-text.js";
+import { registerMachineCommands } from "./machine-cli.js";
+import { registerSessionLaunchCommands } from "./session-launch-cli.js";
+import { registerSessionToolsCommands } from "./session-tools-cli.js";
 
 const program = new CliCommand().name("abr").description("Agent Bridge")
   .version(version).showHelpAfterError();
@@ -130,7 +133,10 @@ async function clientFor(options: { server?: string; local?: boolean; tokenFile?
   return new AbrClient(options.server ?? endpointUrl(endpoint), token);
 }
 
-registerSessionCommands(program, clientFor);
+const sessions = registerSessionCommands(program, clientFor);
+registerSessionLaunchCommands(sessions, clientFor);
+registerSessionToolsCommands(sessions, clientFor);
+registerMachineCommands(program, clientFor);
 registerConnectionCommands(program, clientFor);
 
 program.command("web").description("Show or open Web UI")

@@ -10,6 +10,7 @@ test("continuous watches emit once per confirmed running-to-idle transition, nev
   const tracker = new CompletionTracker();
   assert.deepEqual(tracker.observe([session("idle")], watch), []);
   assert.deepEqual(tracker.observe([session("running")], watch), []);
+  assert.deepEqual(tracker.observe([session("waiting")], watch), []);
   const first = tracker.observe([session("idle")], watch);
   assert.equal(first.length, 1); assert.equal(first[0].sessionId, "session");
   assert.deepEqual(tracker.observe([session("idle", { updatedAt: "2026-11-11T18:00:01.000Z" })], watch), []);

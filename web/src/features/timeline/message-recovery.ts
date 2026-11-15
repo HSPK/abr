@@ -1,0 +1,140 @@
+import type { TimelineController } from "./controller.ts";
+import type { TimelineItem } from "../../domain/model.ts";
+import type { MessageDetail } from "./types.ts";
+import { cancelled, validObject } from "./history.ts";
+
+export function retryableMessageRead(error: unknown) {
+  return validObject(error) && (["history_changed", "history_unavailable", "history_busy", "history_missing"].includes(String(error.code)) ||
+    error.kind === "network" || error.kind === "http" && [404, 409, 429, 500, 502, 503, 504].includes(Number(error.status)));
+}
+export function missingNativeReply(session: TimelineController["session"]) {
+  return Boolean(session?.lastResponse && !session.connected && session.nativeDirectory === "missing" && session.processState === "missing");
+}
+
+export class MessageRecovery {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private wakeAt = Infinity;
+  private resolvedReply: string | null = null;
+  private readonly timeline: TimelineController;
+  constructor(timeline: TimelineController) { this.timeline = timeline; }
+
+  clear() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.wakeAt = Infinity;
+    this.resolvedReply = null;
+  }
+  reconnect() {
+    this.clear();
+    for (const [id, detail] of [...this.timeline.fullEvents.values]) {
+      if (detail.error) this.timeline.fullEvents.set(id, { ...detail, retryAt: 0 });
+    }
+  }
+  sourceRecovered() {
+    for (const [id, detail] of [...this.timeline.fullEvents.values]) {
+      if (detail.sourceMissing) this.timeline.fullEvents.set(id, { ...detail, sourceMissing: false, retryAt: 0 });
+    }
+  }
+  private wake(at: number) {
+    if (at >= this.wakeAt) return;
+    clearTimeout(this.timer);
+    this.wakeAt = at;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.wakeAt = Infinity;
+      if (!this.timeline.visible) return;
+      if (this.timeline.sourceUnavailable) this.timeline.onHistoryReset?.();
+      else this.refresh();
+    }, Math.max(0, at - Date.now()));
+  }
+  visible(item: TimelineItem) {
+    if (item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    const cached = this.timeline.fullEvents.get(item.event.id);
+    if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
+    if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
+    else this.load(item);
+  }
+  refresh() {
+    const t = this.timeline;
+    if (!t.visible || !t.session || !t.booted || t.sourceUnavailable) return;
+    for (const key of t.list.mounted) {
+      const index = t.list.positions.get(key), item = index === undefined ? undefined : t.list.items[index];
+      if (item) this.visible(item);
+    }
+    const id = t.session.lastResponse?.id;
+    if (t.session.adapter !== "extension" || !id || this.resolvedReply === id ||
+        !t.mainTail || t.activeSequence !== null || t.pendingJump !== null || t.loading) return;
+    if (t.window.entries.some(entry => entry.event.id === id) || t.live.entries.some(entry => entry.event.id === id)) return;
+    const cached = t.fullEvents.peek(id);
+    if (cached?.loading || cached?.error && cached.retryAt === undefined) return;
+    if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
+    else this.read(id);
+  }
+  load(item: TimelineItem) { this.read(item.event.id, item); }
+
+  private read(id: string, item?: TimelineItem) {
+    const t = this.timeline;
+    if (!t.visible || !t.session || t.pendingDetails.has(`event:${id}`)) return;
+    const version = t.version, generation = t.session.generation;
+    const failures = t.fullEvents.peek(id)?.failures ?? 0;
+    const current = () => Boolean(t.active(version) && t.session?.generation === generation &&
+      (item || t.session?.lastResponse?.id === id));
+    const loading = { loading: true, failures };
+    t.fullEvents.set(id, loading);
+    t.schedulePaint();
+    t.queueDetail(`event:${id}`, async () => {
+      try {
+        if (!current()) return;
+        const offset = item && t.rangedHistory ? `?sequence=${item.sequence}` : "";
+        const result = await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${offset}`), { signal: t.signal() });
+        if (!current()) return;
+        if (!result || !result.event || !validObject(result.event.data) || result.event.id !== id ||
+            result.event.sessionId !== t.session!.id) throw new Error("Invalid message detail response");
+        t.acceptSource(result);
+        if (!item && (result.event.type !== "assistant.message" || result.event.data.agentId || result.event.data.parentToolCallId ||
+            result.event.data.phase === "reasoning" || !Number.isSafeInteger(result.sequence) || result.sequence! <= 0)) {
+          throw new Error("Invalid recorded reply identity");
+        }
+        if (item) for (const key of ["user", "model", "modelName", "agentId", "agentName", "agentDisplayName", "agentDescription", "parentId", "parentToolCallId"]) {
+          if (result.event.data[key] === undefined && item.event.data[key] !== undefined) result.event.data[key] = item.event.data[key];
+        }
+        t.fullEvents.set(id, result);
+        if (!item) {
+          if (!t.visible) return;
+          if (t.mainTail && t.activeSequence === null && t.pendingJump === null) {
+            // Replace the reading window with one contiguous page; never splice an older reply into the live tail.
+            t.cancelHistory();
+            await t.loadHistory("newer", result.sequence, { readingAnchor: { key: `event:${id}`, offset: 0 }, recoverReply: true });
+            if (!current()) return;
+            if (!t.window.entries.some(entry => entry.event.id === id)) {
+              throw Object.assign(new Error("Recorded reply window could not be read yet"), { code: "history_unavailable" });
+            }
+          }
+          this.resolvedReply = id;
+        }
+      } catch (error) {
+        if (!current() || cancelled(error)) return;
+        const missing = validObject(error) && (error.status === 404 || error.code === "history_missing");
+        const lost = missingNativeReply(t.session);
+        const retryAt = retryableMessageRead(error) && !lost ? Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures, 5)) : undefined;
+        const message = lost ? "Native history is missing on this machine and the session has ended. Restore that history to recover the recorded reply; no input was resent."
+          : retryAt === undefined ? "Recorded message could not be loaded. Retry the history read; do not resend the input." : missing
+          ? "Recorded message not found in native history. Reads will retry automatically; no input was resent."
+          : "Recorded message could not be read yet. Retrying history only; no input was resent.";
+        t.fullEvents.set(id, { error: message, failures: failures + 1, retryAt, sourceMissing: lost });
+        if (retryAt !== undefined) this.wake(retryAt);
+        t.onError(error, { handledLocally: true });
+        if (!item && current()) {
+          t.ui["history-source-message"].textContent = lost || retryAt === undefined ? message : !t.session!.connected
+            ? "Session offline. Recorded reply reads will resume automatically when history is available; no input was resent."
+            : missing ? "Recorded reply not found in native history. Reads will retry automatically; no input was resent."
+              : "Recorded reply could not be read yet. Retrying history only; no input was resent.";
+          t.ui["history-source-notice"].hidden = false;
+        }
+      } finally {
+        if (!current() && t.fullEvents.peek(id) === loading) t.fullEvents.delete(id);
+        if (current()) t.schedulePaint();
+      }
+    });
+  }
+}

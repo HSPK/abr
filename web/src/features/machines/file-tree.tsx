@@ -5,18 +5,22 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon } from "../../components/index.tsx";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 
-function FolderMenuLifecycle(props: { root: string }) {
+function FolderMenuLifecycle(props: { root: string; register(close: () => void): void }) {
   const menu = useMenuContext();
+  props.register(menu.close);
   createEffect(on(() => props.root, () => menu.close()));
   return null;
 }
-export function FileTree(props: { model: FileWorkspace; openFile(path: string): void; setRoot(path: string): void }) {
+export function FileTree(props: { model: FileWorkspace; openFile(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
   const rows = props.model.rows;
+  const rootBranch = () => props.model.branches().get(props.model.root());
   const [selectedId, setSelectedId] = createSignal<string>();
   const [menuTarget, setMenuTarget] = createSignal<{ path: string; root: string }>();
+  let closeMenu = () => {};
   createEffect(() => {
     props.model.root();
+    closeMenu();
     setMenuTarget(undefined);
     if (scroll) scroll.scrollTop = 0;
   });
@@ -74,12 +78,15 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
     event.preventDefault();
   }
   return <ContextMenu modal={false}>
-    <FolderMenuLifecycle root={props.model.root()} />
+    <FolderMenuLifecycle root={props.model.root()} register={close => { closeMenu = close; }} />
     <ContextMenu.Trigger as="div" ref={scroll} class="file-tree-scroll" role="tree" aria-label="Files" tabIndex="0"
     disabled={!menuTarget()} onContextMenu={prepareMenu} onPointerDown={event => {
-      if (event.pointerType !== "mouse") prepareMenu(event);
+      if (!event.target || !(event.target instanceof Element) || !event.target.closest("[data-path]")) {
+        closeMenu(); setMenuTarget(undefined);
+      } else if (event.pointerType !== "mouse") prepareMenu(event);
     }}
-    aria-activedescendant={current()?.id} onKeyDown={keyboard}>
+    aria-activedescendant={current()?.id} aria-busy={rootBranch()?.busy} onKeyDown={keyboard}>
+    <Show when={rootBranch()?.error}>{error => <div class="file-tree-error" role="alert">{error()}</div>}</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
         const row = () => visibleRows().get(key)!.row;
@@ -95,6 +102,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
           </span>
           <Icon name={row().kind === "directory" ? "folder" : row().kind === "more" ? "more" : "file"} />
           <span class="file-tree-name">{row().name}</span>
+          <Show when={props.status?.(row().path)}>{status => <span class="file-tree-status" data-git-status={status()}>{status()}</span>}</Show>
           <Show when={branch()?.busy}><span class="file-tree-loading" aria-label="Loading" /></Show>
           <Show when={branch()?.error}><span class="file-tree-warning" title={branch()?.error}>!</span></Show>
         </div>;

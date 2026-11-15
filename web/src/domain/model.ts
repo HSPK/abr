@@ -11,7 +11,7 @@ export { messageText, isUserMessage };
 
 export const SESSION_PAGE_SIZE = 100;
 export const activityLabels = {
-  idle: "Idle", running: "Working", waiting_input: "Input required",
+  idle: "Idle", running: "Working", waiting: "Waiting", waiting_input: "Input required",
   waiting_permission: "Approval required", unknown: "Unknown",
 };
 export const sourceLabels = { extension: "Copilot SDK", tmux: "tmux", herdr: "herdr", process: "Process" };
@@ -27,7 +27,8 @@ export function sessionStatus(session: Session) {
     return { label: session.lastResponse?.completed ? "Completed (unread)" : "Unread", tone: "unread" };
   }
   if (session.activity === "unknown") return { label: activityLabels.idle, tone: "idle" };
-  return { label: activityLabels[session.activity], tone: needsAttention(session) ? "warn" : session.activity === "running" ? "active" : "idle" };
+  return { label: activityLabels[session.activity], tone: needsAttention(session) ? "warn" :
+    session.activity === "running" ? "active" : session.activity === "waiting" ? "waiting" : "idle" };
 }
 
 export function sessionIndicator(session: SessionIndicatorInput) {
@@ -35,6 +36,7 @@ export function sessionIndicator(session: SessionIndicatorInput) {
   if (session.statusTone === "unread") return { state: "unread", label: session.status };
   if (session.draftState) return { state: "draft", label: "Draft" };
   if (session.statusTone === "active") return { state: "working", label: session.status };
+  if (session.statusTone === "waiting") return { state: "waiting", label: session.status };
   if (session.statusTone === "idle") return { state: "idle", label: session.status };
   if (session.statusTone === "offline") return { state: "offline", label: session.status };
   return { state: "unknown", label: session.status };
@@ -79,7 +81,7 @@ export function summarize(sessions: readonly Session[]) {
   const connected = sessions.filter((session) => session.connected);
   return {
     total: sessions.length, connected: connected.length,
-    working: connected.filter((session) => session.activity === "running").length,
+    working: connected.filter((session) => ["running", "waiting"].includes(session.activity)).length,
     attention: sessions.filter(needsAttention).length,
     offline: sessions.length - connected.length,
     machines: new Set(connected.map((session) => session.machineId)).size,
@@ -146,7 +148,7 @@ function sessionFilter({ query = "", status = "all", source = "all", machine = "
     if (source !== "all" && session.adapter !== source) return false;
     if (machine !== "all" && session.machineId !== machine) return false;
     if (tag && !session.tags?.includes(tag)) return false;
-    if (status === "working" && (!session.connected || session.activity !== "running")) return false;
+    if (status === "working" && (!session.connected || !["running", "waiting"].includes(session.activity))) return false;
     if (status === "attention" && !needsAttention(session)) return false;
     if (status === "offline" && session.connected) return false;
     if (!terms.length) return true;

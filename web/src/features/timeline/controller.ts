@@ -11,6 +11,7 @@ import { Outbox } from "./outbox.ts";
 import { TimelinePublication } from "./publication.ts";
 import { paint } from "./presentation.ts";
 import { UserNavigation } from "./user-navigation.ts";
+import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import type { TimelineState, TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetailResponse } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
@@ -27,12 +28,25 @@ export class TimelineController {
   sourceRetryAt = 0;
   private sourceFailures = 0;
   private sourceRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  sourceResetView: { anchor: ReadingAnchor | null; follow: boolean } | null = null;
   readonly navigation: UserNavigation;
   readonly publication = new TimelinePublication((follow, anchor) => this.paint(follow, anchor));
   paint = paint;
   readonly sessions = new SessionCache();
   readonly outbox = new Outbox();
+  readonly messageRecovery = new MessageRecovery(this);
   updateLoading = updateLoading;
+  reconnecting = false;
+  setReconnecting(reconnecting: boolean) {
+    if (this.reconnecting === reconnecting) return;
+    this.reconnecting = reconnecting;
+    this.updateLoading();
+  }
+  setSyncPending(pending: boolean) {
+    if (this.syncPending === pending) return;
+    this.syncPending = pending;
+    this.updateLoading();
+  }
   sync = sync;
   historyPath = historyPath;
   loadHistory = loadHistory;
@@ -124,15 +138,13 @@ export class TimelineController {
     document.addEventListener("pointerdown", (event) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest('[role="tab"][data-page]')) return;
-      if (!ui["user-message-rail"].contains(event.target) && !ui["user-index-toggle"].contains(event.target)) this.setIndexOpen(false);
+      if (!ui["user-message-rail"].contains(event.target)) this.setIndexOpen(false);
       if (!ui["user-message-rail"].contains(event.target) && !ui["user-message-preview"].contains(event.target)) this.hidePreview();
     });
-    ui["user-index-toggle"].addEventListener("click", () => this.setIndexOpen(!this.indexOpen));
     const closeIndex = () => {
       this.setIndexOpen(false);
       if (!this.visible) return;
-      const toggle = ui["user-index-toggle"];
-      (toggle.getClientRects().length ? toggle : ui["workspace-menu-toggle"]).focus({ preventScroll: true });
+      ui["user-overview"].focus({ preventScroll: true });
     };
     ui["user-index-close"].addEventListener("click", closeIndex);
     ui["user-message-rail"].addEventListener("keydown", (event) => {
@@ -189,6 +201,7 @@ export class TimelineController {
     }
   }
   sourceRecovered() {
+    if (this.sourceUnavailable) this.messageRecovery.sourceRecovered();
     clearTimeout(this.sourceRetryTimer);
     this.sourceRetryAt = this.sourceFailures = 0;
     this.sourceUnavailable = false;
@@ -205,10 +218,25 @@ export class TimelineController {
         return this.handleSourceError({ code: "history_unavailable", sourceMessage: "Copilot history keeps changing. Retry when the native journal is stable." });
       }
       const session = this.session;
-      this.select(session, false);
+      const retained = { anchor: this.list.anchor(), follow: this.mainTail && this.list.following };
+      this.select(session);
+      this.historyEpoch = null;
+      this.booted = this.usersBooted = false;
+      this.live.clear();
+      this.liveCursor = this.userCursor = 0;
+      this.liveEarlier = this.usersEarlier = false;
+      this.moreSync = false;
+      this.historyBefore = this.historyAfter = null;
+      this.historyPages.clear();
+      this.rangedHistory = false;
+      this.windowReady = this.window.entries.length > 0;
+      this.loading = !this.windowReady;
+      this.mainTail = retained.follow;
+      this.sourceResetView = retained;
       this.lastSourceReset = now;
-      this.ui["history-source-message"].textContent = "Refreshing history…";
-      this.ui["history-source-notice"].hidden = false;
+      this.ui["history-source-notice"].hidden = true;
+      this.paint(retained.follow, retained.anchor);
+      this.paintUsers(true);
       this.onHistoryReset?.();
       return true;
     }
@@ -225,7 +253,11 @@ export class TimelineController {
     this.cancelOlderUsers();
     this.loading = false;
     console.warn("[abr history]", error.code, error.sourceMessage || "");
-    this.ui["history-source-message"].textContent = error.code === "history_missing"
+    this.ui["history-source-message"].textContent = missingNativeReply(this.session)
+      ? "Native history is missing on this machine and the session has ended. Restore that history to recover the recorded reply; no input was resent."
+      : this.list.items.length
+        ? "History unavailable · Loaded messages are preserved; native history reads will retry automatically."
+      : error.code === "history_missing"
       ? "History file not found · New sessions record history after the first message." : error.code === "history_busy" ? "History busy" :
       typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable";
     this.ui["history-source-notice"].hidden = false;
@@ -235,6 +267,7 @@ export class TimelineController {
   }
   retrySource() {
     clearTimeout(this.sourceRetryTimer);
+    this.messageRecovery.reconnect();
     this.sourceRetryAt = 0;
     this.lastSourceReset = 0;
     this.loading = !this.windowReady;
@@ -379,6 +412,7 @@ export class TimelineController {
     this.paintUsers(saved?.userFollow ?? this.userList.following, saved?.userAnchor);
     this.restoringView = false;
     this.drainDetails();
+    this.messageRecovery.refresh();
     const selected = this.refreshToolDialog();
     if (selected?.tool) this.loadTool(selected);
     this.scheduleOlderUsers();
@@ -390,6 +424,7 @@ export class TimelineController {
     this.stateChanged();
   }
   clear(keepSessions = false) {
+    this.messageRecovery.clear();
     clearTimeout(this.sourceRetryTimer);
     this.sourceRetryAt = this.sourceFailures = 0;
     this.historyBefore = this.historyAfter = null;
@@ -416,10 +451,12 @@ export class TimelineController {
     this.cached = false;
     this.cacheAt = 0;
     this.lastSourceReset = 0;
+    this.sourceResetView = null;
     this.ui["history-source-notice"].hidden = true;
     this.ui["history-status-retry"].hidden = true;
     this.ui["history-source-message"].textContent = "";
     this.busy = false;
+    this.syncPending = false;
     this.loading = false;
     this.booted = false;
     this.windowReady = false;
@@ -520,9 +557,7 @@ export class TimelineController {
   loadVisibleDetail(item: TimelineItem) {
     if (!this.visible) return;
     if (item.speakerHeader) return;
-    if (!item.tool && item.event.data.contentTruncated && !this.fullEvents.get(item.event.id)) {
-      this.loadMessage(item);
-    }
+    this.messageRecovery.visible(item);
   }
 
   schedulePaint() {
@@ -587,31 +622,7 @@ export class TimelineController {
     return source;
   }
   loadMessage(item: TimelineItem) {
-    if (!this.visible || !this.session) return;
-    if (this.pendingDetails.has(`event:${item.event.id}`)) return;
-    const version = this.version;
-    this.fullEvents.set(item.event.id, { loading: true });
-    this.schedulePaint();
-    this.queueDetail(`event:${item.event.id}`, async () => {
-      try {
-        const offset = this.rangedHistory ? `?sequence=${item.sequence}` : "";
-        const result = await this.request<MessageDetail>(this.path(`events/${encode(item.event.id)}${offset}`), { signal: this.signal() });
-        if (!this.active(version)) return;
-        if (!result) throw new Error("Invalid message detail response");
-        this.acceptSource(result);
-        if (!result.event || result.event.id !== item.event.id || result.event.sessionId !== this.session!.id) throw new Error("Invalid message detail response");
-        for (const key of ["user", "model", "modelName", "agentId", "agentName", "agentDisplayName", "agentDescription", "parentId", "parentToolCallId"]) {
-          if (result.event.data[key] === undefined && item.event.data[key] !== undefined) result.event.data[key] = item.event.data[key];
-        }
-        this.fullEvents.set(item.event.id, result);
-      } catch (error) {
-        if (!this.active(version)) return;
-        this.fullEvents.set(item.event.id, { error: "Full message could not be loaded." });
-        if (!cancelled(error)) this.onError(error, { handledLocally: true });
-      } finally {
-        if (this.active(version)) this.schedulePaint();
-      }
-    });
+    this.messageRecovery.load(item);
   }
   loadTool(item: TimelineItem, force = false) {
     if (!this.visible || !this.session || !item.tool || !this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) return;
@@ -666,6 +677,7 @@ export class TimelineController {
           this.toolRefresh.delete(task.key);
           this.loadTool(item);
         }
+        if (task.version === this.version) this.messageRecovery.refresh();
         this.drainDetails();
       });
     }

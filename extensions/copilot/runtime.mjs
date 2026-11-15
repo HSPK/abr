@@ -166,6 +166,9 @@ export async function startBridge({
   const modelNames = new Map();
   const metadataWarnings = new Set();
   const failedMetadata = new Set();
+  let foregroundIdle = false;
+  let backgroundRead;
+  let backgroundReadAgain = false;
   function metadataWarning(key, reason) {
     if (metadataWarnings.has(key)) return;
     metadataWarnings.add(key);
@@ -203,6 +206,40 @@ export async function startBridge({
   function modelMetadata(value) {
     const model = publicModel(value);
     return model ? { model, ...(modelNames.has(model) ? { modelName: modelNames.get(model) } : {}) } : {};
+  }
+  function setActivity(activity) {
+    if (registration.activity === activity) return;
+    registration.activity = activity;
+    publishMetadata();
+  }
+  function refreshBackgroundActivity() {
+    if (!foregroundIdle) return;
+    const list = session.rpc?.tasks?.list;
+    if (typeof list !== "function") { setActivity("idle"); return; }
+    if (backgroundRead) { backgroundReadAgain = true; return; }
+    backgroundRead = (async () => {
+      let timer;
+      try {
+        const value = await Promise.race([
+          Promise.resolve().then(() => list.call(session.rpc.tasks)),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), metadataTimeoutMs); }),
+        ]);
+        if (!foregroundIdle || !object(value) || !Array.isArray(value.tasks)) return;
+        const active = value.tasks.some(task => object(task) &&
+          typeof task.status === "string" && !["completed", "failed", "cancelled"].includes(task.status));
+        setActivity(active ? "waiting" : "idle");
+      } catch {
+        metadataWarning("tasks.list.activity", "SDK read failed or timed out");
+        if (foregroundIdle && registration.activity !== "waiting") setActivity("idle");
+      } finally {
+        clearTimeout(timer);
+        backgroundRead = undefined;
+        if (backgroundReadAgain) {
+          backgroundReadAgain = false;
+          refreshBackgroundActivity();
+        }
+      }
+    })();
   }
   cwd ??= snapshot?.workingDirectory ?? process.cwd();
   title = [title, snapshot?.workspace?.id === session.sessionId ? snapshot.workspace.name : undefined,
@@ -748,9 +785,13 @@ export async function startBridge({
     }
     if (event.type === "assistant.idle") {
       if (rootEvent && interactions.pendingCount === 0) {
-        registration.activity = "idle";
-        publishMetadata();
+        foregroundIdle = true;
+        refreshBackgroundActivity();
       }
+      return;
+    }
+    if (rootEvent && event.type === "session.background_tasks_changed") {
+      refreshBackgroundActivity();
       return;
     }
     const turnKey = rootEvent ? "" : event.agentId;
@@ -760,6 +801,7 @@ export async function startBridge({
       const model = publicModel(event.data.model) ?? (rootEvent ? registration.model : agentContexts.get(event.agentId)?.model);
       activeTurns.set(turnKey, { ...modelMetadata(model), turnId: event.data.turnId });
       if (rootEvent) {
+        foregroundIdle = false;
         registration.activity = "running";
         publishMetadata();
       }
@@ -858,7 +900,10 @@ export async function startBridge({
       "user.message": "running", "tool.execution_start": "running", "permission.requested": "waiting_permission",
       "user_input.requested": "waiting_input", "session.idle": "idle", "session.error": "unknown",
     };
-    if (rootEvent && activities[event.type]) registration.activity = activities[event.type];
+    if (rootEvent && activities[event.type]) {
+      foregroundIdle = false;
+      registration.activity = activities[event.type];
+    }
     const timestamp = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
       ? new Date(event.timestamp).toISOString() : new Date().toISOString();
     enqueue(event.type, data, timestamp);

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -24,12 +25,36 @@ async function openRange(page, fraction = .5) {
   await expect(page.locator("#user-index-panel")).toBeVisible();
 }
 
+async function expectFixedMarkers(page) {
+  await expect.poll(() => page.evaluate(() => {
+    const rail = document.getElementById("user-message-rail").getBoundingClientRect();
+    const viewport = document.getElementById("conversation-view").getBoundingClientRect();
+    const centers = [...document.querySelectorAll(".overview-marker")].map(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    });
+    return centers.length > 0 && centers.length <= Math.min(48, Math.floor((viewport.height - 24) / 12)) &&
+      centers.every((center, index) => index === 0 || Math.abs(center - centers[index - 1] - 12) < .1) &&
+      Math.abs(rail.top + rail.height / 2 - viewport.top - viewport.height / 2) < 1 &&
+      centers[0] >= rail.top && centers.at(-1) <= rail.bottom && rail.height <= 576;
+  })).toBe(true);
+}
+
 test("the overview contains only ticks and retains exact keyboard jumps", async ({ page, request }) => {
   await login(page, request, 10);
   await expect(page.locator(".overview-marker")).toHaveCount(10);
+  await expect(page.locator("#user-index-toggle")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Session actions", exact: true })).toBeVisible();
+  await expectFixedMarkers(page);
   await expect(page.locator(".overview-track,.navigation-action")).toHaveCount(0);
   const track = page.getByRole("slider", { name: "Conversation overview", exact: true });
   const before = await track.boundingBox();
+  await track.press("ArrowRight");
+  await expect(page.locator("#user-index-panel")).toBeVisible();
+  await expect(page.locator("#user-index-search")).toBeFocused();
+  await page.locator("#user-index-search").press("Escape");
+  await expect(page.locator("#user-index-panel")).toBeHidden();
+  await expect(track).toBeFocused();
   await track.focus();
   await track.press("Home");
   await expect(page.locator("#user-message-preview")).toContainText("User request 0000");
@@ -49,6 +74,7 @@ for (const width of [1440, 390]) test(`large conversation navigation is bounded,
     if (/\/(?:user-overview|user-window|user-messages)\?/.test(request.url()) || request.url().includes("/user-overview")) reads.push(request.url());
   });
   await login(page, request);
+  await expectFixedMarkers(page);
   expect(await page.locator(".overview-marker").count()).toBeLessThanOrEqual(48);
   expect(reads.filter(url => url.includes("/user-messages?before="))).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("overview-rail.png"), animations: "disabled" });
@@ -70,13 +96,36 @@ for (const width of [1440, 390]) test(`large conversation navigation is bounded,
   await match.click();
   await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0420");
   await expect(page.locator("#user-index-panel")).toBeHidden();
-  await page.locator("#user-index-toggle").click();
+  await openUserIndex(page);
   await expect(page.locator('.message-marker[aria-current="location"]')).toContainText("User request 0420");
   await page.locator("#user-index-close").click();
   await expect(page.locator(".overview-track,.navigation-action")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("simplified-overview.png"), animations: "disabled" });
   await page.locator("#events").press("End");
   await expect(page.locator("#events")).toContainText("Response 1499");
+});
+
+for (const width of [1440, 390]) test(`overview resizes by skipping markers instead of squeezing their spacing at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request, 100);
+  await expectFixedMarkers(page);
+  const expandedCount = await page.locator(".overview-marker").count();
+  await page.setViewportSize({ width, height: 480 });
+  await expectFixedMarkers(page);
+  expect(await page.locator(".overview-marker").count()).toBeLessThan(expandedCount);
+  const markers = page.locator(".overview-marker");
+  await expect(markers.first()).toHaveAttribute("data-start", "1");
+  await expect(markers.last()).toHaveAttribute("data-start", "100");
+  const ordinals = await markers.evaluateAll(nodes => nodes.map(node => Number(node.dataset.start)));
+  for (let index = 2; index < ordinals.length - 1; index++) expect(ordinals[index] - ordinals[index - 1]).toBe(ordinals[1] - ordinals[0]);
+  const middle = markers.nth(Math.floor(ordinals.length / 2)), ordinal = Number(await middle.getAttribute("data-start"));
+  const box = await middle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator("#user-overview")).toHaveAttribute("aria-valuenow", String(ordinal));
+  await expect(page.locator("#user-message-preview")).toContainText(`User request ${String(ordinal - 1).padStart(4, "0")}`);
+  await page.setViewportSize({ width, height: 900 });
+  await expectFixedMarkers(page);
+  await expect(markers).toHaveCount(expandedCount);
 });
 
 for (const firstFailure of [false, true]) test(`dragging keeps one index request in flight and reads only the final target, stale failure=${firstFailure}`, async ({ page, request }, info) => {

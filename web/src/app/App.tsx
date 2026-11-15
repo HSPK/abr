@@ -18,6 +18,7 @@ import { ComposerMetadata } from "../features/composer/details.tsx";
 import { ImagePicker } from "../features/composer/images.tsx";
 import { imageView } from "../features/composer/images.ts";
 import { InteractionPanel } from "../features/interactions/panel.tsx";
+import { GlobalSearch } from "../features/global-search/panel.tsx";
 import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
 import "../styles/style.css";
 import "../styles/console.css";
@@ -145,15 +146,11 @@ export function App() {
                       </span>
                     </div>
                     <div class="history-status-slot">
-                      <div id="history-loading" class="history-loading" role="status" hidden><span>Loading conversation…</span></div>
+                      <div id="history-loading" class="history-loading" role="status" hidden><span class="visually-hidden">Loading conversation…</span></div>
                       <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
                     </div>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" title="Reload" hidden><Icon name="refresh" /></Button>
-                    <Button id="inspector-toggle" class="button icon-button" aria-label="Session details" title="Session details" hidden={view.compact}
-                      aria-controls="inspector-dialog" aria-expanded={Boolean(view.dialogs["inspector-dialog"])}><Icon name="info" /></Button>
-                    <Button id="user-index-toggle" class="button icon-button" aria-label="Browse user messages" title="User messages"
-                      aria-expanded="false" aria-controls="user-message-rail" hidden={!view.controls.userNavigation}><Icon name="messages" /></Button>
-                    <Button class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
+                    <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <section id="history-state" class="history-state" aria-label="Conversation status">
@@ -218,6 +215,7 @@ export function App() {
       </ContextSurface>
     </main>
     <SessionDialogs actions={() => actions} />
+    <GlobalSearch actions={() => actions} />
     <NewSessionDialog actions={() => actions} />
     <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.toast}>{view.toast}</div>
     <div class="global-notices">

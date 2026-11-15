@@ -1,13 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  commandSchema, commandMetadataSchema, eventSchema, resultSchema, sessionSchema, terminalContentSchema,
+  commandSchema, commandMetadataSchema, eventSchema, resultSchema, sessionSchema, terminalContentSchema, machineSchema,
+  sessionAnnotationsSchema, historyQuerySchema,
   type Command, type CommandResult, type InputMode, type Session, type TerminalContent,
 } from "./protocol.js";
 import { websocketUrl } from "./transport.js";
 import type { StoredCommand } from "./store.js";
-import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, type TeamsCheck, type TeamsSend } from "./teams-protocol.js";
+import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./teams-protocol.js";
 import { connectionDeliverySchema, type ConnectionDelivery } from "./connection-delivery.js";
+import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./favorites.js";
+import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./machine-workspace-protocol.js";
+import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./session-inspection-protocol.js";
+import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./interaction-protocol.js";
+import { validateHistoryReply } from "./history-rpc.js";
+import type { HistoryQuery } from "./history-source.js";
 
 const historySchema = z.object({
   events: z.array(z.object({ sequence: z.number().int(), event: eventSchema })),
@@ -26,9 +33,9 @@ export class AbrClient {
     this.url = new URL(url).origin;
   }
 
-  private async request<T>(path: string, schema: z.ZodType<T>, command?: Command | TeamsSend, timeoutMs = 15000): Promise<T> {
+  private async request<T>(path: string, schema: z.ZodType<T>, command?: object, timeoutMs = 15000, method = command ? "POST" : "GET"): Promise<T> {
     const response = await fetch(`${this.url}${path}`, {
-      method: command ? "POST" : "GET",
+      method,
       headers: {
         authorization: `Bearer ${this.token}`,
         ...(command ? { "content-type": "application/json" } : {}),
@@ -47,6 +54,113 @@ export class AbrClient {
 
   async sessions(): Promise<Session[]> {
     return (await this.request("/api/sessions", z.object({ sessions: z.array(sessionSchema) }))).sessions;
+  }
+
+  async inventory() {
+    return this.request("/api/sessions", z.object({
+      sessions: z.array(sessionSchema), machines: z.array(machineSchema),
+      annotations: z.record(z.string(), sessionAnnotationsSchema), favorites: favoritesSchema,
+    }));
+  }
+
+  private async mutate<T>(path: string, schema: z.ZodType<T>, input: object, timeoutMs = 35000, method = "POST"): Promise<T> {
+    try { return await this.request(path, schema, input, timeoutMs, method); }
+    catch (error) {
+      if (error instanceof ClientHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+      const id = "id" in input && typeof input.id === "string" && z.string().uuid().safeParse(input.id).success ? ` Request ID: ${input.id}.` : "";
+      throw new Error(`Operation outcome unconfirmed; no automatic retry.${id} Query current state before taking further action.`, { cause: error });
+    }
+  }
+
+  async workspace(machineId: string, input: WorkspaceQuery): Promise<WorkspaceReply> {
+    const query = workspaceQuerySchema.parse(input);
+    const path = `/api/machines/${encodeURIComponent(machineSchema.shape.id.parse(machineId))}/workspace`;
+    const mutation = ["session-open", "session-fork", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
+    const reply = mutation ? await this.mutate(path, workspaceReplySchema, query, 120000) :
+      await this.request(path, workspaceReplySchema, query, 120000);
+    if (reply.operation !== query.operation || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {
+      throw new Error("Workspace response does not match the request; outcome unconfirmed. No automatic retry.");
+    }
+    if ("session" in query && "session" in reply && query.session !== reply.session) throw new Error("Herdr response target mismatch");
+    return reply;
+  }
+
+  async annotations(sessionId: string, value: z.infer<typeof sessionAnnotationsSchema>) {
+    return (await this.mutate(`/api/sessions/${encodeURIComponent(sessionId)}/annotations`,
+      z.object({ annotations: sessionAnnotationsSchema }), sessionAnnotationsSchema.parse(value), 15000, "PUT")).annotations;
+  }
+
+  async favorite(target: FavoriteTarget, starred: boolean) {
+    return this.mutate("/api/favorites", z.object({ favorites: favoritesSchema }),
+      favoriteMutationSchema.parse({ target, starred }), 15000, "PUT");
+  }
+
+  async inspect(session: Session, input: InspectionKind) {
+    const kind = inspectionKindSchema.parse(input);
+    const result = await this.request(`/api/sessions/${encodeURIComponent(session.id)}/inspect?${new URLSearchParams({ generation: session.generation, kind })}`,
+      z.object({ sessionId: z.string(), generation: z.string(), snapshot: inspectionSnapshotSchema }), undefined, 35000);
+    if (result.sessionId !== session.id || result.generation !== session.generation || result.snapshot.kind !== kind) {
+      throw new Error("Session inspection response binding mismatch");
+    }
+    return result;
+  }
+
+  async interactions(session: Session) {
+    const result = await this.request(`/api/sessions/${encodeURIComponent(session.id)}/interactions?${new URLSearchParams({ generation: session.generation })}`,
+      interactionSnapshotSchema.extend({ sessionId: z.string(), generation: z.string() }), undefined, 35000);
+    if (result.sessionId !== session.id || result.generation !== session.generation) throw new Error("Interaction response binding mismatch");
+    return result;
+  }
+
+  async respond(session: Session, requestId: string, fingerprint: string, response: InteractionResponse) {
+    const snapshot = await this.interactions(session);
+    const target = snapshot.requests.find(request => request.requestId === requestId && request.fingerprint === fingerprint);
+    if (!target?.canRespond) throw new Error("Pending request changed or cannot be answered remotely; nothing was sent");
+    return this.submit({ id: randomUUID(), sessionId: session.id, generation: session.generation,
+      kind: "respond", requestId, requestFingerprint: fingerprint, response: interactionResponseSchema.parse(response) });
+  }
+
+  async readHistory(session: Session, input: HistoryQuery) {
+    const query = historyQuerySchema.parse(input);
+    const params = new URLSearchParams();
+    if (query.historyEpoch !== undefined) params.set("historyEpoch", query.historyEpoch);
+    let endpoint: string;
+    if ("options" in query) {
+      endpoint = query.operation === "history" ? "events" : query.operation;
+      for (const [key, value] of Object.entries(query.options)) if (value !== undefined) params.set(key, String(value));
+    } else if (query.operation === "event") {
+      endpoint = `events/${encodeURIComponent(query.eventId)}`;
+      if (query.sequence !== undefined) params.set("sequence", String(query.sequence));
+    } else if (query.operation === "tool-details") {
+      endpoint = `tool-calls/${encodeURIComponent(query.toolCallId)}`;
+      if (query.agentId !== undefined) params.set("agentId", query.agentId);
+      if (query.eventId !== undefined) params.set("eventId", query.eventId);
+    } else if (query.operation === "image") {
+      endpoint = `images/${encodeURIComponent(query.eventId)}/${query.index}`;
+      params.set("sequence", String(query.sequence));
+      if (query.before !== undefined) params.set("before", String(query.before));
+    } else endpoint = query.operation;
+    const value = await this.request(`/api/sessions/${encodeURIComponent(session.id)}/${endpoint}?${params}`, z.record(z.string(), z.unknown()), undefined, 35000);
+    const { historyEpoch, ...data } = value;
+    const reply = validateHistoryReply(session, query, { historyEpoch, data });
+    return { ...reply.data, historyEpoch: reply.historyEpoch };
+  }
+
+  async teamsStatus() { return this.request("/api/teams", teamsStatusSchema); }
+  async teamsAccounts() { return this.request("/api/teams/accounts", teamsAccountsSchema); }
+  async teamsControl(action: "connect" | "disconnect", session?: Session, accountId?: string) {
+    const current = await this.teamsStatus();
+    if (action === "disconnect" && !current.sessionId) throw new Error("Teams has no connected session");
+    const query = teamsControlSchema.parse({
+      id: randomUUID(), expectedRevision: current.revision, action,
+      sessionId: action === "connect" ? session?.id : current.sessionId,
+      ...(action === "connect" ? { generation: session?.generation, ...(accountId === undefined ? {} : { accountId }) } : {}),
+    });
+    const reply = await this.mutate("/api/teams", teamsStatusSchema, query);
+    if (reply.operationId !== query.id || action === "connect" && reply.sessionId !== query.sessionId) {
+      throw new Error("Teams control response does not match the request; outcome unconfirmed. No automatic retry.");
+    }
+    return reply;
   }
 
   async teamsCheck(): Promise<TeamsCheck> {
@@ -106,7 +220,12 @@ export class AbrClient {
   }
 
   async submit(command: Command): Promise<CommandResult> {
-    return (await this.request("/api/commands", z.object({ result: resultSchema }), commandSchema.parse(command))).result;
+    const input = commandSchema.parse(command);
+    const result = (await this.mutate("/api/commands", z.object({ result: resultSchema }), input)).result;
+    if (result.commandId !== input.id || result.sessionId !== input.sessionId || result.generation !== input.generation) {
+      throw new Error("Command response binding mismatch; delivery unconfirmed. No automatic retry.");
+    }
+    return result;
   }
 
   async command(id: string): Promise<StoredCommand> {

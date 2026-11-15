@@ -18,6 +18,19 @@ test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
 });
+test("source preview highlights TypeScript syntax", async ({ page }) => {
+  await login(page);
+  await page.getByRole("treeitem", { name: "src", exact: true }).click();
+  await page.getByRole("treeitem", { name: "search.ts", exact: true }).click();
+  await expect(page.locator(".cm-content .tok-keyword").filter({ hasText: "export" })).toBeVisible();
+  await expect(page.locator(".cm-content .tok-string").filter({ hasText: "syntax-highlight" })).toBeVisible();
+  await page.getByLabel("File source").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.down("Shift");
+  for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await expect(page.locator(".cm-selectionBackground")).toBeVisible();
+});
 for (const width of [1440, 390]) test(`file browsing and search can leave Home and return at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
@@ -51,8 +64,15 @@ test("nested directory expansion retains row identity and geometry when earlier 
   await login(page);
   const tree = page.getByRole("tree", { name: "Files", exact: true });
   const src = page.getByRole("treeitem", { name: "src", exact: true });
+  await expect(src).toHaveAttribute("aria-level", "1");
+  await src.click();
+  await tree.press("ArrowLeft");
+  await expect(src).toHaveAttribute("aria-expanded", "false");
+  await tree.press("ArrowLeft");
+  await expect(src).toHaveAttribute("aria-selected", "true");
   await src.click();
   await page.getByRole("treeitem", { name: "nested", exact: true }).click();
+  await expect(page.getByRole("treeitem", { name: "nested", exact: true })).toHaveAttribute("aria-level", "2");
   await page.getByRole("treeitem", { name: "deeper", exact: true }).click();
   await expect(page.getByRole("treeitem", { name: "leaf.txt", exact: true })).toBeVisible();
   const leafId = await page.getByRole("treeitem", { name: "leaf.txt", exact: true }).getAttribute("id");
@@ -92,6 +112,14 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");
   await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  await expect(page.locator(".file-document-footer")).toContainText("Read-only");
+  await expect(page.getByRole("button", { name: "Reload file" })).toBeVisible();
+  const footerBelowSource = await page.evaluate(() => {
+    const source = document.querySelector(".file-source-view").getBoundingClientRect();
+    const footer = document.querySelector(".file-document-footer").getBoundingClientRect();
+    return footer.top >= source.bottom - 1;
+  });
+  expect(footerBelowSource).toBe(true);
   await page.getByRole("button", { name: "Search files", exact: true }).click();
   await page.getByRole("searchbox", { name: "Search file contents" }).fill("rg-target-needle");
   await expect(page.getByRole("button", { name: "Run file search" })).toBeEnabled();
@@ -140,7 +168,8 @@ test("large trees virtualize rows, paginate with the keyboard and defer hidden d
   await tree.press("Home");
   await expect.poll(() => tree.evaluate(element => Boolean(document.getElementById(element.getAttribute("aria-activedescendant"))))).toBe(true);
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await page.getByLabel("Show hidden files").check();
+  await expect(page.getByLabel("Show hidden files")).toBeChecked();
+  await page.getByLabel("Show hidden files").uncheck();
   await page.waitForTimeout(100);
   expect(offsets).toEqual([0, 200, 400]);
   await page.getByRole("tab", { name: "文件浏览", exact: true }).click();
@@ -177,13 +206,24 @@ for (const width of [1440, 390, 320]) test(`folder context root, path entry and 
   await page.setViewportSize({ width, height: 900 });
   await login(page);
   const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), root = await path.inputValue();
+  expect(await page.getByRole("treeitem").evaluateAll((rows, root) =>
+    rows.some(row => row.dataset.path === root), root)).toBe(false);
   await expect(page.getByRole("button", { name: "Open folder", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Back folder", exact: true })).toBeDisabled();
   await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Set as top-level folder", exact: true })).toBeVisible();
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  const treeBox = await tree.boundingBox();
+  expect(treeBox).not.toBeNull();
+  await tree.click({ position: { x: 8, y: treeBox.height - 4 } });
+  await expect(page.getByRole("menuitem", { name: "Set as top-level folder", exact: true })).toBeHidden();
+  await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Set as top-level folder", exact: true }).click();
   await expect(path).toHaveValue(`${root}/src`);
+  await expect(page.getByRole("treeitem", { name: "src", exact: true })).toHaveCount(0);
   await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toHaveCount(0);
   await expect(page.getByRole("treeitem", { name: "nested", exact: true })).toBeVisible();
+  await expect(page.getByRole("treeitem", { name: "nested", exact: true })).toHaveAttribute("aria-level", "1");
   await path.fill(`${root}/src/nested`);
   await path.press("Enter");
   await expect(page.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();

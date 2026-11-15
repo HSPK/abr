@@ -386,27 +386,30 @@ test("unavailable history is not mistaken for an uninitialized journal", async (
   }
 });
 
-test("first-reply bootstrap waits only for missing history and pins the first observed epoch", async t => {
+test("post-delivery history reads retry temporary failures and rematch the input after an epoch change", async t => {
   const f = await fixture(t), target = f.sessions[0]!, signal = new AbortController().signal;
   f.emit(target, "user.message", { messageId: "ours" });
   let attempts = 0;
   const read: HistoryRead = async (session, query) => {
     attempts++;
     if (attempts === 1) throw new HistorySourceError("No journal yet", 502, "history_missing");
+    if (attempts === 3) f.emit(target, "assistant.message", { content: "Recovered after source restart", phase: "final_answer" });
     const result = await f.read(session, query);
     return { ...result, historyEpoch: attempts === 2 ? "first" : "rotated" };
   };
-  await assert.rejects(teamsReply({ read, session: () => target, messageId: "ours", head: null,
-    signal, waiting: async () => {}, intervalMs: 1 }), error => error instanceof HistorySourceError && error.code === "history_changed");
-  assert.equal(attempts, 3);
+  assert.equal(await teamsReply({ read, session: () => target, messageId: "ours", head: null,
+    signal, waiting: async () => {}, intervalMs: 1, timeoutMs: 2000 }), "Recovered after source restart");
+  assert.equal(attempts, 4);
   const unavailable: HistoryRead = async () => { throw new HistorySourceError("Unreadable", 502); };
-  await assert.rejects(teamsReply({ read: unavailable, session: () => target, messageId: "ours", head: null,
-    signal, waiting: async () => {}, intervalMs: 1 }), /Unreadable/);
+  assert.match(await teamsReply({ read: unavailable, session: () => target, messageId: "ours", head: null,
+    signal, waiting: async () => {}, intervalMs: 1, timeoutMs: 10 }), /Input was accepted.*could not be read yet/);
   const missing: HistoryRead = async () => { throw new HistorySourceError("No journal yet", 502, "history_missing"); };
-  await assert.rejects(teamsReply({ read: missing, session: () => target, messageId: "ours",
-    head: { cursor: 0, epoch: "previous" }, signal, waiting: async () => {}, intervalMs: 1 }), /No journal/);
+  assert.match(await teamsReply({ read: missing, session: () => target, messageId: "ours",
+    head: { cursor: 0, epoch: "previous" }, signal, waiting: async () => {}, intervalMs: 1, timeoutMs: 10 }), /native history file was not found/);
   assert.match(await teamsReply({ read: missing, session: () => target, messageId: "ours", head: null,
-    signal, waiting: async () => {}, intervalMs: 1, timeoutMs: 5 }), /still running or its reply is unavailable/);
+    signal, waiting: async () => {}, intervalMs: 1, timeoutMs: 10 }), /native history file was not found/);
+  await assert.rejects(teamsReply({ read: async () => { throw new HistorySourceError("Forbidden", 403); },
+    session: () => target, messageId: "ours", head: null, signal, waiting: async () => {}, intervalMs: 1 }), /Forbidden/);
 });
 
 test("legacy unphased replies finish at a recorded root session idle event", async t => {
@@ -417,6 +420,54 @@ test("legacy unphased replies finish at a recorded root session idle event", asy
   assert.equal(await teamsReply({ read: f.read, session: () => target, messageId: "ours",
     head: { cursor: 0, epoch: "teams-epoch" }, signal: new AbortController().signal,
     waiting: async () => {}, intervalMs: 1, timeoutMs: 30 }), "Legacy answer");
+});
+
+test("epoch recovery cannot forward an unrelated reply when the delivered input is absent from the new source", async t => {
+  const f = await fixture(t), target = f.sessions[0]!;
+  f.emit(target, "user.message", { messageId: "ours" });
+  f.emit(target, "assistant.message", { content: "UNRELATED_AFTER_ROTATION", phase: "final_answer" });
+  let calls = 0;
+  const read: HistoryRead = async (session, query) => {
+    assert.equal(query.operation, "history");
+    if (query.operation !== "history") throw new Error("Unexpected detail read");
+    calls++;
+    if (calls === 2) throw new HistorySourceError("Reader restarted", 409, "history_changed");
+    const reply = await f.read(session, calls === 1 ? { ...query, options: { ...query.options, limit: 1 } } : query);
+    if (calls > 2) {
+      const page = reply.data as HistoryPage;
+      page.events = page.events.map(entry => entry.event.type !== "user.message" ? entry :
+        { ...entry, event: { ...entry.event, id: "another-input", data: { messageId: "not-ours" } } });
+      return { historyEpoch: "new-epoch", data: page };
+    }
+    return reply;
+  };
+  const answer = await teamsReply({ read, session: () => target, messageId: "ours",
+    head: { cursor: 0, epoch: "teams-epoch" }, signal: new AbortController().signal,
+    waiting: async () => {}, intervalMs: 1, timeoutMs: 100 });
+  assert.ok(calls >= 3);
+  assert.doesNotMatch(answer, /UNRELATED_AFTER_ROTATION/);
+  assert.match(answer, /Input was accepted/);
+});
+
+test("a failed body read retries its page without retaining a partial input match", async t => {
+  const f = await fixture(t), target = f.sessions[0]!;
+  f.emit(target, "user.message", { messageId: "earlier" });
+  f.emit(target, "assistant.message", { content: "UNRELATED_EARLIER_REPLY", phase: "final_answer" });
+  f.emit(target, "user.message", { messageId: "ours" });
+  f.emit(target, "assistant.message", { content: "Recovered full reply", phase: "final_answer", contentTruncated: true });
+  let details = 0, pages = 0;
+  const read: HistoryRead = async (session, query) => {
+    if (query.operation === "event" && ++details === 1) throw new HistorySourceError("RPC timeout", 504);
+    if (query.operation === "history") pages++;
+    return f.read(session, query);
+  };
+  const answer = await teamsReply({ read, session: () => target, messageId: "ours",
+    head: { cursor: 0, epoch: "teams-epoch" }, signal: new AbortController().signal,
+    waiting: async () => {}, intervalMs: 1, timeoutMs: 2000 });
+  assert.match(answer, /^Recovered full reply/);
+  assert.doesNotMatch(answer, /UNRELATED_|Another input/);
+  assert.equal(details, 2);
+  assert.equal(pages, 2);
 });
 
 test("Teams native paging advances by page cursor until hasMore is false", async t => {
@@ -434,7 +485,7 @@ test("Teams native paging advances by page cursor until hasMore is false", async
   assert.deepEqual(cursors, [0, 1, 2]);
 });
 
-test("Teams reply hydration reports shortening and refuses a changed native epoch", async t => {
+test("Teams reply hydration reports shortening and rematches the delivered input in a changed native epoch", async t => {
   const f = await fixture(t), target = f.sessions[0]!;
   f.emit(target, "user.message", { messageId: "ours" });
   f.emit(target, "assistant.message", { content: "PUBLIC ".repeat(2000), phase: "final", contentTruncated: true });
@@ -444,9 +495,9 @@ test("Teams reply hydration reports shortening and refuses a changed native epoc
   const answer = await teamsReply({ ...context, read: f.read });
   assert.ok(answer.length < 7800);
   assert.match(answer, /Reply shortened/);
-  await assert.rejects(teamsReply({ ...context, read: async (session, query) => ({
+  assert.equal(await teamsReply({ ...context, read: async (session, query) => ({
     ...await f.read(session, query), historyEpoch: "replaced-epoch",
-  }) }));
+  }) }), answer);
 });
 
 test("Teams transport pins account identity, bounds responses and never follows bearer redirects", async () => {

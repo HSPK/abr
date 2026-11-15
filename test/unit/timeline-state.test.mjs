@@ -9,7 +9,7 @@ import { cancelHistory, fillViewport, updateLoading } from "../../web/src/featur
 
 test("message sync indicator follows active reads without covering cached history or following Working", () => {
   const syncing = { hidden: true }, loading = { hidden: true, dataset: {}, firstElementChild: { textContent: "" } };
-  const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, cached: true,
+  const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, syncPending: false, cached: true,
     loading: false, filling: false, list: { items: [{}] },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} }, "history-loading": loading, "history-syncing": syncing } };
   updateLoading.call(timeline);
@@ -17,6 +17,13 @@ test("message sync indicator follows active reads without covering cached histor
   assert.equal(loading.hidden, true);
   assert.equal(loading.firstElementChild.textContent, "");
   timeline.busy = false; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, true);
+  timeline.syncPending = true; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, false, "queued synchronization remains visible between retry attempts");
+  timeline.syncPending = false;
+  timeline.reconnecting = true; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, false, "connection recovery keeps cached messages visibly pending");
+  timeline.reconnecting = false; updateLoading.call(timeline);
   assert.equal(syncing.hidden, true);
   timeline.busy = true; timeline.visible = false; updateLoading.call(timeline);
   assert.equal(syncing.hidden, true);
