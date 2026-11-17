@@ -20,7 +20,7 @@ function port(value: string) {
 function runtimeOptions(command: Command, name: ServiceName) {
   command.option("--host <host>", "Listen address").option("--port <port>", "Listen port", port);
   if (name === "server") command.option("--allow-remote", "Allow remote binding").option("--file-port <port>", "Local file serving port", port, 7790);
-  else command.option("--server <url>", "Central server origin")
+  else command.option("--server <url>", "Central server origin (HTTP or HTTPS)")
     .option("--token-file <path>", "Server token file")
     .option("--workspace-root <directory>", "Enable machine file browsing and independent terminals, starting in this directory")
     .option("--offline", "Disable upstream connection");

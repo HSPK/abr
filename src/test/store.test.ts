@@ -135,6 +135,21 @@ test("remote clients require TLS and reject credentials embedded in URLs", () =>
   assert.throws(() => websocketUrl("https://bridge.example/prefix", "/"), /without a path/);
 });
 
+test("HTTP daemon origins preserve URL validation without relaxing other remote clients", () => {
+  const options = { allowRemoteHttp: true };
+  assert.equal(websocketUrl("http://192.0.2.10:7789", "/bridge/daemon", options), "ws://192.0.2.10:7789/bridge/daemon");
+  assert.equal(websocketUrl("ws://bridge.example:7789", "/bridge/daemon", options), "ws://bridge.example:7789/bridge/daemon");
+  assert.equal(websocketUrl("https://bridge.example", "/bridge/daemon", options), "wss://bridge.example/bridge/daemon");
+  for (const path of ["/", "/bridge/browser", "/bridge/extension"]) {
+    assert.throws(() => websocketUrl("http://bridge.example", path, options), /HTTPS/);
+  }
+  for (const url of ["http://user:password@bridge.example", "http://bridge.example?token=secret", "http://bridge.example#token"]) {
+    assert.throws(() => websocketUrl(url, "/bridge/daemon", options), /credentials, queries or fragments/);
+  }
+  assert.throws(() => websocketUrl("http://bridge.example/prefix", "/bridge/daemon", options), /without a path/);
+  assert.throws(() => websocketUrl("ftp://bridge.example", "/bridge/daemon", options), /protocol/);
+});
+
 test("history loads recent generation-specific messages and pages backwards without replaying an entire session", () => {
   const store = new BridgeStore(":memory:");
   try {

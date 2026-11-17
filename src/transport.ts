@@ -29,13 +29,14 @@ export function parseWire(data: WebSocket.RawData): WireMessage {
   return wireSchema.parse(JSON.parse(data.toString()));
 }
 
-export function websocketUrl(base: string, path: string): string {
+export function websocketUrl(base: string, path: string, options: { allowRemoteHttp?: boolean } = {}): string {
   const url = new URL(base);
   if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) throw new Error("Unsupported server URL protocol");
   if (url.username || url.password || url.search || url.hash) throw new Error("Server URL must not contain credentials, queries or fragments");
   if (url.pathname !== "/") throw new Error("Server URL must be an origin, without a path");
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!local && ["http:", "ws:"].includes(url.protocol)) throw new Error("Remote bridge connections require HTTPS/WSS");
+  if (!local && ["http:", "ws:"].includes(url.protocol) &&
+      !(options.allowRemoteHttp && path === "/bridge/daemon")) throw new Error("Remote bridge connections require HTTPS/WSS");
   url.protocol = ["https:", "wss:"].includes(url.protocol) ? "wss:" : "ws:";
   url.pathname = path;
   return url.toString();

@@ -90,6 +90,17 @@ chmod 600 /private/server-a.token
 abr daemon run --server https://abr-a.example.com --token-file /private/server-a.token
 ```
 
+Daemons also support an explicit HTTP address with the same server token:
+
+```sh
+abr daemon run --server http://192.0.2.10:7789 --token-file /private/server-a.token
+```
+
+The daemon sends the token in the `Authorization: Bearer` header, never in the
+URL. HTTP/WS does not encrypt the token or traffic; use HTTPS for encrypted
+connections. Update the daemon as well as the server when upgrading from a
+version that rejected remote HTTP addresses.
+
 One daemon connects to one server at a time. Stop it before switching destinations:
 
 ```sh
@@ -97,8 +108,9 @@ abr daemon run --server https://abr-b.example.com --token-file /private/server-b
 ```
 
 These flags apply to the current run. Keep the local daemon private. Remote
-connections require HTTPS/WSS; expose the central server through a TLS reverse
-proxy, using [the Nginx example](deploy/nginx.conf.example):
+browser and other CLI client connections still require HTTPS/WSS; use
+[the Nginx example](deploy/nginx.conf.example) for a TLS reverse proxy.
+To accept connections on the server's network interfaces:
 
 ```sh
 abr server run --host 0.0.0.0 --port 7789 --allow-remote

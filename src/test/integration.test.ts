@@ -33,6 +33,35 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): P
   }
 }
 
+test("explicit HTTP daemon origins authenticate with the server token and still reject browser or invalid credentials", async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-http-daemon-"));
+  const config = await initialize(home);
+  const server = await startServer({ host: "127.0.0.2", port: 0, allowRemote: true, token: config.server.token, home });
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  context.after(async () => { await daemon?.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
+  const url = origin(server.server).replace("127.0.0.1", "127.0.0.2");
+  const upgrades: { path: string | undefined; authorization: string | undefined; origin: string | undefined }[] = [];
+  server.server.prependListener("upgrade", request => {
+    upgrades.push({ path: request.url, authorization: request.headers.authorization, origin: request.headers.origin });
+  });
+  daemon = await startDaemon({ host: "127.0.0.1", port: 0, token: config.daemon.token, home,
+    machineId: config.machineId, upstream: { url, token: config.server.token } });
+  await until(async () => server.store.machines(), machines => machines.some(machine => machine.id === config.machineId && machine.connected));
+  assert.deepEqual(upgrades[0], { path: "/bridge/daemon", authorization: `Bearer ${config.server.token}`, origin: undefined });
+  assert.throws(() => new AbrClient(url, config.server.token), /HTTPS/);
+  for (const headers of [{}, { authorization: `Bearer ${config.daemon.token}` },
+    { authorization: `Bearer ${config.server.token}`, origin: url }]) {
+    const socket = new WebSocket(`${url.replace("http:", "ws:")}/bridge/daemon`, { headers });
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      socket.once("error", reject);
+      socket.once("open", () => { socket.close(); reject(new Error("Unauthenticated daemon was accepted")); });
+      socket.once("unexpected-response", (_request, response) => { response.resume(); resolve(response.statusCode); });
+    }).finally(() => socket.terminate());
+    assert.equal(status, 401);
+  }
+  assert.equal(server.store.machines().filter(machine => machine.connected).length, 1);
+});
+
 test("read-only session panels cross both authenticated hops with exact generation and no task output copies", async context => {
   const home = await mkdtemp(join(tmpdir(), "abr-inspection-integration-"));
   const config = await initialize(home);

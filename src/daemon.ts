@@ -46,7 +46,7 @@ function boundedError(error: unknown): string {
 
 export async function startDaemon(options: DaemonOptions): Promise<RunningService> {
   validateListen(options);
-  const upstreamUrl = options.upstream ? websocketUrl(options.upstream.url, "/bridge/daemon") : undefined;
+  const upstreamUrl = options.upstream ? websocketUrl(options.upstream.url, "/bridge/daemon", { allowRemoteHttp: true }) : undefined;
   await mkdir(options.home, { recursive: true, mode: 0o700 });
   const store = await RuntimeStore.open(join(options.home, "daemon.sqlite"), options.persistence);
   const extensions = new Map<string, WebSocket>();
