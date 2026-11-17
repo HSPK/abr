@@ -1,7 +1,6 @@
 import type { Command, CommandResult, Session } from "../../../../src/protocol.ts";
 import type { TimelineEntry, TimelineItem } from "../../domain/model.ts";
 import { messageSpeaker } from "../../domain/model.ts";
-import { BoundedCache } from "./state.ts";
 import { rememberOutgoingImages } from "./message-image-cache.ts";
 
 type Prompt = Extract<Command, { kind: "prompt" }>;
@@ -12,27 +11,29 @@ interface LocalPrompt {
   status: CommandResult["status"] | "sending";
   messageId?: string;
   timestamp: string;
-  pending: boolean;
   user?: Session["user"];
   nativeCursor: number;
+  nativeTail: number;
   nativeEpoch: string | null;
   identityUnavailable: boolean;
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
-  private readonly observed = new BoundedCache<string, true>(512);
-  private identity(sessionId: string, messageId: string) { return JSON.stringify([sessionId, messageId]); }
+  private targetsSession(item: LocalPrompt, session: Session | null) {
+    return Boolean(session && item.command.sessionId === session.id &&
+      (session.adapter === "extension" || item.command.generation === session.generation));
+  }
   canAdd(text: string) {
     let bytes = text.length * 2;
     for (const item of this.entries.values()) bytes += item.command.text.length * 2;
     return this.entries.size < 100 && bytes <= 4 * 1024 * 1024;
   }
-  add(command: Prompt, session: Session, nativeCursor = 0, nativeEpoch: string | null = null) {
+  add(command: Prompt, session: Session, nativeCursor = 0, nativeEpoch: string | null = null, nativeTail = nativeCursor) {
     rememberOutgoingImages(command.id, command.attachments ?? []);
     this.entries.set(command.id, { command: { ...command, attachments: undefined }, attachmentCount: command.attachments?.length ?? 0, timestamp: new Date().toISOString(), status: "sending",
       images: (command.attachments ?? []).map((image, index) => ({ index, name: image.name ?? `Image ${index + 1}`, mimeType: image.mimeType })),
-      pending: ["running", "waiting"].includes(session.activity) || command.mode === "enqueue", user: session.user,
-      nativeCursor, nativeEpoch, identityUnavailable: false });
+      user: session.user,
+      nativeCursor, nativeTail, nativeEpoch, identityUnavailable: false });
   }
   update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}) {
     const item = this.entries.get(id);
@@ -40,66 +41,69 @@ export class Outbox {
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
     if (result.messageId) item.messageId = result.messageId;
-    if (item.messageId && this.observed.peek(this.identity(item.command.sessionId, item.messageId))) this.entries.delete(id);
   }
   private followsSubmission(item: LocalPrompt, entry: TimelineEntry, epoch: string | null) {
     return item.command.sessionId === entry.event.sessionId && (epoch !== item.nativeEpoch || entry.sequence > item.nativeCursor);
   }
-  observe(entries: readonly TimelineEntry[], epoch: string | null = null) {
-    for (const entry of entries) {
+  reconcile(published: readonly TimelineEntry[]) {
+    const replacements = new Set<string>();
+    for (const entry of published) {
       const { event } = entry;
       if (event.type !== "user.message" || event.data.agentId || event.data.parentToolCallId) continue;
-      if (event.id.length > 0 && event.id.length <= 256) this.observed.set(this.identity(event.sessionId, event.id), true);
-      const messageId = event.data.messageId;
-      if (typeof messageId === "string" && messageId.length > 0 && messageId.length <= 256) this.observed.set(this.identity(event.sessionId, messageId), true);
       for (const [id, item] of this.entries) {
         if (item.command.sessionId === event.sessionId && item.messageId &&
-            (item.messageId === event.data.messageId || item.messageId === event.id)) this.entries.delete(id);
+            (item.messageId === event.data.messageId || item.messageId === event.id)) {
+          this.entries.delete(id);
+          replacements.add(event.id);
+        }
       }
     }
+    return replacements;
   }
   needsIdentity(entry: TimelineEntry, epoch: string | null, session: Session | null) {
     const event = entry.event;
     const identity = event.data.messageId;
     const known = typeof identity === "string" && identity.length > 0 && identity.length <= 256;
     return Boolean(session?.id === event.sessionId && event.type === "user.message" && !event.data.agentId && !event.data.parentToolCallId && !known &&
-      [...this.entries.values()].some(item => item.command.generation === session.generation &&
+      [...this.entries.values()].some(item => this.targetsSession(item, session) &&
         this.followsSubmission(item, entry, epoch) && item.messageId !== event.id));
   }
   canReadIdentity(entry: TimelineEntry, epoch: string | null, session: Session | null) {
-    return Boolean(session?.id === entry.event.sessionId && [...this.entries.values()].some(item => item.command.sessionId === entry.event.sessionId &&
-      item.command.generation === session.generation && item.nativeEpoch === epoch && epoch !== null && entry.sequence > item.nativeCursor));
+    return Boolean(session?.id === entry.event.sessionId && [...this.entries.values()].some(item => this.targetsSession(item, session) &&
+      item.nativeEpoch === epoch && epoch !== null && entry.sequence > item.nativeCursor));
   }
   unavailableIdentity(entry: TimelineEntry, epoch: string | null, session: Session | null) {
-    for (const item of this.entries.values()) if (item.command.sessionId === session?.id && item.command.generation === session.generation &&
+    for (const item of this.entries.values()) if (this.targetsSession(item, session) &&
       this.followsSubmission(item, entry, epoch)) item.identityUnavailable = true;
   }
   awaitsReceipt(entry: TimelineEntry, epoch: string | null, session: Session | null) {
     const event = entry.event;
     return Boolean(session?.id === event.sessionId && event.type === "user.message" && !event.data.agentId && !event.data.parentToolCallId &&
-      [...this.entries.values()].some(item => item.command.generation === session.generation &&
+      [...this.entries.values()].some(item => this.targetsSession(item, session) &&
       this.followsSubmission(item, entry, epoch) && !item.messageId && !item.identityUnavailable &&
       (item.status === "sending" || item.status === "queued")));
   }
   awaitingNative(session: Session | null) {
-    return Boolean(session && [...this.entries.values()].some(item =>
-      item.command.sessionId === session.id && item.command.generation === session.generation));
+    return [...this.entries.values()].some(item => this.targetsSession(item, session));
   }
-  project(session: Session | null): TimelineItem[] {
+  blocksReply(sequence: number, epoch: string | null, session: Session | null) {
+    return [...this.entries.values()].some(item => this.targetsSession(item, session) &&
+      (epoch !== item.nativeEpoch || sequence <= item.nativeCursor));
+  }
+  project(session: Session | null, window?: { epoch: string | null; newest: number }): TimelineItem[] {
     if (!session) return [];
-    return [...this.entries.values()].filter(item => item.command.sessionId === session.id && item.command.generation === session.generation)
+    return [...this.entries.values()].filter(item => this.targetsSession(item, session))
+      .filter(item => !window || item.nativeEpoch === window.epoch && window.newest >= item.nativeTail)
       .map((item, index) => {
-        const status = item.status === "delivery_unknown" ? "Delivery unconfirmed"
-          : item.status === "accepted" || item.status === "completed" ? "Sent"
-          : item.pending || item.status === "queued" ? "Pending" : "Sending…";
+        const status: TimelineItem["localStatus"] = item.status === "sending" ? "Sending" : item.status === "queued" ? "Pending" : undefined;
         const content = item.command.text;
         const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
-          generation: session.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
+          generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
           revision: `${item.status}:${item.messageId ?? ""}`, isUserMessage: true, messageText: content,
-          localStatus: status, localCommandId: item.command.id };
+          localStatus: status, localDeliveryUnconfirmed: item.status === "delivery_unknown", localCommandId: item.command.id };
         return { ...entry, speaker: messageSpeaker(entry) };
       });
   }
-  clear() { this.entries.clear(); this.observed.clear(); }
+  clear() { this.entries.clear(); }
 }

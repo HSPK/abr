@@ -123,7 +123,7 @@ test("Ctrl+K searches recent sessions, current messages, and native commands", a
   const results = page.locator(".global-search-result");
   await expect(results.first()).toContainText("Payments API");
   await expect(results.first()).toContainText("payments-api");
-  await expect(results.first()).toContainText("Working");
+  await expect(results.first().getByRole("img", { name: "Working" })).toHaveAttribute("data-state", "working");
 
   const input = page.locator("#global-search-input");
   await input.fill("Documentation");
@@ -169,7 +169,7 @@ test("switching restores cached messages immediately and validates rewritten his
   } finally { release?.(); }
 });
 
-test("a prompt appears before HTTP completes, stays pending and merges only its native identity", async ({ page, request }, info) => {
+test("a prompt appears as Sending before HTTP completes and merges only its native identity", async ({ page, request }, info) => {
   await login(page);
   let release;
   await page.route("**/api/commands", async route => {
@@ -182,7 +182,7 @@ test("a prompt appears before HTTP completes, stays pending and merges only its 
     await page.locator("#message").press("Enter");
     await expect.poll(() => typeof release).toBe("function");
     await expect(page.locator("#events")).toContainText("Render immediately while running");
-    await expect(page.locator(".local-message-status")).toHaveText("Pending");
+    await expect(page.locator(".local-message-status")).toHaveText("Sending");
     await expect(page.locator(".running-mark")).toHaveCount(0);
     await expect(page.locator("#message")).toHaveValue("");
     await page.screenshot({ path: info.outputPath("pending-message.png"), animations: "disabled" });
@@ -190,7 +190,7 @@ test("a prompt appears before HTTP completes, stays pending and merges only its 
     let command;
     await expect.poll(async () => { const data = await control(request, "commands"); command = data.commands[0]; return data.commands.length; }).toBe(1);
     await control(request, "events", { type: "user.message", data: { content: command.text, messageId: `native-${command.id}` } });
-    await expect(page.locator(".local-message-status")).toHaveCount(0);
+    await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
     await expect(page.locator(".event.user").filter({ hasText: command.text })).toHaveCount(1);
     await expect(page.locator("#history-loading")).toBeHidden();
   } finally { release?.(); }
@@ -210,7 +210,7 @@ for (const width of [1440, 390]) test(`accepted idle prompts stay visible until 
   try {
     await page.locator("#message").fill(text);
     await page.locator("#message").press("Enter");
-    await expect(page.locator(".local-message-status")).toHaveText("Sending…");
+    await expect(page.locator(".local-message-status")).toHaveText("Sending");
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
     await page.evaluate(text => {
       const events = document.getElementById("events");
@@ -222,16 +222,16 @@ for (const width of [1440, 390]) test(`accepted idle prompts stay visible until 
     release();
     let command;
     await expect.poll(async () => { const data = await control(request, "commands"); command = data.commands[0]; return data.commands.length; }).toBe(1);
-    await expect(page.locator(".local-message-status")).toHaveText("Sent");
+    await expect(page.locator(".local-message-status")).toHaveCount(0);
     await expect(page.locator("#history-syncing")).toBeHidden();
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
     await expect(page.locator("#events")).not.toContainText("Accepted");
     await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
     await expect(page.locator("#interrupt")).toBeVisible();
     await expect(page.locator(".running-mark")).toHaveCount(0);
-    await expect(page.locator(".local-message-status")).toHaveText("Sent");
-    await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
     await expect(page.locator(".local-message-status")).toHaveCount(0);
+    await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
+    await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
     await expect(page.locator(".running-mark")).toHaveCount(0);
     await control(request, "events", { type: "assistant.message", data: { content: "This is the new reply.", phase: "commentary" } });
@@ -297,9 +297,9 @@ test("hydrated native message identity also reconciles a pending row when its co
   await page.locator("#message").press("Enter");
   let command;
   await expect.poll(async () => { const data = await control(request, "commands"); command = data.commands[0]; return data.commands.length; }).toBe(1);
-  await expect(page.locator(".local-message-status")).toHaveText("Sent");
-  await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
   await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
+  await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
 });
 
@@ -336,7 +336,7 @@ test("cached windows and pending prompts are private to the signed-in tab", asyn
   await login(page);
   await page.locator("#message").fill("Private pending text");
   await page.locator("#message").press("Enter");
-  await expect(page.locator(".local-message-status")).toBeVisible();
+  await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toBeVisible();
   await select(page, DOCS);
   await expect(page.locator("#events")).not.toContainText("Private pending text");
   await page.locator("#workspace-menu-toggle").click();

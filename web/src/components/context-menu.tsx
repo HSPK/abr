@@ -67,7 +67,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
   const canRestart = () => { const current = context(); return current?.kind === "session" && current.restart; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
-  return <ContextMenu modal={false}
+  return <ContextMenu modal={false} overlap fitViewport overflowPadding={8}
     onOpenChange={open => {
       if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(open));
       setView("contextOpen", open);
@@ -111,6 +111,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!canRestart()} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!sessionContext()?.close} onSelect={() => run("close")}><Icon name="logout" />Close session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.teams} onSelect={() => run("teams")}><Icon name="teams" />{sessionContext()?.teamsConnected ? "Disconnect Teams" : "Connect Teams"}</ContextMenu.Item>
           <ContextMenu.CheckboxItem class="context-item" closeOnSelect checked={Boolean(sessionContext()?.notifyWhenFinish)}
             onChange={() => run("notify-finish")}><Icon name="notifications" />Notify when finish

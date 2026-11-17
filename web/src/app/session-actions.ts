@@ -173,7 +173,7 @@ export function createSessionActions(context: SessionActionsContext) {
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
       if (session) return { ...base, kind: "session", id: session.id, generation: session.generation,
-        cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session),
+        cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
         fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
         teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session),
         notifyWhenFinish: state.annotations[session.id]?.notifyWhenFinish === true };
@@ -202,6 +202,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
     else if (action === "info" && context.kind === "session") openInspector(context.id);
     else if (action === "restart" && context.kind === "session") sessionRestart.open(context);
+    else if (action === "close" && context.kind === "session") void sessionRestart.close(context);
     else if (action === "fork" && context.kind === "session") {
       const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
       if (!session?.connected || session.adapter !== "extension" || !state.online) { notify("The source session disconnected or changed."); return; }

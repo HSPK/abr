@@ -2,6 +2,91 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
 import { Outbox } from "../../web/src/features/timeline/outbox.ts";
+import { TimelineController } from "../../web/src/features/timeline/controller.ts";
+import { BoundedCache, OrderedWindow } from "../../web/src/features/timeline/state.ts";
+import { paint } from "../../web/src/features/timeline/presentation.ts";
+import { MessageArrival } from "../../web/src/features/timeline/message-arrival.ts";
+
+function timeline() {
+  const t = Object.create(TimelineController.prototype);
+  Object.assign(t, {
+    session: { id: "s", generation: "g", adapter: "extension", activity: "running" },
+    historyEpoch: "epoch", visible: true, mainTail: true, activeSequence: null,
+    outbox: new Outbox(), window: new OrderedWindow(), live: new OrderedWindow(), lifecycle: new OrderedWindow(),
+    messageArrival: new MessageArrival(),
+    fullEvents: new BoundedCache(10), historyPages: new BoundedCache(10), pendingDetails: new Map(), toolUpdates: new Map(),
+    ui: { events: { dataset: {} }, "history-empty": {} }, render: { setRunningEntry() {} },
+    list: { items: [], setItems(items) { this.items = items; } }, paint, loadMessage() {}, messageRecovery: { refresh() {} },
+  });
+  t.publication = new TimelinePublication((follow, anchor) => t.paint(follow, anchor));
+  const add = (id, messageId) => {
+    t.outbox.add({ id, sessionId: "s", generation: "g", kind: "prompt", text: id }, t.session, 10, "epoch");
+    t.outbox.update(id, "accepted", { messageId });
+  };
+  const read = entries => {
+    t.validatePage({ events: entries, cursor: entries.at(-1).sequence, hasEarlier: true, hasMore: false, historyEpoch: "epoch" });
+    t.live.merge(entries);
+  };
+  const native = (sequence, messageId, content) => ({ sequence, event: {
+    id: `event-${sequence}`, sessionId: "s", generation: "g", type: "user.message",
+    data: { content, ...(messageId ? { messageId } : {}) },
+  } });
+  return { t, add, read, native };
+}
+
+test("validated native data outside the published window cannot remove a sent message", () => {
+  const { t, add, read, native } = timeline();
+  add("submitted", "native");
+  t.paint(true);
+  assert.equal(t.list.items[0].messageText, "submitted");
+  const entry = native(11, "native", "submitted");
+  read([entry]);
+  t.paint(true);
+  assert.equal(t.list.items.length, 1, "A raw/live read is not a visible replacement");
+  t.window.merge([entry]);
+  t.paint(true);
+  assert.equal(t.list.items.length, 1);
+  assert.equal(t.list.items[0].localStatus, undefined);
+  assert.equal(t.outbox.entries.size, 0);
+});
+
+test("a confirmed native message behind another message's hydration gate keeps its local replacement", () => {
+  const { t, add, read, native } = timeline();
+  add("first", "first-native"); add("second", "second-native");
+  const first = native(11, undefined, "first"), second = native(12, "second-native", "second");
+  first.event.data.contentTruncated = true;
+  read([first, second]);
+  t.window.merge([first, second]);
+  t.paint(true);
+  assert.deepEqual(t.list.items.map(item => item.messageText), ["first", "second"]);
+  t.fullEvents.set(first.event.id, { event: { ...first.event, data: { content: "first", messageId: "first-native" } } });
+  t.paint(true);
+  assert.deepEqual(t.list.items.map(item => item.messageText), ["first", "second"]);
+  assert.equal(t.outbox.entries.size, 0);
+});
+
+test("releasing a receipt publication wakes recovery after its native handoff is visible", () => {
+  const { t, add, native } = timeline();
+  add("submitted", "native");
+  const states = [];
+  t.messageRecovery.refresh = () => states.push({ waiting: t.outbox.awaitingNative(t.session), published: t.list.items.length });
+  const release = t.publication.hold();
+  t.window.merge([native(11, "native", "submitted")]);
+  t.paint(true);
+  assert.deepEqual(states, []);
+  release();
+  assert.deepEqual(states, [{ waiting: false, published: 1 }]);
+});
+
+test("an identity-only native record filtered out of the projection is not a visible handoff", () => {
+  const { t, add, read, native } = timeline();
+  add("submitted", "native");
+  const entry = native(11, "native", "");
+  read([entry]);
+  t.window.merge([entry]);
+  t.paint(true);
+  assert.deepEqual(t.list.items.map(item => item.messageText), ["submitted"]);
+});
 
 test("publication batches render once, preserves explicit anchors and invalidates old-session releases", () => {
   const paints = [];
@@ -41,8 +126,22 @@ test("identity reads exclude old records and generations, and missing identities
   assert.equal(outbox.awaitsReceipt(fresh, "epoch", session), true);
   outbox.unavailableIdentity(fresh, "epoch", session);
   assert.equal(outbox.awaitsReceipt(fresh, "epoch", session), false);
-  assert.equal(outbox.project(session)[0].localStatus, "Pending");
+  assert.equal(outbox.project(session)[0].localStatus, "Sending");
   assert.equal(outbox.project(session)[0].isUserMessage, true);
+});
+
+test("a metadata-only publication wakes deferred work once even without a pending paint", () => {
+  let wakes = 0;
+  const publication = new TimelinePublication(() => assert.fail("No paint is pending"), () => wakes++);
+  const release = publication.hold(), nested = publication.hold();
+  release();
+  assert.equal(wakes, 0);
+  nested(); nested();
+  assert.equal(wakes, 1);
+  const stale = publication.hold();
+  publication.reset();
+  stale();
+  assert.equal(wakes, 1, "An old session's release cannot wake a new one");
 });
 
 test("unidentified native arrivals wait for receipts without matching equal text", () => {
@@ -50,23 +149,24 @@ test("unidentified native arrivals wait for receipts without matching equal text
   outbox.add({ id: "command", sessionId: "s", generation: "g", kind: "prompt", text: "same" }, session, 10, "epoch");
   outbox.update("command", "queued");
   const native = { sequence: 11, event: { id: "other-event", sessionId: "s", type: "user.message", data: { messageId: "other", content: "same" } } };
-  outbox.observe([native], "epoch");
+  outbox.reconcile([native]);
   assert.equal(outbox.awaitsReceipt(native, "epoch", session), true);
   outbox.update("command", "accepted", { messageId: "mine" });
   assert.equal(outbox.awaitsReceipt(native, "epoch", session), false);
   assert.equal(outbox.project(session).length, 1);
-  outbox.observe([{ sequence: 12, event: { id: "my-event", sessionId: "s", type: "user.message", data: { messageId: "mine", content: "same" } } }], "epoch");
+  outbox.reconcile([{ sequence: 12, event: { id: "my-event", sessionId: "s", type: "user.message", data: { messageId: "mine", content: "same" } } }]);
   assert.equal(outbox.project(session).length, 0);
 });
 
-test("uncertain delivery releases publication and retains a user message with a short status", () => {
+test("uncertain delivery releases publication and retains a user message with a separate delivery warning", () => {
   const outbox = new Outbox(), session = { id: "s", generation: "g", activity: "running" };
   outbox.add({ id: "command", sessionId: "s", generation: "g", kind: "prompt", text: "private input" }, session, 10, "epoch");
   outbox.update("command", "queued");
   const native = { sequence: 11, event: { id: "event", sessionId: "s", type: "user.message", data: { messageId: "native" } } };
-  outbox.observe([native], "epoch");
+  outbox.reconcile([native]);
   outbox.update("command", "delivery_unknown");
   assert.equal(outbox.awaitsReceipt(native, "epoch", session), false);
   assert.equal(outbox.project(session)[0].isUserMessage, true);
-  assert.equal(outbox.project(session)[0].localStatus, "Delivery unconfirmed");
+  assert.equal(outbox.project(session)[0].localStatus, undefined);
+  assert.equal(outbox.project(session)[0].localDeliveryUnconfirmed, true);
 });

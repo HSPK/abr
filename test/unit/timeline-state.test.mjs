@@ -10,7 +10,7 @@ import { cancelHistory, fillViewport, updateLoading } from "../../web/src/featur
 test("message sync indicator follows active reads without covering cached history or following Working", () => {
   const syncing = { hidden: true }, loading = { hidden: true, dataset: {}, firstElementChild: { textContent: "" } };
   const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, syncPending: false, cached: true,
-    loading: false, filling: false, list: { items: [{}] },
+    loading: false, filling: false, list: { items: [{}] }, messageRecovery: { pending: false },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} }, "history-loading": loading, "history-syncing": syncing } };
   updateLoading.call(timeline);
   assert.equal(syncing.hidden, false);
@@ -36,6 +36,30 @@ test("message sync indicator follows active reads without covering cached histor
   timeline.busy = true; updateLoading.call(timeline);
   assert.equal(loading.hidden, false);
   assert.equal(syncing.hidden, true, "Explicit history loading already supplies the header animation");
+});
+
+test("first-message presentation distinguishes new journals from unavailable recorded history", () => {
+  const session = { connected: true, adapter: "extension", capabilities: { prompt: true } };
+  const timeline = { session, visible: true, mainTail: true, sourceMissing: true, sourceUnavailable: true,
+    historyEpoch: null, windowReady: false, loading: false, list: { items: [] }, messageRecovery: { pending: false },
+    ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} },
+      "history-loading": { dataset: {}, firstElementChild: {} }, "history-syncing": {} } };
+  const cases = [
+    [{}, true],
+    [{ list: { items: [{}] } }, false],
+    [{ session: { ...session, lastResponse: { id: "recorded", completed: true } } }, false],
+    [{ session: { ...session, connected: false } }, false],
+    [{ historyEpoch: "previously-read" }, false],
+    [{ sourceMissing: false }, false],
+    [{ sourceMissing: false, sourceUnavailable: false, windowReady: true }, true],
+    [{ sourceMissing: false, sourceUnavailable: false, windowReady: true, loading: true }, false],
+    [{ sourceMissing: false, sourceUnavailable: false, windowReady: true, hasEarlier: true }, false],
+  ];
+  for (const [changes, expected] of cases) {
+    updateLoading.call({ ...timeline, ...changes });
+    assert.equal(timeline.ui.events.dataset.firstMessage, String(expected), JSON.stringify(changes));
+  }
+  assert.equal(timeline.sourceUnavailable, true, "Missing journals remain read errors, not successful empty history");
 });
 
 test("cancelling prefetch allows the same short reading window to fill again", () => {
@@ -73,8 +97,7 @@ test("history response validation rejects malformed entries and preserves exact 
   controller.historyEpoch = null;
   controller.ui = { "history-source-notice": { hidden: false } };
   controller.lifecycle = new OrderedWindow();
-  const observed = [];
-  controller.outbox = { observe: entries => observed.push(...entries) };
+  controller.outbox = { reconcile() { assert.fail("Validation must not remove outgoing messages"); } };
   const event = { id: "event", sessionId: "session", generation: "current", type: "assistant.message", data: { content: "Visible text" } };
   const page = { events: [{ sequence: 1, event }], hasMore: false, hasEarlier: false, cursor: 1, historyEpoch: "source-a" };
   assert.equal(controller.validatePage(page), page);
@@ -84,7 +107,6 @@ test("history response validation rejects malformed entries and preserves exact 
   assert.throws(() => controller.validatePage({ ...page, historyEpoch: "source-b" }), { code: "history_changed" });
   controller.session.adapter = "extension";
   assert.doesNotThrow(() => controller.validatePage({ ...page, events: [{ sequence: 1, event: { ...event, generation: "old" } }] }));
-  assert.equal(observed.length, 2, "Only validated pages reach pending-message reconciliation");
 });
 
 test("user index response validation rejects malformed entries before marker projection", () => {

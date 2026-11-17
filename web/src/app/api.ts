@@ -8,7 +8,8 @@ export function createMachineRequest(request: Request, disconnect: (message: str
   return async (id, query, signal) => {
     try {
       const reply = workspaceReplySchema.parse(await request(`/api/machines/${encodeURIComponent(id)}/workspace`,
-        { method: "POST", body: query, signal, ...(["session-open", "session-fork"].includes(query.operation) ? { timeoutMs: 50000 } : {}) }));
+        { method: "POST", body: query, signal, ...(["session-open", "session-fork", "session-resume"].includes(query.operation) ? { timeoutMs: 50000 } :
+          query.operation === "session-recents" ? { timeoutMs: 25000 } : {}) }));
       if (reply.operation !== query.operation || "id" in query && (!("id" in reply) || reply.id !== query.id)) throw new RequestFailure("protocol");
       return reply;
     } catch (error) {

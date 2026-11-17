@@ -729,6 +729,7 @@ export function startApplication(): ApplicationActions {
     inspectorId = null;
     state.visibleMachines = SESSION_PAGE_SIZE;
     timeline.clear();
+    render.clearAvatars();
     setPage("sessions", false);
     state.syncEvents = state.syncCommands = false;
     state.forceSessions = true;

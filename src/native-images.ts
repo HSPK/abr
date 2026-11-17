@@ -10,6 +10,7 @@ type Decode = (file: FileHandle, range: RecordRange, binary?: NativeBinaryRead) 
   Promise<{ parsed: ParsedNativeRecord | undefined; digest: string }>;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const unavailable = () => new HistorySourceError("Image bytes are unavailable in native history", 404);
+const assetIdentifier = /^(?:image-edit:)?sha256:[a-f0-9]{64}$/;
 interface Position extends RecordRange { digest: string }
 
 export class NativeImageReader {
@@ -41,7 +42,7 @@ export class NativeImageReader {
         !historyImageTypes.includes(String(attachment.mimeType)) || attachment.omittedReason) throw unavailable();
     if (typeof attachment.data === "string") return this.image(attachment.data, String(attachment.mimeType));
     const assetId = attachment.assetId;
-    if (typeof assetId !== "string" || !/^sha256:[a-f0-9]{64}$/.test(assetId) ||
+    if (typeof assetId !== "string" || !assetIdentifier.test(assetId) ||
         typeof attachment.byteLength === "number" && attachment.byteLength > MAX_HISTORY_IMAGE_BYTES) throw unavailable();
     const key = JSON.stringify([sessionId, epoch, assetId]);
     let position = this.positions.get(key);
@@ -73,7 +74,10 @@ export class NativeImageReader {
       this.positions.delete(key);
       throw new HistorySourceError("Native image changed", 409, "history_changed");
     }
-    if (typeof asset.data.data !== "string" || typeof asset.data.mimeType !== "string") throw unavailable();
+    if (typeof asset.data.data !== "string" || typeof asset.data.mimeType !== "string" ||
+        asset.data.mimeType !== attachment.mimeType) throw unavailable();
+    if (typeof asset.data.byteLength === "number" &&
+        Buffer.byteLength(asset.data.data, "base64") !== asset.data.byteLength) throw unavailable();
     return this.image(asset.data.data, asset.data.mimeType, assetId);
   }
   private async scan(file: FileHandle, sessionId: string, epoch: string, before: number) {
@@ -82,7 +86,7 @@ export class NativeImageReader {
       const { parsed, digest } = await this.decode(file, position);
       const event = parsed?.event;
       if (!object(event) || event.type !== "session.binary_asset" || !object(event.data) ||
-          typeof event.data.assetId !== "string" || !/^sha256:[a-f0-9]{64}$/.test(event.data.assetId)) continue;
+          typeof event.data.assetId !== "string" || !assetIdentifier.test(event.data.assetId)) continue;
       const key = JSON.stringify([sessionId, epoch, event.data.assetId]);
       this.positions.delete(key);
       this.positions.set(key, { ...position, digest });
@@ -94,8 +98,9 @@ export class NativeImageReader {
     if (!historyImageTypes.includes(mimeType) || data.length > MAX_HISTORY_IMAGE_BASE64 || data.length % 4 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw unavailable();
     const bytes = Buffer.from(data, "base64");
+    // Edited assets retain the source identifier, not the digest of the edited bytes.
     if (bytes.length > MAX_HISTORY_IMAGE_BYTES || bytes.toString("base64") !== data ||
-        assetId && `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== assetId) throw unavailable();
+        assetId?.startsWith("sha256:") && `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== assetId) throw unavailable();
     const info = imageInfo(bytes);
     if (!info || info.mimeType !== mimeType || !info.width || !info.height ||
         info.width > 16384 || info.height > 16384 || info.width * info.height > 24_000_000) throw unavailable();

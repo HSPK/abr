@@ -4,6 +4,7 @@ import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
+  return response.json();
 }
 async function login(page) {
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
@@ -189,4 +190,115 @@ test("reconnection stays visible until missed messages have been fetched", async
     await expect(indicator).toBeHidden();
     await expect(page.locator("#message")).toHaveValue("Keep this draft through reconnect");
   } finally { allow = true; release(); }
+});
+
+for (const width of [1440, 390]) test(`an idle reply resumes after receipt publication without pointer or focus activity at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "reset", { deferCommands: true });
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  await page.locator("#message").fill("Create the worktree once");
+  await page.locator("#message").press("Enter");
+  let command, receipt = false, entered = false, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await expect.poll(async () => {
+    const data = await control(request, "commands");
+    command = data.commands[0];
+    return data.commands.length;
+  }).toBe(1);
+  await page.evaluate(() => {
+    window.__replyWakeups = 0;
+    document.addEventListener("pointermove", () => window.__replyWakeups++);
+    window.addEventListener("focus", () => window.__replyWakeups++);
+  });
+  await page.route("**/api/sessions/**/sync?**", async route => {
+    const response = await route.fetch(), body = await response.json();
+    const native = body.events.events.find(item => item.event.data.content === command.text);
+    if (native && !receipt) {
+      receipt = true;
+      await control(request, "command-result", { commandId: command.id, status: "accepted", messageId: native.event.data.messageId });
+    }
+    body.events.events = body.events.events.filter(item => !item.event.data.content?.startsWith("Native recorded answer."));
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/sessions/**/events/*", async route => {
+    const response = await route.fetch(), body = await response.json();
+    if (body.event?.data.content?.startsWith("Native recorded answer.")) { entered = true; await gate; }
+    await route.fulfill({ response });
+  });
+  try {
+    await control(request, "reply-recovery");
+    await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
+    await expect.poll(() => entered).toBe(true);
+    await expect(page.locator("#history-syncing")).toBeVisible();
+    release();
+    await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
+    await expect(page.locator("#history-syncing")).toBeHidden();
+    expect(await page.evaluate(() => window.__replyWakeups)).toBe(0);
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+  } finally { release(); }
+});
+
+test("an idle session indicates a delayed reply body and its automatic retry", async ({ page, request }) => {
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  let reads = 0, releaseFirst, releaseRetry;
+  const first = new Promise(resolve => { releaseFirst = resolve; }), retry = new Promise(resolve => { releaseRetry = resolve; });
+  await page.route("**/api/sessions/**/events/*", async route => {
+    const response = await route.fetch(), body = await response.json();
+    if (!body.event?.data.content?.startsWith("Native recorded answer.")) return route.fulfill({ response });
+    if (++reads === 1) {
+      await first;
+      await route.fulfill({ status: 504, json: { error: "Delayed native reply", code: "history_unavailable" } });
+    } else { await retry; await route.fulfill({ response }); }
+  });
+  try {
+    await control(request, "reply-recovery");
+    await expect.poll(() => reads).toBe(1);
+    await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
+    await expect(page.locator("#history-syncing")).toBeVisible();
+    releaseFirst();
+    await expect(page.locator("#events")).toContainText("Retrying history only");
+    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.locator("#history-syncing")).toBeVisible();
+    releaseRetry();
+    await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
+    await expect(page.locator("#history-syncing")).toBeHidden();
+    expect((await control(request, "commands")).commands).toEqual([]);
+  } finally { releaseFirst(); releaseRetry(); }
+});
+
+test("a metadata-only reply update recovers without waiting for the prompt's native identity", async ({ page, request }) => {
+  await control(request, "reset", { deferCommands: true });
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  const text = "Keep this input until its exact native identity is known";
+  await page.locator("#message").fill(text);
+  await page.locator("#message").press("Enter");
+  let command;
+  await expect.poll(async () => {
+    const data = await control(request, "commands");
+    command = data.commands[0];
+    return data.commands.length;
+  }).toBe(1);
+  await control(request, "command-result", { commandId: command.id, status: "accepted" });
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  await page.route("**/api/sessions/**/sync?**", async route => {
+    const response = await route.fetch(), body = await response.json();
+    body.events.events = [];
+    await route.fulfill({ response, json: body });
+  });
+  await control(request, "reply-recovery");
+  await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
+  await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  expect((await control(request, "commands")).commands).toHaveLength(1);
 });

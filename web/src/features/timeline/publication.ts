@@ -5,8 +5,12 @@ export class TimelinePublication {
   private version = 0;
   private pending: { follow: boolean; anchor?: ReadingAnchor | null } | null = null;
   private render: (follow: boolean, anchor?: ReadingAnchor | null) => void;
+  private settled: () => void;
 
-  constructor(render: (follow: boolean, anchor?: ReadingAnchor | null) => void) { this.render = render; }
+  constructor(render: (follow: boolean, anchor?: ReadingAnchor | null) => void, settled: () => void = () => {}) {
+    this.render = render;
+    this.settled = settled;
+  }
   get active() { return this.depth > 0; }
   hold() {
     const version = this.version;
@@ -21,6 +25,7 @@ export class TimelinePublication {
         this.pending = null;
         this.render(pending.follow, pending.anchor);
       }
+      if (this.depth === 0) this.settled();
     };
   }
   defer(follow: boolean, anchor?: ReadingAnchor | null) {

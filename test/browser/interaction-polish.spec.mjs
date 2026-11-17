@@ -91,6 +91,18 @@ for (const width of [1440, 844, 390, 320]) {
       await page.mouse.up();
       await expect.poll(async () => (await input.boundingBox()).height).toBe(enlarged);
       await grip.hover();
+      const gutter = await grip.evaluate(element => {
+        const composer = element.parentElement;
+        const above = [...composer.parentElement.children].filter(item => item !== composer && item.getClientRects().length).at(-1);
+        const form = composer.getBoundingClientRect(), panel = above.getBoundingClientRect(), box = element.getBoundingClientRect();
+        const line = getComputedStyle(element, "::before");
+        return { center: box.top + box.height / 2, expected: (panel.bottom + form.top) / 2,
+          lineTop: box.top + parseFloat(line.top), lineBottom: box.top + parseFloat(line.top) + parseFloat(line.height),
+          panelBottom: panel.bottom, formTop: form.top };
+      });
+      expect(Math.abs(gutter.center - gutter.expected)).toBeLessThanOrEqual(1);
+      expect(gutter.lineTop).toBeGreaterThan(gutter.panelBottom);
+      expect(gutter.lineBottom).toBeLessThan(gutter.formTop);
       expect(await grip.evaluate(element => {
         const form = element.parentElement.getBoundingClientRect(), box = element.getBoundingClientRect();
         const line = getComputedStyle(element, "::before"), radius = parseFloat(getComputedStyle(element.parentElement).borderRadius);

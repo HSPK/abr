@@ -3,10 +3,11 @@ import { Button, Icon, Modal } from "../../components/index.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions, GlobalSessionResult } from "../../app/contracts.ts";
 import type { NavigationEntry } from "../../../../src/navigation-protocol.ts";
+import { sessionIndicator } from "../../domain/model.ts";
 import "./panel.css";
 
 type Scope = "sessions" | "messages" | "commands";
-type Result = { key: string; title: string; subtitle?: string; meta?: string; run(): void };
+type Result = { key: string; title: string; subtitle?: string; indicator?: ReturnType<typeof sessionIndicator>; run(): void };
 
 export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   const [scope, setScope] = createSignal<Scope>("sessions");
@@ -15,6 +16,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal("");
   const [active, setActive] = createSignal(0);
+  let list: HTMLDivElement | undefined;
   let version = 0;
   const sessions = createMemo(() => {
     view.registry.total; view.target.generation; if (!view.signedIn) return [];
@@ -28,22 +30,22 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     ? sessions().map(sessionResult)
     : scope() === "messages"
       ? messages().map(message => ({
-        key: `message:${message.id}`, title: message.preview, meta: new Date(message.timestamp).toLocaleString(),
+        key: `message:${message.id}`, title: message.preview, subtitle: new Date(message.timestamp).toLocaleString(),
         run: () => props.actions().openGlobalMessage(message.sequence),
       }))
       : commands().map(command => ({
-        key: `command:${command.name}`, title: command.usage,
+        key: `command:${command.name}`, title: command.usage, subtitle: command.description,
         run: () => props.actions().useGlobalCommand(command.usage),
       })));
   function sessionResult(session: GlobalSessionResult): Result {
     return {
-      key: `session:${session.id}`, title: session.title, subtitle: session.project,
-      meta: session.status, run: () => { closeDialog("global-search-dialog"); props.actions().selectSession(session.id); },
+      key: `session:${session.id}`, title: session.title, subtitle: `${session.project} · ${session.machine}`,
+      indicator: sessionIndicator(session), run: () => { closeDialog("global-search-dialog"); props.actions().selectSession(session.id); },
     };
   }
-  function chooseScope(next: Scope) {
+  function chooseScope(next: Scope, focusInput = true) {
     setScope(next); setActive(0); setError("");
-    queueMicrotask(() => document.getElementById("global-search-input")?.focus({ preventScroll: true }));
+    queueMicrotask(() => document.getElementById(focusInput ? "global-search-input" : `global-search-tab-${next}`)?.focus({ preventScroll: true }));
   }
   createEffect(() => {
     const open = view.dialogs["global-search-dialog"] === true;
@@ -66,6 +68,10 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     onCleanup(() => { clearTimeout(timer); controller.abort(); });
   });
   createEffect(() => { query(); scope(); setActive(0); });
+  createEffect(() => {
+    const index = active(), count = results().length;
+    if (index >= count) setActive(0);
+  });
   onMount(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -78,10 +84,15 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     onCleanup(() => window.removeEventListener("keydown", shortcut));
   });
   function keyDown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const count = results().length;
-      if (count) setActive((active() + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
+      if (count) {
+        const index = (active() + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+        setActive(index);
+        list?.children[index]?.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
     } else if (event.key === "Enter") {
       const result = results()[active()];
       if (result) { event.preventDefault(); result.run(); }
@@ -91,27 +102,63 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     initialFocus="global-search-input" closeLabel="Close search">
     <div class="global-search-input-row">
       <Icon name="search" />
-      <input id="global-search-input" type="search" autocomplete="off" spellcheck={false} maxLength={256}
-        aria-label="Search sessions, messages, and commands" placeholder={scope() === "sessions" ? "Search sessions…" : scope() === "messages" ? "Search current session messages…" : "Search commands…"}
+      <input id="global-search-input" class="global-search-input" type="search" autocomplete="off" spellcheck={false} maxLength={256}
+        role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results"
+        aria-activedescendant={results().length ? `global-search-result-${active()}` : undefined}
+        aria-label="Search sessions, messages, and commands" placeholder={scope() === "sessions" ? "Search sessions…" : scope() === "messages" ? "Search messages…" : "Search commands…"}
         value={query()} onInput={event => setQuery(event.currentTarget.value)} onKeyDown={keyDown} />
-      <kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</kbd>
     </div>
     <div class="global-search-scopes" role="tablist" aria-label="Search scope">
       <For each={["sessions", "messages", "commands"] as const}>{item =>
-        <Button class="button text-button" role="tab" aria-selected={scope() === item} onClick={() => chooseScope(item)}>
+        <Button id={`global-search-tab-${item}`} class="button" role="tab" aria-selected={scope() === item}
+          aria-controls="global-search-body" tabIndex={scope() === item ? 0 : -1}
+          onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const scopes: Scope[] = ["sessions", "messages", "commands"];
+            const index = event.key === "Home" ? 0 : event.key === "End" ? 2
+              : (scopes.indexOf(item) + (event.key === "ArrowRight" ? 1 : 2)) % scopes.length;
+            chooseScope(scopes[index]!, false);
+          }} onClick={() => chooseScope(item)}>
           {item[0]!.toUpperCase() + item.slice(1)}
         </Button>}</For>
     </div>
-    <div class="global-search-results" role="listbox" aria-label={`${scope()} results`} aria-busy={loading()}>
-      <For each={results()}>{(result, index) =>
-        <button role="option" aria-selected={active() === index()} class="global-search-result"
-          onPointerMove={() => setActive(index())} onClick={result.run}>
-          <span><strong>{result.title}</strong><Show when={result.subtitle}><small>{result.subtitle}</small></Show></span>
-          <Show when={result.meta}><em>{result.meta}</em></Show>
-        </button>}</For>
-      <Show when={loading()}><p class="empty-copy">Searching messages…</p></Show>
-      <Show when={error()}><p class="file-pane-note" role="alert">{error()}</p></Show>
-      <Show when={!loading() && !error() && !results().length && query().trim()}><p class="empty-copy">No results</p></Show>
+    <div id="global-search-body" class="global-search-body" role="tabpanel" aria-labelledby={`global-search-tab-${scope()}`}>
+      <div class="global-search-caption" aria-hidden="true">
+        <span>{scope() === "sessions" ? query().trim() ? "Matching sessions" : "Recent sessions"
+          : scope() === "messages" ? "Current conversation" : "Available commands"}</span>
+        <span>{loading() ? "Searching…" : results().length ? `${results().length} results` : ""}</span>
+      </div>
+      <div ref={list} id="global-search-results" class="global-search-results" role="listbox"
+        aria-label={`${scope()} results`} aria-busy={loading()}>
+        <For each={results()}>{(result, index) =>
+          <button id={`global-search-result-${index()}`} role="option" aria-selected={active() === index()}
+            class="global-search-result" data-kind={scope()} tabIndex={-1}
+            onPointerMove={event => { if (event.pointerType !== "touch") setActive(index()); }} onClick={result.run}>
+            <span class="global-search-result-icon"><Icon name={scope() === "commands" ? "terminal" : "messages"} /></span>
+            <span class="global-search-result-copy">
+              <span class="global-search-result-title">{result.title}</span>
+              <Show when={result.subtitle}><span class="global-search-result-subtitle">{result.subtitle}</span></Show>
+            </span>
+            <Show when={result.indicator}>{indicator =>
+              <span class="session-indicator" role="img" aria-label={indicator().label} title={indicator().label} data-state={indicator().state} />
+            }</Show>
+          </button>}</For>
+      </div>
+      <Show when={!results().length || error()}>
+        <div class="global-search-empty" role={error() ? "alert" : "status"}>
+          <Icon name="search" />
+          <span>{error() || (loading() ? "Searching messages…" : query().trim() ? "No results"
+            : scope() === "messages" ? "Find a message" : scope() === "commands" ? "No commands available" : "No sessions available")}</span>
+          <Show when={!loading() && !error()}><small>{query().trim() ? "Try a different search."
+            : scope() === "messages" ? "Search within the current conversation." : "Connect a session to get started."}</small></Show>
+        </div>
+      </Show>
+    </div>
+    <div class="global-search-footer" aria-hidden="true">
+      <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+      <span><kbd>↵</kbd> {scope() === "commands" ? "Use command" : "Open"}</span>
+      <span class="global-search-dismiss"><kbd>Esc</kbd> Close</span>
     </div>
   </Modal>;
 }

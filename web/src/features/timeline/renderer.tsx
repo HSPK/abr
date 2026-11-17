@@ -3,7 +3,7 @@ import { render as mount } from "solid-js/web";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { cleanText, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
-import type { AgentRecord, Session, Speaker as MessageSpeaker, TimelineItem, UserMessageItem } from "../../domain/model.ts";
+import type { AgentRecord, Session, TimelineItem, UserMessageItem } from "../../domain/model.ts";
 import { BoundedCache } from "./state.ts";
 import { automaticInput } from "./automatic-input.ts";
 import "./automatic-input.css";
@@ -21,6 +21,8 @@ import { copyText } from "../../shared/clipboard.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { renderCitations } from "./citations.ts";
 import { localFileReference } from "../../../../src/local-report-protocol.ts";
+import { AvatarCache } from "./avatar-cache.ts";
+import { MessageAvatar } from "./message-avatar.tsx";
 
 export interface RendererOptions {
   localLink?: (sessionId: string, href: string) => string | null;
@@ -48,7 +50,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   const safe = (value: unknown) => cleanText(value, getSecret());
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
-  const failedAvatars = new BoundedCache<string, boolean>(64);
+  const avatars = new AvatarCache();
   const toolWidths = new BoundedCache<string, number>(256);
   const expandedInputs = new BoundedCache<string, boolean>(128);
   const [runningEntry, setRunningEntry] = createSignal<string | null>(null);
@@ -149,29 +151,19 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   }
   function clearToolMeasurements() { toolWidths.clear(); measureFont = null; }
 
-  function Avatar(props: { speaker: MessageSpeaker }) {
-    const [failed, setFailed] = createSignal<string | null>(null);
-    const key = () => JSON.stringify([props.speaker.kind, props.speaker.name, props.speaker.avatar]);
-    return <span class={`message-avatar ${props.speaker.kind === "copilot" ? "copilot-avatar" : "user-avatar"}`} aria-hidden="true" data-avatar-key={key()}
-      title={props.speaker.avatar && (failed() === props.speaker.avatar || failedAvatars.get(props.speaker.avatar)) ? "GitHub avatar unavailable" : undefined}>
-      <Show when={props.speaker.kind === "copilot"} fallback={<>
-        <span class="avatar-initial">{[...safe(props.speaker.name).trim()][0]?.toUpperCase() || "?"}</span>
-        <Show when={props.speaker.avatar && failed() !== props.speaker.avatar && !failedAvatars.get(props.speaker.avatar)}>
-          <img alt="" width="24" height="24" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={props.speaker.avatar}
-            onError={() => { const avatar = props.speaker.avatar; if (avatar) { failedAvatars.set(avatar, true); setFailed(avatar); } }} />
-        </Show>
-      </>}><span class="copilot-avatar-icon" /></Show>
-    </span>;
-  }
   function Speaker(props: EntryProps) {
     const speaker = () => props.entry.speaker ?? messageSpeaker(props.entry);
     const time = () => {
       const date = new Date(props.entry.event.timestamp);
       return Number.isFinite(date.valueOf()) ? senderTime.format(date) : "Time unavailable";
     };
-    return <><Avatar speaker={speaker()} /><div class="event-header"><div class="sender-line">
+    return <><MessageAvatar speaker={speaker()} cache={avatars} safe={safe} /><div class="event-header"><div class="sender-line">
       <h3 class="event-label">{safe(speaker().name)}</h3>
       <time dateTime={props.entry.event.timestamp}>{time()}</time>
+      <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
+      <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" title="Delivery unconfirmed" data-command-id={props.entry.localCommandId}>
+        <Icon name="info" /><span class="visually-hidden">Delivery unconfirmed</span>
+      </span></Show>
     </div><Show when={props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
   function Message(props: EntryProps) {
@@ -221,7 +213,6 @@ export function createRenderer(getSecret: () => string, notify: (message: string
           <pre class="event-content">{input().body}</pre>
         </details>}
       </Show>
-      <Show when={props.entry.localStatus}><p class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</p></Show>
       <Show when={isRunningEntry(props.entry.key)}><span class="message-running"><RunningMark /></span></Show>
       <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
         <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
@@ -512,5 +503,5 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     closeDialog("tool-dialog");
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  return { node, safe, copy, event, marker, createInputView, messageFor, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
+  return { node, safe, copy, event, marker, createInputView, messageFor, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
 }

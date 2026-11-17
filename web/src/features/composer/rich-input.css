@@ -1,8 +1,8 @@
-.rich-message { width: 100%; min-height: 44px; margin: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
-.rich-image { display: inline-flex; vertical-align: middle; width: 24px; height: 24px; margin: 0 3px; border-radius: var(--radius); background: var(--surface); color: var(--muted); align-items: center; justify-content: center; user-select: all; cursor: default; }
+.rich-message { width: 100%; min-height: 44px; margin: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.rich-image { display: inline-flex; vertical-align: -4px; width: 22px; height: 22px; margin: 0 3px; border-radius: var(--radius); background: var(--surface); color: var(--muted); align-items: center; justify-content: center; line-height: 0; user-select: all; cursor: default; }
 .rich-image:hover, .rich-image:focus-visible { background: var(--hover); color: var(--text); outline: none; }
 .rich-image[data-preparing] { opacity: .45; }
-.rich-image .ui-icon { width: 17px; height: 17px; pointer-events: none; }
+.rich-image .ui-icon { width: 16px; height: 16px; pointer-events: none; }
 .draft-image-preview { position: fixed; z-index: 120; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); pointer-events: none; }
 .draft-image-preview img { display: block; max-width: min(320px, calc(100vw - 30px)); max-height: min(240px, 55vh); width: auto; height: auto; object-fit: contain; border-radius: 4px; }
 .rich-message-measure { position: absolute !important; height: auto !important; max-height: none !important; visibility: hidden !important; pointer-events: none; inset: 0 auto auto 0; }

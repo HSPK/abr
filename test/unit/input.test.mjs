@@ -6,7 +6,7 @@ import { modelReasoningOptions, inputCapabilities, dispatchSlash, validateInput 
 const builtin = (name, extra = {}) => ({ name, description: `${name} command`, kind: "builtin",
   allowDuringAgentExecution: true, ...extra });
 
-test("restart uses the native host queue, rechecks capabilities and never becomes a prompt", async () => {
+for (const name of ["restart", "exit"]) test(`${name} uses the native host queue, rechecks capabilities and never becomes a prompt`, async () => {
   const calls = [];
   let isRemote = false;
   let queued = true;
@@ -19,20 +19,20 @@ test("restart uses the native host queue, rechecks capabilities and never become
     enqueue: async command => { calls.push(command); return { queued }; },
   } }, send: () => assert.fail("Restart must never be an agent prompt") };
   const caps = await inputCapabilities(session);
-  assert.ok(caps.slashCommands.some(command => command.name === "restart"));
-  const restart = validateInput({ kind: "slash", text: "/restart" }, caps);
+  assert.ok(caps.slashCommands.some(command => command.name === name));
+  const restart = validateInput({ kind: "slash", text: `/${name}` }, caps);
   assert.equal((await dispatchSlash(session, restart, caps, "running")).status, "accepted");
-  assert.deepEqual(calls, [{ command: "/restart" }]);
+  assert.deepEqual(calls, [{ command: `/${name}` }]);
   await assert.rejects(dispatchSlash(session, { ...restart, input: "--anything" }, caps, "idle"));
   queued = false;
   await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /does not support/);
   isRemote = true;
   await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /unavailable/);
   assert.equal(calls.length, 2);
-  assert.ok(!(await inputCapabilities(session)).slashCommands.some(command => command.name === "restart"));
+  assert.ok(!(await inputCapabilities(session)).slashCommands.some(command => command.name === name));
 });
 
-test("restart discovery cannot enqueue after cancellation or without host queue support", async () => {
+for (const name of ["restart", "exit"]) test(`${name} discovery cannot enqueue after cancellation or without host queue support`, async () => {
   let resolveList;
   const abort = new AbortController();
   const session = { rpc: { metadata: {
@@ -40,14 +40,14 @@ test("restart discovery cannot enqueue after cancellation or without host queue 
   }, commands: {
     enqueue: () => assert.fail("Cancelled restart reached the host"),
   } } };
-  const result = dispatchSlash(session, { name: "restart", input: "" }, {}, "idle", abort.signal);
+  const result = dispatchSlash(session, { name, input: "" }, {}, "idle", abort.signal);
   abort.abort(new Error("delivery deadline"));
   resolveList({ isRemote: false });
   await assert.rejects(result, /delivery deadline/);
   const caps = await inputCapabilities({ rpc: { commands: {
     list: async () => ({ commands: [builtin("restart")] }), invoke: async () => ({ kind: "completed" }),
   } } });
-  assert.ok(!caps.slashCommands.some(command => command.name === "restart"));
+  assert.ok(!caps.slashCommands.some(command => command.name === name));
 });
 
 test("native command discovery is bounded, capability-driven and excludes local-only commands", async () => {

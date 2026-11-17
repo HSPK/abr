@@ -18,6 +18,18 @@ export class MessageRecovery {
   private readonly timeline: TimelineController;
   constructor(timeline: TimelineController) { this.timeline = timeline; }
 
+  get pending() {
+    const t = this.timeline;
+    for (const [id, detail] of t.fullEvents.values) {
+      if (detail.loading || detail.retryAt !== undefined &&
+          (t.list.mounted.has(`event:${id}`) || t.mainTail && t.session?.lastResponse?.id === id)) return true;
+    }
+    return false;
+  }
+  private obsolete(sequence: number) {
+    const t = this.timeline;
+    return sequence < t.latestUserSequence || t.outbox.blocksReply(sequence, t.historyEpoch, t.session);
+  }
   clear() {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -55,6 +67,10 @@ export class MessageRecovery {
     else this.load(item);
   }
   refresh() {
+    this.refreshMessages();
+    this.timeline.updateLoading();
+  }
+  private refreshMessages() {
     const t = this.timeline;
     if (!t.visible || !t.session || !t.booted || t.sourceUnavailable) return;
     for (const key of t.list.mounted) {
@@ -63,9 +79,10 @@ export class MessageRecovery {
     }
     const id = t.session.lastResponse?.id;
     if (t.session.adapter !== "extension" || !id || this.resolvedReply === id ||
-        !t.mainTail || t.activeSequence !== null || t.pendingJump !== null || t.loading) return;
-    if (t.window.entries.some(entry => entry.event.id === id) || t.live.entries.some(entry => entry.event.id === id)) return;
+        !t.mainTail || !t.list.following || t.activeSequence !== null || t.pendingJump !== null || t.loading || t.busy || t.publication.active) return;
+    if (t.window.entries.some(entry => entry.event.id === id)) return;
     const cached = t.fullEvents.peek(id);
+    if (cached?.event && cached.sequence !== undefined && this.obsolete(cached.sequence)) return;
     if (cached?.loading || cached?.error && cached.retryAt === undefined) return;
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
     else this.read(id);
@@ -76,7 +93,9 @@ export class MessageRecovery {
     const t = this.timeline;
     if (!t.visible || !t.session || t.pendingDetails.has(`event:${id}`)) return;
     const version = t.version, generation = t.session.generation;
-    const failures = t.fullEvents.peek(id)?.failures ?? 0;
+    const cached = t.fullEvents.peek(id);
+    const recorded = !item && cached?.event && Number.isSafeInteger(cached.sequence) ? cached : undefined;
+    const failures = cached?.failures ?? 0;
     const current = () => Boolean(t.active(version) && t.session?.generation === generation &&
       (item || t.session?.lastResponse?.id === id));
     const loading = { loading: true, failures };
@@ -86,7 +105,7 @@ export class MessageRecovery {
       try {
         if (!current()) return;
         const offset = item && t.rangedHistory ? `?sequence=${item.sequence}` : "";
-        const result = await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${offset}`), { signal: t.signal() });
+        const result = recorded ?? await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${offset}`), { signal: t.signal() });
         if (!current()) return;
         if (!result || !result.event || !validObject(result.event.data) || result.event.id !== id ||
             result.event.sessionId !== t.session!.id) throw new Error("Invalid message detail response");
@@ -100,15 +119,18 @@ export class MessageRecovery {
         }
         t.fullEvents.set(id, result);
         if (!item) {
-          if (!t.visible) return;
-          if (t.mainTail && t.activeSequence === null && t.pendingJump === null) {
-            // Replace the reading window with one contiguous page; never splice an older reply into the live tail.
-            t.cancelHistory();
-            await t.loadHistory("newer", result.sequence, { readingAnchor: { key: `event:${id}`, offset: 0 }, recoverReply: true });
-            if (!current()) return;
-            if (!t.window.entries.some(entry => entry.event.id === id)) {
-              throw Object.assign(new Error("Recorded reply window could not be read yet"), { code: "history_unavailable" });
-            }
+          if (t.window.entries.some(entry => entry.event.id === id)) { this.resolvedReply = id; return; }
+          if (!t.visible || this.obsolete(result.sequence!) || !t.mainTail || !t.list.following || t.activeSequence !== null ||
+              t.pendingJump !== null || t.busy || t.publication.active) return;
+          // Replace the reading window with one contiguous page; never splice an older reply into the live tail.
+          const follow = result.sequence! > t.window.newest;
+          t.cancelHistory();
+          await t.loadHistory("newer", result.sequence, { follow,
+            readingAnchor: follow ? undefined : { key: `event:${id}`, offset: 0 }, recoverReply: true });
+          if (!current()) return;
+          if (!t.window.entries.some(entry => entry.event.id === id)) {
+            if (!t.visible || !t.mainTail || !t.list.following || this.obsolete(result.sequence!)) return;
+            throw Object.assign(new Error("Recorded reply window could not be read yet"), { code: "history_unavailable" });
           }
           this.resolvedReply = id;
         }
@@ -134,7 +156,9 @@ export class MessageRecovery {
       } finally {
         if (!current() && t.fullEvents.peek(id) === loading) t.fullEvents.delete(id);
         if (current()) t.schedulePaint();
+        t.updateLoading();
       }
     });
+    t.updateLoading();
   }
 }

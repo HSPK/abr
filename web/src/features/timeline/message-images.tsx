@@ -28,15 +28,21 @@ function MessagePicture(props: { entry: TimelineItem; image: MessageImage; read:
   createEffect(() => {
     retry();
     const controller = new AbortController();
+    onCleanup(() => controller.abort());
     setError(false);
-    void props.read(props.entry, props.image, controller.signal).then(value => {
+    const loaded = (value: Picture) => {
       if (!controller.signal.aborted) setPicture(value);
-    }).catch(error => {
+    };
+    const failed = (error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof RequestFailure && error.kind === "auth") props.onAuthError?.();
       setError(true);
-    });
-    onCleanup(() => controller.abort());
+    };
+    try {
+      const value = props.read(props.entry, props.image, controller.signal);
+      if (value instanceof Promise) void value.then(loaded, failed);
+      else loaded(value);
+    } catch (error) { failed(error); }
   });
   return <figure class="message-picture">
     <Show when={picture()} fallback={<div class="message-picture-placeholder" role="status">

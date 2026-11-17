@@ -29,6 +29,12 @@ export const herdrTargetSchema = z.object({
 export type HerdrTarget = z.infer<typeof herdrTargetSchema>;
 export const forkSourceSchema = z.object({ sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128) }).strict();
 export type ForkSource = z.infer<typeof forkSourceSchema>;
+export const resumeSourceSchema = z.object({ nativeSessionId: id, modifiedAt: z.string().datetime() }).strict();
+export type ResumeSource = z.infer<typeof resumeSourceSchema>;
+export const recentSessionSchema = resumeSourceSchema.extend({
+  title: z.string().max(256), cwd: path.optional(), inUse: z.boolean(),
+}).strict();
+export type RecentSession = z.infer<typeof recentSessionSchema>;
 export const sessionLaunchSettingsSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), tmux: tmuxTargetSchema,
 }).strict();
@@ -36,6 +42,7 @@ export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("info") }).strict(),
   z.object({ operation: z.literal("session-capabilities") }).strict(),
+  z.object({ operation: z.literal("session-recents") }).strict(),
   z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema }).strict(),
   z.object({ operation: z.literal("herdr-sessions") }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
@@ -43,6 +50,8 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
     tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
   z.object({ operation: z.literal("session-fork"), id, source: forkSourceSchema, launcher: sessionLauncherKindSchema.default("tmux"),
     tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
+  z.object({ operation: z.literal("session-resume"), id, source: resumeSourceSchema, cwd: path,
+    launcher: sessionLauncherKindSchema.default("tmux"), tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
   z.object({ operation: z.literal("directory"), path: path.optional(), offset: cursor.max(100000).default(0),
     revision: z.string().max(128).optional(), q: z.string().max(256).optional(), hidden: z.boolean().optional(),
     sort: z.enum(["name", "size", "modified"]).optional(), order: z.enum(["asc", "desc"]).optional(), refresh: z.boolean().optional() }).strict(),
@@ -63,7 +72,7 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
 ]);
 export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
-    background: z.literal(true).optional(), fork: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),
+    background: z.literal(true).optional(), fork: z.literal(true).optional(), resume: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),
     herdrSessionSelection: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
     launchers: z.array(z.object({ id: sessionLauncherKindSchema, available: z.boolean(), reason: z.string().max(512).optional() }).strict()).max(2).optional() }).strict(),
   z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema, running: z.boolean(),
@@ -75,6 +84,9 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
     attach: z.string().min(1).max(8192) }).strict(),
   z.object({ operation: z.literal("session-fork"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
     attach: z.string().min(1).max(8192) }).strict(),
+  z.object({ operation: z.literal("session-resume"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
+    attach: z.string().min(1).max(8192) }).strict(),
+  z.object({ operation: z.literal("session-recents"), sessions: z.array(recentSessionSchema).max(100), truncated: z.boolean() }).strict(),
   z.object({ operation: z.literal("info"), root: path, shell: path, hostname: z.string().max(512),
     platform: z.string().max(64), arch: z.string().max(64), uptimeSeconds: z.number().min(0), terminalLimit: z.number().int(),
     terminals: z.array(z.object({ id, cwd: path, exited: z.boolean() }).strict()).max(8) }).strict(),

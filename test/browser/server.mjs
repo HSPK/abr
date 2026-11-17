@@ -18,7 +18,7 @@ import { MachineWorkspace } from "../../dist/machine-workspace.js";
 import { HttpError } from "../../dist/http.js";
 import { TeamsError } from "../../dist/teams-client.js";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
-import { sessions, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { sessions, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS, SAVED_SESSION } from "./fixtures.mjs";
 
 const harnessBuild = await build({
   configFile: false, plugins: [solid()], logLevel: "error",
@@ -201,7 +201,7 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
     if (!sockets.has(id)) throw new HttpError(409, "Machine is offline");
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
-    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, herdrTargets: true, herdrSessionSelection: true, root: workspace.root,
+    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, root: workspace.root,
       settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" } },
       launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
     if (query.operation === "herdr-sessions") return { operation: query.operation, sessions: [
@@ -231,6 +231,20 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
       putSession({ ...source, id: `${id}:extension:${nativeSessionId}`, nativeSessionId, generation: "forked-session", title: "Forked Copilot session", activity: "idle" });
       return { operation: query.operation, id: query.id, nativeSessionId, cwd: source.cwd, launcher: query.launcher,
         attach: query.launcher === "herdr" ? `herdr --session abr-${nativeSessionId}` : `tmux -L abr-${nativeSessionId} attach-session` };
+    }
+    if (query.operation === "session-recents") return { operation: query.operation, truncated: false, sessions: [
+      { nativeSessionId: SAVED_SESSION, title: id === MACHINE ? "Saved native conversation" : "Other machine conversation",
+        cwd: workspace.root, modifiedAt: "2026-01-02T03:04:05.000Z", inUse: false },
+      { nativeSessionId: "44444444-4444-4444-8444-444444444444", title: "Running outside abr",
+        cwd: workspace.root, modifiedAt: "2026-01-01T03:04:05.000Z", inUse: true },
+    ] };
+    if (query.operation === "session-resume") {
+      if (query.source.nativeSessionId !== SAVED_SESSION) throw new HttpError(409, "Unknown saved session");
+      const directory = await workspace.run({ operation: "directory", path: query.cwd });
+      putSession({ ...sessions().find(session => session.id === PAYMENTS), id: `${id}:extension:${SAVED_SESSION}`, machineId: id,
+        nativeSessionId: SAVED_SESSION, generation: "resumed-session", title: "Saved native conversation", cwd: directory.path, activity: "idle" });
+      return { operation: query.operation, id: query.id, nativeSessionId: SAVED_SESSION, cwd: directory.path, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` };
     }
     return workspace.run(query);
   },

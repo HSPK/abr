@@ -106,6 +106,42 @@ test("inserting another image before the first preserves visual attachment order
   expect(command.text).toBe(`${imageToken(names[0])}Between${imageToken(names[1])}`);
 });
 
+for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep text metrics and caret placement at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request);
+  const metrics = element => {
+    const style = getComputedStyle(element);
+    return { font: style.fontFamily, size: style.fontSize, line: style.lineHeight,
+      top: style.paddingTop, bottom: style.paddingBottom };
+  };
+  const plain = await page.locator("#message").evaluate(metrics);
+  await page.locator("#message").focus();
+  await choose(page);
+  await expect(page.locator("#message-rich")).toBeFocused();
+  expect(await page.locator("#message-rich").evaluate(metrics)).toEqual(plain);
+  await page.keyboard.insertText("有一个布局的问题");
+  const name = await page.locator("#message-rich .rich-image").getAttribute("data-image-name");
+  await expect(page.locator("#message")).toHaveValue(`${imageToken(name)}有一个布局的问题`);
+  const geometry = await page.locator("#message-rich").evaluate(editor => {
+    const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent);
+    const range = document.createRange(); range.selectNodeContents(text);
+    const box = range.getBoundingClientRect(), chip = editor.querySelector(".rich-image").getBoundingClientRect();
+    const selection = getSelection().getRangeAt(0), caret = selection.getBoundingClientRect();
+    return { center: Math.abs(chip.top + chip.height / 2 - box.top - box.height / 2),
+      height: caret.height, textHeight: box.height, caret: caret.left, end: box.right };
+  });
+  expect(geometry.center).toBeLessThanOrEqual(2);
+  expect(Math.abs(geometry.height - geometry.textHeight)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.caret - geometry.end)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: info.outputPath("chinese-image-caret.png"), animations: "disabled" });
+  await page.locator("#message-rich").press("Control+Home");
+  await page.keyboard.insertText("前");
+  await expect(page.locator("#message")).toHaveValue(`前${imageToken(name)}有一个布局的问题`);
+  await page.locator("#message-rich").press("ArrowRight");
+  await page.keyboard.insertText("后");
+  await expect(page.locator("#message")).toHaveValue(`前${imageToken(name)}后有一个布局的问题`);
+});
+
 test("rich image drafts stay session-bound and deleting an image preserves surrounding text", async ({ page, request }) => {
   await login(page, request);
   await page.locator("#message").fill("LeftRight");

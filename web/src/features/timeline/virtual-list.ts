@@ -153,7 +153,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       let changed = false;
       for (const entry of entries) {
         if (entry.target === viewport) {
-          changed ||= viewport.clientWidth !== this.layoutWidth || viewport.clientHeight !== this.layoutHeight;
+          changed ||= this.dimensionsChanged();
           continue;
         }
         const key = entry.target instanceof HTMLElement ? entry.target.dataset.virtualKey : undefined;
@@ -177,6 +177,13 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     }, true);
     viewport.addEventListener("scroll", () => {
       if (!this.canLayout()) return;
+      const maximum = this.scrollMaximum();
+      // Content can shrink and clamp the tail before ResizeObserver updates our geometry.
+      if (this.following && (this.lastScrollTop ?? 0) > maximum + 1 && Math.abs(viewport.scrollTop - maximum) <= 1) {
+        this.lastScrollTop = viewport.scrollTop;
+        this.requestLayout();
+        return;
+      }
       if (performance.now() > this.suppressedUntil) this.lastUserScroll = performance.now();
       this.scheduleElasticEnd();
       if (this.deferElastic()) {
@@ -312,7 +319,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   get totalHeight() { return (this.prefix.at(-1) ?? 0) + (this.items.length ? this.endPadding : 0); }
   canLayout() { return this.visible && this.viewport.clientWidth > 0 && this.viewport.clientHeight > 0; }
-  dimensionsChanged() { return this.viewport.clientWidth !== this.layoutWidth || this.viewport.clientHeight !== this.layoutHeight; }
+  dimensionsChanged() {
+    return this.viewport.clientWidth !== this.layoutWidth || this.viewport.clientHeight !== this.layoutHeight ||
+      Math.max(1, Math.floor(this.rows.getBoundingClientRect().width)) !== this.availableWidth;
+  }
   layoutAnchor() {
     if (this.pendingAnchor !== undefined) return this.pendingAnchor;
     return this.dimensionsChanged() ? this.lastAnchor : this.anchor();
@@ -377,7 +387,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (!this.canLayout()) return false;
     this.positions.clear();
     const style = getComputedStyle(this.viewport);
-    const availableWidth = Math.max(1, this.viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    const availableWidth = Math.max(1, Math.floor(this.rows.getBoundingClientRect().width));
     this.layoutWidth = this.viewport.clientWidth;
     this.layoutHeight = this.viewport.clientHeight;
     this.availableWidth = availableWidth;
@@ -405,6 +415,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.items = items;
     this.viewport.dataset.totalItems = String(items.length);
     this.following = follow;
+    if (follow) this.scrollDirection = null;
     this.pendingAnchor = anchor;
     if (!this.rebuild()) return;
     this.pendingAnchor = undefined;

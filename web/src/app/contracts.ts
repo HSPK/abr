@@ -5,7 +5,7 @@ import type { WorkspaceQuery, WorkspaceReply } from "../../../src/machine-worksp
 import type { NavigationEntry } from "../../../src/navigation-protocol.ts";
 
 export interface GlobalSessionResult {
-  id: string; title: string; project: string; machine: string; status: string;
+  id: string; title: string; project: string; machine: string; status: string; statusTone: string;
 }
 export interface GlobalCommandResult { name: string; description: string; usage: string }
 

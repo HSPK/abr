@@ -58,6 +58,41 @@ test("old referenced images use progressing bounded lookups instead of blocking 
   const next = await f.reader.read(f.session, { ...query, historyEpoch: first.historyEpoch, before });
   assert.equal((next.data as HistoryImageResult).status, "ready");
 });
+test("edited image references resolve their exact native asset without treating the source hash as the edited digest", async context => {
+  const sourceId = `sha256:${createHash("sha256").update(png).digest("hex")}`;
+  const bytes = Buffer.concat([png, Buffer.alloc(260 * 1024)]);
+  const data = bytes.toString("base64"), assetId = `image-edit:${sourceId}`;
+  const source = event("session.binary_asset", { assetId: sourceId, data: png.toString("base64"), mimeType: "image/png", byteLength: png.length });
+  const edited = event("session.binary_asset", { assetId, data, mimeType: "image/png", byteLength: bytes.length });
+  const message = event("user.message", { content: "", attachments: [
+    { type: "blob", displayName: "edited-picture", mimeType: "image/png", assetId, byteLength: bytes.length },
+    { type: "blob", displayName: "original-picture", mimeType: "image/png", assetId: sourceId },
+  ] });
+  const f = await fixture(context, [source, edited, message]);
+  const query = { operation: "image" as const, eventId: message.id, sequence: f.positions.get(message.id)! };
+  assert.deepEqual((await f.reader.read(f.session, { ...query, index: 0 })).data,
+    { status: "ready", data, mimeType: "image/png", width: 1, height: 1 });
+  assert.deepEqual((await f.reader.read(f.session, { ...query, index: 1 })).data,
+    { status: "ready", data: png.toString("base64"), mimeType: "image/png", width: 1, height: 1 });
+});
+test("image aliases do not weaken ordinary digest, MIME or byte length validation", async context => {
+  const sourceId = `sha256:${createHash("sha256").update("different bytes").digest("hex")}`;
+  const variants = [
+    { assetId: sourceId, mimeType: "image/png", byteLength: png.length },
+    { assetId: `image-edit:${sourceId}`, mimeType: "image/png", byteLength: png.length + 1 },
+    { assetId: `image-edit:${sourceId}`, mimeType: "image/jpeg", byteLength: png.length },
+    { assetId: `unknown:${sourceId}`, mimeType: "image/png", byteLength: png.length },
+  ];
+  for (const metadata of variants) {
+    const asset = event("session.binary_asset", { ...metadata, data: png.toString("base64") });
+    const message = event("user.message", { content: "", attachments: [
+      { type: "blob", mimeType: "image/png", assetId: metadata.assetId },
+    ] });
+    const f = await fixture(context, [asset, message]);
+    await assert.rejects(f.reader.read(f.session, { operation: "image", eventId: message.id,
+      sequence: f.positions.get(message.id)!, index: 0 }), /unavailable/);
+  }
+});
 test("image access never follows arbitrary paths or exposes internal user envelopes", async context => {
   const path = event("user.message", { content: "Not retained", attachments: [{ type: "file", path: "/etc/passwd", mimeType: "image/png" }] });
   const internal = event("user.message", { source: "agent-private", content: "", attachments: [{ type: "blob", data: png.toString("base64"), mimeType: "image/png" }] });

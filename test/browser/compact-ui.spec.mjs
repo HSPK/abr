@@ -237,7 +237,7 @@ test("messages and capsules have no hover tips and successful sends stay in the 
   await expect(page.locator("#message")).toHaveValue("");
   await expect(page.locator("#command-list, #delivery-dialog, #delivery-toggle")).toHaveCount(0);
   await expect(page.locator(".event.user").filter({ hasText: "Do not retain this in an outgoing log." })).toHaveCount(1);
-  await expect(page.locator(".local-message-status")).toHaveText("Sent");
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
   await expect(page.locator("#composer-feedback")).toBeHidden();
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });

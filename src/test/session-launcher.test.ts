@@ -207,6 +207,29 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} forks once and star
   assert.doesNotThrow(() => process.kill(child.pid, 0));
 });
 
+test("tmux resumes an unregistered saved session without replacing its native ID or history", async t => {
+  const f = await fixture(t); if (!f) return;
+  const nativeSessionId = randomUUID(), id = randomUUID(), modifiedAt = "2026-01-02T03:04:05.000Z";
+  await mkdir(join(f.nativeHome, "session-state", nativeSessionId), { recursive: true });
+  const history = join(f.nativeHome, "session-state", nativeSessionId, "events.jsonl");
+  await writeFile(history, "saved conversation\n");
+  const launcher = new SessionLauncher(f.home, { ...f.options, readNative: async () => ({
+    sessions: [{ nativeSessionId, modifiedAt, cwd: f.cwd, title: "Saved session", inUse: false }], truncated: false,
+  }) });
+  const workspace = await MachineWorkspace.create(f.root, launcher); f.workspaces.push(workspace);
+  f.ids.push(id, nativeSessionId); f.sockets.add(sessionManagerName(id));
+  const query = { operation: "session-resume" as const, id, source: { nativeSessionId, modifiedAt }, cwd: f.cwd, launcher: "tmux" as const };
+  const reply = await workspace.run(query);
+  assert.ok(reply.operation === "session-resume");
+  assert.equal(reply.nativeSessionId, nativeSessionId);
+  const child = await f.started(nativeSessionId);
+  assert.deepEqual(child.args, [`--resume=${nativeSessionId}`, "--yolo"]);
+  assert.equal(child.nativeHome, f.nativeHome);
+  assert.deepEqual(await workspace.run(query), reply);
+  assert.equal(await readFile(history, "utf8"), "saved conversation\n");
+  assert.equal(await readFile(join(f.cwd, `starts-${nativeSessionId}`), "utf8"), "started\n");
+});
+
 test("unknown native fork outcomes stay claimed across retries and daemon replacement", async t => {
   const f = await fixture(t); if (!f) return;
   let forks = 0;

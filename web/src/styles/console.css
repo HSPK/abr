@@ -123,18 +123,6 @@
 .conversation-identity { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .conversation-heading h1 { flex: 0 1 auto; min-width: 0; font-size: 13px; line-height: 20px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-status { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: 20px; white-space: nowrap; }
-.notifications-page > .empty-workspace { flex: 1; min-height: 0; }
-.notifications-page .empty-workspace svg { width: 28px; height: 28px; fill: none; stroke: var(--muted); stroke-width: 1.5; }
-.notification-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; width: 100%; }
-.notification-item { display: flex; gap: 12px; align-items: center; min-height: 66px; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 14px 16px; color: var(--text); background: transparent; text-align: left; }
-.notification-item:last-child { border-bottom: 0; }
-.notification-item > span:nth-child(2) { flex: 1; min-width: 0; }
-.notification-item strong { display: block; font-size: 13px; font-weight: 500; }
-.notification-copy { min-width: 0; overflow-wrap: anywhere; }
-.notification-copy .field-help { font-size: 11px; color: var(--muted); }
-.notification-item .field-help { display: block; margin-top: 4px; }
-.notification-item > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.notification-item:hover { background: var(--surface); }
 .session-tags { display: flex; gap: 4px; max-width: 100%; overflow: hidden; }
 .session-card .session-tags { margin-top: 4px; }
 .session-tag { display: inline-block; flex: 0 1 auto; max-width: 120px; padding: 1px 5px; border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 10px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -176,13 +164,13 @@
 .auth-status { margin: 0; }
 .machine-toolbar { padding-top: 16px; }
 .composer { margin: 0; padding: 8px 12px; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); }
-.composer-resize { position: absolute; top: -6px; left: var(--radius); right: var(--radius); height: 12px; cursor: ns-resize; touch-action: none; z-index: 3; }
-.composer-resize::before { content: ""; position: absolute; width: 24px; height: 3px; left: calc(50% - 12px); top: 5px; border-radius: 999px; background: transparent; }
+.composer-resize { position: absolute; top: calc(-1px - var(--canvas-gap) / 2); left: var(--radius); right: var(--radius); height: 12px; transform: translateY(-50%); cursor: ns-resize; touch-action: none; z-index: 3; }
+.composer-resize::before { content: ""; position: absolute; width: 24px; height: 3px; left: calc(50% - 12px); top: calc(50% - 1.5px); border-radius: 999px; background: transparent; }
 .composer-resizing .composer-resize::before { background: var(--muted); }
 .composer-resize:hover::before, .composer-resize:focus-visible::before { background: var(--muted); }
 .composer-resizing, .composer-resizing * { cursor: ns-resize !important; user-select: none !important; }
 .composer-feedback { margin: 0; }
-.compose-row textarea { font-size: 15px; min-height: 32px; padding: 4px 0; border-radius: 0; }
+.compose-row :is(textarea, .rich-message) { font-size: 15px; min-height: 32px; padding: 4px 0; border-radius: 0; }
 .composer-footer { gap: 10px; min-height: 34px; }
 .composer-controls { display: flex; align-items: center; flex: 1; min-width: 0; gap: 3px; }
 .composer-actions { flex: 0 0 auto; margin-left: auto; }
@@ -321,7 +309,6 @@
   .machine-contact-label { display: block; }
   .machine-row-actions { gap: 10px; }
   .inventory-heading { min-height: 48px; padding: 10px 12px; }
-  .notification-item { padding: 12px; }
   .app-shell.app-layout { display: grid; position: relative; }
   .inventory-row { min-height: 44px; padding-block: 7px; }
   .project-toggle { min-height: 32px; }
@@ -330,7 +317,7 @@
   .events { --message-edge: 10px; --message-inset-start: 42px; --message-inset-end: 36px; }
   .event, .speaker-row { column-gap: 8px; }
   .composer { margin: 0; padding: 3px 10px; }
-  .compose-row textarea { font-size: 16px; }
+  .compose-row :is(textarea, .rich-message) { font-size: 16px; }
   .composer-footer { gap: 6px; }
   .composer-controls { gap: 2px; }
   .composer-model-button { flex: 0 1 auto; max-width: 160px; min-height: 44px; overflow: hidden; }

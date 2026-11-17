@@ -24,7 +24,8 @@ test("network failure uses a short toast without a composer feedback panel or au
   await expect(page.locator("#toast")).toHaveText("Server unreachable");
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#command-feedback")).toBeHidden();
-  await expect(page.locator(".local-message-status")).toHaveText("Delivery unconfirmed");
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
   expect(attempts).toBe(1);
 });
 
@@ -284,10 +285,12 @@ test("a late receipt resolves an unconfirmed command without resubmission", asyn
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
   await control(request, "command-result", { commandId: commands[0].id, status: "delivery_unknown", error: "Adapter receipt pending." });
-  await expect(page.locator(".local-message-status")).toContainText("Delivery unconfirmed");
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
   await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 180000; });
   await control(request, "command-result", { commandId: commands[0].id, status: "completed", output: "Confirmed late completion." });
   await expect(page.locator("#command-feedback")).toHaveText("Confirmed late completion.");
+  await expect(page.locator(".local-message-error")).toHaveCount(0);
   await expect(page.locator("#draft-notice")).toBeHidden();
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });

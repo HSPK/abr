@@ -15,10 +15,14 @@ export const cancelled = (error: unknown) => validObject(error) && (error.kind =
 export function updateLoading(this: TimelineController) {
   const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.ui.events.scrollTop < 48);
   const status = this.ui["history-loading"];
-  const syncing = Boolean(this.session && this.visible && (this.busy || this.syncPending || this.reconnecting));
+  const syncing = Boolean(this.session && this.visible && (this.busy || this.syncPending || this.reconnecting || this.messageRecovery.pending));
   this.ui.events.setAttribute("aria-busy", String(Boolean(waiting)));
   this.ui.events.dataset.navigating = String(this.historySequence !== undefined);
   this.ui.events.dataset.cacheState = this.cached ? "restored" : "fresh";
+  this.ui.events.dataset.firstMessage = String(Boolean(this.session?.connected && this.session.adapter === "extension" &&
+    this.session.capabilities.prompt && !this.session.lastResponse && !this.list.items.length && this.mainTail &&
+    (this.sourceMissing && !this.historyEpoch ||
+      !this.sourceUnavailable && this.windowReady && !this.loading && !this.hasEarlier)));
   status.dataset.edge = waiting && !this.loading ? this.historyDirection ?? "" : "";
   const text = status.firstElementChild;
   if (!text) throw new Error("History loading status is missing its label");
@@ -211,7 +215,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
   this.historyDirection = direction;
   this.loading = sequence !== undefined;
   this.filling = sequence === undefined;
-  if (!follow) this.mainTail = false;
+  if (!follow && !recoverReply) this.mainTail = false;
   this.fillDirection = sequence === undefined ? direction : "newer";
   this.stateChanged();
   try {
@@ -227,6 +231,8 @@ export async function loadHistory(this: TimelineController, direction: Direction
       if ((sequence === undefined && direction === "older") || page.hasMore) this.historyPages.set(path, page);
     }
     if (!this.active(version) || revision !== this.historyRevision) return;
+    if (recoverReply && (!this.visible || !this.mainTail || !this.list.following ||
+        this.window.entries.some(item => item.sequence === sequence))) return;
     const oldest = this.window.oldest;
     const keepFollowing = follow && this.mainTail && this.list.following;
     // Fetch ahead of fast scrolling, but defer merging until the nearby page is needed.
@@ -236,11 +242,11 @@ export async function loadHistory(this: TimelineController, direction: Direction
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const anchorSequence = anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence;
     if (sequence !== undefined) {
-      if (!page.events.some((item) => item.sequence === sequence && (readingAnchor || item.event.type === "user.message"))) throw new Error("The selected history position is no longer available.");
+      if (!page.events.some((item) => item.sequence === sequence && (readingAnchor || recoverReply || item.event.type === "user.message"))) throw new Error("The selected history position is no longer available.");
       this.window.replace(page.events);
       this.windowReady = true;
     } else this.window.merge(page.events, keepFollowing ? "newer" : direction ?? "newer", keepFollowing ? undefined : anchorSequence);
-    if (keepFollowing) {
+    if (keepFollowing && !recoverReply) {
       this.live.merge(page.events);
       this.liveEarlier ||= page.hasEarlier;
     }
@@ -253,13 +259,12 @@ export async function loadHistory(this: TimelineController, direction: Direction
     this.hasEarlier = direction === "older" || sequence !== undefined ? page.hasEarlier || (page.oldestCursor !== null && this.window.oldest! > page.oldestCursor)
       : this.hasEarlier || (oldest !== null && this.window.oldest! > oldest);
     this.mainTail = keepFollowing || (direction !== "older" && sequence === undefined && this.list.following && this.window.newest >= this.live.newest && !page.hasMore);
-    const target = sequence === undefined ? undefined : page.events.find((item) => item.sequence === sequence);
+    const target = sequence === undefined || recoverReply && keepFollowing ? undefined : page.events.find((item) => item.sequence === sequence);
     this.paint(this.mainTail, readingAnchor ?? (target ? { key: `event:${target.event.id}`, offset: 0 } : undefined));
   } catch (error) {
     if (this.active(version) && revision === this.historyRevision && !cancelled(error)) {
       if (sequence !== undefined) {
         this.activate(restoreSequence);
-        if (recoverReply) this.mainTail = true;
         if (!this.windowReady && this.booted) {
           this.window.replace(this.live.entries);
           this.windowReady = true;

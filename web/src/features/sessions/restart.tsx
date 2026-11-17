@@ -32,7 +32,7 @@ export class SessionRestart {
     createEffect(() => { if (!view.signedIn) this.attempts.clear(); });
   }
 
-  available(session: NamedSession) {
+  available(session: NamedSession, name: "restart" | "exit" = "restart") {
     const { state } = this.context;
     for (const [id, attempt] of this.attempts) {
       if (attempt.epoch !== state.epoch || attempt.record.status === "rejected" ||
@@ -40,7 +40,7 @@ export class SessionRestart {
     }
     return state.authenticated && state.online && state.socketStatus.state === "connected" && !state.authBusy &&
       session.connected && session.capabilities.prompt && supportsSecureIds() &&
-      Boolean(session.capabilities.input?.slashCommands.some(command => command.name === "restart")) &&
+      Boolean(session.capabilities.input?.slashCommands.some(command => command.name === name)) &&
       !this.attempts.has(session.id) && this.attempts.size < MAX_PENDING_COMMANDS && state.pendingCommands.size < MAX_PENDING_COMMANDS;
   }
 
@@ -52,27 +52,37 @@ export class SessionRestart {
   }
 
   async confirm() {
-    const { state, request, notify, disconnect, refresh } = this.context;
     const { target, epoch, busy } = this.view;
-    if (!target || busy || epoch !== state.epoch) return;
+    if (!target || busy || epoch !== this.context.state.epoch) return;
+    this.store[1]("busy", true);
+    try { await this.submit(target, epoch, "restart"); }
+    finally {
+      if (epoch === this.context.state.epoch && this.view.target === target) closeDialog("restart-dialog");
+    }
+  }
+
+  close(target: SessionTarget) { return this.submit({ ...target }, this.context.state.epoch, "exit"); }
+
+  private async submit(target: SessionTarget, epoch: number, name: "restart" | "exit") {
+    const { state, request, notify, disconnect, refresh } = this.context;
+    const label = name === "exit" ? "Close" : "Restart";
+    if (epoch !== state.epoch) return;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
-    if (!session || !this.available(session)) {
-      closeDialog("restart-dialog");
-      notify("The session or connection changed. Reopen Restart.");
+    if (!session || !this.available(session, name)) {
+      notify(`The session or connection changed. Reopen ${label}.`);
       return;
     }
-    const command: Command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "slash", text: "/restart" };
+    const command: Command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "slash", text: `/${name}` };
     const record: PendingCommand = { command, status: "sending", preserveDraft: true };
     this.attempts.set(target.id, { epoch, record });
     state.pendingCommands.set(command.id, record);
-    this.store[1]("busy", true);
     try {
       const data = await request("/api/commands", { method: "POST", body: command });
       if (epoch !== state.epoch) return;
       if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
       record.status = data.result.status;
       if (["accepted", "completed", "rejected"].includes(record.status)) state.pendingCommands.delete(command.id);
-      notify(record.status === "rejected" ? String(data.result.error ?? "Restart was rejected.") : "Restart requested");
+      notify(record.status === "rejected" ? String(data.result.error ?? `${label} was rejected.`) : `${label} requested`);
     } catch (error) {
       if (epoch !== state.epoch) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
@@ -80,12 +90,9 @@ export class SessionRestart {
       record.status = rejected ? "rejected" : "delivery_unknown";
       if (rejected) state.pendingCommands.delete(command.id);
       notify(error instanceof RequestFailure && (error.kind === "network" || [408, 502, 503, 504].includes(error.status))
-        ? "Server unreachable" : rejected ? failureMessage(error) : "Restart unconfirmed");
+        ? "Server unreachable" : rejected ? failureMessage(error) : `${label} unconfirmed`);
     } finally {
-      if (epoch === state.epoch) {
-        if (this.view.target === target) closeDialog("restart-dialog");
-        refresh();
-      }
+      if (epoch === state.epoch) refresh();
     }
   }
 }

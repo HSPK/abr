@@ -225,6 +225,12 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .history-source-notice { display: flex; flex-direction: column; align-items: center; gap: 14px; font-size: 13px; overflow-wrap: anywhere; }
 .history-source-notice .button { background: var(--surface); }
 .history-source-notice .button:hover { background: var(--hover); }
+.history-first-message { display: none; flex-direction: column; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.history-first-message .ui-icon { width: 32px; height: 32px; stroke-width: 1.4; }
+.history-panel:has(.events[data-first-message="true"]) > .history-state { display: grid; }
+.history-panel:has(.events[data-first-message="true"]) .history-first-message { display: flex; }
+.history-panel:has(.events[data-first-message="true"]) #history-source-notice,
+.history-panel:has(.events[data-first-message="true"]) #history-empty { display: none; }
 .history-panel[data-has-history="false"]:has(.history-state #session-notice:not([hidden])) #history-empty,
 .history-panel:has(#history-source-notice:not([hidden])) #history-empty { visibility: hidden; }
 .timeline-scroll { display: flex; position: relative; flex: 1; min-width: 0; min-height: 0; }
@@ -341,7 +347,9 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .message-running { grid-column: 2; display: flex; height: 18px; }
 .running-mark { position: relative; display: inline-flex; flex: 0 0 18px; width: 18px; height: 18px; margin-inline-start: 6px; color: light-dark(#23854d, #60ba82); }
 .running-mark > span { position: absolute; inset: 2px; border-radius: 50%; background: conic-gradient(transparent, color-mix(in srgb, currentColor 15%, transparent) 55%, currentColor); mask: radial-gradient(transparent 45%, #000 50%); animation: running-orbit 1.2s linear infinite; }
-.local-message-status { grid-column: 2; margin: 0; color: var(--muted); font-size: 11px; }
+.local-message-status, .local-message-error { flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: var(--message-avatar-size, 24px); white-space: nowrap; }
+.local-message-error { display: inline-flex; align-items: center; }
+.local-message-error .ui-icon { width: 14px; height: 14px; }
 .tool-tabs { display: contents; }
 .tool-tab-list { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--line); }
 .tool-tab-list [aria-selected="true"] { background: var(--hover); }
@@ -415,7 +423,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .terminal-input-note { display: grid; gap: 6px; }
 .compose-row { display: flex; position: relative; min-width: 0; background: transparent; }
 .compose-row .composer-measure { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; min-height: 0; height: 0; max-height: none; overflow: hidden; }
-.compose-row textarea { flex: 1; border: 0; background: transparent; padding: 8px 0; }
+.compose-row :is(textarea, .rich-message) { flex: 1; border: 0; background: transparent; padding: 8px 0; }
 .composer-actions .icon-button { flex: 0 0 34px; width: 34px; height: 34px; min-height: 34px; border-radius: var(--radius); }
 .composer-footer, .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .composer-footer { padding: 0; }
@@ -480,7 +488,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
   .composer { padding: 6px max(16px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); gap: 0; }
   .composer-actions { gap: 2px; }
   .composer-actions .icon-button { flex-basis: 44px; width: 44px; height: 44px; }
-  .compose-row textarea { font-size: 16px; padding: 9px 0; }
+  .compose-row :is(textarea, .rich-message) { font-size: 16px; padding: 9px 0; }
   .composer-footer { min-height: 36px; }
   #draft-notice { font-size: 11px; }
   input, select, .search-field input, .registry-filters select { font-size: 16px; min-height: 44px; }

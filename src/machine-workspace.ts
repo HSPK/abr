@@ -81,6 +81,10 @@ export class MachineWorkspace {
       if (!this.launcher) return { operation, root: this.root, available: false, reason: "Session creation is unavailable on this daemon." };
       return { operation, root: this.root, ...await this.launcher.capabilities() };
     }
+    if (operation === "session-recents") {
+      if (!this.launcher) throw new HttpError(409, "Saved sessions are unavailable on this daemon.");
+      return this.launcher.recentSessions(this.root);
+    }
     if (operation === "session-launch-settings") {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       return { operation, settings: await this.launcher.settings.write(query.settings) };
@@ -93,16 +97,17 @@ export class MachineWorkspace {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       return this.launcher.herdrSessions();
     }
-    if (operation === "session-open" || operation === "session-fork") {
+    if (operation === "session-open" || operation === "session-fork" || operation === "session-resume") {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");
       if (this.opened.has(query.id) || this.opening.has(query.id)) throw new HttpError(409, "This ID belongs to an existing terminal.");
       const source = operation === "session-fork" ? query.source : undefined;
-      const cwd = await this.files.resolveWorkspace(source ? this.launcher.forkSource(source).cwd : query.operation === "session-open" ? query.cwd : undefined);
+      const cwd = await this.files.resolveWorkspace(source ? this.launcher.forkSource(source).cwd : query.operation !== "session-fork" ? query.cwd : undefined);
       if (!(await stat(cwd)).isDirectory()) throw new HttpError(400, "Session working directory must be a directory");
       if (this.closed) throw new HttpError(409, "Machine workspace is stopping");
       if (!this.backgroundIds.has(query.id) && this.backgroundIds.size >= 4096) throw new HttpError(429, "Background launch handle limit reached");
       this.backgroundIds.add(query.id);
-      return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source, query.herdr);
+      return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source, query.herdr,
+        query.operation === "session-resume" ? query.source : undefined);
     }
     if (operation === "info") return { operation, root: this.root, shell: this.shell, hostname: hostname(),
       platform: platform(), arch: arch(), uptimeSeconds: uptime(), terminalLimit: TERMINAL_LIMIT,

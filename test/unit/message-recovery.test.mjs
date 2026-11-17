@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MessageRecovery } from "../../web/src/features/timeline/message-recovery.ts";
 import { BoundedCache, OrderedWindow } from "../../web/src/features/timeline/state.ts";
+import { Outbox } from "../../web/src/features/timeline/outbox.ts";
+import { loadHistory } from "../../web/src/features/timeline/history.ts";
 
 function fixture(context, request) {
   const event = { id: "reply", sessionId: "session", generation: "native:epoch", type: "assistant.message",
@@ -11,15 +13,16 @@ function fixture(context, request) {
     session: { id: "session", generation: "extension-1", adapter: "extension", connected: true },
     visible: true, booted: true, mainTail: true, activeSequence: null, pendingJump: null, version: 1,
     historyEpoch: "epoch", sourceUnavailable: false, rangedHistory: true,
+    outbox: new Outbox(), publication: { active: false },
     pendingDetails: new Map(), fullEvents: new BoundedCache(10), window: new OrderedWindow(80), live: new OrderedWindow(80),
-    list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item] },
+    list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item], following: true },
     ui: { "history-source-message": {}, "history-source-notice": { hidden: true } },
     active(version) { return this.version === version; },
     acceptSource(result) { assert.equal(result.historyEpoch, this.historyEpoch); },
     signal: () => new AbortController().signal,
     path(suffix) { return `/api/sessions/session/${suffix}${suffix.includes("?") ? "&" : "?"}historyEpoch=${this.historyEpoch}`; },
     request: async (path, options) => { reads.push(path); return request(path, options); },
-    schedulePaint() {},
+    schedulePaint() {}, updateLoading() {},
     queueDetail(key, run) {
       this.pendingDetails.set(key, true);
       tasks.push(async () => { try { await run(); } finally { this.pendingDetails.delete(key); } });
@@ -69,18 +72,142 @@ test("a missing lastResponse outside the tail loads a contiguous reading window 
   f = fixture(context, async () => f.full);
   f.t.session.lastResponse = { id: "reply", completed: true };
   f.t.list.mounted.clear();
+  f.t.window.replace([{ sequence: 100, event: { ...f.item.event, id: "later-tool", type: "tool.execution_start" } }]);
   f.t.filling = true;
   f.recovery.refresh(); f.recovery.refresh();
   await f.flush();
   assert.equal(f.reads.length, 1);
   assert.equal(f.windows.length, 1);
   assert.equal(f.windows[0].sequence, 50);
+  assert.equal(f.windows[0].options.follow, false);
   assert.deepEqual(f.windows[0].options.readingAnchor, { key: "event:reply", offset: 0 });
   assert.equal(f.t.live.entries.length, 0);
   assert.equal(f.t.window.entries[0].event.id, "reply");
   f.t.mainTail = true;
   f.recovery.refresh();
   assert.equal(f.reads.length, 1, "Repeated opening does not manufacture another command or reread a resolved reply");
+});
+
+test("a newer recorded reply can recover while the prompt's exact native identity is still pending", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.outbox.add({ id: "new", sessionId: "session", generation: "extension-1", kind: "prompt", text: "New input" }, f.t.session, 40, "epoch");
+  f.t.outbox.update("new", "accepted");
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.windows.length, 1);
+  assert.equal(f.windows[0].sequence, 50);
+  assert.equal(f.windows[0].options.follow, true);
+  assert.equal(f.windows[0].options.readingAnchor, undefined);
+  assert.equal(f.t.outbox.project(f.t.session)[0].messageText, "New input", "Reply recovery does not guess delivery identity");
+});
+
+test("a reply in the live cache but not the reading window still needs publication", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.live.replace([f.item]);
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.windows.length, 1);
+  assert.equal(f.t.window.entries[0].event.id, "reply");
+});
+
+test("a delayed body hydrates an already published reply without selecting its first line", async context => {
+  let resolve;
+  const f = fixture(context, () => new Promise(done => { resolve = done; }));
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.recovery.refresh();
+  const pending = f.flush();
+  f.t.window.merge([f.item]);
+  f.t.live.merge([f.item]);
+  resolve(f.full);
+  await pending;
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.mainTail, true);
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+});
+
+test("scroll intent pauses recovery even before the controller's scroll callback catches up", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.list.following = false;
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.reads.length, 0);
+  assert.equal(f.windows.length, 0);
+});
+
+for (const outcome of ["follow", "scrolled", "published", "failed"]) test(`a delayed recovery page respects the current viewport: ${outcome}`, async context => {
+  let resolve, reject;
+  const f = fixture(context, () => new Promise((done, fail) => { resolve = done; reject = fail; }));
+  const before = { sequence: 40, event: { ...f.item.event, id: "before-reply", type: "user.message" } };
+  const paints = [];
+  Object.assign(f.t, {
+    historyRevision: 0, windowReady: true, hasEarlier: false,
+    historyPath: () => "/page", cachedHistory: () => undefined, validatePage: value => value,
+    sourceRecovered() {}, stateChanged() {}, fillViewport() {}, activate() {},
+    paint: (follow, anchor) => paints.push({ follow, anchor }),
+  });
+  f.t.list.anchor = () => null;
+  f.t.window.replace([before]);
+  f.t.live.replace([before]);
+  const pending = loadHistory.call(f.t, "newer", 50, { follow: true, recoverReply: true });
+  assert.equal(f.t.mainTail, true, "Fetching a background page must not disable follow intent");
+  if (outcome === "scrolled" || outcome === "failed") { f.t.mainTail = false; f.t.list.following = false; }
+  if (outcome === "published") f.t.window.merge([f.item]);
+  if (outcome === "failed") reject({ kind: "network" });
+  else resolve({ events: [f.item], historyEpoch: "epoch", highWatermark: 50, cursor: 50, hasMore: false, hasEarlier: true });
+  await pending;
+  assert.deepEqual(f.t.live.entries, [before], "A recovery page never splices a separate range into the live source");
+  if (outcome === "follow") {
+    assert.deepEqual(paints, [{ follow: true, anchor: undefined }]);
+    assert.deepEqual(f.t.window.entries, [f.item]);
+  } else {
+    assert.deepEqual(paints, []);
+    assert.equal(f.t.window.entries[0], before, "Late page replacement cannot remove the user's existing window");
+  }
+  if (outcome === "scrolled" || outcome === "failed") assert.equal(f.t.mainTail, false);
+  assert.deepEqual(f.errors, outcome === "failed" ? [{ kind: "network" }] : []);
+});
+
+test("an older reply is cached without repeated reads or moving a pending prompt's window", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.outbox.add({ id: "new", sessionId: "session", generation: "extension-1", kind: "prompt", text: "New input" }, f.t.session, 100, "epoch");
+  f.recovery.refresh();
+  await f.flush();
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.recovery.pending, false);
+});
+
+test("message read loading and retry backoff end when the body becomes available", async context => {
+  let resolve, f, calls = 0;
+  f = fixture(context, () => ++calls === 1 ? new Promise(done => { resolve = done; }) : Promise.resolve(f.full));
+  f.recovery.load(f.item);
+  const pending = f.flush();
+  assert.equal(f.recovery.pending, true);
+  resolve(f.full);
+  await pending;
+  assert.equal(f.recovery.pending, false);
+  f.t.fullEvents.set("reply", { error: "Retrying", retryAt: Date.now() + 1000 });
+  assert.equal(f.recovery.pending, true);
+  f.t.list.mounted.clear();
+  assert.equal(f.recovery.pending, false, "Offscreen retry placeholders cannot leave a permanent spinner");
+  f.t.fullEvents.set("reply", { error: "Unavailable without automatic retry" });
+  f.t.list.mounted.add(f.item.key);
+  assert.equal(f.recovery.pending, false);
 });
 
 test("a read completing after a user starts historical reading cannot move that reading window", async context => {
@@ -97,6 +224,50 @@ test("a read completing after a user starts historical reading cannot move that 
   assert.equal(f.windows.length, 0);
   assert.equal(f.t.activeSequence, 12);
   assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+  f.t.mainTail = true;
+  f.t.activeSequence = null;
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.windows.length, 1);
+  assert.equal(f.reads.length, 1, "Returning to the tail reuses the recorded reply instead of losing or rereading it");
+});
+
+test("a pending submission from another native epoch cannot be compared to a recovered reply's sequence", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.outbox.add({ id: "new", sessionId: "session", generation: "extension-1", kind: "prompt", text: "New input" }, f.t.session, 40, "old-epoch");
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.outbox.project(f.t.session)[0].messageText, "New input");
+});
+
+test("a stale reply read cannot replace a newly submitted message's window", async context => {
+  let resolve;
+  const f = fixture(context, () => new Promise(done => { resolve = done; }));
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.recovery.refresh();
+  const pending = f.flush();
+  f.t.outbox.add({ id: "new", sessionId: "session", generation: "extension-1", kind: "prompt", text: "New input" }, f.t.session, 100, "epoch");
+  resolve(f.full);
+  await pending;
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.mainTail, true);
+});
+
+test("a reply older than the newest native user message cannot pull the view out of the live tail", async context => {
+  let f;
+  f = fixture(context, async () => f.full);
+  f.t.session.lastResponse = { id: "reply", completed: true };
+  f.t.list.mounted.clear();
+  f.t.latestUserSequence = 80;
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.windows.length, 0);
+  assert.equal(f.t.mainTail, true);
 });
 
 test("late old-generation message details are discarded instead of populating the new binding", async context => {

@@ -10,10 +10,10 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const entries = [...this.window.entries, ...this.toolUpdates.values()].sort((a, b) => a.sequence - b.sequence);
   const projected = projectTimeline(entries, { mergeConnectionGenerations: this.session?.adapter === "extension",
     sessionIdle: this.session?.activity === "idle", agents: this.agents }).map(item => this.decorate(item));
-  this.outbox.observe([...this.live.entries, ...projected], this.historyEpoch);
+  const outgoingWindow = this.mainTail ? undefined : { epoch: this.historyEpoch, newest: this.window.newest };
 
   let publishCount = projected.length;
-  if (this.mainTail && this.outbox.awaitingNative(this.session)) {
+  if (this.outbox.project(this.session, outgoingWindow).length) {
     for (const [index, item] of projected.entries()) {
       if (this.outbox.needsIdentity(item, this.historyEpoch, this.session)) {
         const cached = this.fullEvents.peek(item.event.id);
@@ -32,12 +32,16 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const startupOnly = !this.hasEarlier && this.mainTail && projected.every(item =>
     ["session.start", "session.model_change", "session.title_changed"].includes(item.event.type));
   const items = presentTimeline(startupOnly ? [] : projected.slice(0, publishCount), this.session);
+  // A raw read or a gated projection is not yet a replacement for the local message.
+  const replacements = this.outbox.reconcile(items);
   const tail = items.at(-1);
   const liveTail = !this.sourceUnavailable && this.window.newest !== null &&
     (this.live.newest === null || this.window.newest >= this.live.newest);
   this.render.setRunningEntry(liveTail && !this.outbox.awaitingNative(this.session) && tail &&
     (tail.tool || tail.agentTask || tail.event.type === "assistant.message") ? tail.key : null);
-  if (this.mainTail) items.push(...this.outbox.project(this.session));
+  items.push(...this.outbox.project(this.session, outgoingWindow));
+  this.messageArrival.prepare(items, this.windowReady,
+    follow && !this.loading && !this.cached && !this.restoringView && !this.sourceUnavailable, replacements);
   this.ui.events.dataset.bufferedEvents = String(this.window.entries.length);
   this.ui.events.dataset.oldestSequence = String(this.window.oldest ?? 0);
   this.ui.events.dataset.bufferedUsers = String(items.filter(item => item.isUserMessage).length);
@@ -52,4 +56,5 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     if (current) this.detailBase = current;
     this.refreshToolDialog();
   }
+  this.messageRecovery.refresh();
 }

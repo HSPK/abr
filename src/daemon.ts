@@ -53,6 +53,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   let workspace: MachineWorkspace | undefined;
   try {
     workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, new SessionLauncher(options.home, {
+      isSessionConnected: nativeId => extensions.get(sessionKey(options.machineId, "extension", nativeId))?.readyState === WebSocket.OPEN,
       resolveForkSource: source => {
         const session = store.getSession(source.sessionId);
         if (!session || session.adapter !== "extension" || session.machineId !== options.machineId ||

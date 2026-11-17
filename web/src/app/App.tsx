@@ -13,6 +13,7 @@ import { SettingsPage } from "../features/settings/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
+import { RecentSessionsDialog } from "../features/sessions/recents.tsx";
 import { SessionToolsToggle, SessionToolsPanel } from "../features/session-tools/panel.tsx";
 import { ComposerMetadata } from "../features/composer/details.tsx";
 import { ImagePicker } from "../features/composer/images.tsx";
@@ -95,6 +96,8 @@ export function App() {
                 title="Filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
               <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
                 onClick={() => openDialog("new-session-dialog")}><Icon name="plus" /></Button>
+              <Button id="session-recents" class="button icon-button" aria-label="Recent sessions" title="Recent sessions"
+                onClick={() => openDialog("recent-sessions-dialog")}><Icon name="clock" /></Button>
               <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
                 aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"} title={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
                 aria-pressed={!view.sidebarCollapsed} onClick={() => actions.toggleSessionPin()}><Icon name="pin" /></Button>
@@ -154,6 +157,7 @@ export function App() {
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <section id="history-state" class="history-state" aria-label="Conversation status">
+                    <div class="history-first-message" role="status"><Icon name="messages" /><p>Type Your First Message</p></div>
                     <Notice id="session-notice" class="history-session-status" />
                     <div id="history-source-notice" class="history-source-notice" role="status" hidden>
                       <p id="history-source-message" />
@@ -217,6 +221,7 @@ export function App() {
     <SessionDialogs actions={() => actions} />
     <GlobalSearch actions={() => actions} />
     <NewSessionDialog actions={() => actions} />
+    <RecentSessionsDialog actions={() => actions} />
     <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.toast}>{view.toast}</div>
     <div class="global-notices">
       <div id="signout-notice" class="notice signout-notice" role="alert" hidden={!view.notices["signout-notice"]}><p>Sign out could not be confirmed. This browser may still be signed in.</p><Button id="signout-retry" class="button secondary" disabled={view.auth.busy}>{view.auth.signingOut ? "Signing out…" : "Retry sign out"}</Button></div></div>

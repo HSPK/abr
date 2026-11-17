@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 const names = ["view", "bash", "glob", "apply_patch", "task", "rg", "web_fetch", "web_search", "view"];
 async function control(request, action, data = {}) {
@@ -147,6 +148,7 @@ test("explicit message jumps supersede background filling of a wrapped tail", as
   try {
     await login(page, null);
     await expect.poll(() => typeof release).toBe("function");
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: Dense tool workload start/ }).click();
     await expect(page.locator(".user-anchor-active")).toContainText("Dense tool workload start");
     await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-rows"))).toBeGreaterThan(20);
@@ -203,8 +205,10 @@ test.describe("touch tool calls", () => {
     await login(page);
     const tool = page.locator('.tool-call[data-tool-call-id="badge-2"]');
     const badge = tool.locator(".tool-badge");
-    expect(await badge.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    expect(await badge.evaluate((element) => element.getBoundingClientRect().height)).toBe(28);
     await badge.tap();
+    await expect(page.locator("#tool-dialog")).toBeVisible();
+    await page.getByRole("tab", { name: "Arguments & Output", exact: true }).tap();
     await expect(page.locator('#tool-dialog [data-tool-field="error"] pre')).toHaveText("Fixture failure");
     await expect(page.locator("#tool-preview")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

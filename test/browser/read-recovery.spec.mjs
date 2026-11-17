@@ -35,7 +35,8 @@ async function recovered(page, kind) {
   }
 }
 
-test("a missing first journal explains initialization without blocking input and recovers after history appears", async ({ page, request }) => {
+for (const width of [1440, 390]) test(`a missing first journal invites a first message and recovers without Reload at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
   await control(request, "reset");
   let missing = true;
   await page.route(`**/api/sessions/${encodeURIComponent(DOCS)}/**`, route =>
@@ -43,11 +44,20 @@ test("a missing first journal explains initialization without blocking input and
       ? route.fulfill({ status: 502, json: { code: "history_missing", error: "Native history journal is missing" } })
       : route.continue());
   await login(page, "message");
-  await expect(page.locator("#history-source-notice")).toContainText("New sessions record history after the first message.");
+  await expect(page.locator(".history-first-message")).toHaveText("Type Your First Message");
+  await expect(page.locator(".history-first-message .icon-messages")).toBeVisible();
+  await expect(page.locator("#history-source-notice")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeHidden();
+  const prompt = await page.locator(".history-first-message").boundingBox(), chat = await page.locator("#conversation-view").boundingBox();
+  expect(Math.abs(prompt.x + prompt.width / 2 - chat.x - chat.width / 2)).toBeLessThan(2);
+  expect(Math.abs(prompt.y + prompt.height / 2 - chat.y - chat.height / 2)).toBeLessThan(2);
+  await page.screenshot({ path: info.outputPath("first-message.png"), animations: "disabled" });
   await expect(page.locator("#events")).not.toContainText("Documentation build is complete");
   await page.locator("#message").fill("First message for a new session");
   await page.locator("#message").press("Enter");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  await expect(page.locator(".history-first-message")).toBeHidden();
+  await expect(page.locator("#events")).toContainText("First message for a new session");
   const command = (await control(request, "commands")).commands[0];
   missing = false;
   await control(request, "events", { id: DOCS, type: "user.message", data: {

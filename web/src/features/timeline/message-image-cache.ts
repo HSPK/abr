@@ -39,16 +39,21 @@ export class MessageImageReader {
   private epoch = 0;
   private request: Request;
   constructor(request: Request) { this.request = request; }
-  async read(entry: TimelineItem, image: MessageImage, historyEpoch: string | null, signal: AbortSignal) {
+  read(entry: TimelineItem, image: MessageImage, historyEpoch: string | null, signal: AbortSignal): Picture | Promise<Picture> {
+    signal.throwIfAborted();
     if (entry.localCommandId) {
       const value = outgoing.get(`${entry.localCommandId}:${image.index}`);
       if (!value) throw new Error("Image preview expired");
       return value;
     }
     if (!historyEpoch) throw new Error("Image source unavailable");
-    const epoch = this.epoch, key = JSON.stringify([entry.event.sessionId, historyEpoch, entry.event.id, image.index]);
+    const key = JSON.stringify([entry.event.sessionId, historyEpoch, entry.event.id, image.index]);
     const cached = this.cache.get(key);
     if (cached) return cached;
+    return this.load(entry, image, historyEpoch, signal, key);
+  }
+  private async load(entry: TimelineItem, image: MessageImage, historyEpoch: string, signal: AbortSignal, key: string) {
+    const epoch = this.epoch;
     while (this.active >= 2 && !signal.aborted && epoch === this.epoch) await new Promise(resolve => setTimeout(resolve, 50));
     signal.throwIfAborted();
     if (epoch !== this.epoch) throw new Error("Image binding changed");
@@ -74,4 +79,4 @@ export class MessageImageReader {
   }
   clear() { this.epoch++; this.cache.clear(); outgoing.clear(); }
 }
-export type ReadMessageImage = (entry: TimelineItem, image: MessageImage, signal: AbortSignal) => Promise<Picture>;
+export type ReadMessageImage = (entry: TimelineItem, image: MessageImage, signal: AbortSignal) => Picture | Promise<Picture>;

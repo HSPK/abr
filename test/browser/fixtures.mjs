@@ -6,6 +6,7 @@ export const MACHINE_HOSTNAME = "dev-workstation";
 export const OTHER_MACHINE_HOSTNAME = "review-node";
 export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
+export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
 export const INPUT_CAPABILITIES = {
   images: true,

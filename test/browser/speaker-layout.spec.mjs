@@ -113,6 +113,58 @@ test("a delayed GitHub avatar loads without moving the sender, message or timeli
   expect(avatar.height).toBe(24);
 });
 
+for (const width of [1440, 390]) test(`avatars are reused across messages and sessions until sign-out at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 1200 });
+  const requests = [];
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  const control = async (action, data) => {
+    const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+    expect(response.ok()).toBe(true);
+  };
+  const select = async id => {
+    if (width <= 820) await page.locator("#sessions-tab").click();
+    await page.locator(`.session-card[data-session-id="${id}"]`).click();
+  };
+  await page.route("**/api/sessions/**/avatar?**", async route => {
+    requests.push(route.request().url());
+    await ready;
+    await route.fulfill({ contentType: "image/png", headers: { "cache-control": "private, no-store" },
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") });
+  });
+  try {
+    await start(page, request, { userProfile: { login: "octocat", displayName: "Octocat", host: "github.com" } });
+    await expect.poll(() => requests.length).toBe(1);
+    await control("events", { type: "user.message", data: { content: "Another message while the shared avatar loads." } });
+    await expect(page.locator(".event.user .message-avatar")).toHaveCount(3);
+    expect(requests).toHaveLength(1);
+  } finally { release(); }
+  const images = page.locator(".event.user .message-avatar img");
+  await expect(images).toHaveCount(3);
+  await expect.poll(() => images.evaluateAll(nodes => nodes.every(node => node.complete && node.naturalWidth > 0))).toBe(true);
+  const avatar = await images.first().getAttribute("src");
+  expect(avatar).toMatch(/^blob:/);
+  expect(await images.evaluateAll(nodes => new Set(nodes.map(node => node.src)).size)).toBe(1);
+  await control("events", { id: DOCS, type: "user.message", data: { content: "Same user in another session." } });
+  await select(DOCS);
+  await expect(images).toHaveCount(1);
+  await expect(images).toHaveAttribute("src", avatar);
+  await select(PAYMENTS);
+  await expect(images).toHaveCount(3);
+  await expect(images.first()).toHaveAttribute("src", avatar);
+  expect(requests).toHaveLength(1);
+  const logout = await page.request.post("/api/auth/logout", { headers: { origin: new URL(page.url()).origin } });
+  expect(logout.ok()).toBe(true);
+  await expect(page.locator("#auth-screen")).toBeVisible();
+  expect(await page.evaluate(async url => { try { await fetch(url); return false; } catch { return true; } }, avatar)).toBe(true);
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(images.first()).toBeVisible();
+  await expect(images.first()).not.toHaveAttribute("src", avatar);
+  expect(requests).toHaveLength(2);
+});
+
 for (const width of [1440, 390]) {
   test(`only the composer shows the current model without reflow or stale session labels at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 1000 });

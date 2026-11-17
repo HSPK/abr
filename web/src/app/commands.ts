@@ -68,7 +68,7 @@ export function createCommands(context: CommandContext) {
       notice("draft-notice", "Not delivered. Input restored; no retry sent.");
     }
     if (!unresolved(record)) state.pendingCommands.delete(record.command.id);
-    if (selected) timeline.paint(timeline.mainTail && timeline.list.following);
+    if (state.selection?.id === record.command.sessionId) timeline.paint(timeline.mainTail && timeline.list.following);
   }
 
   async function refreshCommands(epoch: number, signal: AbortSignal) {
@@ -131,7 +131,7 @@ export function createCommands(context: CommandContext) {
       state.feedbackCommandId = command.id;
       notice("command-feedback");
       if (command.kind === "prompt") {
-        timeline.outbox.add(command, session, timeline.liveCursor, timeline.historyEpoch);
+        timeline.outbox.add(command, session, timeline.liveCursor, timeline.historyEpoch, timeline.live.newest);
         images.take(session);
         ui.message.value = "";
         record.clearedVersion = ++state.inputVersion;

@@ -21,7 +21,7 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 for (const width of [1440, 390]) {
   for (const metadataOnly of [false, true]) {
-    test(`online empty history stays blank and sendable after recovery at ${width}px (${metadataOnly ? "startup metadata" : "no events"})`, async ({ page, request }, info) => {
+    test(`online empty history invites a first message after recovery at ${width}px (${metadataOnly ? "startup metadata" : "no events"})`, async ({ page, request }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await control(request, "reset", { history: 1 });
       if (metadataOnly) await control(request, "events", { id: DOCS, type: "session.model_change", data: { newModel: "fixture-model" } });
@@ -36,27 +36,33 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#events")).toHaveText("");
       await expect(page.locator("#history-empty")).toHaveText("");
+      await expect(page.locator(".history-first-message")).toBeVisible();
+      await expect(page.locator(".history-first-message")).toHaveText("Type Your First Message");
       await expect(page.locator("#message")).toBeEnabled();
 
       await control(request, "native-history", { id: DOCS, unavailable: true });
       await expect(page.locator("#history-state")).toContainText("History unavailable");
+      await expect(page.locator(".history-first-message")).toBeHidden();
       await control(request, "native-history", { id: DOCS, unavailable: false, notify: false });
       await page.getByRole("button", { name: "Reload", exact: true }).click();
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#history-empty")).toHaveText("");
       await expect(page.locator("#events")).toHaveText("");
+      await expect(page.locator(".history-first-message")).toBeVisible();
 
       await control(request, "native-history", { id: DOCS, unavailable: true });
       await expect(page.locator("#history-state")).toContainText("History unavailable");
       await control(request, "native-history", { id: DOCS, unavailable: false });
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#history-empty")).toHaveText("");
+      await expect(page.locator(".history-first-message")).toBeVisible();
       await page.screenshot({ path: info.outputPath("empty-session-ready.png"), animations: "disabled" });
 
       await page.locator("#message").fill("First instruction for this empty session");
       await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
       await page.locator("#message").press("Enter");
       await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+      await expect(page.locator(".history-first-message")).toBeHidden();
       const [command] = (await control(request, "commands")).commands;
       expect(command.sessionId).toBe(DOCS);
       expect(command.generation).toBe("generation-1");

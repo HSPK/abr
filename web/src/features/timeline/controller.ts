@@ -12,6 +12,7 @@ import { TimelinePublication } from "./publication.ts";
 import { paint } from "./presentation.ts";
 import { UserNavigation } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
+import { MessageArrival } from "./message-arrival.ts";
 import type { TimelineState, TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetailResponse } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
@@ -25,16 +26,18 @@ export class TimelineController {
   historyBefore: { oldest: number | null; cursor: number } | null = null;
   historyAfter: { newest: number; cursor: number } | null = null;
   rangedHistory = false;
+  sourceMissing = false;
   sourceRetryAt = 0;
   private sourceFailures = 0;
   private sourceRetryTimer: ReturnType<typeof setTimeout> | undefined;
   sourceResetView: { anchor: ReadingAnchor | null; follow: boolean } | null = null;
   readonly navigation: UserNavigation;
-  readonly publication = new TimelinePublication((follow, anchor) => this.paint(follow, anchor));
+  readonly publication = new TimelinePublication((follow, anchor) => this.paint(follow, anchor), () => this.messageRecovery.refresh());
   paint = paint;
   readonly sessions = new SessionCache();
   readonly outbox = new Outbox();
   readonly messageRecovery = new MessageRecovery(this);
+  readonly messageArrival = new MessageArrival();
   updateLoading = updateLoading;
   reconnecting = false;
   setReconnecting(reconnecting: boolean) {
@@ -109,15 +112,17 @@ export class TimelineController {
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask ? 1 : 8,
       onMount: (item) => this.loadVisibleDetail(item),
-      onLayout: () => { this.updateCurrentUser(); this.fillViewport(); },
+      onLayout: () => { this.messageArrival.play(this.list); this.updateCurrentUser(); this.fillViewport(); },
       onScroll: ({ top, bottom, following, direction }) => {
         if (!this.visible) return;
+        if (!following) this.messageArrival.stop();
         this.sampleScroll(top, direction);
         this.updateCurrentUser();
         this.updateLoading();
-        if (!this.session || this.loading) return;
+        if (!this.session) return;
         if (!following) this.mainTail = false;
-        else if (this.window.newest >= this.live.newest) this.mainTail = true;
+        if (this.loading) return;
+        if (following && this.window.newest >= this.live.newest) this.mainTail = true;
         this.fillDirection = direction ?? (top < bottom ? "older" : "newer");
         if (!this.filling) this.fillCursor = null;
         this.fillViewport();
@@ -205,6 +210,7 @@ export class TimelineController {
     clearTimeout(this.sourceRetryTimer);
     this.sourceRetryAt = this.sourceFailures = 0;
     this.sourceUnavailable = false;
+    this.sourceMissing = false;
     this.cached = false;
     this.cacheAt = Date.now();
     this.ui["history-source-notice"].hidden = true;
@@ -241,6 +247,7 @@ export class TimelineController {
       return true;
     }
     this.sourceUnavailable = true;
+    this.sourceMissing = error.code === "history_missing";
     this.moreSync = false;
     clearTimeout(this.sourceRetryTimer);
     const delay = Math.min(30000, 1000 * 2 ** Math.min(this.sourceFailures++, 5));
@@ -258,7 +265,7 @@ export class TimelineController {
       : this.list.items.length
         ? "History unavailable · Loaded messages are preserved; native history reads will retry automatically."
       : error.code === "history_missing"
-      ? "History file not found · New sessions record history after the first message." : error.code === "history_busy" ? "History busy" :
+      ? "History file not found." : error.code === "history_busy" ? "History busy" :
       typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable";
     this.ui["history-source-notice"].hidden = false;
     this.ui["history-empty"].textContent = error.code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.";
@@ -318,7 +325,6 @@ export class TimelineController {
     const validated = page as TimelinePage;
     if (validated.scanBefore !== undefined && (!Number.isSafeInteger(validated.scanBefore) || validated.scanBefore < 0 ||
         validated.oldestCursor !== null && validated.scanBefore > validated.oldestCursor)) throw new Error("Invalid scanned history boundary");
-    this.outbox.observe(validated.events, this.historyEpoch);
     this.lifecycle.merge(validated.events.filter(({ event }) =>
       event.data.agentId === undefined && event.data.parentToolCallId === undefined && lifecycleEvent(event)));
     return validated;
@@ -377,6 +383,7 @@ export class TimelineController {
       return;
     }
     if (!next) {
+      this.messageArrival.stop();
       this.savedView = this.session ? {
         version: this.version, anchor: this.list.anchor(), follow: this.mainTail && this.list.following,
         userAnchor: this.userList.anchor(), userFollow: this.userList.following, indexOpen: this.indexOpen,
@@ -424,6 +431,7 @@ export class TimelineController {
     this.stateChanged();
   }
   clear(keepSessions = false) {
+    this.messageArrival.clear();
     this.messageRecovery.clear();
     clearTimeout(this.sourceRetryTimer);
     this.sourceRetryAt = this.sourceFailures = 0;
@@ -448,6 +456,7 @@ export class TimelineController {
     this.session = null;
     this.historyEpoch = null;
     this.sourceUnavailable = false;
+    this.sourceMissing = false;
     this.cached = false;
     this.cacheAt = 0;
     this.lastSourceReset = 0;

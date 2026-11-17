@@ -26,7 +26,7 @@ export function createGlobalSearchActions(context: {
         Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 100).map(session => ({
           id: session.id, title: session.title, project: session.cwd.split(/[\\/]/).filter(Boolean).at(-1) || session.cwd,
           machine: state.machineRegistry.find(item => item.id === session.machineId)?.hostname ?? session.machineId,
-          status: sessionStatus(session).label,
+          status: sessionStatus(session).label, statusTone: sessionStatus(session).tone,
         }));
     },
     async globalMessages(query: string, signal?: AbortSignal) {

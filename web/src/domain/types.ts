@@ -125,7 +125,8 @@ export interface ToolView extends EventData {
   detailLoading?: boolean;
 }
 export interface TimelineItem extends TimelineEntry {
-  localStatus?: string;
+  localStatus?: "Sending" | "Pending";
+  localDeliveryUnconfirmed?: boolean;
   localCommandId?: string;
   key: string;
   revision: string;

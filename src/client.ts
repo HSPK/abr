@@ -75,7 +75,7 @@ export class AbrClient {
   async workspace(machineId: string, input: WorkspaceQuery): Promise<WorkspaceReply> {
     const query = workspaceQuerySchema.parse(input);
     const path = `/api/machines/${encodeURIComponent(machineSchema.shape.id.parse(machineId))}/workspace`;
-    const mutation = ["session-open", "session-fork", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
+    const mutation = ["session-open", "session-fork", "session-resume", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
     const reply = mutation ? await this.mutate(path, workspaceReplySchema, query, 120000) :
       await this.request(path, workspaceReplySchema, query, 120000);
     if (reply.operation !== query.operation || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {

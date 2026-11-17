@@ -108,6 +108,59 @@ test("wrapped capsule anchors survive prepending and width changes without reord
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+test("fractional viewport widths keep physical tool rows aligned with their packed insets", async ({ page }) => {
+  await harness(page);
+  const geometry = await page.evaluate(() => {
+    const { list, items, render } = window.flowFixture;
+    const start = 46, end = 46, width = render.toolWidth("view");
+    list.inlineInsets = () => ({ start, end });
+    list.viewport.style.padding = "0";
+    list.viewport.style.width = `${start + end + width * 10 + 6 * 9 - .25}px`;
+    list.setItems(items.slice(0, 40));
+    const rows = new Map();
+    const mismatches = [];
+    for (const [index, item] of list.items.entries()) {
+      const wrapper = list.cache.get(item.key)?.wrapper;
+      if (!wrapper?.isConnected) continue;
+      const rect = wrapper.getBoundingClientRect(), row = list.itemRows[index];
+      if (rows.has(row) && Math.abs(rows.get(row) - rect.top) > .1) mismatches.push(item.key);
+      rows.set(row, rect.top);
+    }
+    return { mismatches, tops: [...rows.values()], starts: list.layoutRows.map(row =>
+      list.cache.get(list.items[row.start].key).wrapper.getBoundingClientRect().left -
+      list.rows.getBoundingClientRect().left) };
+  });
+  expect(geometry.mismatches).toEqual([]);
+  expect(new Set(geometry.tops).size).toBe(geometry.tops.length);
+  expect(geometry.starts.every(start => Math.abs(start - 46) < .1)).toBe(true);
+});
+
+test("subpixel resizing repacks capsules even when rounded clientWidth does not change", async ({ page }) => {
+  await harness(page);
+  const before = await page.evaluate(() => {
+    const { list, items, render } = window.flowFixture;
+    list.inlineInsets = () => ({ start: 46, end: 46 });
+    list.viewport.style.padding = "0";
+    list.viewport.style.width = `${92 + render.toolWidth("view") * 10 + 6 * 9 + .25}px`;
+    list.setItems(items.slice(0, 40));
+    return { client: list.viewport.clientWidth, available: list.availableWidth };
+  });
+  await page.evaluate(() => {
+    const { list } = window.flowFixture;
+    list.viewport.style.width = `${parseFloat(list.viewport.style.width) - .5}px`;
+  });
+  expect(await page.locator("#flow-viewport").evaluate(element => element.clientWidth)).toBe(before.client);
+  await expect.poll(() => page.evaluate(() => window.flowFixture.list.availableWidth)).toBe(before.available - 1);
+  expect(await page.evaluate(() => {
+    const { list } = window.flowFixture;
+    return list.layoutRows.every(row => {
+      const start = list.cache.get(list.items[row.start].key).wrapper.getBoundingClientRect();
+      const end = list.cache.get(list.items[row.end - 1].key).wrapper.getBoundingClientRect();
+      return Math.abs(start.top - end.top) < .1;
+    });
+  })).toBe(true);
+});
+
 test("a small upward scroll leaves live following even inside the bottom threshold", async ({ page }) => {
   await harness(page);
   await page.evaluate(() => {

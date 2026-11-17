@@ -18,7 +18,7 @@ function nativeCatalog(result) {
     typeof command.allowDuringAgentExecution === "boolean");
 }
 
-async function localRestartAvailable(session) {
+async function localCommandQueueAvailable(session) {
   if (typeof session.rpc?.commands?.enqueue !== "function" || typeof session.rpc?.metadata?.snapshot !== "function") return false;
   return (await session.rpc.metadata.snapshot())?.isRemote === false;
 }
@@ -61,13 +61,14 @@ export async function inputCapabilities(session, timeoutMs = 3000) {
   if (typeof commands?.list === "function" && typeof commands.invoke === "function") {
     let timer;
     try {
-      const [catalog, restart] = await Promise.race([
-        Promise.all([commands.list(commandSources), localRestartAvailable(session).catch(() => false)]),
+      const [catalog, localQueue] = await Promise.race([
+        Promise.all([commands.list(commandSources), localCommandQueueAvailable(session).catch(() => false)]),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Command discovery timed out")), timeoutMs); }),
       ]);
       // CLI-owned commands are absent from the runtime command catalog.
-      if (restart) {
+      if (localQueue) {
         slashCommands.push({ name: "restart", description: "Restart Copilot CLI and restore its sessions", usage: "/restart" });
+        slashCommands.push({ name: "exit", description: "Close the Copilot session and keep its saved history", usage: "/exit" });
       }
       for (const command of nativeCatalog(catalog)) {
         const names = [command.name, ...[...nativeAliases].filter(([alias, name]) =>
@@ -220,16 +221,16 @@ async function dispatchNative(session, { name, input }, activity, signal) {
 
 export async function dispatchSlash(session, parsed, capabilities, activity, signal) {
   const { name, input } = parsed;
-  if (name === "restart") {
+  if (name === "restart" || name === "exit") {
     noArguments(input, name);
     const commands = session.rpc?.commands;
-    if (!await localRestartAvailable(session)) {
-      throw new InputRejected("Restart is unavailable in this Copilot session");
+    if (!await localCommandQueueAvailable(session)) {
+      throw new InputRejected(`/${name} is unavailable in this Copilot session`);
     }
     signal?.throwIfAborted();
-    const result = await commands.enqueue({ command: "/restart" });
-    if (result?.queued !== true) throw new InputRejected("This Copilot session does not support local restart");
-    return { status: "accepted", output: "Restart queued in Copilot." };
+    const result = await commands.enqueue({ command: `/${name}` });
+    if (result?.queued !== true) throw new InputRejected(`This Copilot session does not support local /${name}`);
+    return { status: "accepted", output: name === "exit" ? "Exit queued in Copilot." : "Restart queued in Copilot." };
   }
   if (name === "help") {
     noArguments(input, name);

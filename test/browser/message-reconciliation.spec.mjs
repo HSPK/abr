@@ -23,24 +23,32 @@ async function send(page, request, text) {
     return data.commands.length;
   }).toBe(1);
   await expect(page.locator(".local-message-status")).toHaveText("Pending");
-  await page.evaluate(() => {
+  await page.evaluate(text => {
     window.__userCounts = [];
+    window.__sentCounts = [1];
     const events = document.getElementById("events");
-    new MutationObserver(() => window.__userCounts.push(events.querySelectorAll(".event.user").length))
+    new MutationObserver(() => {
+      const users = [...events.querySelectorAll(".event.user")];
+      window.__userCounts.push(users.length);
+      window.__sentCounts.push(users.filter(element => element.textContent.includes(text)).length);
+    })
       .observe(events, { childList: true, subtree: true, characterData: true, attributes: true });
-  });
+  }, text);
   return command;
 }
 async function assertSingle(page, text) {
-  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
   expect(await page.evaluate(() => Math.max(0, ...window.__userCounts))).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.__sentCounts.every(count => count === 1))).toBe(true);
 }
-async function assertUnmatched(page, command, status) {
+async function assertUnmatched(page, command, unconfirmed = false) {
   const message = page.locator(`.event.user[data-entry-key="outgoing:${command.id}"]`);
   await expect(message).toHaveAttribute("data-user-message", "true");
   await expect(message.locator(".event-content")).toHaveText(command.text);
-  await expect(message.locator(".local-message-status")).toHaveText(status);
+  await expect(message.locator(".local-message-status")).toHaveCount(0);
+  await expect(message.locator(".local-message-error")).toHaveCount(unconfirmed ? 1 : 0);
+  if (unconfirmed) await expect(message.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
   await expect(message.locator("details,summary,.agent-label")).toHaveCount(0);
   await expect(page.locator(".local-receipt")).toHaveCount(0);
   await expect(page.locator("#events")).not.toContainText("Native message identity unavailable");
@@ -49,7 +57,62 @@ async function assertUnmatched(page, command, status) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { deferCommands: true }); });
 
-for (const activity of ["running", "idle"]) for (const status of ["accepted", "completed"]) test(`${status} without an SDK message ID keeps a ${activity} session's user message marked Sent`, async ({ page, request }, info) => {
+for (const width of [1440, 390, 320]) test(`delivery labels stay beside the timestamp without changing message height at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await control(request, "session", { id: PAYMENTS, patch: { user: { login: "fixture-user", displayName: "A deliberately long sender name for a narrow screen" } } });
+  await login(page);
+  await page.evaluate(() => document.fonts.ready);
+  let release, entered = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => {
+    if (route.request().method() === "POST") { entered = true; await gate; }
+    await route.continue();
+  });
+  const text = "Keep the message layout steady.\nThe status belongs beside its timestamp.";
+  const message = page.locator(".event.user").filter({ hasText: text });
+  const status = message.locator(".sender-line time + .local-message-status");
+  const geometry = () => message.evaluate(element => {
+    const row = element.getBoundingClientRect();
+    return { height: row.height, header: element.querySelector(".event-header").getBoundingClientRect().height,
+      content: element.querySelector(".event-content").getBoundingClientRect().top - row.top };
+  });
+  const besideTime = async () => {
+    const position = await status.evaluate(element => {
+      const state = element.getBoundingClientRect(), time = element.previousElementSibling.getBoundingClientRect();
+      return { right: state.left - time.right, top: state.top - time.top, viewportRight: state.right };
+    });
+    expect(position.right).toBeGreaterThan(0);
+    expect(position.top).toBe(0);
+    expect(position.viewportRight).toBeLessThan(width);
+  };
+  try {
+    await page.locator("#message").fill(text);
+    await page.locator("#message").press("Enter");
+    await expect.poll(() => entered).toBe(true);
+    await expect(status).toHaveText("Sending");
+    await besideTime();
+    const initial = await geometry();
+    release();
+    await expect(status).toHaveText("Pending");
+    await besideTime();
+    expect(await geometry()).toEqual(initial);
+    await page.screenshot({ path: info.outputPath("inline-pending-status.png"), animations: "disabled" });
+    const { commands } = await control(request, "commands");
+    expect(commands).toHaveLength(1);
+    await control(request, "command-result", { commandId: commands[0].id, status: "accepted", messageId: "inline-native" });
+    await expect(message.locator(".local-message-status")).toHaveCount(0);
+    await expect(message).toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
+    expect(await geometry()).toEqual(initial);
+    await control(request, "events", { type: "user.message", data: { content: text, messageId: "inline-native" } });
+    await expect(message).not.toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
+    await expect(message).toHaveCount(1);
+    await expect(message.locator(".local-message-status")).toHaveCount(0);
+    expect(await geometry()).toEqual(initial);
+  } finally { release(); }
+});
+
+for (const activity of ["running", "idle"]) for (const status of ["accepted", "completed"]) test(`${status} without an SDK message ID keeps a ${activity} session's user message without a delivery label`, async ({ page, request }, info) => {
   await control(request, "session", { id: PAYMENTS, patch: { activity } });
   await login(page);
   const text = `Keep the ${status} input until native history arrives`;
@@ -60,23 +123,23 @@ for (const activity of ["running", "idle"]) for (const status of ["accepted", "c
   await receipt;
   await control(request, "events", { data: { content: "The running assistant continues before consuming input." } });
   await expect(page.locator("#events")).toContainText("The running assistant continues before consuming input.");
-  await expect(page.locator(".local-message-status")).toHaveText("Sent");
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#events")).not.toContainText(text);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
   await expect(page.locator(".conversation-heading")).toContainText("Idle");
-  await expect(page.locator(".local-message-status")).toHaveText("Sent");
+  await expect(page.locator(".local-message-status")).toHaveCount(0);
   const message = page.locator(`.event.user[data-entry-key="outgoing:${command.id}"]`);
   await message.evaluate(element => element.dataset.preserved = "true");
   await control(request, "events", { type: "user.message", data: { content: text, messageId: "native-without-receipt-identity" } });
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(2);
-  await assertUnmatched(page, command, "Sent");
+  await assertUnmatched(page, command);
   await expect(message).toHaveAttribute("data-preserved", "true");
   await page.screenshot({ path: info.outputPath("sent-user-message.png"), fullPage: true, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 900 });
-  await assertUnmatched(page, command, "Sent");
+  await assertUnmatched(page, command);
   await page.screenshot({ path: info.outputPath("sent-user-message-mobile.png"), fullPage: true, animations: "disabled" });
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
@@ -163,7 +226,7 @@ test("uncertain delivery releases native history while preserving a plainly anno
   await control(request, "events", { type: "user.message", data: { content: text, messageId: "uncertain-native" } });
   await expect(page.locator(".overview-marker")).toHaveCount(2);
   await control(request, "command-result", { commandId: command.id, status: "delivery_unknown", error: "Receipt could not be confirmed." });
-  await assertUnmatched(page, command, "Delivery unconfirmed");
+  await assertUnmatched(page, command, true);
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(2);
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
@@ -187,7 +250,7 @@ test("another identical prompt appears immediately while the first native identi
   await control(request, "command-result", { commandId: first.id, status: "accepted", messageId: "repeat-one" });
   await control(request, "command-result", { commandId: second.id, status: "accepted", messageId: "repeat-two" });
   await control(request, "events", { type: "user.message", data: { content: text, messageId: "repeat-two" } });
-  await expect(page.locator(".local-message-status")).toHaveCount(0);
+  await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(2);
   expect(await page.evaluate(() => Math.max(0, ...window.__userCounts))).toBeLessThanOrEqual(3);
 });
@@ -202,7 +265,7 @@ for (const failed of [false, true]) test(`unavailable history identity does not 
   await control(request, "command-result", { commandId: command.id, status: "accepted", messageId: "unavailable-identity" });
   await control(request, "events", { type: "user.message", data: { content: text } });
   await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(2);
-  await assertUnmatched(page, command, "Sent");
+  await assertUnmatched(page, command);
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
 
