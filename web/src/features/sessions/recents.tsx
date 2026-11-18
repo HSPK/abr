@@ -58,7 +58,7 @@ export function RecentSessionsDialog(props: { actions: () => ApplicationActions 
   return <Modal id="recent-sessions-dialog" title="Recent sessions" class="recent-sessions-dialog" initialFocus="recent-session-search">
     <div class="recent-session-controls">
       <SelectControl id="recent-session-machine" label="Machine" value={machine()}
-        options={machines().map(item => ({ value: item.id, label: item.hostname || item.id }))} onChange={setMachine} />
+        options={machines().map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} onChange={setMachine} />
       <Button class="button icon-button" aria-label="Refresh recent sessions" title="Refresh recent sessions"
         disabled={loading() || !machine()} onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></Button>
       <div class="recent-session-search"><Icon name="search" /><input id="recent-session-search" aria-label="Search saved sessions"

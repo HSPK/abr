@@ -439,7 +439,12 @@ test("installer refuses symlinked managed files and directories", async () => {
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
-test("installed entrypoint joins when imported by a host bootstrap rather than executed directly", async (context) => {
+for (const scenario of [
+  { name: "supports the legacy SDK", namespaces: ["@github"], failure: "" },
+  { name: "supports the current SDK", namespaces: ["@microsoft"], failure: "" },
+  { name: "does not fall back after a current SDK dependency error", namespaces: ["@microsoft", "@github"], failure: "dependency" },
+  { name: "does not retry a rejected current SDK join", namespaces: ["@microsoft", "@github"], failure: "join" },
+]) test(`installed entrypoint ${scenario.name} when imported by a host bootstrap`, async (context) => {
   const home = await mkdtemp(join(process.cwd(), ".abr-bootstrap-"));
   const bridgeHome = join(home, "abr");
   const config = await initialize(bridgeHome);
@@ -452,21 +457,29 @@ test("installed entrypoint joins when imported by a host bootstrap rather than e
   await writeFile(join(bridgeHome, "config.json"), JSON.stringify(config), { mode: 0o600 });
   const projectDir = join(home, "project");
   const entry = await installExtension({ scope: "project", projectDir });
-  const sdk = join(projectDir, "node_modules", "@github", "copilot-sdk");
-  await mkdir(sdk, { recursive: true });
-  await writeFile(join(sdk, "package.json"), JSON.stringify({
-    name: "@github/copilot-sdk", type: "module", exports: { "./extension": "./extension.mjs" },
-  }));
-  await writeFile(join(sdk, "extension.mjs"), `
+  for (const namespace of scenario.namespaces) {
+    const sdk = join(projectDir, "node_modules", namespace, "copilot-sdk");
+    await mkdir(sdk, { recursive: true });
+    await writeFile(join(sdk, "package.json"), JSON.stringify({
+      name: `${namespace}/copilot-sdk`, type: "module", exports: { "./extension": "./extension.mjs" },
+    }));
+    await writeFile(join(sdk, "extension.mjs"), `
+    ${namespace === "@microsoft" && scenario.failure === "dependency" ? 'import "./missing-sdk-dependency.mjs";' : ""}
     export async function joinSession() {
+      ${namespace === "@microsoft" && scenario.failure === "join" ? `
+        const error = new Error("Cannot find package '@microsoft/copilot-sdk' inside joinSession");
+        error.code = "ERR_MODULE_NOT_FOUND";
+        throw error;
+      ` : ""}
       return {
-        sessionId: "host-bootstrap-fixture",
+        sessionId: "host-bootstrap-fixture-${namespace.slice(1)}",
         on() { return () => {}; },
         async send() { return "accepted"; },
         async abort() {},
       };
     }
   `);
+  }
   const child = spawn(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(entry).href)});`], {
     env: { ...process.env, ABR_HOME: bridgeHome }, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -481,9 +494,17 @@ test("installed entrypoint joins when imported by a host bootstrap rather than e
     await daemon.close();
     await rm(home, { recursive: true, force: true });
   });
-  const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
-  assert.equal(sessions[0]?.nativeSessionId, "host-bootstrap-fixture", diagnostics);
-  assert.equal(sessions[0]?.extensionVersion, "0.1.16");
+  if (scenario.failure) {
+    const [code] = await once(child, "exit", { signal: AbortSignal.timeout(10000) });
+    assert.equal(code, 1, diagnostics);
+    assert.match(diagnostics, /Extension startup failed/);
+    assert.match(diagnostics, scenario.failure === "dependency" ? /missing-sdk-dependency/ : /inside joinSession/);
+    assert.equal(daemon.store.sessions().length, 0);
+  } else {
+    const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
+    assert.equal(sessions[0]?.nativeSessionId, `host-bootstrap-fixture-${scenario.namespaces[0]!.slice(1)}`, diagnostics);
+    assert.equal(sessions[0]?.extensionVersion, "0.1.18");
+  }
 });
 
 test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
@@ -1288,28 +1309,58 @@ test("native slash commands settle late compaction receipts and deduplicate sche
   assert.equal(f.session.aborts, 0);
 });
 
-for (const name of ["restart", "exit"]) for (const disconnected of [false, true]) test(`native ${name} is durably claimed and not replayed after ${disconnected ? "disconnect" : "admission"}`, async context => {
+for (const name of ["restart", "exit"]) for (const disconnected of [false, true]) test(`native ${name} is executed without queueing, durably claimed and not replayed after ${disconnected ? "disconnect" : "execution"}`, async context => {
   let calls = 0;
   const f = await fixture(context, {}, session => {
     session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
       list: async () => ({ commands: [] }),
-      invoke: async () => { throw new Error("Restart must use the host queue"); },
-      enqueue: async request => {
-        assert.deepEqual(request, { command: `/${name}` }); calls++;
+      invoke: async () => { throw new Error("Lifecycle commands must use native execution"); },
+      enqueue: async () => assert.fail("Lifecycle commands must never enter Copilot's input queue"),
+      execute: async request => {
+        assert.deepEqual(request, { commandName: name, args: "" }); calls++;
         if (disconnected) throw new Error("Host disconnected");
-        return { queued: true };
+        return {};
       },
     } };
   });
   const command = { ...f.command(`/${name}`), kind: "slash" };
   f.send(command);
   await until(() => f.results(command.id).length, count => count === 1);
-  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "accepted");
+  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "completed");
   f.send(command);
   await until(() => f.results(command.id).length, count => count === 2);
   assert.equal(calls, 1);
   assert.equal(f.session.prompts.length, 0);
   assert.equal(f.session.aborts, 0);
+});
+
+test("native close shutdown before the RPC reply keeps a durable uncertain receipt without resending after reload", async context => {
+  let calls = 0;
+  const configure = (session: FakeSession) => {
+    session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
+      list: async () => ({ commands: [] }), invoke: async () => assert.fail("Close must use native execution"),
+      enqueue: async () => assert.fail("Close must not be queued"),
+      execute: async () => {
+        calls++;
+        session.emit("session.shutdown", { shutdownType: "routine" });
+        return new Promise<never>(() => {});
+      },
+    } };
+  };
+  const f = await fixture(context, {}, configure);
+  const command = { ...f.command("/exit"), kind: "slash" };
+  f.send(command);
+  await until(() => f.session.listeners.size, count => count === 0);
+  await f.bridge.stop();
+  const nextSession = new FakeSession();
+  configure(nextSession);
+  const next = await f.start(nextSession), previous = f.results(command.id).length;
+  f.send({ ...command, generation: next.generation });
+  await until(() => f.results(command.id).length, count => count > previous);
+  assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(calls, 1);
+  assert.equal(nextSession.prompts.length, 0);
+  assert.equal(nextSession.aborts, 0);
 });
 
 test("native command RPC failure stays uncertain and does not fall back or recreate a schedule", async context => {
@@ -1564,7 +1615,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.16");
+  assert.equal(registered.extensionVersion, "0.1.18");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1577,7 +1628,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.16");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.18");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

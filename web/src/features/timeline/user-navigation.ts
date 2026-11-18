@@ -80,9 +80,11 @@ export class UserNavigation implements UserNavigationActions {
   private get panel() { return this.timeline.ui["user-index-panel"]; }
   private key(offset: number, q: string) { return JSON.stringify([offset, q]); }
   private offset(ordinal: number) { return Math.floor((ordinal - 1) / NAVIGATION_PAGE_SIZE) * NAVIGATION_PAGE_SIZE; }
-  private active(version: number) { return version === this.version && this.timeline.visible && Boolean(this.timeline.session); }
+  private active(version: number) {
+    return version === this.version && this.timeline.visible && !this.timeline.sourcePending && Boolean(this.timeline.session);
+  }
 
-  clear(keepCache = false) {
+  clear(keepCache = false, { preserveView = false } = {}) {
     this.version++;
     this.intent++;
     this.readAbort?.abort();
@@ -107,7 +109,7 @@ export class UserNavigation implements UserNavigationActions {
     this.progressKey = "";
     if (!keepCache) this.overviewCache.clear();
     this.hidePreview();
-    resetNavigationView();
+    resetNavigationView(preserveView ? { open: view.open, query: view.query } : undefined);
     this.timeline.ui["user-index-empty"].textContent = "Loading messages…";
   }
 
@@ -128,9 +130,10 @@ export class UserNavigation implements UserNavigationActions {
 
   refresh() {
     const t = this.timeline;
-    if (!t.visible || !t.session || !t.historyEpoch || !t.usersBooted) return;
+    if (!t.visible || !t.session || !t.historyEpoch || !t.usersBooted || t.sourcePending) return;
     const source = JSON.stringify([t.session.id, t.historyEpoch]);
-    if (source !== this.source) {
+    const sourceChanged = source !== this.source;
+    if (sourceChanged) {
       this.source = source;
       this.windows.clear();
       this.resetWindow();
@@ -149,24 +152,27 @@ export class UserNavigation implements UserNavigationActions {
       this.pendingOverview = false;
       clearTimeout(this.overviewTimer); this.overviewTimer = undefined;
       if (view.open && !view.query && (!this.listWindow || newUsers)) this.showLocalWindow(this.listWindow?.offset ?? view.offset);
-      else if (view.open && newUsers) this.queueWindow(this.refreshJob());
-    } else if (!this.overview || t.latestUserSequence > this.overview.highWatermark) {
-      this.windows.clear();
-      this.scheduleOverview();
+      else if (view.open && (newUsers || sourceChanged)) this.queueWindow(this.refreshJob());
+    } else {
+      if (!this.overview || t.latestUserSequence > this.overview.highWatermark) {
+        this.windows.clear();
+        this.scheduleOverview();
+      }
+      if (sourceChanged && view.open && view.query) this.queueWindow(this.refreshJob());
     }
     this.layout();
-    if (view.open && !this.overview) this.showRecent();
+    if (view.open && !this.overview && !view.query) this.showRecent();
   }
 
   scheduleOverview() {
     const t = this.timeline;
-    if (!t.visible || !t.session || !t.historyEpoch || t.sourceUnavailable ||
+    if (!t.visible || !t.session || !t.historyEpoch || t.sourcePending || t.sourceUnavailable ||
         this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
     if (this.pendingOverview) { void this.pump(); return; }
     if (this.overviewTimer !== undefined || this.indexing) return;
     this.overviewTimer = setTimeout(() => {
       this.overviewTimer = undefined;
-      if (!t.visible || !t.session || !t.historyEpoch || t.sourceUnavailable || this.indexing ||
+      if (!t.visible || !t.session || !t.historyEpoch || t.sourcePending || t.sourceUnavailable || this.indexing ||
           this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
       this.pendingOverview = true;
       void this.pump();
@@ -361,7 +367,7 @@ export class UserNavigation implements UserNavigationActions {
 
   private async pump() {
     const t = this.timeline;
-    if (this.running || !t.visible || !t.historyEpoch || t.sourceUnavailable) return;
+    if (this.running || !t.visible || !t.historyEpoch || t.sourcePending || t.sourceUnavailable) return;
     this.running = true;
     const version = this.version;
     try {
@@ -411,8 +417,8 @@ export class UserNavigation implements UserNavigationActions {
             this.scheduleOverview();
             if (view.open && !this.pendingWindow) {
               const ordinal = Math.max(1, view.previewOrdinal ?? this.currentOrdinal());
-              this.pendingWindow = firstOverview ? {
-                offset: this.offset(ordinal), q: view.query.trim(), ...(view.query.trim() ? {} : { ordinal }),
+              this.pendingWindow = firstOverview && !view.query.trim() ? {
+                offset: this.offset(ordinal), q: "", ordinal,
                 show: true, commit: false, intent: this.intent, preserve: t.userList.interacting,
               } : this.refreshJob();
             }
@@ -500,7 +506,7 @@ export class UserNavigation implements UserNavigationActions {
     }
     const selected = result.entries.find(entry => entry.ordinal === job.ordinal);
     if (selected && job.ordinal === view.previewOrdinal && !view.open) this.preview(selected);
-    if (selected && job.commit) this.choose(selected.sequence);
+    if (selected && job.commit) this.choose(selected.sequence, selected.id);
   }
 
   search(value: string) {
@@ -549,7 +555,7 @@ export class UserNavigation implements UserNavigationActions {
   }
   private fillWindow() {
     const window = this.renderedWindow(), t = this.timeline, list = t.userList;
-    if (!view.open || !t.visible || t.sourceUnavailable || this.running || this.pendingWindow || this.indexing ||
+    if (!view.open || !t.visible || t.sourcePending || t.sourceUnavailable || this.running || this.pendingWindow || this.indexing ||
         view.error || !window?.entries.length || !list.viewport.clientHeight) return;
     const top = list.viewport.scrollTop, bottom = list.totalHeight - top - list.viewport.clientHeight;
     const older = this.scrollDirection === "older" && top < 156 && window.offset > 0;
@@ -594,7 +600,7 @@ export class UserNavigation implements UserNavigationActions {
   private confirm(ordinal: number) {
     clearTimeout(this.previewTimer);
     const entry = this.entry(ordinal);
-    if (entry) { this.choose(entry.sequence); return; }
+    if (entry) { this.choose(entry.sequence, entry.id); return; }
     this.preview(undefined, true);
     this.queueWindow({ offset: this.offset(ordinal), q: "", ordinal, show: false, commit: true, intent: ++this.intent });
   }
@@ -673,10 +679,13 @@ export class UserNavigation implements UserNavigationActions {
     this.previewOrdinal(Math.max(1, Math.min(total, ordinal)));
   }
 
-  choose(sequence: number) {
+  choose(sequence: number, eventId?: string) {
+    const entry = this.timeline.userList.items.find(item => item.sequence === sequence) ??
+      this.overview?.samples.find(item => item.sequence === sequence) ??
+      this.listWindow?.entries.find(item => item.sequence === sequence);
     this.setOpen(false, false);
     this.hidePreview();
-    void this.timeline.jump(sequence);
+    void this.timeline.jump(sequence, eventId ?? entry?.id);
   }
 
   renderMarker(entry: UserMessageItem, existing: HTMLElement | null) {
@@ -684,7 +693,7 @@ export class UserNavigation implements UserNavigationActions {
     const ordinal = number === undefined ? "" : `#${number} · `;
     const timestamp = entry.timestamp && Number.isFinite(Date.parse(entry.timestamp)) ? date.format(new Date(entry.timestamp)) : "Time unavailable";
     const marker = this.timeline.render.marker({ ...entry, time: { label: ordinal + timestamp, ...(entry.timestamp ? { dateTime: entry.timestamp } : {}) } }, existing, {
-      jump: sequence => this.choose(sequence), preview: () => {}, hide: () => {},
+      jump: sequence => this.choose(sequence, entry.id), preview: () => {}, hide: () => {},
     });
     if (number === undefined) delete marker.dataset.userOrdinal;
     else marker.dataset.userOrdinal = String(number);

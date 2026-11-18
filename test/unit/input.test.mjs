@@ -6,48 +6,57 @@ import { modelReasoningOptions, inputCapabilities, dispatchSlash, validateInput 
 const builtin = (name, extra = {}) => ({ name, description: `${name} command`, kind: "builtin",
   allowDuringAgentExecution: true, ...extra });
 
-for (const name of ["restart", "exit"]) test(`${name} uses the native host queue, rechecks capabilities and never becomes a prompt`, async () => {
+for (const name of ["restart", "exit"]) test(`${name} executes directly in the native host without queueing or creating a prompt`, async () => {
   const calls = [];
   let isRemote = false;
-  let queued = true;
+  let error;
   const session = { rpc: { metadata: { snapshot: async () => ({ isRemote }) }, commands: {
     list: async options => {
       assert.equal(options.includeClientCommands, false);
       return { commands: [] };
     },
     invoke: () => assert.fail("Restart must be handled by the CLI host"),
-    enqueue: async command => { calls.push(command); return { queued }; },
+    enqueue: () => assert.fail("Lifecycle commands must not enter the ordinary input queue"),
+    execute: async command => { calls.push(command); return error ? { error } : {}; },
   } }, send: () => assert.fail("Restart must never be an agent prompt") };
   const caps = await inputCapabilities(session);
   assert.ok(caps.slashCommands.some(command => command.name === name));
   const restart = validateInput({ kind: "slash", text: `/${name}` }, caps);
-  assert.equal((await dispatchSlash(session, restart, caps, "running")).status, "accepted");
-  assert.deepEqual(calls, [{ command: `/${name}` }]);
+  assert.equal((await dispatchSlash(session, restart, caps, "running")).status, "completed");
+  assert.deepEqual(calls, [{ commandName: name, args: "" }]);
   await assert.rejects(dispatchSlash(session, { ...restart, input: "--anything" }, caps, "idle"));
-  queued = false;
-  await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /does not support/);
+  error = "Native close rejected";
+  await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /Native close rejected/);
   isRemote = true;
   await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /unavailable/);
   assert.equal(calls.length, 2);
   assert.ok(!(await inputCapabilities(session)).slashCommands.some(command => command.name === name));
 });
 
-for (const name of ["restart", "exit"]) test(`${name} discovery cannot enqueue after cancellation or without host queue support`, async () => {
+for (const name of ["restart", "exit"]) test(`${name} cannot execute after cancellation or fall back to queue-only hosts`, async () => {
   let resolveList;
   const abort = new AbortController();
   const session = { rpc: { metadata: {
     snapshot: () => new Promise(resolve => { resolveList = resolve; }),
   }, commands: {
-    enqueue: () => assert.fail("Cancelled restart reached the host"),
+    execute: () => assert.fail("Cancelled restart reached the host"),
   } } };
   const result = dispatchSlash(session, { name, input: "" }, {}, "idle", abort.signal);
   abort.abort(new Error("delivery deadline"));
   resolveList({ isRemote: false });
   await assert.rejects(result, /delivery deadline/);
   const caps = await inputCapabilities({ rpc: { commands: {
-    list: async () => ({ commands: [builtin("restart")] }), invoke: async () => ({ kind: "completed" }),
-  } } });
+    list: async () => ({ commands: [builtin("restart")] }), invoke: async () => ({ kind: "completed" }), enqueue: async () => ({ queued: true }),
+  }, metadata: { snapshot: async () => ({ isRemote: false }) } } });
   assert.ok(!caps.slashCommands.some(command => command.name === name));
+});
+
+test("native close requires a confirmed execution result and never falls back to enqueue", async () => {
+  const session = { rpc: { metadata: { snapshot: async () => ({ isRemote: false }) }, commands: {
+    execute: async () => undefined,
+    enqueue: () => assert.fail("Unconfirmed close must never be resubmitted"),
+  } } };
+  await assert.rejects(dispatchSlash(session, { name: "exit", input: "" }, {}, "running"), /did not confirm/);
 });
 
 test("native command discovery is bounded, capability-driven and excludes local-only commands", async () => {

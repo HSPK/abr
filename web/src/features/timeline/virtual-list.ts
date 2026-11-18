@@ -425,8 +425,13 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   offset(anchor: ReadingAnchor | null, follow: boolean) {
     const index = anchor ? this.positions.get(anchor.key) : undefined;
     const inset = anchor?.inset === undefined ? 0 : this.cache.get(anchor.key)?.anchorInset ?? anchor.inset;
+    const row = index === undefined ? undefined : this.layoutRows[this.itemRows[index]];
+    const height = row ? Math.max(0, row.height - row.gap - inset) : 0;
+    const offset = anchor && anchor.offset <= height ? anchor.offset : Math.max(0, height - this.viewport.clientHeight);
     const desired = follow ? this.totalHeight - this.viewport.clientHeight
-      : index !== undefined && anchor ? this.prefix[this.itemRows[index]] + this.layoutRows[this.itemRows[index]].gap + inset + anchor.offset : this.viewport.scrollTop;
+      : index !== undefined && row && anchor ? this.prefix[this.itemRows[index]] + row.gap + inset +
+        offset
+        : Math.min(this.viewport.scrollTop, this.totalHeight - this.viewport.clientHeight);
     return Math.max(0, desired);
   }
   scrollToSequence(sequence: number) {
@@ -638,6 +643,9 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         if (this.heights.size <= 4000) break;
       }
     }
+  }
+  invalidateItems() {
+    for (const cached of this.cache.values()) cached.revision = null;
   }
   clear() {
     clearTimeout(this.elasticTimer);

@@ -11,6 +11,7 @@ test("message sync indicator follows active reads without covering cached histor
   const syncing = { hidden: true }, loading = { hidden: true, dataset: {}, firstElementChild: { textContent: "" } };
   const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, syncPending: false, cached: true,
     loading: false, filling: false, list: { items: [{}] }, messageRecovery: { pending: false },
+    publication: { active: false }, reading: { pending: false },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} }, "history-loading": loading, "history-syncing": syncing } };
   updateLoading.call(timeline);
   assert.equal(syncing.hidden, false);
@@ -25,6 +26,9 @@ test("message sync indicator follows active reads without covering cached histor
   assert.equal(syncing.hidden, false, "connection recovery keeps cached messages visibly pending");
   timeline.reconnecting = false; updateLoading.call(timeline);
   assert.equal(syncing.hidden, true);
+  timeline.publication.active = true; updateLoading.call(timeline);
+  assert.equal(syncing.hidden, false, "A prepared window waiting for receipts is still being synchronized");
+  timeline.publication.active = false;
   timeline.busy = true; timeline.visible = false; updateLoading.call(timeline);
   assert.equal(syncing.hidden, true);
   timeline.visible = true; timeline.session = null; updateLoading.call(timeline);
@@ -42,6 +46,7 @@ test("first-message presentation distinguishes new journals from unavailable rec
   const session = { connected: true, adapter: "extension", capabilities: { prompt: true } };
   const timeline = { session, visible: true, mainTail: true, sourceMissing: true, sourceUnavailable: true,
     historyEpoch: null, windowReady: false, loading: false, list: { items: [] }, messageRecovery: { pending: false },
+    publication: { active: false }, reading: { pending: false },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} },
       "history-loading": { dataset: {}, firstElementChild: {} }, "history-syncing": {} } };
   const cases = [

@@ -48,7 +48,7 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
     const path = session.cwd.replace(/[\\/]+$/, "") || session.cwd;
     const id = projectKey(session.machineId, session.cwd);
     if (!groups.has(id)) groups.set(id, {
-      id, path: session.cwd, label: path.split(/[\\/]/).filter(Boolean).at(-1) || path || "No project",
+      id, path: session.cwd, label: session.projectAlias || path.split(/[\\/]/).filter(Boolean).at(-1) || path || "No project",
       machine: session.machineName, machineId: session.machineId, sessions: [], fullPath: false,
     });
     groups.get(id)!.sessions.push(session);
@@ -56,6 +56,7 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
   const names = new Map<string, ProjectGroup<T>[]>();
   for (const group of groups.values()) {
     group.sessions.sort((a, b) => Number(Boolean(b.starred)) - Number(Boolean(a.starred)));
+    if (group.sessions[0]?.projectAlias) continue;
     if (!names.has(group.label)) names.set(group.label, []);
     names.get(group.label)!.push(group);
   }
@@ -70,7 +71,7 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
       group.fullPath = group.label.includes("/");
     });
   }
-  const projectName = (group: ProjectGroup<T>) => group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project";
+  const projectName = (group: ProjectGroup<T>) => group.sessions[0]?.projectAlias || group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project";
   return new Map([...groups].sort(([, left], [, right]) =>
     Number(starred.has(right.id)) - Number(starred.has(left.id)) ||
     projectName(left).localeCompare(projectName(right), undefined, { numeric: true, sensitivity: "base" }) ||
@@ -126,7 +127,7 @@ function groupPrimaryMachines(sessions: readonly Session[], registry: readonly M
     machine.connectedSessions += Number(session.connected);
   }
   return [...machines.values()].sort((left, right) => Number(right.connected) - Number(left.connected) ||
-    (left.hostname || left.id).localeCompare(right.hostname || right.id) || left.id.localeCompare(right.id));
+    (left.alias || left.hostname || left.id).localeCompare(right.alias || right.hostname || right.id) || left.id.localeCompare(right.id));
 }
 
 export function filterMachines<T extends Machine>(machines: readonly T[], { query = "", status = "all" }: Pick<SessionFilters, "query" | "status"> = {}) {
@@ -134,11 +135,11 @@ export function filterMachines<T extends Machine>(machines: readonly T[], { quer
   const term = query.trim().toLowerCase();
   return machines.filter((machine) =>
     (status === "all" || (status === "online" ? machine.connected : !machine.connected)) &&
-    (!term || `${machine.hostname ?? ""}\0${machine.id}`.toLowerCase().includes(term)));
+    (!term || `${machine.alias ?? ""}\0${machine.hostname ?? ""}\0${machine.id}`.toLowerCase().includes(term)));
 }
 
 function sessionSearchText(session: Session, hostname = "") {
-  return [session.title, session.nativeTitle, ...(session.tags ?? []), session.cwd, session.id, session.nativeSessionId, session.machineId, hostname, session.pid, session.adapter].join(" ").toLowerCase();
+  return [session.title, session.nativeTitle, ...(session.tags ?? []), session.projectAlias, session.machineName, session.cwd, session.id, session.nativeSessionId, session.machineId, hostname, session.pid, session.adapter].join(" ").toLowerCase();
 }
 
 function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "", starredOnly = false }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {

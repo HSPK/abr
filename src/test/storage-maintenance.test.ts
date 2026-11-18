@@ -41,6 +41,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     legacy.putSession(target);
     legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
     legacy.setFavorite({ kind: "project", machineId: target.machineId, cwd: target.cwd }, true);
+    legacy.setAlias({ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 0 });
     legacy.registerMachine(target.machineId, "fixture-host");
     legacy.disconnectMachine(target.machineId);
     legacy.addCommand(pending, commandResult(pending, "queued"));
@@ -62,7 +63,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   assert.equal(results.length, 2);
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
-    assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, connection_deliveries: 1, favorites: 2 });
+    assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
@@ -70,6 +71,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     assert.deepEqual(current.annotations()[target.id], { name: "Project label", tags: ["work"], revision: 1 });
     assert.equal(current.machines()[0]?.hostname, "fixture-host");
     assert.deepEqual(current.favorites(), { revision: 1, items: [{ kind: "project", machineId: target.machineId, cwd: target.cwd }] });
+    assert.deepEqual(current.aliases(), [{ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 1 }]);
     assert.equal(existingCommand(current, settled)?.status, "accepted");
     assert.equal(existingCommand(current, pending)?.status, "queued");
     assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });

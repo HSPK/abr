@@ -5,6 +5,7 @@ import { openUserIndex } from "./panels.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
+  return response.json();
 }
 async function login(page) {
   await page.goto("/");
@@ -334,9 +335,13 @@ test("an initially invisible tail still seeds live history for returning from an
 
 test("the 80-event first page keeps the reading anchor and composer stable when older history arrives", async ({ page, request }, info) => {
   await control(request, "reset", { smoothHistory: 2500, longMessages: true });
-  let release;
+  let release, pageLimit;
+  const reads = [];
   await page.route("**/events?**", async route => {
-    if (!new URL(route.request().url()).searchParams.has("before") || release) return route.continue();
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has("before") || release) return route.continue();
+    pageLimit = Number(params.get("limit"));
+    reads.push(pageLimit);
     const response = await route.fetch();
     await new Promise(resolve => { release = resolve; });
     await route.fulfill({ response });
@@ -348,8 +353,11 @@ test("the 80-event first page keeps the reading anchor and composer stable when 
     await page.locator("#message").fill("Preserve this draft and reading position.");
     await page.locator("#events").hover();
     await page.mouse.wheel(0, -1);
-    await page.locator("#events").evaluate(element => { element.scrollTop = element.clientHeight * 2; });
+    await page.waitForTimeout(200);
+    expect(reads, "A slight upward scroll must not immediately download another page").toEqual([]);
+    await page.locator("#events").evaluate(element => { element.scrollTop = element.clientHeight / 2; });
     await expect.poll(() => typeof release).toBe("function");
+    expect(pageLimit).toBe(80);
     await page.waitForTimeout(200);
     const before = await page.locator("#events").evaluate(element => {
       const top = element.getBoundingClientRect().top;
@@ -358,7 +366,7 @@ test("the 80-event first page keeps the reading anchor and composer stable when 
         composer: document.getElementById("message-form").getBoundingClientRect().top };
     });
     release();
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "580");
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", String(80 + pageLimit));
     const after = await page.evaluate(key => ({
       top: document.querySelector(`[data-entry-key="${CSS.escape(key)}"]`).getBoundingClientRect().top,
       composer: document.getElementById("message-form").getBoundingClientRect().top,
@@ -368,4 +376,66 @@ test("the 80-event first page keeps the reading anchor and composer stable when 
     await expect(page.locator("#message")).toHaveValue("Preserve this draft and reading position.");
     await page.screenshot({ path: info.outputPath("bounded-history-reading.png"), fullPage: true, animations: "disabled" });
   } finally { release?.(); }
+});
+
+for (const width of [1440, 390]) test(`dense short pages fill the viewport with read-ahead at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "reset", { denseTools: 3000 });
+  const limits = [];
+  page.on("request", item => {
+    const url = new URL(item.url());
+    if (url.pathname.endsWith("/events") && url.searchParams.has("before")) limits.push(Number(url.searchParams.get("limit")));
+  });
+  await login(page);
+  const viewport = page.locator("#events");
+  await expect.poll(() => viewport.evaluate(element => element.scrollHeight / element.clientHeight)).toBeGreaterThanOrEqual(3);
+  await expect(viewport).toHaveAttribute("aria-busy", "false");
+  expect(limits.length).toBeGreaterThan(0);
+  expect(limits.length).toBeLessThan(12);
+  expect(limits[0]).toBe(500);
+  const before = limits.length;
+  await viewport.hover();
+  await page.mouse.wheel(0, -1);
+  await page.waitForTimeout(200);
+  expect(limits).toHaveLength(before);
+  expect(await viewport.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("filled-dense-history.png"), animations: "disabled" });
+  expect((await control(request, "commands")).commands).toEqual([]);
+});
+
+test("returning to an empty cached native tail resumes the unfinished scan and fills the conversation", async ({ page, request }) => {
+  let epoch, release;
+  const held = new Promise(resolve => { release = resolve; }), boundaries = [];
+  const empty = () => ({ events: [], cursor: 2000, oldestCursor: null, hasEarlier: true, hasMore: false, highWatermark: 2000, scanBefore: 900 });
+  await page.route(`**/api/sessions/${encodeURIComponent(PAYMENTS)}/bootstrap?**`, async route => {
+    const response = await route.fetch(), data = await response.json();
+    epoch = data.historyEpoch;
+    data.highWatermark = 2000;
+    data.events = empty();
+    data.users = { messages: [], cursor: 2000, oldestCursor: null, hasEarlier: true, hasMore: false, highWatermark: 2000 };
+    await route.fulfill({ response, json: data });
+  });
+  await page.route(`**/api/sessions/${encodeURIComponent(PAYMENTS)}/sync?**`, route => route.fulfill({ json: {
+    historyEpoch: epoch, highWatermark: 2000, events: empty(),
+    users: { messages: [], cursor: 2000, oldestCursor: null, hasEarlier: true, hasMore: false, highWatermark: 2000 },
+  } }));
+  await page.route(`**/api/sessions/${encodeURIComponent(PAYMENTS)}/events?**`, async route => {
+    boundaries.push(Number(new URL(route.request().url()).searchParams.get("before")));
+    if (boundaries.length === 1) await held;
+    await route.fulfill({ json: { historyEpoch: epoch, events: [{ sequence: 700, event: {
+      id: "recovered-cache-tail", sessionId: PAYMENTS, generation: `native:${epoch}`,
+      timestamp: "2026-11-18T06:00:00.000Z", type: "assistant.message", data: { content: "Recovered readable native history" },
+    } }], cursor: 700, oldestCursor: 700, hasEarlier: false, hasMore: false, highWatermark: 2000, scanBefore: 1 } });
+  });
+  try {
+    await login(page);
+    await expect.poll(() => boundaries).toEqual([900]);
+    await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+    await expect(page.locator("#events")).toContainText("Documentation build");
+    release();
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect(page.locator("#events")).toContainText("Recovered readable native history");
+    expect(boundaries).toEqual([900, 900]);
+    expect((await control(request, "commands")).commands).toEqual([]);
+  } finally { release(); }
 });

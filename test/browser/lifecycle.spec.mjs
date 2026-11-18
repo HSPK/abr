@@ -11,7 +11,7 @@ async function login(page) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  await expect(page.locator("#events .event.user")).toBeVisible();
+  await expect(page.locator("#events .event.user").first()).toBeVisible();
 }
 async function inspect(page, width = 1440) {
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
@@ -50,22 +50,73 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("unexpected shutdowns, errors and permissions remain actionable without raw event labels", async ({ page, request }) => {
+for (const width of [1440, 390]) test(`session errors share the compact connection notification style at ${width}px`, async ({ page, request }, info) => {
   await control(request, "reset");
+  await page.setViewportSize({ width, height: 1000 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await control(request, "events", { type: "user.message", data: {
+    content: "<system_notification>\nThe Visual Studio Code connection is available again. IDE tools are working again.\n</system_notification>",
+  } });
+  const failure = `Example session failure\n<aside>Plain text, not markup</aside>\n${"long-error-detail-".repeat(80)}`;
   for (const [type, data] of [
     ["session.shutdown", { shutdownType: "error", errorReason: "Example shutdown failure" }],
-    ["session.error", { message: "Example session failure" }],
+    ["session.error", { message: failure, privateMetadata: "Do not render private metadata" }],
     ["permission.requested", { requestId: "permission", permissionRequest: { kind: "shell" } }],
     ["user_input.requested", { requestId: "input" }],
     ["session.shutdown", { agentId: "child", shutdownType: "error", errorReason: "Child failure" }],
   ]) await control(request, "events", { type, data });
   await login(page);
-  await expect(page.locator("#events .activity-entry.error")).toHaveCount(3);
-  await expect(page.locator("#events .activity-entry.permission")).toHaveCount(2);
-  const shutdown = page.locator("#events .activity-entry").filter({ hasText: "Copilot session ended unexpectedly" });
-  await shutdown.locator("summary").click();
-  await expect(shutdown.locator("pre")).toContainText("Example shutdown failure");
-  await expect(page.locator("#events")).toContainText("Subagent ended unexpectedly");
+  const errors = page.locator("#events .activity-entry.error");
+  const connection = page.locator("#events .event").filter({ has: page.locator("summary", { hasText: "VS Code reconnected" }) });
+  const appearance = row => row.evaluate(element => {
+    const styles = (target, properties) => {
+      const style = getComputedStyle(target);
+      return Object.fromEntries(properties.map(property => [property, style[property]]));
+    };
+    return {
+      row: styles(element, ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "borderBottomWidth", "backgroundColor", "fontSize"]),
+      wrapper: styles(element.parentElement, ["backgroundColor"]),
+      summary: styles(element.querySelector("summary"), ["fontSize", "fontWeight", "color", "alignItems", "gap", "minHeight"]),
+      label: styles(element.querySelector(".automatic-input-label"), ["color"]),
+      preview: styles(element.querySelector(".automatic-input-preview"), ["color", "textOverflow", "whiteSpace"]),
+      chevron: styles(element.querySelector(".automatic-input-chevron"), ["width", "height", "transitionDuration"]),
+    };
+  });
+  await expect(errors).toHaveCount(3);
+  await expect(errors.locator('[data-input-kind="notification"]')).toHaveCount(3);
+  await expect(errors.locator(".event-header, summary time")).toHaveCount(0);
+  await expect(page.locator("#events .activity-entry.permission")).toHaveCount(0);
+  const reference = await appearance(connection);
+  for (const [index, title, detail] of [
+    [0, "Copilot session ended unexpectedly", "Example shutdown failure"],
+    [1, "Copilot session error", failure],
+    [2, "Subagent ended unexpectedly", "Child failure"],
+  ]) {
+    const notice = errors.nth(index);
+    await expect(notice.locator("summary")).toHaveText(`Notification${title}`);
+    await expect(notice.locator("pre")).toBeHidden();
+    expect(await appearance(notice)).toEqual(reference);
+    await notice.locator("summary").click();
+    await expect(notice.locator("pre")).toContainText(detail);
+    await expect(notice.locator("time")).toBeVisible();
+    expect(await notice.locator("pre").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(notice.locator("aside")).toHaveCount(0);
+    await expect(notice).not.toContainText("Do not render private metadata");
+    await notice.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(notice.locator("pre")).toBeHidden();
+  }
+  await page.screenshot({ path: info.outputPath("compact-session-notifications.png"), animations: "disabled" });
+  const error = errors.nth(1);
+  await error.locator("summary").click();
+  if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.locator("#events")).toContainText("Documentation build");
+  if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(error.locator("pre")).toBeVisible();
+  await expect(error.locator("pre")).toContainText(failure);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.locator("#events")).not.toContainText("session.shutdown");
   await inspect(page);
   await expect(page.locator("#session-activity")).toHaveCount(0);

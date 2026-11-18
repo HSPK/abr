@@ -1,7 +1,7 @@
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 
-export type WorkspacePage = "notifications" | "sessions" | "machines" | "settings";
+export type WorkspacePage = "notifications" | "sessions" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface SessionRow {
   id: string;
@@ -18,6 +18,7 @@ export interface SessionRow {
   machineId: string;
   machineLabel: string;
   machineName: string;
+  projectAlias?: string;
   model: string;
   tags: string[];
   updatedAt: string;
@@ -28,6 +29,7 @@ export interface SessionRow {
 export interface NotificationRow { id: string; title: string; status: string; machine: string }
 export interface MachineRow {
   id: string;
+  alias?: string;
   hostname?: string;
   connected: boolean;
   sessions: number;

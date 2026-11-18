@@ -17,7 +17,7 @@ import { InteractionProxy, type InteractionRead } from "./interaction-rpc.js";
 import { MachineWorkspaceProxy } from "./machine-workspace-rpc.js";
 import { MachineTerminalRelay } from "./machine-terminal-relay.js";
 import type { WorkspaceCall } from "./machine-workspace-protocol.js";
-import { TeamsConnector } from "./teams-connector.js";
+import { TeamsConnections } from "./teams-connections.js";
 import type { TeamsTransport } from "./teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams-accounts.js";
 import { PersistenceError, type PersistenceOptions } from "./store-persistence.js";
@@ -99,7 +99,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       return historyProxy.read(session, query);
     });
   const teamsAccounts = new TeamsAccountReader(options.teamsAccountRead);
-  const teams = new TeamsConnector({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
+  const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
   const files = options.filePort === undefined ? undefined : new LocalFileServer(options.token, store, options.workspaceCall ?? machineWorkspace.call);
@@ -393,10 +393,11 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const browserHeartbeat = heartbeatSockets(browserWss, (socket) => browserSync.authenticate(socket));
   const terminalHeartbeat = heartbeatSockets(machineTerminals.wss, socket => machineTerminals.authenticate(socket));
   try {
-    await listen(server, options.host, options.port);
-    if (files) await files.start(options.host, options.filePort!);
     store.offline();
     await store.flush();
+    await teams.restore();
+    await listen(server, options.host, options.port);
+    if (files) await files.start(options.host, options.filePort!);
   } catch (error) {
     await files?.close();
     teamsAccounts.close();

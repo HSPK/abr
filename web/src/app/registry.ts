@@ -33,11 +33,11 @@ export function renderRegistry(context: {
     const status = sessionStatus(session);
     return {
       id: session.id, generation: session.generation, title: safe(session.title || session.nativeSessionId),
-      cwd: safe(session.cwd), path: readablePath(session.cwd), selected, starred: Boolean(session.starred), status: status.label, statusTone: status.tone,
+      cwd: safe(session.cwd), projectAlias: session.projectAlias, path: readablePath(session.cwd), selected, starred: Boolean(session.starred), status: status.label, statusTone: status.tone,
       source: session.adapter === "extension" ? "SDK" : session.adapter === "process" ? "Process" : session.adapter,
       sourceLabel: sourceLabels[session.adapter], machineId: session.machineId,
-      machineLabel: showMachineContext ? state.inventory.machineById.get(session.machineId)?.hostname || "Unnamed machine" : "",
-      machineName: safe(state.inventory.machineById.get(session.machineId)?.hostname || "Unnamed machine"),
+      machineLabel: showMachineContext ? machineLabel(session.machineId) : "",
+      machineName: safe(machineLabel(session.machineId)),
       model: safe(currentModelName(session)), tags: session.tags ?? [],
       updatedAt: session.updatedAt, updatedLabel: sessionTime.format(new Date(session.updatedAt)),
       shortMachine: shortMachineId(session.machineId), draftState: text || context.hasImages(session) ? "draft" : "",
@@ -62,5 +62,5 @@ export function renderRegistry(context: {
   updateRows("notifications", "sessions", state.inventory.view().sessions
     .filter(session => sessionStatus(session).tone === "warn")
     .map(session => ({ id: session.id, title: session.title, status: sessionStatus(session).label,
-      machine: state.inventory.machineById.get(session.machineId)?.hostname ?? "" })));
+      machine: machineLabel(session.machineId) })));
 }

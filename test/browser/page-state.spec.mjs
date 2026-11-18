@@ -21,6 +21,27 @@ async function select(page, id) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("authenticated new tabs initialize both inventory searches empty and preserve real queries on refresh", async ({ page, context }) => {
+  await login(page);
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.locator("#app")).toBeVisible();
+  await expect(other.locator("#session-search")).toHaveValue("");
+  await expect(other.locator(".session-card")).toHaveCount(3);
+  await other.locator("#machines-tab").click();
+  await expect(other.locator("#machine-search")).toHaveValue("");
+  await expect(other.locator(".machine-row")).toHaveCount(2);
+  await other.locator("#machine-search").fill("undefined");
+  await other.reload();
+  await expect(other.locator("#machine-search")).toHaveValue("undefined");
+  await other.locator("#sessions-tab").click();
+  await other.locator("#session-search").fill("Documentation");
+  await other.reload();
+  await expect(other.locator("#session-search")).toHaveValue("Documentation");
+  await expect(other.locator(".session-card")).toHaveCount(1);
+  await other.close();
+});
+
 for (const width of [1440, 390]) test(`refresh restores selection, per-session drafts, Queue and project collapse at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);

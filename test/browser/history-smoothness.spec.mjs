@@ -12,7 +12,7 @@ async function connect(page) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "500");
+  await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
   await page.evaluate(async () => { await document.fonts.ready; });
 }
 async function nearOlderEdge(page) {
@@ -20,7 +20,8 @@ async function nearOlderEdge(page) {
   await viewport.hover();
   // WebKit scales large wheel deltas; establish scroll intent before positioning the reading window.
   await page.mouse.wheel(0, -1);
-  await viewport.evaluate((element) => { element.scrollTop = element.clientHeight * 2; });
+  await page.waitForTimeout(200);
+  await viewport.evaluate((element) => { element.scrollTop = element.clientHeight / 2; });
 }
 
 test("slow history is prefetched before the edge without shifting the visible message or composer", async ({ page, request }, info) => {
@@ -35,10 +36,10 @@ test("slow history is prefetched before the edge without shifting the visible me
   });
   try {
     await connect(page);
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-users", "125");
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-users", "20");
     await nearOlderEdge(page);
     await expect.poll(() => typeof release).toBe("function");
-    expect(requestedTop).toBeGreaterThan(500);
+    expect(requestedTop).toBeGreaterThan(240);
     await expect(page.locator("#history-footer")).toBeHidden();
     await page.waitForTimeout(350);
     await page.evaluate(() => {
@@ -58,7 +59,7 @@ test("slow history is prefetched before the edge without shifting the visible me
       requestAnimationFrame(sample);
     });
     release();
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "1000");
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "160");
     await page.waitForTimeout(180);
     const motion = await page.evaluate(() => { window.historyMotion.watching = false; return window.historyMotion; });
     expect(motion.shift).toBeLessThan(2);
@@ -73,9 +74,10 @@ test("thousands of compact events remain cached while rendered messages and fram
   const started = Date.now();
   await connect(page);
   const openMs = Date.now() - started;
-  await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "2500");
-  for (let index = 0; index < 8; index++) {
+  await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "2500");
+  for (let index = 0; index < 60; index++) {
     const before = Number(await page.locator("#events").getAttribute("data-buffered-events"));
+    if (before >= 4500) break;
     await nearOlderEdge(page);
     await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-buffered-events"))).toBeGreaterThan(before);
   }
@@ -111,44 +113,42 @@ test("revisiting an older user message reuses its cached page", async ({ page, r
     if (url.pathname.endsWith("/events") && url.searchParams.has("after")) reads.push(url.href);
   });
   await connect(page);
-  await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "2500");
+  await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "2500");
   const first = page.getByRole("button", { name: /Jump to user message: User request 0000/ });
   await openUserIndex(page);
-  await page.locator("#user-message-markers").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#user-index-search").fill("User request 0000");
   await first.click();
   await expect(page.locator(".user-anchor-active")).toContainText("User request 0000");
   await openUserIndex(page);
-  await page.locator("#user-message-markers").evaluate((element) => { element.scrollTop = element.scrollHeight / 2; });
+  await page.locator("#user-index-search").fill("User request 1250");
   await expect(first).toHaveCount(0);
-  await page.locator(".message-marker").first().click();
+  await page.getByRole("button", { name: /Jump to user message: User request 1250/ }).click();
   await expect(page.locator(".user-anchor-active")).not.toContainText("User request 0000");
   const count = reads.length;
   expect(count).toBeGreaterThanOrEqual(2);
   await openUserIndex(page);
-  await page.locator("#user-message-markers").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#user-index-search").fill("User request 0000");
   await first.click();
   await expect(page.locator(".user-anchor-active")).toContainText("User request 0000");
   expect(reads).toHaveLength(count);
 });
 
-test("user-index navigation is retained when the first history response is still pending", async ({ page, request }) => {
-  await seed(request, { smoothHistory: 1200 });
+test("user-index navigation supersedes a pending older history page", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 1200, longMessages: true });
   let release;
   await page.route("**/events?**", async (route) => {
-    if (!new URL(route.request().url()).searchParams.has("tail")) { await route.continue(); return; }
+    if (!new URL(route.request().url()).searchParams.has("before") || release) { await route.continue(); return; }
     const response = await route.fetch();
     await new Promise((resolve) => { release = resolve; });
     await route.fulfill({ response });
   });
   try {
-    await page.goto("/");
-    await page.locator("#token").fill(TEST_TOKEN);
-    await page.locator("#connect").click();
-    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await connect(page);
+    await nearOlderEdge(page);
     await expect.poll(() => typeof release).toBe("function");
-    await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "1200");
+    await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "1200");
     await openUserIndex(page);
-    await page.locator("#user-message-markers").evaluate((element) => { element.scrollTop = 0; });
+    await page.locator("#user-index-search").fill("User request 0000");
     await page.getByRole("button", { name: /Jump to user message: User request 0000/ }).click();
     await expect(page.locator(".user-anchor-active")).toContainText("User request 0000");
     await expect(page.locator('.message-marker[aria-current="location"]')).toHaveAttribute("aria-label", /User request 0000/);
@@ -163,11 +163,15 @@ for (const width of [1440, 390]) {
     await seed(request, { navigation: true });
     await page.setViewportSize({ width, height: 900 });
     let releaseTail, releaseJump, jumpLimit;
+    await page.route("**/bootstrap?**", async route => {
+      const response = await route.fetch();
+      await new Promise(resolve => { releaseTail = resolve; });
+      await route.fulfill({ response });
+    });
     await page.route("**/events?**", async (route) => {
       const url = new URL(route.request().url());
       const response = await route.fetch();
-      if (url.searchParams.has("tail")) await new Promise((resolve) => { releaseTail = resolve; });
-      else if (url.searchParams.has("after") && !releaseJump) {
+      if (url.searchParams.has("after") && !releaseJump) {
         jumpLimit = Number(url.searchParams.get("limit"));
         await new Promise((resolve) => { releaseJump = resolve; });
       }
@@ -178,8 +182,10 @@ for (const width of [1440, 390]) {
       const range = document.createRange();
       range.selectNodeContents(element.querySelector("span") ?? element);
       const text = range.getBoundingClientRect();
+      const skeleton = getComputedStyle(element, "::before");
+      const leading = skeleton.content === '""' ? parseFloat(skeleton.height) + parseFloat(skeleton.marginBottom) : 0;
       return { x: Math.abs(text.x + text.width / 2 - viewport.x - viewport.width / 2),
-        y: Math.abs(text.y + text.height / 2 - viewport.y - viewport.height / 2) };
+        y: Math.abs(text.y + text.height / 2 - leading / 2 - viewport.y - viewport.height / 2) };
     });
     try {
       await page.goto("/");
@@ -193,8 +199,9 @@ for (const width of [1440, 390]) {
       expect(initial.y).toBeLessThan(2);
       await page.screenshot({ path: info.outputPath("centered-conversation-loading.png") });
       releaseTail();
-      await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "500");
+      await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
       await expect(page.locator("#history-empty")).toBeHidden();
+      await openUserIndex(page);
       await expect(page.locator(".message-marker")).toHaveCount(3);
       const before = await page.locator("#message-form").boundingBox();
       const clicked = await page.getByRole("button", { name: /Jump to user message: User request 1/ }).evaluate((button) => {
@@ -231,15 +238,17 @@ test("a second message jump supersedes pending feedback and ignores the first re
   const releases = [];
   await page.route("**/events?**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.get("limit") !== "80") { await route.continue(); return; }
+    if (!url.searchParams.has("after") || url.searchParams.get("limit") !== "80") { await route.continue(); return; }
     const response = await route.fetch();
     await new Promise((resolve) => releases.push(resolve));
     await route.fulfill({ response });
   });
   try {
     await connect(page);
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();
     await expect.poll(() => releases.length).toBe(1);
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: User request 2/ }).click();
     await expect.poll(() => releases.length).toBe(2);
     await expect(page.locator('.message-marker[aria-current="location"]')).toHaveAttribute("aria-label", /User request 2/);
@@ -254,6 +263,7 @@ test("a second message jump supersedes pending feedback and ignores the first re
 test("jumping inside the reading window does not rebuild the timeline or refetch its history", async ({ page, request }, info) => {
   await seed(request, { smoothHistory: 2500 });
   await connect(page);
+  await openUserIndex(page);
   let reads = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/events")) reads++; });
   await page.evaluate(async () => {
@@ -279,20 +289,24 @@ test("jumping inside the reading window does not rebuild the timeline or refetch
 });
 
 test("returning from old history to a user in the live cache needs no new history request", async ({ page, request }) => {
-  await seed(request, { navigation: true });
+  await seed(request, { smoothHistory: 120 });
   await connect(page);
-  await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();
-  await expect(page.locator(".user-anchor-active")).toContainText("User request 1");
+  await openUserIndex(page);
+  await page.locator("#user-index-search").fill("User request 0000");
+  await page.getByRole("button", { name: /Jump to user message: User request 0000/ }).click();
+  await expect(page.locator(".user-anchor-active")).toContainText("User request 0000");
   let reads = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/events")) reads++; });
-  await page.getByRole("button", { name: /Jump to user message: User request 3/ }).click();
-  await expect(page.locator(".user-anchor-active")).toContainText("User request 3");
+  await openUserIndex(page);
+  await page.locator("#user-index-search").fill("User request 0119");
+  await page.getByRole("button", { name: /Jump to user message: User request 0119/ }).click();
+  await expect(page.locator(".user-anchor-active")).toContainText("User request 0119");
   await expect(page.locator("#history-loading")).toBeHidden();
   expect(reads).toBe(0);
 });
 
-test("fast scrolling prefetches beyond the normal three-screen threshold", async ({ page, request }) => {
-  await seed(request, { smoothHistory: 2500 });
+test("fast scrolling prefetches several screens ahead without merging until the page is needed", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 2500, longMessages: true });
   let release, requestedDistance, reads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -307,9 +321,17 @@ test("fast scrolling prefetches beyond the normal three-screen threshold", async
   });
   try {
     await connect(page);
+    await page.locator("#events").hover();
+    await page.mouse.wheel(0, -1);
+    await page.waitForTimeout(300);
     await page.locator("#events").evaluate((element) => {
+      element.scrollTop = element.clientHeight * 5;
       element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
-      element.scrollTop = element.clientHeight * 6;
+    });
+    await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+    await page.locator("#events").evaluate(element => {
+      element.scrollTop = element.clientHeight * 3.5;
+      element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
     });
     await expect.poll(() => typeof release).toBe("function");
     expect(requestedDistance).toBeGreaterThan(3);
@@ -318,72 +340,69 @@ test("fast scrolling prefetches beyond the normal three-screen threshold", async
     release();
     await response;
     await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "500");
-    await page.locator("#events").evaluate((element) => { element.scrollTop = 0; });
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "1000");
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
+    await page.locator("#events").evaluate((element) => { element.scrollTop = element.clientHeight / 2; });
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "160");
     await expect(page.locator("#history-loading")).toBeHidden();
     expect(reads).toBe(1);
   } finally { release?.(); }
 });
 
-test("a failed early jump restores the live window and remains explicitly retryable", async ({ page, request }) => {
+test("a failed message jump preserves the live window and remains explicitly retryable", async ({ page, request }) => {
   await seed(request, { navigation: true });
-  let releaseTail, rejectJump, rejected = false;
+  let rejectJump, rejected = false;
   await page.route("**/events?**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has("tail")) {
-      const response = await route.fetch();
-      await new Promise((resolve) => { releaseTail = resolve; });
-      await route.fulfill({ response });
-    } else if (url.searchParams.get("limit") === "80" && !rejected) {
+    if (url.searchParams.has("after") && url.searchParams.get("limit") === "80" && !rejected) {
       rejected = true;
       await new Promise((resolve) => { rejectJump = resolve; });
       await route.fulfill({ status: 503, json: { error: "Fixture history unavailable" } });
     } else await route.continue();
   });
   try {
-    await page.goto("/");
-    await page.locator("#token").fill(TEST_TOKEN);
-    await page.locator("#connect").click();
-    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-    await expect.poll(() => typeof releaseTail).toBe("function");
+    await connect(page);
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();
     await expect.poll(() => typeof rejectJump).toBe("function");
-    const tailResponse = page.waitForResponse((response) => new URL(response.url()).searchParams.has("tail") && response.url().includes("/events?"));
-    releaseTail();
-    await tailResponse;
     rejectJump();
     await expect(page.locator("#action-error")).toBeVisible();
-    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "500");
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
     await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();
     await expect(page.locator(".user-anchor-active")).toContainText("User request 1");
     await expect(page.locator("#history-loading")).toBeHidden();
-  } finally { releaseTail?.(); rejectJump?.(); }
+  } finally { rejectJump?.(); }
 });
 
 for (const width of [1440, 390]) {
-  test(`current user marker extends left without moving neighboring markers at ${width}px`, async ({ page, request }, info) => {
+  test(`current user marker stays distinct without changing question-row geometry at ${width}px`, async ({ page, request }, info) => {
     await seed(request, { navigation: true });
     await page.setViewportSize({ width, height: 900 });
     await connect(page);
+    await openUserIndex(page);
     const markers = page.locator(".message-marker");
     const current = page.locator('.message-marker[aria-current="location"]');
     await expect(current).toHaveAttribute("aria-label", /User request 3/);
-    const positions = await markers.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+    const positions = await markers.evaluateAll(items => items.map(item =>
+      item.getBoundingClientRect().top - items[0].getBoundingClientRect().top));
     await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();
     await expect(current).toHaveAttribute("aria-label", /User request 1/);
-    expect(await markers.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top))).toEqual(positions);
+    await openUserIndex(page);
+    expect(await markers.evaluateAll(items => items.map(item =>
+      item.getBoundingClientRect().top - items[0].getBoundingClientRect().top))).toEqual(positions);
     await expect(current).toHaveCount(1);
     await expect(page.locator("#events")).toHaveCSS("scrollbar-width", "none");
-    await expect.poll(() => current.evaluate((element) => getComputedStyle(element, "::before").left)).toBe("8px");
-    const widths = await markers.evaluateAll((items) => items.map((item) => ({
-      current: item.hasAttribute("aria-current"), left: parseFloat(getComputedStyle(item, "::before").left),
-      right: parseFloat(getComputedStyle(item, "::before").right), height: item.getBoundingClientRect().height,
+    const rows = await markers.evaluateAll((items) => items.map((item) => ({
+      current: item.hasAttribute("aria-current"), background: getComputedStyle(item).backgroundColor,
+      width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height,
+      weight: getComputedStyle(item.querySelector(".marker-preview")).fontWeight,
     })));
-    expect(widths.find((item) => item.current).left).toBeLessThan(widths.find((item) => !item.current).left);
-    expect(new Set(widths.map((item) => item.right)).size).toBe(1);
-    expect(new Set(widths.map((item) => item.height)).size).toBe(1);
+    expect(rows.find(item => item.current).background).not.toBe(rows.find(item => !item.current).background);
+    expect(new Set(rows.map(item => item.width)).size).toBe(1);
+    expect(new Set(rows.map(item => item.height)).size).toBe(1);
+    expect(new Set(rows.map(item => item.weight)).size).toBe(1);
+    await page.locator("#user-index-close").click();
     await page.locator("#events").hover();
     for (let step = 0; step < 20 && (await current.getAttribute("aria-label")).includes("User request 1"); step++) {
       await page.mouse.wheel(0, 100000);
@@ -393,7 +412,8 @@ for (const width of [1440, 390]) {
     await page.locator("#events").focus();
     await page.keyboard.press("End");
     await expect(current).toHaveAttribute("aria-label", /User request 3/);
-    await expect.poll(() => current.evaluate((element) => getComputedStyle(element, "::before").left)).toBe("8px");
+    await openUserIndex(page);
+    await expect(page.locator('.overview-marker[data-current="true"]')).toHaveAttribute("data-start", "3");
     await page.screenshot({ path: info.outputPath("current-message-marker.png") });
   });
 }

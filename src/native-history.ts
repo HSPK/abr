@@ -768,11 +768,18 @@ export class NativeHistoryReader {
       query.operation === "search" && options.tail === undefined && options.after === undefined;
     const highWatermark = Math.min(index.indexedBytes, options.snapshot ?? index.indexedBytes);
     const end = options.snapshot === undefined ? index.indexedBytes : await afterRecord(journal.file, options.snapshot, index.indexedBytes, this.readBytes);
+    const rangeBudget = query.operation === "search" || query.operation === "user-messages" ? RANGE_BYTES
+      : Math.min(RANGE_BYTES, Math.max(readChunkBytes, (query.options.limit ?? 200) * 4096));
     const range = reversed
       ? await backwardRange(journal.file, options.before === undefined ? end :
-        await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes)
-      : await forwardRange(journal.file, await afterRecord(journal.file, options.after ?? 0, end, this.readBytes), end, this.readBytes);
+        await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes, rangeBudget)
+      : await forwardRange(journal.file, await afterRecord(journal.file, options.after ?? 0, end, this.readBytes), end, this.readBytes, rangeBudget);
     this.rangeReads++;
+    const scanRange = async (from: number, to: number,
+      visit: (record: ParsedNativeRecord, offset: number, length: number, digest: string) => void, digests = false) => {
+      const scanned = await this.scan(journal.file, to, visit, digests, { start: from, maxBytes: to - from, maxRecords: Infinity });
+      if (scanned.indexedBytes !== to) throw new JournalChanged("Native history range no longer ends at a committed record");
+    };
     let cachedMapper: { offset: number; mapper: NativeEventMapper } | undefined;
     for (const candidate of this.tailMappers.values()) {
       if (candidate.sessionId === session.id && candidate.epoch === index.historyEpoch && candidate.offset <= range.from &&
@@ -780,22 +787,10 @@ export class NativeHistoryReader {
     }
     const mapper = cachedMapper ? cachedMapper.mapper.fork() : new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
     if (cachedMapper) {
-      let cursor = cachedMapper.offset;
-      while (cursor < range.from) {
-        const context = await forwardRange(journal.file, cursor, range.from, this.readBytes);
-        for (const position of context.records) {
-          const { parsed } = await this.decodeRange(journal.file, position);
-          if (parsed) mapper.map(parsed.event, parsed.message);
-        }
-        if (context.to <= cursor) throw new JournalChanged("Native context cursor did not advance");
-        cursor = context.to;
-      }
+      await scanRange(cachedMapper.offset, range.from, record => { mapper.map(record.event, record.message); });
     } else if (range.from > 0) {
       const context = await backwardRange(journal.file, range.from, this.readBytes, 256 * 1024, false);
-      for (const position of context.records) {
-        const { parsed } = await this.decodeRange(journal.file, position);
-        if (parsed) mapper.map(parsed.event, parsed.message);
-      }
+      await scanRange(context.from, context.to, record => { mapper.map(record.event, record.message); });
     }
     const rememberMapper = (offset: number, value: NativeEventMapper) => {
       const key = JSON.stringify([session.id, offset]);
@@ -812,12 +807,11 @@ export class NativeHistoryReader {
     } else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...options, view: "user", compact: true, visible: true }, budget, true));
     else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
     else collectors.push(new PageCollector(options, budget));
-    for (const position of range.records) {
-      const { parsed, digest } = await this.decodeRange(journal.file, position);
-      if (!parsed) continue;
+    await scanRange(range.from, range.to, (parsed, offset, length, digest) => {
+      const position = { offset, length };
       this.navigationReader.verify(session.id, index.historyEpoch, position, digest);
       const event = mapper.map(parsed.event, parsed.message);
-      if (!event) continue;
+      if (!event) return;
       this.rememberEvent(session, index, position, digest, event);
       const projection = projectEvent(event);
       if ((event.type === "user.message" || event.type === "assistant.message") && event.data.contentTruncated === true) {
@@ -829,7 +823,7 @@ export class NativeHistoryReader {
         }
       }
       for (const collector of collectors) collector.add({ sequence: position.offset + 1, event }, projection);
-    }
+    }, true);
     rememberMapper(range.to, mapper);
     const finish = <T extends HistoryPage | UserMessagesPage>(page: T, after = options.after ?? 0): T => ({
       ...page, highWatermark,

@@ -85,6 +85,40 @@ test("missing journal failures retain their classification through history RPC a
   assert.equal(owner.socket.readyState, WebSocket.OPEN);
 });
 
+test("history JSON negotiates compression after redaction without changing epochs, bodies or read errors", async context => {
+  const home = await directory(), session = target();
+  const content = `Native public message. ${"Repeated recorded text. ".repeat(600)} ${token}`;
+  const event = { sequence: 1, event: { id: "large-native-message", sessionId: session.id,
+    generation: "native:native-epoch", timestamp: new Date().toISOString(), type: "assistant.message", data: { content } } };
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home, historyRead: async () => ({
+    historyEpoch: "native-epoch", data: { events: [event], cursor: 1, oldestCursor: 1,
+      highWatermark: 1, hasMore: false, hasEarlier: false },
+  }) });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  service.store.putSession(session);
+  const url = `${origin(service.server)}/api/sessions/${encodeURIComponent(session.id)}/events`;
+  let expected: unknown;
+  for (const encoding of ["gzip", "gzip;q=0, identity", "identity", "x-gzip-not-a-coding"]) {
+    const response = await fetch(url, { headers: { authorization: `Bearer ${token}`, "accept-encoding": encoding } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
+    assert.equal(response.headers.get("vary"), "Accept-Encoding");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const text = await response.text(), data = JSON.parse(text);
+    assert.ok(!text.includes(token), "Compression must not bypass browser credential redaction");
+    assert.equal(data.historyEpoch, "native-epoch");
+    assert.match(data.events[0].event.data.content, /Repeated recorded text/);
+    if (expected) assert.deepEqual(data, expected);
+    else expected = data;
+    if (encoding === "gzip") assert.ok(Number(response.headers.get("content-length")) < Buffer.byteLength(text) / 4);
+  }
+  const stale = await fetch(`${url}?historyEpoch=old`, {
+    headers: { authorization: `Bearer ${token}`, "accept-encoding": "gzip" },
+  });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json() as { code: string }).code, "history_changed");
+});
+
 test("lightweight stores create only retained tables and compact command bodies without losing UUID fingerprints", async (context) => {
   const home = await directory();
   context.after(() => rm(home, { recursive: true, force: true }));

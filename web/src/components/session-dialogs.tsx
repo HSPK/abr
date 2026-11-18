@@ -3,6 +3,7 @@ import { view } from "../app/state.ts";
 import type { ApplicationActions } from "../app/contracts.ts";
 import { SessionRestartDialog } from "../features/sessions/restart.tsx";
 import { TeamsDialog } from "../features/sessions/teams.tsx";
+import { InventoryAliasDialog } from "../features/sessions/inventory-aliases.tsx";
 
 export interface SessionDialogsProps { actions: () => ApplicationActions }
 
@@ -51,5 +52,6 @@ function AnnotationDialog(props: SessionDialogsProps) {
 
 export function SessionDialogs(props: SessionDialogsProps) {
   return <><InspectorDialog actions={props.actions} /><InterruptDialog actions={props.actions} />
-    <AnnotationDialog actions={props.actions} /><SessionRestartDialog controller={props.actions().sessionRestart} /><TeamsDialog controller={props.actions().teamsConnection} /></>;
+    <AnnotationDialog actions={props.actions} /><InventoryAliasDialog controller={props.actions().aliases} />
+    <SessionRestartDialog controller={props.actions().sessionRestart} /><TeamsDialog controller={props.actions().teamsConnection} /></>;
 }

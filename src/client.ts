@@ -146,35 +146,39 @@ export class AbrClient {
     return { ...reply.data, historyEpoch: reply.historyEpoch };
   }
 
-  async teamsStatus() { return this.request("/api/teams", teamsStatusSchema); }
+  async teamsStatus(accountId?: string) {
+    return this.request(`/api/teams${accountId ? `?accountId=${encodeURIComponent(accountId)}` : ""}`, teamsStatusSchema);
+  }
   async teamsAccounts() { return this.request("/api/teams/accounts", teamsAccountsSchema); }
   async teamsControl(action: "connect" | "disconnect", session?: Session, accountId?: string) {
-    const current = await this.teamsStatus();
+    const current = await this.teamsStatus(accountId);
     if (action === "disconnect" && !current.sessionId) throw new Error("Teams has no connected session");
     const query = teamsControlSchema.parse({
       id: randomUUID(), expectedRevision: current.revision, action,
       sessionId: action === "connect" ? session?.id : current.sessionId,
-      ...(action === "connect" ? { generation: session?.generation, ...(accountId === undefined ? {} : { accountId }) } : {}),
+      ...(accountId === undefined ? {} : { accountId }),
+      ...(action === "connect" ? { generation: session?.generation } : {}),
     });
     const reply = await this.mutate("/api/teams", teamsStatusSchema, query);
-    if (reply.operationId !== query.id || action === "connect" && reply.sessionId !== query.sessionId) {
+    if (reply.operationId !== query.id || accountId !== undefined && reply.accountId !== accountId ||
+        action === "connect" && reply.sessionId !== query.sessionId) {
       throw new Error("Teams control response does not match the request; outcome unconfirmed. No automatic retry.");
     }
     return reply;
   }
 
-  async teamsCheck(): Promise<TeamsCheck> {
-    return this.request("/api/teams/check", teamsCheckSchema, undefined, 35000);
+  async teamsCheck(accountId?: string): Promise<TeamsCheck> {
+    return this.request(`/api/teams/check${accountId ? `?accountId=${encodeURIComponent(accountId)}` : ""}`, teamsCheckSchema, undefined, 35000);
   }
 
-  async teamsSend(text: string): Promise<ConnectionDelivery> {
+  async teamsSend(text: string, accountId?: string): Promise<ConnectionDelivery> {
     if (!text.trim() || text.length > 8192) throw new Error("Enter a Teams message between 1 and 8,192 characters");
-    const connection = await this.request("/api/teams", teamsStatusSchema);
+    const connection = await this.teamsStatus(accountId);
     if (connection.status !== "connected" || !connection.sessionId || !connection.generation) {
       throw new Error("Teams is not connected. Use Connect Teams in abr first; nothing was sent.");
     }
     const query = teamsSendSchema.parse({ id: randomUUID(), expectedRevision: connection.revision,
-      sessionId: connection.sessionId, generation: connection.generation, text });
+      sessionId: connection.sessionId, generation: connection.generation, text, ...(accountId ? { accountId } : {}) });
     let receipt: ConnectionDelivery;
     try { receipt = await this.request("/api/teams/send", connectionDeliverySchema, query, 35000); }
     catch (error) {

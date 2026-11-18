@@ -1,3 +1,15 @@
+import { expect } from "@playwright/test";
+
+export async function expectDividerCentered(handle, before, after, orientation = "vertical") {
+  await expect(handle).toBeVisible();
+  await expect.poll(async () => {
+    const [grip, first, last] = await Promise.all([handle.boundingBox(), before.boundingBox(), after.boundingBox()]);
+    if (!grip || !first || !last) throw new Error("Divider and adjacent panels must be visible");
+    const position = orientation === "vertical" ? "x" : "y", size = orientation === "vertical" ? "width" : "height";
+    return Math.abs(grip[position] + grip[size] / 2 - (first[position] + first[size] + last[position]) / 2);
+  }, { message: "Divider must be centered between its adjacent panels" }).toBeLessThan(0.6);
+}
+
 export async function openUserIndex(page) {
   if (await page.locator("#user-index-panel").isHidden()) {
     if (await page.locator("#sessions-page").isHidden() || await page.locator("#sessions-tab").getAttribute("aria-expanded") === "true") {

@@ -35,25 +35,28 @@ const home = await mkdtemp(join(tmpdir(), "abr-browser-"));
 let journal = new BridgeStore(":memory:");
 let historyEpoch = randomUUID();
 let teamsError = "";
+const teamsErrors = new Map();
 let teamsInbox = [];
 let teamsAccounts = [{ name: "fixture-user@example.com", type: "user", current: true }];
 const teamsSends = [];
-const teamsTransport = () => ({
-  health: async () => {},
+const teamsTransport = account => ({
+  health: async () => { if (teamsErrors.get(account?.id) || teamsError) throw new TeamsError(teamsErrors.get(account?.id) || teamsError); },
   identity: async () => {
-    if (teamsError) throw new TeamsError(teamsError);
-    return { oid: MACHINE, tenant: OTHER_MACHINE };
+    if (teamsErrors.get(account?.id) || teamsError) throw new TeamsError(teamsErrors.get(account?.id) || teamsError);
+    const id = account?.id;
+    return { oid: id ? `${id.slice(0, 8)}-${id.slice(8, 12)}-4${id.slice(13, 16)}-8${id.slice(17, 20)}-${id.slice(20, 32)}` : MACHINE,
+      tenant: account?.tenant ?? OTHER_MACHINE };
   },
   register: async () => {},
   poll: async (_agent, since, ack, wait, signal) => {
-    teamsInbox = teamsInbox.filter(message => !ack.includes(message.cursor));
-    const messages = teamsInbox.filter(message => message.cursor > since);
+    teamsInbox = teamsInbox.filter(message => message.accountId !== account?.id || !ack.includes(message.cursor));
+    const messages = teamsInbox.filter(message => message.accountId === account?.id && message.cursor > since);
     if (!messages.length && wait) await delay(50, undefined, { signal });
     signal.throwIfAborted();
     return messages;
   },
   send: async (_agent, text, activityId, signal) => {
-    signal.throwIfAborted(); teamsSends.push({ text, activityId });
+    signal.throwIfAborted(); teamsSends.push({ text, activityId, accountId: account?.id });
   },
 });
 const unavailableHistory = new Map();
@@ -378,10 +381,11 @@ function event(id, type, content, extra = {}, timestamp = new Date().toISOString
 async function reset(options = {}) {
   launchSettings.clear();
   const teamsHeaders = { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json" };
-  const teams = await (await fetch("http://127.0.0.1:18789/api/teams", { headers: teamsHeaders })).json();
-  if (teams.sessionId) await fetch("http://127.0.0.1:18789/api/teams", { method: "POST", headers: teamsHeaders,
-    body: JSON.stringify({ action: "disconnect", sessionId: teams.sessionId, id: randomUUID(), expectedRevision: teams.revision }) });
+  const { teamsConnections = [] } = await (await fetch("http://127.0.0.1:18789/api/sessions", { headers: teamsHeaders })).json();
+  for (const teams of teamsConnections) if (teams.sessionId) await fetch("http://127.0.0.1:18789/api/teams", { method: "POST", headers: teamsHeaders,
+    body: JSON.stringify({ action: "disconnect", sessionId: teams.sessionId, id: randomUUID(), expectedRevision: teams.revision, accountId: teams.accountId }) });
   teamsError = ""; teamsInbox = []; teamsSends.length = 0;
+  teamsErrors.clear();
   teamsAccounts = [{ name: "fixture-user@example.com", type: "user", current: true }];
   for (const workspace of machineWorkspaces.values()) workspace.close();
   machineWorkspaces.clear();
@@ -390,7 +394,7 @@ async function reset(options = {}) {
   await service.close();
   database.exec("BEGIN IMMEDIATE");
   try {
-    database.exec("DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM favorites; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
+    database.exec("DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM favorites; DELETE FROM inventory_aliases; DELETE FROM sessions; DELETE FROM machines; COMMIT;");
   } catch (error) {
     database.exec("ROLLBACK");
     throw error;
@@ -561,10 +565,23 @@ const control = createServer((request, response) => {
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     if (request.url === "/reset") { inspectionSnapshots.clear(); inspectionReads.length = 0; imagePayloads.clear(); await reset(body); }
+    else if (request.url === "/restart-server") {
+      for (const id of [...sockets.keys()]) await disconnectMachine(id);
+      await service.close();
+      service = await startFixtureService();
+    }
     else if (request.url === "/inspection") inspectionSnapshots.set(`${body.id}:${body.snapshot.kind}`, body.snapshot);
     else if (request.url === "/teams") {
-      if (body.error !== undefined) teamsError = body.error;
-      if (body.message) teamsInbox.push(body.message);
+      if (body.error !== undefined) {
+        if (body.accountId) teamsErrors.set(body.accountId, body.error);
+        else teamsError = body.error;
+      }
+      if (body.message) {
+        const accountId = body.accountId ?? (await (await fetch("http://127.0.0.1:18789/api/teams",
+          { headers: { authorization: `Bearer ${TEST_TOKEN}` } })).json()).accountId;
+        if (!accountId) throw new Error("Choose a connected fixture Teams account");
+        teamsInbox.push({ ...body.message, accountId });
+      }
       if (body.accounts) teamsAccounts = body.accounts;
     }
     else if (request.url === "/machine") {

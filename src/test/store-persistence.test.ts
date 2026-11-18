@@ -231,7 +231,7 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   const disk = new BridgeStore(path, { history: false });
   try {
     const snapshot = disk.realtimeSnapshot();
-    assert.deepEqual(Object.keys(snapshot).sort(), ["annotations", "browserSessions", "favorites", "machines", "pendingBytes", "sessions"]);
+    assert.deepEqual(Object.keys(snapshot).sort(), ["aliases", "annotations", "browserSessions", "favorites", "machines", "pendingBytes", "sessions"]);
     assert.doesNotMatch(JSON.stringify(snapshot), /Not cached|commandId|fingerprint/);
   } finally { disk.close(); }
 });

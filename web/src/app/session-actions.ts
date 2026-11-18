@@ -16,9 +16,11 @@ import { SessionRestart } from "../features/sessions/restart.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
+import type { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   state: RuntimeState;
+  aliases: InventoryAliases;
   ui: UIElements;
   layout: WorkspaceLayout;
   render: ReturnType<typeof createRenderer>;
@@ -44,7 +46,7 @@ interface SessionActionsContext {
 
 export function createSessionActions(context: SessionActionsContext) {
   const toggleFinishNotification = context.toggleFinishNotification;
-  const { state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
   let modelTarget: SessionTarget | null = null;
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
@@ -179,7 +181,11 @@ export function createSessionActions(context: SessionActionsContext) {
         notifyWhenFinish: state.annotations[session.id]?.notifyWhenFinish === true };
     }
     const project = target?.closest<HTMLElement>(".project-group");
-    if (project) return { ...base, kind: "project", cwd: project.dataset.project };
+    if (project?.dataset.machineId && project.dataset.project !== undefined) {
+      return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId };
+    }
+    const machine = target?.closest<HTMLElement>(".machine-row");
+    if (machine?.dataset.machineId) return { ...base, kind: "machine", machineId: machine.dataset.machineId };
     const message = target?.closest<HTMLElement>(".event");
     if (message) {
       const text = render.messageFor(message);
@@ -197,6 +203,12 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "copy-selection") void render.copy(context.selection);
     else if (action === "copy-id" && context.kind === "session") void render.copy(context.id, "Session ID copied");
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
+    else if (action === "project-alias" && context.kind === "project") {
+      aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, context.cwd);
+    }
+    else if (action === "machine-alias" && (context.kind === "project" || context.kind === "machine")) {
+      aliases.open({ kind: "machine", machineId: context.machineId }, state.machineRegistry.find(machine => machine.id === context.machineId)?.hostname || context.machineId);
+    }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
     else if (action === "open" && context.kind === "session") selectSession(context.id);
     else if (action === "files" && context.kind === "session") openSessionFiles(context.id);

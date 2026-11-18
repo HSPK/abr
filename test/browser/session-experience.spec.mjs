@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { expectDividerCentered } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -41,15 +42,11 @@ test("background work uses Waiting until it settles without retaining the foregr
 });
 
 test("session actions open Files and resize handles occupy the gutters", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
   const sidebar = page.locator("#session-panel"), sidebarResize = page.locator("#sidebar-resize");
-  const sidebarGeometry = await page.evaluate(() => {
-    const panel = document.getElementById("session-panel").getBoundingClientRect();
-    const handle = document.getElementById("sidebar-resize").getBoundingClientRect();
-    const gap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-gap"));
-    return { center: handle.left + handle.width / 2, expected: panel.right + gap / 2 };
-  });
-  expect(Math.abs(sidebarGeometry.center - sidebarGeometry.expected)).toBeLessThanOrEqual(1);
+  await expectDividerCentered(sidebarResize, sidebar, page.locator("#workspace"));
+  await expectDividerCentered(page.locator("#composer-resize"), page.locator(".history-panel"), page.locator("#message-form"), "horizontal");
   await expect(sidebar).toBeVisible();
   await expect(sidebarResize).toBeVisible();
 
@@ -64,17 +61,12 @@ test("session actions open Files and resize handles occupy the gutters", async (
   await expect(refresh.locator(".ui-icon")).toHaveCSS("width", "14px");
   const toolResize = page.getByRole("separator", { name: "Resize session tools" });
   expect(Number(await toolResize.getAttribute("aria-valuemax"))).toBeGreaterThan(480);
-  const toolGeometry = await page.evaluate(() => {
-    const panel = document.getElementById("session-tools-panel").getBoundingClientRect();
-    const handle = document.querySelector(".session-tools-resize").getBoundingClientRect();
-    const gap = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--canvas-gap"));
-    return { center: handle.left + handle.width / 2, expected: panel.left - gap / 2 };
-  });
-  expect(Math.abs(toolGeometry.center - toolGeometry.expected)).toBeLessThanOrEqual(1);
+  await expectDividerCentered(toolResize, page.locator("#conversation-column"), page.locator("#session-tools-panel"));
   await toolResize.focus();
   await page.keyboard.press("End");
   const fileResize = page.getByRole("separator", { name: "Resize session file list" });
   await expect(fileResize).toBeVisible();
+  await expectDividerCentered(fileResize, page.locator("#session-file-list"), page.locator("#session-file-preview"));
   const before = Number(await fileResize.getAttribute("aria-valuenow"));
   await fileResize.focus();
   await page.keyboard.press("ArrowRight");
@@ -370,7 +362,7 @@ for (const width of [1440, 390]) test(`tabs, hover bounds and model effort layou
   await page.locator("#model-settings").hover();
   expect(await page.locator("#model-settings").evaluate(element => {
     const box = element.getBoundingClientRect(), text = element.querySelector("#composer-model").getBoundingClientRect();
-    return box.left + 8 <= text.left && box.right >= text.right + 8 && parseFloat(getComputedStyle(element).transitionDuration) > 0;
+    return box.left + 6 <= text.left && box.right >= text.right + 6 && parseFloat(getComputedStyle(element).transitionDuration) > 0;
   })).toBe(true);
   await page.locator("#model-settings").click();
   await expect(page.locator(".composer-popover")).toHaveCSS("opacity", "1");

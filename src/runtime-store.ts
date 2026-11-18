@@ -5,6 +5,7 @@ import type { ConnectionDelivery } from "./connection-delivery.js";
 import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 import { favoriteKey, favoriteTargetSchema, type FavoriteTarget } from "./favorites.js";
+import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "./inventory-aliases.js";
 
 export class RuntimeStore {
   private readonly sessionCache = new Map<string, Session>();
@@ -12,6 +13,7 @@ export class RuntimeStore {
   private readonly annotationCache = new Map<string, SessionAnnotations>();
   private readonly browserCache = new Map<string, BrowserSession>();
   private readonly favoriteCache = new Map<string, FavoriteTarget>();
+  private readonly aliasCache = new Map<string, InventoryAlias>();
   private favoriteRevision = 0;
   private readonly contacts = new Map<string, number>();
   private readonly sizes = new Map<string, number>();
@@ -26,6 +28,7 @@ export class RuntimeStore {
     for (const [id, value] of Object.entries(snapshot.annotations)) this.cache(this.annotationCache, "a:", id, value);
     for (const value of snapshot.browserSessions) this.cache(this.browserCache, "b:", value.sessionHash, value);
     for (const value of snapshot.favorites.items) this.cache(this.favoriteCache, "f:", favoriteKey(value), value);
+    for (const value of snapshot.aliases) this.cache(this.aliasCache, "l:", inventoryAliasKey(value.target), value);
     this.favoriteRevision = snapshot.favorites.revision;
     this.persistence.onCommandsChanged = () => this.changed({ type: "commands" });
   }
@@ -63,6 +66,15 @@ export class RuntimeStore {
   sessions() { return [...this.sessionCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => structuredClone(value)); }
   machines() { return [...this.machineCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => ({ ...value })); }
   annotations() { return structuredClone(Object.fromEntries(this.annotationCache)); }
+  aliases() { return structuredClone([...this.aliasCache].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)); }
+  setAlias(value: InventoryAlias) {
+    const parsed = inventoryAliasSchema.parse(value), key = inventoryAliasKey(parsed.target);
+    if (!this.aliasCache.has(key) && this.aliasCache.size + this.reservedRows >= 10000) throw new PersistenceError("Too many inventory aliases.");
+    const settled = this.reserveCache("l:" + key, { ...parsed, revision: parsed.revision + 1 });
+    return this.persistence.call("setAlias", [parsed], result => {
+      if (result) { this.cache(this.aliasCache, "l:", key, result); this.changed({ type: "sessions" }); }
+    }, settled);
+  }
   favorites() { return { revision: this.favoriteRevision, items: structuredClone([...this.favoriteCache].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)) }; }
   setFavorite(target: FavoriteTarget, starred: boolean) {
     const parsed = favoriteTargetSchema.parse(target), key = favoriteKey(parsed);

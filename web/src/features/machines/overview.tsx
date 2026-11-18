@@ -16,7 +16,8 @@ export function MachineOverview(props: {
 }) {
   return <>
     <dl class="machine-summary machine-overview-grid" aria-label="Machine summary">
-      <div><dt>Machine</dt><dd>{props.machine.hostname || "Unnamed machine"}</dd></div>
+      <div><dt>Alias</dt><dd>{props.machine.alias || "—"}</dd></div>
+      <div><dt>Hostname</dt><dd><code>{props.machine.hostname || "—"}</code></dd></div>
       <div><dt>Sessions</dt><dd><span>{props.machine.sessions.toLocaleString()} total / {props.machine.connectedSessions.toLocaleString()} connected</span>
         <Button class="button text-button machine-browse" aria-label={`View sessions on machine ${props.machine.id}`}
           onClick={() => props.actions.browseMachine(props.machine.id)}>View sessions<Icon name="arrow" /></Button></dd></div>

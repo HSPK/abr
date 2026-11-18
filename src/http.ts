@@ -1,10 +1,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult, type TerminalContent, type ToolDetails } from "./protocol.js";
 import { authorized } from "./transport.js";
 import type { StoreAccess } from "./store-protocol.js";
 import { favoriteMutationSchema, projectKey } from "./favorites.js";
+import { inventoryAliasSchema } from "./inventory-aliases.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { HistorySourceError, type HistoryQuery, type HistoryRead } from "./history-source.js";
@@ -15,7 +18,7 @@ import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceCall } from "
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
 import type { InspectionRead } from "./session-inspection-rpc.js";
 import { inspectionKindSchema, inspectionSnapshotSchema } from "./session-inspection-protocol.js";
-import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, type TeamsService, type TeamsAccounts } from "./teams-protocol.js";
+import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, teamsAccountIdSchema, connectionsSchema, type TeamsService, type TeamsAccounts } from "./teams-protocol.js";
 import { connectionDeliverySchema } from "./connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "./navigation-protocol.js";
 import { PersistenceError } from "./store-persistence.js";
@@ -25,10 +28,32 @@ export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string): void {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+const gzipAsync = promisify(gzip);
+let compressions = 0;
+
+function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string,
+  request?: IncomingMessage): void | Promise<void> {
   const serialized = JSON.stringify(value);
-  response.end(redact ? redact(serialized) : serialized);
+  const text = redact ? redact(serialized) : serialized;
+  const send = (data: string | Buffer, compressed = false) => {
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+      ...(request ? { vary: "Accept-Encoding", "content-length": Buffer.byteLength(data) } : {}),
+      ...(compressed ? { "content-encoding": "gzip" } : {}),
+    });
+    response.end(data);
+  };
+  const accepted = request?.headers["accept-encoding"]?.split(",").some(value => {
+    const [coding = "", ...parameters] = value.trim().toLowerCase().split(";");
+    const quality = parameters.find(parameter => parameter.trim().startsWith("q="));
+    const q = quality === undefined ? 1 : Number(quality.trim().slice(2));
+    return coding.trim() === "gzip" && Number.isFinite(q) && q > 0 && q <= 1;
+  });
+  if (accepted && Buffer.byteLength(text) >= 1024 && compressions < 8) {
+    compressions++;
+    return gzipAsync(text, { level: 1 }).then(data => send(data, true)).finally(() => { compressions--; });
+  }
+  send(text);
 }
 
 async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unknown> {
@@ -184,7 +209,22 @@ export function createHttpService(options: HttpOptions): Server {
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
-      json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), ...(options.teams ? { teams: options.teams.status() } : {}) }, redact);
+      json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
+        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) }, redact);
+      return;
+    }
+    if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
+      const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid alias: use a single-line name up to 128 characters and a revision");
+      const { target } = parsed.data;
+      const known = target.kind === "machine"
+        ? options.store.machines().some(machine => machine.id === target.machineId)
+        : options.store.sessions().some(session => session.adapter === "extension" &&
+          projectKey(session.machineId, session.cwd) === projectKey(target.machineId, target.cwd));
+      if (!known) throw new HttpError(404, "Alias target is no longer available");
+      const alias = await options.store.setAlias(parsed.data);
+      if (!alias) throw new HttpError(409, "Alias changed. Reload it before saving again.");
+      json(response, 200, { alias }, redact);
       return;
     }
     if (url.pathname === "/api/favorites" && request.method === "PUT") {
@@ -199,6 +239,22 @@ export function createHttpService(options: HttpOptions): Server {
       json(response, 200, { favorites: options.store.favorites() }, redact);
       return;
     }
+    const teamsAccount = () => {
+      const value = url.searchParams.get("accountId");
+      if (value === null) return undefined;
+      const parsed = teamsAccountIdSchema.safeParse(value);
+      if (!parsed.success) throw new HttpError(400, "Invalid Teams account ID");
+      return parsed.data;
+    };
+    if (url.pathname === "/api/connections" && request.method === "GET") {
+      if (!options.teams || !options.teamsAccounts) throw new HttpError(404, "Connections are unavailable on this service");
+      const accounts = teamsAccountsSchema.parse(await options.teamsAccounts());
+      if (accounts.status !== "unavailable") await options.teams.syncAccounts?.(accounts.accounts.flatMap(account => account.id ? [account.id] : []));
+      for (const account of accounts.accounts) if (account.id && account.type === "user") options.teams.status(account.id);
+      json(response, 200, connectionsSchema.parse({ teams: { accounts,
+        connections: options.teams.statuses?.() ?? [options.teams.status()] } }), redact);
+      return;
+    }
     if (url.pathname === "/api/teams/accounts" && request.method === "GET") {
       if (!options.teamsAccounts) throw new HttpError(404, "Teams account inspection is unavailable");
       json(response, 200, teamsAccountsSchema.parse(await options.teamsAccounts()), redact);
@@ -206,8 +262,9 @@ export function createHttpService(options: HttpOptions): Server {
     }
     if (url.pathname === "/api/teams/check" && request.method === "GET") {
       if (!options.teams || !options.teamsAccounts) throw new HttpError(404, "Teams checks are unavailable on this service");
-      const [service, accounts] = await Promise.all([options.teams.health(), options.teamsAccounts()]);
-      json(response, 200, teamsCheckSchema.parse({ connector: "teams", connection: options.teams.status(), accounts, service }), redact);
+      const accountId = teamsAccount();
+      const [service, accounts] = await Promise.all([options.teams.health(accountId), options.teamsAccounts()]);
+      json(response, 200, teamsCheckSchema.parse({ connector: "teams", connection: options.teams.status(accountId), accounts, service }), redact);
       return;
     }
     if (url.pathname === "/api/teams/send" && request.method === "POST") {
@@ -219,11 +276,17 @@ export function createHttpService(options: HttpOptions): Server {
     }
     if (url.pathname === "/api/teams") {
       if (!options.teams) throw new HttpError(404, "Teams is unavailable on this service");
-      if (request.method === "GET") { json(response, 200, options.teams.status(), redact); return; }
+      if (request.method === "GET") {
+        const accountId = teamsAccount();
+        if (!accountId && (options.teams.statuses?.().filter(status => status.sessionId).length ?? 0) > 1) {
+          throw new HttpError(409, "Multiple Teams accounts are connected. Select an account.");
+        }
+        json(response, 200, options.teams.status(accountId), redact); return;
+      }
       if (request.method === "POST") {
         const query = teamsControlSchema.safeParse(await body(request, 4096));
         if (!query.success) throw new HttpError(400, "Invalid Teams operation");
-        json(response, 200, options.teams.control(query.data), redact);
+        json(response, 200, await options.teams.control(query.data), redact);
         return;
       }
       throw new HttpError(405, "Method not allowed");
@@ -317,7 +380,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
       if (eventId.length === 0 || eventId.length > 128) throw new HttpError(400, "Invalid event identifier");
       const sequence = url.searchParams.has("sequence") ? parseSequence(url.searchParams.get("sequence")!, "sequence", 1) : undefined;
-      json(response, 200, await readHistory(id, { operation: "event", eventId, ...(sequence === undefined ? {} : { sequence }) }, url), redact);
+      await json(response, 200, await readHistory(id, { operation: "event", eventId, ...(sequence === undefined ? {} : { sequence }) }, url), redact, request);
       return;
     }
     const toolDetail = /^\/api\/sessions\/([^/]+)\/tool-calls\/([^/]+)$/.exec(url.pathname);
@@ -330,10 +393,10 @@ export function createHttpService(options: HttpOptions): Server {
       const eventId = optionalBounded(url.searchParams.get("eventId"), 128, "eventId");
       if (toolCallId.length === 0 || toolCallId.length > 256) throw new HttpError(400, "Invalid tool call identifier");
       if (generation !== undefined) throw new HistorySourceError("Native tool details require historyEpoch, not a generation filter", 409, "history_changed");
-      json(response, 200, await readHistory(id, {
+      await json(response, 200, await readHistory(id, {
         operation: "tool-details", toolCallId, ...(agentId === undefined ? {} : { agentId }),
         ...(eventId === undefined ? {} : { eventId }),
-      }, url), redact);
+      }, url), redact, request);
       return;
     }
     const search = /^\/api\/sessions\/([^/]+)\/search$/.exec(url.pathname);
@@ -355,12 +418,12 @@ export function createHttpService(options: HttpOptions): Server {
           Number(hasAfter) + Number(before !== undefined) + Number(explicitTail) > 1) {
         throw new HttpError(400, "Invalid search");
       }
-      json(response, 200, await readHistory(id, { operation: "search", options: {
+      await json(response, 200, await readHistory(id, { operation: "search", options: {
         q, after, tail, limit,
         ...(before === undefined ? {} : { before }),
         ...(snapshot === undefined ? {} : { snapshot }),
         ...(generation === undefined ? {} : { generation }),
-      } }, url), redact);
+      } }, url), redact, request);
       return;
     }
     const inspection = /^\/api\/sessions\/([^/]+)\/inspect$/.exec(url.pathname);
@@ -420,7 +483,7 @@ export function createHttpService(options: HttpOptions): Server {
             }
           }
           if (historyBinding(historySession(options.store.getSession(id))) !== binding) throw new HistorySourceError("Session binding changed during navigation read", 409);
-          json(response, 200, overview, redact);
+          await json(response, 200, overview, redact, request);
           return;
         }
       }
@@ -431,7 +494,7 @@ export function createHttpService(options: HttpOptions): Server {
           ...(url.searchParams.get("q")?.trim() ? { q: optionalBounded(url.searchParams.get("q")!.trim(), 256, "query")! } : {}),
         },
       };
-      json(response, 200, await readHistory(id, query, url), redact);
+      await json(response, 200, await readHistory(id, query, url), redact, request);
       return;
     }
     const sync = /^\/api\/sessions\/([^/]+)\/(sync|bootstrap)$/.exec(url.pathname);
@@ -451,13 +514,13 @@ export function createHttpService(options: HttpOptions): Server {
           (tail && (url.searchParams.has("after") || url.searchParams.has("usersAfter") || searchAfter !== undefined || q !== undefined))) {
         throw new HttpError(400, "Invalid sync pagination");
       }
-      json(response, 200, await readHistory(id, { operation: "sync", options: {
+      await json(response, 200, await readHistory(id, { operation: "sync", options: {
         after, usersAfter, limit,
         ...(tail ? { tail: true } : {}),
         ...(searchAfter === undefined ? {} : { searchAfter }),
         ...(generation === undefined ? {} : { generation }),
         ...(q === undefined ? {} : { q }),
-      } }, url), redact);
+      } }, url), redact, request);
       return;
     }
     const history = /^\/api\/sessions\/([^/]+)\/(events|user-messages)$/.exec(url.pathname);
@@ -484,15 +547,15 @@ export function createHttpService(options: HttpOptions): Server {
         throw new HttpError(400, "Invalid pagination");
       }
       if (userMessages) {
-        json(response, 200, await readHistory(id, { operation: "user-messages", options: {
+        await json(response, 200, await readHistory(id, { operation: "user-messages", options: {
           after, limit, tail,
           ...(before === undefined ? {} : { before }),
           ...(snapshot === undefined ? {} : { snapshot }),
           ...(generation === undefined ? {} : { generation }),
-        } }, url), redact);
+        } }, url), redact, request);
         return;
       }
-      json(response, 200, await readHistory(id, { operation: "history", options: {
+      await json(response, 200, await readHistory(id, { operation: "history", options: {
         after, limit, tail,
         view: userMessages ? "user" : view === "conversation" || view === "activity" || view === "terminal" || view === "user" ? view : "all",
         visible: userMessages || visibleValue === "true",
@@ -500,7 +563,7 @@ export function createHttpService(options: HttpOptions): Server {
         ...(before === undefined ? {} : { before }),
         ...(snapshot === undefined ? {} : { snapshot }),
         ...(generation === undefined ? {} : { generation }),
-      } }, url), redact);
+      } }, url), redact, request);
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/commands") {

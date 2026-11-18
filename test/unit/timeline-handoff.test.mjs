@@ -1,0 +1,236 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { TimelineController } from "../../web/src/features/timeline/controller.ts";
+import { ReadingView } from "../../web/src/features/timeline/reading-view.ts";
+import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
+import { bootstrap, rebind, reloadSource } from "../../web/src/features/timeline/source-handoff.ts";
+import { OrderedWindow, BoundedCache } from "../../web/src/features/timeline/state.ts";
+
+const event = (sequence, id, content = id) => ({ sequence, event: {
+  id, sessionId: "session", generation: "native", type: "user.message", data: { content },
+} });
+const page = (events, options = {}) => ({ events, historyEpoch: "new", hasEarlier: true, hasMore: false,
+  cursor: events.at(-1)?.sequence ?? 0, oldestCursor: events[0]?.sequence ?? null, highWatermark: 10000, ...options });
+const tail = page([event(9000, "tail")], { hasMore: true });
+const initial = { historyEpoch: "new", events: tail,
+  users: { messages: [], cursor: 9800, hasEarlier: true, hasMore: false }, highWatermark: 10000 };
+
+function fixture(context) {
+  const cancel = globalThis.cancelAnimationFrame;
+  globalThis.cancelAnimationFrame = () => {};
+  context.after(() => { if (cancel) globalThis.cancelAnimationFrame = cancel; else delete globalThis.cancelAnimationFrame; });
+  const t = Object.create(TimelineController.prototype), reads = [], paints = [], notices = [];
+  Object.assign(t, {
+    session: { id: "session", generation: "binding-1", adapter: "extension" },
+    version: 1, contextController: new AbortController(), sourcePending: true, historyEpoch: "old",
+    visible: true, mainTail: false, booted: true, usersBooted: true, windowReady: true,
+    liveCursor: 110, userCursor: 110, activeSequence: 40, savedView: null,
+    window: new OrderedWindow(), live: new OrderedWindow(), users: new OrderedWindow(), lifecycle: new OrderedWindow(),
+    historyPages: new BoundedCache(10), fullEvents: new BoundedCache(10), toolDetails: new BoundedCache(10),
+    toolUpdates: new Map(), pendingDetails: new Map(), toolRefresh: new Map(), detailQueue: [],
+    ui: { "history-source-notice": { hidden: true } },
+    render: { setRunningEntry() {}, closeToolDialog() {} },
+    navigation: { clear() {} }, agents: { clear() {} },
+    messageRecovery: { clear() {}, reconnect() {} }, messageArrival: { stop() {} },
+    list: { items: [], positions: new Map(), following: false, anchor: () => ({ key: "event:anchor", offset: 19 }),
+      invalidations: 0, invalidateItems() { this.invalidations++; } },
+    userList: { invalidations: 0, invalidateItems() { this.invalidations++; } },
+    sourceRecovered() { this.cached = this.sourceUnavailable = false; }, cancelOlderUsers() {}, cancelHistory() {},
+    paintUsers() {}, stateChanged() {}, scheduleOlderUsers() {}, fillViewport() {}, closeTool() {}, retrySource() {},
+    onHistoryReset() { this.wakes = (this.wakes ?? 0) + 1; },
+    notify: message => notices.push(message),
+    paint(follow, anchor) { paints.push({ epoch: this.historyEpoch, entries: [...this.window.entries], follow, anchor }); },
+    async request(path, options) {
+      assert.equal(options?.signal.aborted, false);
+      reads.push(path);
+      const url = new URL(path, "http://fixture");
+      if (url.pathname.endsWith("/bootstrap")) return initial;
+      if (url.pathname.endsWith("/events/anchor")) return { sequence: 4000, historyEpoch: "new", event: event(4000, "anchor").event };
+      if (url.searchParams.get("before") === "4000") return page([event(3990, "before")], { hasMore: true, scanBefore: 3900 });
+      if (url.searchParams.get("after") === "3999") return page([event(4000, "anchor"), event(4001, "after")], { hasMore: true });
+      throw new Error(`Unexpected history read: ${path}`);
+    },
+  });
+  t.window.replace([event(40, "anchor")]);
+  t.live.replace([event(110, "old-tail")]);
+  t.list.items = [{ ...t.window.entries[0], key: "event:anchor" }];
+  t.list.positions.set("event:anchor", 0);
+  t.reading = new ReadingView(t);
+  t.publication = new TimelinePublication((follow, anchor) => t.paint(follow, anchor), () => {}, () => t.reading.capture());
+  return { t, reads, paints, notices, run: () => bootstrap(t, t.version, t.signal()) };
+}
+
+test("a new source stages a contiguous identity-relocated window before publishing any epoch or cursor", async context => {
+  const { t, reads, paints, run } = fixture(context);
+  const original = t.request;
+  let release, entered;
+  const gate = new Promise(resolve => { release = resolve; }), started = new Promise(resolve => { entered = resolve; });
+  t.request = async (path, options) => {
+    if (new URL(path, "http://fixture").searchParams.has("after")) { entered(); await gate; }
+    return original(path, options);
+  };
+  const loading = run();
+  await started;
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(t.liveCursor, 110);
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [40]);
+  assert.equal(paints.length, 0);
+  release();
+  await loading;
+  assert.equal(t.historyEpoch, "new");
+  assert.equal(t.liveCursor, 9000, "A partial tail cannot advance to the source high watermark");
+  assert.equal(t.userCursor, 10000);
+  assert.equal(t.activeSequence, 4000, "Selected navigation identities are relocated, not discarded or compared across epochs");
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [3990, 4000, 4001]);
+  assert.deepEqual(t.historyBefore, { oldest: 3990, cursor: 3900 });
+  assert.equal(paints.length, 1);
+  assert.deepEqual(paints[0].anchor, { key: "event:anchor", offset: 19 });
+  assert.ok(reads.some(path => path.endsWith("/events/anchor?historyEpoch=new")));
+  assert.ok(reads.every(path => !path.includes("sequence=40") && !path.includes("after=39&")));
+  assert.equal(t.list.invalidations, 1, "Same-ID DOM entries must be rendered from the new source too");
+  assert.equal(t.userList.invalidations, 1);
+});
+
+test("a source commit waiting for receipts cannot override a newer reading intent", async context => {
+  const { t, paints, run } = fixture(context);
+  const release = t.publication.hold();
+  await run();
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(paints.length, 0);
+  t.reading.follow();
+  release();
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(t.sourcePending, true);
+  assert.equal(paints.length, 0);
+  assert.equal(t.wakes, 1);
+  t.list.following = true;
+  await run();
+  assert.equal(t.historyEpoch, "new");
+  assert.equal(paints.length, 1);
+  assert.equal(paints[0].follow, true);
+  assert.deepEqual(t.window.entries, tail.events);
+});
+
+test("a failed anchor read retains the committed view and retries reads without commands", async context => {
+  const { t, paints, run } = fixture(context);
+  const original = t.request;
+  const error = { code: "history_unavailable", status: 504, kind: "http" };
+  t.request = async (path, options) => {
+    if (path.includes("/events/anchor")) throw error;
+    return original(path, options);
+  };
+  await assert.rejects(run, value => value === error);
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(t.window.entries[0].event.id, "anchor");
+  assert.equal(paints.length, 0);
+  t.request = original;
+  await run();
+  assert.equal(t.historyEpoch, "new");
+  assert.equal(paints.length, 1);
+});
+
+test("an absent anchor falls back explicitly, while an invalid bootstrap cannot masquerade as an empty source", async context => {
+  const { t, notices, run } = fixture(context);
+  const original = t.request;
+  t.request = async (path, options) => {
+    if (path.includes("/events/anchor")) throw { status: 404, kind: "http", code: "history_unavailable" };
+    return original(path, options);
+  };
+  await run();
+  assert.deepEqual(t.window.entries, tail.events);
+  assert.equal(t.mainTail, true);
+  assert.equal(t.activeSequence, null);
+  assert.match(notices[0], /reading position is no longer available/);
+  t.request = async () => null;
+  await assert.rejects(run, /Invalid initial timeline response/);
+  assert.deepEqual(t.window.entries, tail.events);
+});
+
+test("rebinding and repeated invalidations cancel reads without a cache round-trip or clearing the picture", context => {
+  const { t } = fixture(context);
+  t.sourcePending = false;
+  const controller = t.contextController;
+  const window = t.window.entries, live = t.live.entries;
+  t.fullEvents.set("anchor", { event: window[0].event });
+  t.fullEvents.set("pending", { loading: true });
+  rebind(t, { ...t.session, generation: "binding-2" });
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(t.session.generation, "binding-2");
+  assert.equal(t.sourcePending, false);
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(t.booted, true);
+  assert.equal(t.fullEvents.peek("pending"), undefined);
+  assert.equal(t.fullEvents.peek("anchor").event, window[0].event);
+  reloadSource(t);
+  reloadSource(t);
+  assert.equal(t.window.entries, window);
+  assert.equal(t.live.entries, live);
+  assert.equal(t.sourcePending, true);
+  assert.equal(t.cached, true);
+  assert.equal(t.list.invalidations, 0);
+});
+
+test("a prepared old binding cannot publish after generation changes", async context => {
+  const { t, paints, run } = fixture(context);
+  const release = t.publication.hold();
+  await run();
+  rebind(t, { ...t.session, generation: "binding-2" });
+  release();
+  assert.equal(paints.length, 0);
+  assert.equal(t.historyEpoch, "old");
+  await run();
+  assert.equal(paints.length, 1);
+  assert.equal(t.historyEpoch, "new");
+});
+
+test("revalidating the same native epoch preserves already hydrated message bodies", async context => {
+  const { t, run } = fixture(context);
+  t.historyEpoch = "new";
+  t.mainTail = t.list.following = true;
+  const body = { event: event(9000, "tail", "Previously read full native body").event };
+  t.fullEvents.set("tail", body);
+  await run();
+  assert.equal(t.fullEvents.peek("tail"), body);
+  assert.equal(t.list.invalidations, 0);
+  assert.equal(t.userList.invalidations, 0);
+});
+
+test("automatic source commits wait for touch momentum and recheck reading intent when it settles", async context => {
+  const { t, paints, run } = fixture(context);
+  t.list.interacting = true;
+  await run();
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(paints.length, 0);
+  t.reading.read();
+  t.list.interacting = false;
+  t.reading.flush();
+  assert.equal(paints.length, 0);
+  assert.equal(t.wakes, 1, "The new anchor must be prepared after the gesture");
+  await run();
+  assert.equal(paints.length, 1);
+});
+
+test("a saved offset inside a long message hydrates its anchor before publishing a compact window", async context => {
+  const { t, paints, run } = fixture(context);
+  let release, entered;
+  const gate = new Promise(resolve => { release = resolve; }), started = new Promise(resolve => { entered = resolve; });
+  const compact = event(40, "anchor", "Short preview");
+  compact.event.data.contentTruncated = true;
+  t.list.anchor = () => ({ key: "event:anchor", offset: 12000 });
+  t.request = async path => {
+    if (path.includes("/bootstrap")) return { ...initial, historyEpoch: "old",
+      events: page([compact], { historyEpoch: "old", scanBefore: 0 }) };
+    assert.match(path, /\/events\/anchor\?sequence=40&historyEpoch=old$/);
+    entered();
+    await gate;
+    return { historyEpoch: "old", sequence: 40, event: event(40, "anchor", "Full recorded body. ".repeat(1000)).event };
+  };
+  const loading = run();
+  await started;
+  assert.equal(paints.length, 0, "A large reading offset must not be applied to a short preview");
+  release();
+  await loading;
+  assert.equal(paints.length, 1);
+  assert.equal(t.fullEvents.peek("anchor").event.data.content.length, 20000);
+  assert.equal(paints[0].anchor.offset, 12000);
+});

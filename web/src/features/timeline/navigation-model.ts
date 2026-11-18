@@ -85,7 +85,9 @@ const initial = (): NavigationView => ({
   first: null, last: null, hasMore: false,
 });
 export const [navigationView, setNavigationView] = createStore<NavigationView>(initial());
-export function resetNavigationView() { setNavigationView(reconcile(initial())); }
+export function resetNavigationView(state: Partial<Pick<NavigationView, "open" | "query">> = {}) {
+  setNavigationView(reconcile({ ...initial(), ...state }));
+}
 
 export interface UserNavigationActions {
   pointerDown(event: PointerEvent): void;

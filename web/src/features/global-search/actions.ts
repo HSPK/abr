@@ -21,11 +21,11 @@ export function createGlobalSearchActions(context: {
       const recent = new Map([...new Set(order)].map((id, index) => [id, index]));
       return state.sessions.filter(session => {
         const machine = state.machineRegistry.find(item => item.id === session.machineId)?.hostname ?? session.machineId;
-        return !search || `${session.title} ${session.cwd} ${machine} ${sessionStatus(session).label}`.toLowerCase().includes(search);
+        return !search || `${session.title} ${session.cwd} ${session.projectAlias ?? ""} ${machine} ${session.machineName ?? ""} ${sessionStatus(session).label}`.toLowerCase().includes(search);
       }).sort((a, b) => (recent.get(a.id) ?? 10000) - (recent.get(b.id) ?? 10000) ||
         Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 100).map(session => ({
-          id: session.id, title: session.title, project: session.cwd.split(/[\\/]/).filter(Boolean).at(-1) || session.cwd,
-          machine: state.machineRegistry.find(item => item.id === session.machineId)?.hostname ?? session.machineId,
+          id: session.id, title: session.title, project: session.projectAlias || session.cwd.split(/[\\/]/).filter(Boolean).at(-1) || session.cwd,
+          machine: session.machineName || state.machineRegistry.find(item => item.id === session.machineId)?.hostname || session.machineId,
           status: sessionStatus(session).label, statusTone: sessionStatus(session).tone,
         }));
     },

@@ -1,7 +1,7 @@
 import type { TimelineController } from "./controller.ts";
 import type { TimelineItem } from "../../domain/model.ts";
 import type { MessageDetail } from "./types.ts";
-import { cancelled, validObject } from "./history.ts";
+import { cancelled, validObject } from "./history-validation.ts";
 
 export function retryableMessageRead(error: unknown) {
   return validObject(error) && (["history_changed", "history_unavailable", "history_busy", "history_missing"].includes(String(error.code)) ||
@@ -60,7 +60,7 @@ export class MessageRecovery {
     }, Math.max(0, at - Date.now()));
   }
   visible(item: TimelineItem) {
-    if (item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
     const cached = this.timeline.fullEvents.get(item.event.id);
     if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
@@ -72,15 +72,16 @@ export class MessageRecovery {
   }
   private refreshMessages() {
     const t = this.timeline;
-    if (!t.visible || !t.session || !t.booted || t.sourceUnavailable) return;
+    if (!t.visible || !t.session || !t.booted || t.sourcePending || t.sourceUnavailable) return;
     for (const key of t.list.mounted) {
       const index = t.list.positions.get(key), item = index === undefined ? undefined : t.list.items[index];
       if (item) this.visible(item);
     }
     const id = t.session.lastResponse?.id;
     if (t.session.adapter !== "extension" || !id || this.resolvedReply === id ||
-        !t.mainTail || !t.list.following || t.activeSequence !== null || t.pendingJump !== null || t.loading || t.busy || t.publication.active) return;
-    if (t.window.entries.some(entry => entry.event.id === id)) return;
+        !t.mainTail || !t.list.following || t.activeSequence !== null || t.pendingJump !== null ||
+        t.loading || t.busy || t.publication.active || t.reading.pending) return;
+    if (t.window.entries.some(entry => entry.event.id === id)) { this.resolvedReply = id; return; }
     const cached = t.fullEvents.peek(id);
     if (cached?.event && cached.sequence !== undefined && this.obsolete(cached.sequence)) return;
     if (cached?.loading || cached?.error && cached.retryAt === undefined) return;
@@ -91,7 +92,7 @@ export class MessageRecovery {
 
   private read(id: string, item?: TimelineItem) {
     const t = this.timeline;
-    if (!t.visible || !t.session || t.pendingDetails.has(`event:${id}`)) return;
+    if (!t.visible || !t.session || t.sourcePending || t.pendingDetails.has(`event:${id}`)) return;
     const version = t.version, generation = t.session.generation;
     const cached = t.fullEvents.peek(id);
     const recorded = !item && cached?.event && Number.isSafeInteger(cached.sequence) ? cached : undefined;
@@ -104,7 +105,7 @@ export class MessageRecovery {
     t.queueDetail(`event:${id}`, async () => {
       try {
         if (!current()) return;
-        const offset = item && t.rangedHistory ? `?sequence=${item.sequence}` : "";
+        const offset = item ? `?sequence=${item.sequence}` : "";
         const result = recorded ?? await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${offset}`), { signal: t.signal() });
         if (!current()) return;
         if (!result || !result.event || !validObject(result.event.data) || result.event.id !== id ||
@@ -125,11 +126,10 @@ export class MessageRecovery {
           // Replace the reading window with one contiguous page; never splice an older reply into the live tail.
           const follow = result.sequence! > t.window.newest;
           t.cancelHistory();
-          await t.loadHistory("newer", result.sequence, { follow,
-            readingAnchor: follow ? undefined : { key: `event:${id}`, offset: 0 }, recoverReply: true });
+          await t.loadHistory("newer", result.sequence, { follow, recoverReply: true });
           if (!current()) return;
           if (!t.window.entries.some(entry => entry.event.id === id)) {
-            if (!t.visible || !t.mainTail || !t.list.following || this.obsolete(result.sequence!)) return;
+            if (!t.visible || !t.mainTail || !t.list.following || t.publication.active || t.reading.pending || this.obsolete(result.sequence!)) return;
             throw Object.assign(new Error("Recorded reply window could not be read yet"), { code: "history_unavailable" });
           }
           this.resolvedReply = id;

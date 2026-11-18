@@ -139,7 +139,8 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   support commands such as `abr server restart` and `abr daemon status`, plus
   `start`/`stop`. These do not install units; put persistent runtime flags in the unit.
 - Daemon restart ends independent machine terminals, not tmux background sessions.
-  Server restart disconnects Teams; reconnect it explicitly.
+  Teams bindings survive server restarts and wait for their original sessions to
+  reconnect. Explicitly disconnect Teams to stop automatic recovery.
 
 ```sh
 abr machine list
@@ -174,8 +175,8 @@ abr machine terminal list <machine>
 abr machine terminal close <machine> <terminal-uuid>
 abr conn teams accounts
 abr conn teams connect <session> --account <account-id>
-abr conn teams status
-abr conn teams disconnect
+abr conn teams status --account <account-id>
+abr conn teams disconnect --account <account-id>
 ```
 
 Resource groups accept `--server <url>`, `--token-file <path>` and `--local`
@@ -190,6 +191,25 @@ Independent terminal interaction remains in the browser.
 See the [API/CLI capability matrix](docs/cli-api-coverage.md) for all exposed
 operations and intentionally internal/browser-only endpoints.
 
+### Teams connection recovery
+
+Each account's connection intent, exact session ID, verified identity, mailbox
+cursor and acknowledgments are saved atomically in private `$ABR_HOME` metadata.
+Tokens and message bodies are not saved there. Restarting the server restores
+each binding without changing the Azure CLI default or sending another connection
+announcement. A missing/offline session remains visibly waiting; only the same
+full session identity can resume with its current generation. Temporary Azure
+login, service and pre-delivery history failures retry automatically without
+substituting another account or session.
+
+New Teams messages received during downtime are processed after recovery.
+Already-claimed commands, including unconfirmed deliveries, are never resent;
+receipts still describe delivery, not completion. Cursor checkpoints follow
+message admission so restarting cannot silently skip an unsubmitted message.
+Explicit **Disconnect** removes the saved binding before confirming success and
+remains disconnected across restarts. On the first upgrade from a version that
+did not save connection bindings, connect each account once to establish them.
+
 ### Recorded reply recovery
 
 An accepted command receipt confirms delivery, not completion. If a reply cannot
@@ -198,7 +218,22 @@ authoritative native history, including a recorded last reply outside the initia
 tail. Temporary history/RPC and message-body failures retry reads with bounded
 backoff; reconnecting resumes them automatically. Old generations and native
 epochs are rejected rather than mixed, and active historical reading is preserved.
+
+Switching back to a cached session keeps its picture while history is revalidated.
+Extension reconnection does not discard that window. When the native source
+changes, abr prepares a bounded replacement around the same message identity
+before publishing it; if that message is gone, it explains the fallback to current
+messages. Refresh restores the saved reading window before showing unrelated tail
+messages. Scrolling or choosing another message supersedes older pending reads;
+background reply recovery does not trigger navigation dimming.
 These paths never resend a prompt, replay a command, or change its receipt.
+
+History opens with a small tail, then fills a bounded read-ahead buffer according
+to the viewport and message density. Short tool rows do not leave the screen
+underfilled; slow scrolling reuses loaded messages, while fast scrolling can
+prefetch farther without moving the reading anchor. Cached sessions retain their
+scan boundaries, including pages without visible messages. Larger history
+responses support gzip compression after credential redaction.
 
 If both the native directory and session process are confirmed missing, abr
 explains that the recorded reply requires restoring that history; a receipt alone

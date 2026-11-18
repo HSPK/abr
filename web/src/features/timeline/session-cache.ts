@@ -7,6 +7,7 @@ const maximumEntry = 16 * 1024 * 1024;
 const lifetime = 60 * 60 * 1000;
 const capture = (timeline: TimelineController) => ({
   at: timeline.cacheAt || Date.now(), historyEpoch: timeline.historyEpoch,
+  sourcePending: timeline.sourcePending,
   sourceUnavailable: timeline.sourceUnavailable,
   events: [...timeline.window.entries], live: [...timeline.live.entries], users: [...timeline.users.entries],
   lifecycle: [...timeline.lifecycle.entries],
@@ -14,6 +15,7 @@ const capture = (timeline: TimelineController) => ({
   agents: [...timeline.agents.records], launches: [...timeline.agents.launches], launchIds: [...timeline.agents.launchIds],
   agentVersion: timeline.agents.version,
   liveCursor: timeline.liveCursor, userCursor: timeline.userCursor,
+  historyBefore: timeline.historyBefore, historyAfter: timeline.historyAfter, rangedHistory: timeline.rangedHistory,
   hasEarlier: timeline.hasEarlier, liveEarlier: timeline.liveEarlier, usersEarlier: timeline.usersEarlier,
   usersBooted: timeline.usersBooted, moreSync: timeline.moreSync,
   activeSequence: timeline.activeSequence, latestUserSequence: timeline.latestUserSequence,
@@ -38,6 +40,7 @@ export class SessionCache {
     this.entries.delete(key);
     if (!saved || Date.now() - saved.at > lifetime) return false;
     timeline.historyEpoch = saved.historyEpoch;
+    timeline.sourcePending = saved.sourcePending;
     timeline.sourceUnavailable = saved.sourceUnavailable;
     timeline.window.replace(saved.events); timeline.live.replace(saved.live); timeline.users.replace(saved.users);
     timeline.lifecycle.replace(saved.lifecycle);
@@ -45,6 +48,7 @@ export class SessionCache {
     timeline.agents.records = new Map(saved.agents); timeline.agents.launches = new Map(saved.launches);
     timeline.agents.launchIds = new Set(saved.launchIds); timeline.agents.version = saved.agentVersion;
     timeline.liveCursor = saved.liveCursor; timeline.userCursor = saved.userCursor;
+    timeline.historyBefore = saved.historyBefore; timeline.historyAfter = saved.historyAfter; timeline.rangedHistory = saved.rangedHistory;
     timeline.hasEarlier = saved.hasEarlier; timeline.liveEarlier = saved.liveEarlier; timeline.usersEarlier = saved.usersEarlier;
     timeline.usersBooted = saved.usersBooted; timeline.moreSync = saved.moreSync;
     timeline.activeSequence = saved.activeSequence; timeline.latestUserSequence = saved.latestUserSequence;

@@ -4,12 +4,13 @@ export type Session = ProtocolSession & {
   nativeTitle?: string;
   tags?: string[];
   machineName?: string;
+  projectAlias?: string;
   annotationRevision?: number;
   unread?: boolean;
   manualUnread?: boolean;
   starred?: boolean;
 };
-export type Machine = ProtocolMachine;
+export type Machine = ProtocolMachine & { alias?: string };
 export type MachineGroup = Machine & { sessions: number; connectedSessions: number };
 export interface SessionFilters {
   starredOnly?: boolean;
@@ -24,7 +25,7 @@ export interface SessionIndicatorInput {
   statusTone: string;
   status: string;
 }
-export interface ProjectSession { cwd: string; machineId: string; machineName?: string; starred?: boolean }
+export interface ProjectSession { cwd: string; machineId: string; machineName?: string; projectAlias?: string; starred?: boolean }
 export interface ProjectGroup<T extends ProjectSession> {
   id: string;
   path: string;

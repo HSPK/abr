@@ -157,8 +157,8 @@ function ProjectGroup(props: SessionActionsProps & { group: ProjectGroupData; co
     ? view.collapsedProjects.filter(id => id !== props.group.id) : [...view.collapsedProjects, props.group.id]);
   return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId} data-starred={starred()}>
     <div class="project-heading"><Button class="project-toggle" data-full-path={props.group.fullPath} aria-expanded={!collapsed()} onClick={toggle}>
-      <Icon name="chevron" /><span class="project-identity"><span class="project-name">{props.group.label}</span>
-        <Show when={view.registry.multiMachine}><span class="project-machine">{props.group.machine}</span></Show>
+      <Icon name="chevron" /><span class="project-identity"><span class="project-name" title={props.group.path}>{props.group.label}</span>
+        <Show when={view.registry.multiMachine}><span class="project-machine" title={props.group.machine}>{props.group.machine}</span></Show>
       </span>
     </Button><StarButton target={{ kind: "project", machineId: props.group.machineId, cwd: props.group.path }}
       starred={starred()} label={`project ${props.group.label}`} actions={props.actions} /></div>

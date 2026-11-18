@@ -5,7 +5,7 @@ import DOMPurify from "dompurify";
 import { cleanText, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
 import type { AgentRecord, Session, TimelineItem, UserMessageItem } from "../../domain/model.ts";
 import { BoundedCache } from "./state.ts";
-import { automaticInput } from "./automatic-input.ts";
+import { automaticInput, type AutomaticInput } from "./automatic-input.ts";
 import "./automatic-input.css";
 import { ImageMessage } from "./message-images.tsx";
 import type { ReadMessageImage } from "./message-image-cache.ts";
@@ -52,7 +52,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
   const avatars = new AvatarCache();
   const toolWidths = new BoundedCache<string, number>(256);
-  const expandedInputs = new BoundedCache<string, boolean>(128);
+  const expandedNotices = new BoundedCache<string, boolean>(128);
   const [runningEntry, setRunningEntry] = createSignal<string | null>(null);
   const isRunningEntry = createSelector(() => running() ? runningEntry() : null);
   const senderTime = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -166,6 +166,17 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       </span></Show>
     </div><Show when={props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
+  function Notice(props: EntryProps & { input: AutomaticInput; timestamp?: string }) {
+    return <details class="automatic-input" data-input-kind={props.input.kind} open={expandedNotices.peek(props.entry.key) === true}
+      onToggle={event => expandedNotices.set(props.entry.key, event.currentTarget.open)}>
+      <summary><svg class="automatic-input-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+        <span class="automatic-input-label">{props.input.label}</span>
+        <Show when={props.input.preview}><span class="automatic-input-preview">{props.input.preview}</span></Show>
+      </summary>
+      <pre class="event-content">{props.input.body}</pre>
+      <Show when={props.timestamp}>{timestamp => <time dateTime={timestamp()}>{new Date(timestamp()).toLocaleTimeString()}</time>}</Show>
+    </details>;
+  }
   function Message(props: EntryProps) {
     let touch: { id: number; x: number; y: number } | null = null;
     const assistant = () => props.entry.event.type === "assistant.message";
@@ -204,14 +215,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
         <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{content()}</pre>}>
           <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} read={readImage!} />
         </Show>}><div class="markdown">{rendered()}</div></Show>}>
-        {input => <details class="automatic-input" data-input-kind={input().kind} open={expandedInputs.peek(props.entry.key) === true}
-          onToggle={event => expandedInputs.set(props.entry.key, event.currentTarget.open)}>
-          <summary><svg class="automatic-input-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-            <span class="automatic-input-label">{input().label}</span>
-            <Show when={input().preview}><span class="automatic-input-preview">{input().preview}</span></Show>
-          </summary>
-          <pre class="event-content">{input().body}</pre>
-        </details>}
+        {input => <Notice entry={props.entry} input={input()} />}
       </Show>
       <Show when={isRunningEntry(props.entry.key)}><span class="message-running"><RunningMark /></span></Show>
       <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
@@ -253,10 +257,11 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     const description = () => permission() ? "Respond in the local Copilot terminal. Remote permission approval is not enabled." :
       ["toolName", "toolCallId", "success", "status", "message", "errorType", "kind", "requestId", "permissionRequest", "aborted", "shutdownType", "errorReason", "title"]
         .filter(key => data().data[key] !== undefined).map(key => `${key}: ${safe(data().data[key])}`).join("\n") || "No additional event metadata.";
-    return <details class={`activity-entry${permission() ? " permission" : failed() ? " error" : ""}`} data-sequence={props.entry.sequence} data-entry-key={props.entry.key}>
-      <summary><span>{permission() ? "Needs local handling" : info()?.label ?? data().type}</span>
-        <time dateTime={data().timestamp}>{new Date(data().timestamp).toLocaleTimeString()}</time></summary><pre>{description()}</pre>
-    </details>;
+    return <article class={`event activity-entry compact-notification${permission() ? " permission" : failed() ? " error" : ""}`}
+      data-sequence={props.entry.sequence} data-entry-key={props.entry.key}>
+      <Notice entry={props.entry} timestamp={data().timestamp} input={{ kind: "notification", label: "Notification",
+        preview: permission() ? "Needs local handling" : info()?.label ?? data().type, body: description() }} />
+    </article>;
   }
   function event(entry: TimelineItem, existing?: HTMLElement | null): HTMLElement {
     const previous = existing && roots.get(existing);

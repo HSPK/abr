@@ -3,7 +3,8 @@ import type { ConnectionDelivery } from "./connection-delivery.js";
 
 export const TEAMS_BRIDGE_URL = "https://omrharness-teams-bridge.azurewebsites.net";
 export const TEAMS_BOT_PACKAGE = `${TEAMS_BRIDGE_URL}/bot.zip`;
-const accountId = z.string().regex(/^[a-f0-9]{64}$/);
+export const teamsAccountIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const accountId = teamsAccountIdSchema;
 export const teamsStatusSchema = z.object({
   status: z.enum(["disconnected", "connecting", "connected", "error"]),
   revision: z.string().uuid(),
@@ -35,9 +36,10 @@ const control = {
   id: z.string().uuid(),
   expectedRevision: z.string().uuid(),
   sessionId: z.string().min(1).max(512),
+  accountId: accountId.optional(),
 };
 export const teamsControlSchema = z.discriminatedUnion("action", [
-  z.object({ ...control, action: z.literal("connect"), generation: z.string().min(1).max(128), accountId: accountId.optional() }).strict(),
+  z.object({ ...control, action: z.literal("connect"), generation: z.string().min(1).max(128) }).strict(),
   z.object({ ...control, action: z.literal("disconnect") }).strict(),
 ]);
 export type TeamsControl = z.infer<typeof teamsControlSchema>;
@@ -59,9 +61,15 @@ export const teamsCheckSchema = z.object({
   service: teamsHealthSchema,
 }).strict();
 export type TeamsCheck = z.infer<typeof teamsCheckSchema>;
+export const connectionsSchema = z.object({
+  teams: z.object({ accounts: teamsAccountsSchema, connections: z.array(teamsStatusSchema).max(64) }).strict(),
+}).strict();
+export type Connections = z.infer<typeof connectionsSchema>;
 export interface TeamsService {
-  status(): TeamsStatus;
-  control(query: TeamsControl): TeamsStatus;
-  health(): Promise<TeamsHealth>;
+  status(accountId?: string): TeamsStatus;
+  statuses?(): TeamsStatus[];
+  syncAccounts?(accountIds: string[]): Promise<void>;
+  control(query: TeamsControl): TeamsStatus | Promise<TeamsStatus>;
+  health(accountId?: string): Promise<TeamsHealth>;
   send(query: TeamsSend): Promise<ConnectionDelivery>;
 }

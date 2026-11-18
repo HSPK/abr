@@ -7,6 +7,7 @@
 .automatic-input-label { flex: 0 0 auto; }
 .automatic-input-preview { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
 .automatic-input .event-content { margin-top: 8px; }
-.event.user.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 6px; background: transparent; }
+.event.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 6px; background: var(--user-section); }
 .event.compact-notification > .automatic-input { grid-column: 1; }
+.virtual-spaced > .virtual-item:has(> .event.compact-notification) { background: var(--user-section); }
 @media (prefers-reduced-motion: reduce) { .automatic-input-chevron { transition: none; } }

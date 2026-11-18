@@ -38,6 +38,7 @@ function cancel(id: number) {
 function execute(call: StoreCall, id: number): unknown {
   const db = store!;
   switch (call.method) {
+    case "setAlias": return db.setAlias(...call.args);
     case "setFavorite": return db.setFavorite(...call.args);
     case "command": return db.command(...call.args);
     case "claimCommand": {

@@ -240,9 +240,19 @@ test("the right-hand indicator does not snap back to live messages during a manu
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "121");
   await expect(markers).toHaveAttribute("data-total-items", "24");
   expect(await markers.evaluate(element => element.scrollTop)).toBe(120);
+  const anchor = await markers.evaluate(viewport => {
+    const top = viewport.getBoundingClientRect().top;
+    const row = [...viewport.querySelectorAll(".message-marker")].find(element => element.getBoundingClientRect().bottom > top);
+    return { key: row.closest(".virtual-item").dataset.virtualKey, offset: row.getBoundingClientRect().top - top };
+  });
   await markers.evaluate(element => element.dispatchEvent(new TouchEvent("touchend", { touches: [] })));
-  await expect(markers).toHaveAttribute("data-total-items", "25");
-  expect(await markers.evaluate(element => element.scrollTop)).toBe(120);
+  await expect(markers).toHaveAttribute("data-total-items", "72");
+  const row = markers.locator(`[data-virtual-key="${anchor.key}"] .message-marker`);
+  await expect(row).toBeVisible();
+  await expect.poll(() => row.evaluate((element, offset) => {
+    const top = document.getElementById("user-message-markers").getBoundingClientRect().top;
+    return Math.abs(element.getBoundingClientRect().top - top - offset);
+  }, anchor.offset)).toBeLessThan(2);
   await page.screenshot({ path: info.outputPath("mobile-indicator-scroll.png"), animations: "disabled" });
   await markers.locator(".message-marker").first().tap();
   await expect(page.locator(".user-anchor-active")).toBeVisible();

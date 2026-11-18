@@ -31,7 +31,6 @@ export class PageState {
   private saved: SavedPageState | null = null;
   private previous: SavedPageState | null = null;
   private reading: SavedPageState["reading"] = null;
-  private restoringReading: SavedPageState["reading"] = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private frame = 0;
   private options: PageStateOptions;
@@ -45,8 +44,11 @@ export class PageState {
     document.addEventListener("scroll", () => this.schedule(), true);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
     for (const event of ["wheel", "pointerdown", "keydown"]) options.ui.events.addEventListener(event, () => {
+      if (this.reading && options.timeline.reading.restoring) {
+        options.timeline.reading.changed();
+        options.timeline.cancelHistory();
+      }
       this.reading = null;
-      if (this.restoringReading) { this.restoringReading = null; options.timeline.cancelHistory(); }
     });
     options.ui.message.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && options.state.canSend) this.reading = null;
@@ -112,26 +114,15 @@ export class PageState {
     this.ready = true;
     this.schedule();
   }
-  async afterSync() {
-    const reading = this.reading, { state, timeline, notify } = this.options;
+  prepareReading() {
+    const reading = this.reading, { state, timeline } = this.options;
     if (!reading) return;
     if (state.selection?.id !== reading.id || (state.selection.generation !== reading.generation && timeline.session?.adapter !== "extension")) { this.reading = null; return; }
-    if (!timeline.visible || !timeline.booted || timeline.sourceUnavailable || timeline.loading || timeline.filling) return;
-    this.reading = null;
-    if (timeline.historyEpoch !== reading.epoch) {
-      notify("The native history source changed. Showing current messages instead of an outdated reading position.");
-      return;
-    }
-    const anchor = { key: reading.key, offset: reading.offset, ...(reading.inset === undefined ? {} : { inset: reading.inset }) };
-    this.restoringReading = reading;
-    try {
-      timeline.mainTail = false;
-      if (timeline.list.positions.has(reading.key)) timeline.paint(false, anchor);
-      else await timeline.loadHistory(null, reading.sequence, { readingAnchor: anchor });
-    } finally {
-      if (this.restoringReading === reading) this.restoringReading = null;
-      this.schedule();
-    }
+    timeline.reading.restore(reading);
+  }
+  afterSync() {
+    if (this.reading && !this.options.timeline.reading.restoring) this.reading = null;
+    this.schedule();
   }
   schedule() {
     if (!this.ready || !this.scope || !this.options.state.authenticated) return;
@@ -150,7 +141,7 @@ export class PageState {
     clearTimeout(this.timer);
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.ready = false; this.scope = null; this.saved = this.previous = null; this.reading = this.restoringReading = null;
+    this.ready = false; this.scope = null; this.saved = this.previous = null; this.reading = null;
     this.options.state.readResponses.clear();
     this.options.state.manualUnread.clear();
     if (!preserve) this.storage.clear();
@@ -169,15 +160,12 @@ export class PageState {
       const draft = drafts.get(key);
       if (draft?.text === record.command.text) drafts.set(key, { text: "", mode: draft.mode });
     }
-    let reading = this.reading ?? this.restoringReading;
-    if (!reading && state.selection && timeline.historyEpoch && timeline.booted && !timeline.sourceUnavailable) {
-      const saved = timeline.savedView, follow = saved?.follow ?? (timeline.mainTail && timeline.list.following);
-      const anchor = saved?.anchor ?? timeline.list.anchor();
-      const index = anchor ? timeline.list.positions.get(anchor.key) : undefined;
-      const item = index === undefined ? undefined : timeline.list.items[index];
-      if (!follow && anchor && item && !item.localCommandId) reading = {
-        id: state.selection.id, generation: state.selection.generation, epoch: timeline.historyEpoch,
-        sequence: item.sequence, key: anchor.key, offset: anchor.offset, ...(anchor.inset === undefined ? {} : { inset: anchor.inset }),
+    let reading = this.reading;
+    if (!reading && state.selection && timeline.historyEpoch && timeline.windowReady) {
+      const { follow, anchor, sequence, eventId, epoch } = timeline.reading.capture();
+      if (!follow && anchor && sequence !== undefined && epoch) reading = {
+        id: state.selection.id, generation: state.selection.generation, epoch, eventId,
+        sequence, key: anchor.key, offset: anchor.offset, ...(anchor.inset === undefined ? {} : { inset: anchor.inset }),
       };
     }
     const sidebar = document.querySelector<HTMLElement>(".registry-scroll");

@@ -61,6 +61,20 @@ test("temporarily unavailable native history remains cached without claiming a h
   assert.equal(restored.sourceUnavailable, true);
   assert.equal(restored.window.entries[0].event.data.content, "Already loaded");
 });
+for (const count of [0, 1]) test(`cached ${count ? "short" : "empty"} native windows resume from their scanned boundaries`, () => {
+  const cache = new SessionCache(), source = timeline("partial");
+  source.session.adapter = "extension";
+  source.rangedHistory = true;
+  source.window.entries = count ? [{ sequence: 100, event: { id: "tail", data: { content: "Short tail" } } }] : [];
+  source.historyBefore = { oldest: count ? 100 : null, cursor: 50 };
+  source.historyAfter = { newest: count ? 100 : 0, cursor: 900 };
+  cache.remember(source);
+  const restored = timeline("partial");
+  assert.equal(cache.restore(restored, source.session), true);
+  assert.equal(restored.rangedHistory, true);
+  assert.deepEqual(restored.historyBefore, source.historyBefore);
+  assert.deepEqual(restored.historyAfter, source.historyAfter);
+});
 test("oversized conversation snapshots are skipped and hidden restores retain their anchor", () => {
   const cache = new SessionCache();
   const large = timeline("large");

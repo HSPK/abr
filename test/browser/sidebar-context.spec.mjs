@@ -28,8 +28,8 @@ test("extension-only grouped chat list and vertical navigation replace the page 
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/services/payments-api" } });
   await login(page, false);
   await expect(page).toHaveTitle("Agent Bridge");
-  await expect(page.locator("link[rel=icon]")).toHaveAttribute("href", "/assets/abr.svg");
-  await expect(page.locator("header, .topbar")).toHaveCount(0);
+  await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
+  await expect(page.locator("header:visible, .topbar")).toHaveCount(0);
   await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "vertical");
   await expect(page.locator(".session-card")).toHaveCount(3);
   await expect(page.locator('.session-card[data-session-id*=":herdr:"], .session-card[data-session-id*=":process:"]')).toHaveCount(0);
@@ -68,7 +68,9 @@ test("same-named projects omit shared prefixes and regroup without tooltip overl
   await page.setViewportSize({ width: 320, height: 844 });
   await page.locator("#sessions-tab").click();
   for (const label of await page.locator('.project-toggle[data-full-path="true"] .project-name').all()) {
-    expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(label).toHaveCSS("white-space", "nowrap");
+    await expect(label).toHaveCSS("text-overflow", "ellipsis");
+    expect(await label.evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(20);
   }
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/docs" } });
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-name')).toHaveText("payments-api");

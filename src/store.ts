@@ -11,11 +11,12 @@ import { responseIdentity } from "../extensions/copilot/input.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage } from "./store-protocol.js";
 import { favoriteKey, favoriteTargetSchema, favoritesSchema, type FavoriteTarget, type FavoriteChange } from "./favorites.js";
+import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "./inventory-aliases.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "favorites"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "favorites", "inventory_aliases"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -160,6 +161,7 @@ export class BridgeStore {
     for (const [table, expression] of [
       ["sessions", "length(body)"], ["session_annotations", "length(body)"],
       ["favorites", "length(body)"],
+      ["inventory_aliases", "length(body)"],
       ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
       ["browser_sessions", "length(session_hash)+length(credential_fingerprint)+length(expires_at)"],
     ]) {
@@ -174,6 +176,7 @@ export class BridgeStore {
       })),
       pendingBytes: this.pendingPayloadBytes(),
       favorites: this.favorites(),
+      aliases: this.aliases(),
     };
   }
 
@@ -217,6 +220,7 @@ export class BridgeStore {
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS inventory_aliases (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
     `);
     if (options.history !== false) this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
@@ -376,6 +380,22 @@ export class BridgeStore {
   annotations(): Record<string, SessionAnnotations> {
     return Object.fromEntries(this.db.prepare("SELECT session_id,body FROM session_annotations").all()
       .map(row => [String(row.session_id), sessionAnnotationsSchema.parse(JSON.parse(String(row.body)))]));
+  }
+
+  aliases(): InventoryAlias[] {
+    return inventoryAliasesSchema.parse(this.db.prepare("SELECT body FROM inventory_aliases ORDER BY key").all()
+      .map(row => JSON.parse(String(row.body))));
+  }
+
+  setAlias(value: InventoryAlias): InventoryAlias | undefined {
+    const parsed = inventoryAliasSchema.parse(value);
+    const key = inventoryAliasKey(parsed.target), next = inventoryAliasSchema.parse({ ...parsed, revision: parsed.revision + 1 });
+    const result = parsed.revision === 0
+      ? this.run("INSERT OR IGNORE INTO inventory_aliases(key,body,revision) VALUES (?,?,?)", key, JSON.stringify(next), next.revision)
+      : this.run("UPDATE inventory_aliases SET body=?, revision=? WHERE key=? AND revision=?", JSON.stringify(next), next.revision, key, parsed.revision);
+    if (Number(result.changes) !== 1) return undefined;
+    this.changed({ type: "sessions" });
+    return next;
   }
 
   favorites() {

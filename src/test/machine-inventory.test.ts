@@ -175,6 +175,7 @@ test("server restart retains zero-session machines offline without inventing a n
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
   assert.deepEqual(restored, {
     sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {}, favorites: { revision: 0, items: [] },
+    aliases: [], teamsConnections: [],
   });
 });
 
@@ -323,7 +324,7 @@ test("machine inventory retains API authentication and redacts credentials in re
   unauthorized.terminate();
   const { teams, ...empty } = await inventory(base);
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
-  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {}, favorites: { revision: 0, items: [] } });
+  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {}, favorites: { revision: 0, items: [] }, aliases: [], teamsConnections: [] });
 
   await daemon(context, base, machineId, [], `host-${TOKEN}`);
   const login = await fetch(`${base}/api/auth/login`, {

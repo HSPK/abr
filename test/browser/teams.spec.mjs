@@ -138,7 +138,7 @@ for (const width of [1440, 390, 320]) test(`Teams can connect a non-current acco
   expect(body).not.toHaveProperty("subscription");
   await expect(dialog.getByRole("status")).toHaveText("Connected");
   expect((await (await page.request.get("/api/teams")).json()).accountId).toBe(body.accountId);
-  await expect(other).toBeDisabled();
+  await expect(other).toBeEnabled();
   await expect(other).toBeChecked();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await open(page, DOCS, true);
@@ -285,20 +285,25 @@ test("Teams displays Azure login failures and rejects stale session confirmation
   await expect(dialog.getByRole("alert")).toContainText("az login");
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await control(request, "teams", { error: "" });
-  await open(page);
-  await control(request, "session", { id: DOCS, patch: { generation: "replaced", title: "Replaced session" } });
-  await expect(page.locator(`.session-card[data-session-id="${DOCS}"] .card-title`)).toHaveText("Replaced session");
+  await expect.poll(async () => (await (await page.request.get("/api/teams")).json()).status).toBe("connected");
+  await open(page, PAYMENTS);
+  await control(request, "session", { id: PAYMENTS, patch: { generation: "replaced", title: "Replaced session" } });
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("Replaced session");
   await dialog.getByRole("button", { name: "Connect Teams", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("changed");
-  expect((await control(request, "commands")).teamsSends).toHaveLength(0);
+  const activity = await control(request, "commands");
+  expect(activity.commands).toHaveLength(0);
+  expect(activity.teamsSends).toHaveLength(1);
 });
 
 test("another browser changing the Teams target invalidates an older confirmation", async ({ page, request }) => {
   await login(page, request);
   await open(page);
-  const before = await (await page.request.get("/api/teams")).json();
+  const accounts = (await (await page.request.get("/api/teams/accounts")).json()).accounts;
+  const selected = accounts.find(account => account.current).id;
+  const before = await (await page.request.get(`/api/teams?accountId=${selected}`)).json();
   const reply = await page.request.post("/api/teams", { headers: { origin: new URL(page.url()).origin }, data: { action: "connect", id: crypto.randomUUID(),
-    expectedRevision: before.revision, sessionId: PAYMENTS, generation: "generation-1" } });
+    expectedRevision: before.revision, sessionId: PAYMENTS, generation: "generation-1", accountId: selected } });
   expect(reply.ok()).toBe(true);
   const dialog = page.locator("#teams-dialog");
   await expect(dialog.getByRole("alert")).toContainText("connection changed");

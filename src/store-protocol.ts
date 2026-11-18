@@ -2,6 +2,7 @@ import type { BridgeStore, BrowserSession, StoredCommand } from "./store.js";
 import type { Session, Machine, SessionAnnotations, Command, CommandResult } from "./protocol.js";
 import type { ConnectionDelivery } from "./connection-delivery.js";
 import type { Favorites, FavoriteTarget, FavoriteChange } from "./favorites.js";
+import type { InventoryAlias } from "./inventory-aliases.js";
 
 export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
 export interface RealtimeSnapshot {
@@ -11,11 +12,13 @@ export interface RealtimeSnapshot {
   browserSessions: BrowserSession[];
   pendingBytes: number;
   favorites: Favorites;
+  aliases: InventoryAlias[];
 }
 export type MetadataChange = { kind: "session"; value: Session } | { kind: "machine"; value: Machine };
 export interface CommandClaim { created: boolean; result: CommandResult }
 export interface ResultPage { results: CommandResult[]; next?: string }
 export interface StoreCalls {
+  setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
   command: { args: [id: string]; result: StoredCommand | undefined };
   claimCommand: { args: [command: Command, result: CommandResult]; result: CommandClaim };
@@ -36,8 +39,8 @@ export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "machines" |
-  "onChange" | "notifyHistoryChanged" | "notifyHistory" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites"> & {
+  "onChange" | "notifyHistoryChanged" | "notifyHistory" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases"> & {
   [K in "command" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
-    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite"]:
+    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

@@ -146,7 +146,7 @@ async function fixture(context: TestContext) {
         const query = teamsControlSchema.parse(await input());
         assert.equal(query.expectedRevision, teams.revision);
         teams = { status: query.action === "connect" ? "connecting" : "disconnected", revision: randomUUID(), sequence: teams.sequence + 1,
-          serverHost: "fixture", busy: false, operationId: query.id,
+          serverHost: "fixture", busy: false, operationId: query.id, accountId: query.accountId ?? teams.accountId,
           ...(query.action === "connect" ? { sessionId: query.sessionId, generation: query.generation, accountId: query.accountId } : {}) };
         send(teams); return;
       }
@@ -372,8 +372,8 @@ test("Teams control uses exact session generation, selected account and connecti
   assert.equal(JSON.parse(await f.cli("conn", "teams", "accounts", "--json")).accounts[0].id, f.accountId);
   const result = JSON.parse(await f.cli("conn", "teams", "connect", f.session.nativeSessionId, "--account", f.accountId, "--json"));
   assert.equal(result.status, "connecting"); assert.equal(result.generation, f.session.generation); assert.equal(result.accountId, f.accountId);
-  assert.match(await f.cli("conn", "teams", "status"), /connecting/);
-  assert.match(await f.cli("conn", "teams", "disconnect"), /disconnected/);
+  assert.match(await f.cli("conn", "teams", "status", "--account", f.accountId), /connecting/);
+  assert.match(await f.cli("conn", "teams", "disconnect", "--account", f.accountId), /disconnected/);
   await assert.rejects(f.cli("conn", "teams", "disconnect"), /no connected session/);
   await assert.rejects(f.cli("conn", "teams", "connect", f.session.nativeSessionId, "--account", "bad"), /Invalid/);
 });

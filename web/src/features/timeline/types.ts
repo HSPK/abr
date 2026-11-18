@@ -166,6 +166,7 @@ export interface TimelineState {
   currentUser: UserMessageItem | null;
   latestUserSequence: number;
   historySequence: number | undefined;
+  historyNavigation: boolean;
   historyDirection: Direction | null;
   historyRevision: number;
   historyLatency: number;

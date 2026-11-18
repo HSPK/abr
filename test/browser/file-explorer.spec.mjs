@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
-import { newMachineTab, openMachine } from "./panels.mjs";
+import { expectDividerCentered, newMachineTab, openMachine } from "./panels.mjs";
 
 async function login(page) {
   await page.goto("/");
@@ -111,7 +111,14 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   await expect(page.getByRole("treeitem", { name: "note.txt", exact: true })).toBeVisible();
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");
-  await expect(page.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
+  const source = page.getByRole("textbox", { name: "File source" });
+  await expect(source).toHaveAttribute("aria-readonly", "true");
+  const original = await source.textContent();
+  await source.click();
+  await source.press("End");
+  await source.press("Backspace");
+  await source.press("x");
+  await expect(source).toHaveText(original);
   await expect(page.locator(".file-document-footer")).toContainText("Read-only");
   await expect(page.getByRole("button", { name: "Reload file" })).toBeVisible();
   const footerBelowSource = await page.evaluate(() => {
@@ -128,7 +135,7 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   await expect(page.locator(".file-search-hit")).toContainText("1234");
   await page.locator(".file-search-hit").click();
   await expect(page.locator(".cm-activeLine")).toContainText("rg-target-needle");
-  await expect(page.locator(".cm-activeLineGutter")).toHaveText("1234");
+  await expect(page.locator(".cm-lineNumbers .cm-activeLineGutter")).toHaveText("1234");
   await page.screenshot({ path: info.outputPath("tree-rg-source.png"), fullPage: true });
   await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
   expect(await page.evaluate(() => window.__styleViolations)).toEqual([]);
@@ -283,6 +290,9 @@ test("file tree and machine inventory resize independently with pointer and keyb
   const machine = page.getByRole("separator", { name: "Resize machine list", exact: true });
   const tree = page.getByRole("separator", { name: "Resize file tree", exact: true });
   const sidebar = page.locator("#machine-panel"), explorer = page.getByRole("complementary", { name: "Explorer sidebar" });
+  const preview = page.locator(".file-preview-pane:visible");
+  await expectDividerCentered(machine, sidebar, page.locator("#machine-detail"));
+  await expectDividerCentered(tree, explorer, preview);
   const machineWidth = (await sidebar.boundingBox()).width, treeWidth = (await explorer.boundingBox()).width;
   await machine.focus(); await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(async () => (await sidebar.boundingBox()).width).toBe(machineWidth + 50);
@@ -294,6 +304,8 @@ test("file tree and machine inventory resize independently with pointer and keyb
   expect((await sidebar.boundingBox()).width).toBe(machineWidth + 50);
   await tree.focus(); await page.keyboard.press("ArrowLeft");
   await expect.poll(async () => (await explorer.boundingBox()).width).toBe(treeWidth + 50);
+  await expectDividerCentered(machine, sidebar, page.locator("#machine-detail"));
+  await expectDividerCentered(tree, explorer, preview);
   await page.getByRole("treeitem", { name: "src", exact: true }).click();
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");

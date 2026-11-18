@@ -15,9 +15,10 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
   const teams = connections.command("teams").description("Teams connection");
   for (const operation of ["status", "accounts"] as const) {
     teams.command(operation).description(operation === "status" ? "Show Teams connection" : "List available Azure accounts")
+      .option("--account <id>", "Exact account ID from accounts")
       .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
-        const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>(), client = await clientFor(options);
-        display("Teams", operation === "status" ? await client.teamsStatus() : await client.teamsAccounts(), options.json);
+        const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>(), client = await clientFor(options);
+        display("Teams", operation === "status" ? await client.teamsStatus(options.account) : await client.teamsAccounts(), options.json);
       });
   }
   teams.command("connect").description("Connect Teams to an exact session and optional Azure account")
@@ -31,17 +32,19 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
       if (result.status === "error") process.exitCode = 1;
     });
   teams.command("disconnect").description("Disconnect the current revision-bound Teams connection")
+    .option("--account <id>", "Exact account ID from accounts")
     .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
-      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
-      const result = await (await clientFor(options)).teamsControl("disconnect");
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
+      const result = await (await clientFor(options)).teamsControl("disconnect", undefined, options.account);
       display("Teams connection receipt", result, options.json);
       if (result.status === "error") process.exitCode = 1;
     });
   teams.command("check").description("Check Teams connection, Azure account and service without sending messages")
+    .option("--account <id>", "Exact account ID from accounts")
     .option("--json", "Output JSON")
     .action(async (_options, command: CliCommand) => {
-      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
-      const result = await (await clientFor(options)).teamsCheck();
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
+      const result = await (await clientFor(options)).teamsCheck(options.account);
       const current = result.connection.accountId
         ? result.accounts.accounts.find(account => account.id === result.connection.accountId)
         : result.accounts.accounts.find(account => account.current);
@@ -61,11 +64,12 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
     });
   teams.command("send").description("Send a new text message directly to the connected Teams chat")
     .argument("<message>", "Message text (up to 8,192 characters)")
+    .option("--account <id>", "Exact account ID from accounts")
     .option("--json", "Output JSON")
     .action(async (text: string, _options, command: CliCommand) => {
       if (!text.trim() || text.length > 8192) throw new Error("Enter a Teams message between 1 and 8,192 characters");
-      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean }>();
-      const result = await (await clientFor(options)).teamsSend(text);
+      const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
+      const result = await (await clientFor(options)).teamsSend(text, options.account);
       if (options.json) printJson(result);
       else printFields("Teams delivery", [
         ["Status", result.status], ["Message", result.id],

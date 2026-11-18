@@ -1,0 +1,43 @@
+#connections-page.connections-page { display: grid; grid-template-columns: var(--connection-sidebar-width, 268px) minmax(0, 1fr); gap: var(--canvas-gap); padding: 0; border: 0; background: transparent; box-shadow: none; overflow: visible; }
+.connections-page .ui-icon { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.connections-sidebar-shell { position: relative; display: flex; min-height: 0; min-width: 0; }
+.connections-sidebar { flex: 1; min-width: 0; overflow: hidden; }
+.connection-group-heading { margin: 0; padding: 6px 9px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
+.connection-list { display: grid; gap: 2px; }
+.connection-detail { grid-column: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); overflow: hidden; }
+.connection-empty { flex: 1; display: grid; place-items: center; padding: 24px; }
+.connection-content { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.connection-account-heading { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; min-height: 54px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 13px; font-weight: 500; }
+.connection-account-heading .connection-back { display: none; }
+.connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.connection-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.connection-state[data-state="connected"] .connection-state-dot { background: var(--connected); }
+.connection-state[data-state="connecting"] .connection-state-dot { background: light-dark(#2563eb, #60a5fa); }
+.connection-state[data-state="error"] .connection-state-dot { background: light-dark(#dc2626, #f87171); }
+.connections-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+.connections-content > * { max-width: 636px; }
+.connection-target { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: start; gap: 16px; font-size: 12px; }
+.connection-target > label { padding-top: 9px; color: var(--muted); }
+.connection-session-setting { display: grid; gap: 10px; min-width: 0; }
+.connection-session-setting > p { margin: 0; }
+.connection-bound-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
+.connection-bound-target > span { color: var(--muted); }
+.connection-bound-target strong { min-width: 0; font-weight: 400; }
+.connection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.connection-error { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.connection-metadata { display: grid; gap: 0; margin: 20px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
+.connection-metadata > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; padding: 7px 0; }
+.connection-metadata dt { color: var(--muted); }
+.connection-metadata dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.connection-metadata code { min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
+#connections-page[data-compact="true"] { grid-template-columns: minmax(0, 1fr); }
+#connections-page[data-compact="true"] .connection-detail { grid-column: 1; }
+#connections-page[data-compact="true"][data-detail="true"] .connections-sidebar-shell,
+#connections-page[data-compact="true"][data-detail="false"] .connection-detail { display: none; }
+#connections-page[data-compact="true"] .connection-back { display: inline-flex; flex: 0 0 auto; width: 32px; height: 32px; min-height: 32px; padding: 6px; }
+#connections-page[data-compact="true"] .connection-account-heading { padding-inline: 8px; }
+#connections-page[data-compact="true"] .connections-content { padding: 16px; }
+#connections-page[data-compact="true"] .connection-target { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#connections-page[data-compact="true"] .connection-target > label { padding-top: 0; }
+#connections-page[data-compact="true"] .connection-metadata > div { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }

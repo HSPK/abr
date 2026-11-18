@@ -30,13 +30,14 @@ test("connection CLI checks without sending and sends exact text directly to the
       if (![config.server.token, otherToken].some(token => request.headers.authorization === `Bearer ${token}`)) {
         response.writeHead(401).end(JSON.stringify({ error: "Unauthorized" })); return;
       }
-      if (request.method === "GET" && request.url === "/api/teams/check") {
+      const url = new URL(request.url!, "http://localhost");
+      if (request.method === "GET" && url.pathname === "/api/teams/check") {
         response.end(JSON.stringify({ connector: "teams", connection, service: health, accounts: {
           status: "user", accounts: [{ name: "person@example.com", type: "user", current: true },
             { id: "d".repeat(64), name: "selected@example.com", type: "user", current: false }],
         } })); return;
       }
-      if (request.method === "GET" && request.url === "/api/teams") {
+      if (request.method === "GET" && url.pathname === "/api/teams") {
         response.end(JSON.stringify(connection));
         if (changeTarget) { connection.revision = randomUUID(); changeTarget = false; }
         return;
@@ -79,13 +80,16 @@ test("connection CLI checks without sending and sends exact text directly to the
   const selectedCheck = await cli("conn", "teams", "check");
   assert.match(selectedCheck, /Account\s+selected@example.com \(user\)/);
   assert.doesNotMatch(selectedCheck, /person@example.com/);
+  assert.match(await cli("conn", "teams", "check", "--account", connection.accountId), /Account\s+selected@example.com/);
+  assert.equal(paths.at(-1), `/api/teams/check?accountId=${connection.accountId}`);
   const text = "/help\nThis is a Teams message, not a Copilot prompt.";
-  const receipt = JSON.parse(await cli("conn", "teams", "send", text, "--json"));
+  const receipt = JSON.parse(await cli("conn", "teams", "send", text, "--account", connection.accountId, "--json"));
   assert.equal(receipt.status, "sent");
   assert.equal(messages[0]?.text, text);
   assert.equal(messages[0]?.sessionId, connection.sessionId);
   assert.equal(messages[0]?.generation, connection.generation);
   assert.equal(messages[0]?.expectedRevision, connection.revision);
+  assert.equal(messages[0]?.accountId, connection.accountId);
   assert.ok(messages[0]?.id);
   assert.match(await cli("conn", "teams", "send", "Hello Teams"), /Teams delivery\n\s+Status\s+sent/);
   assert.equal(messages.length, 2);
@@ -127,7 +131,7 @@ test("connection CLI checks without sending and sends exact text directly to the
   httpError = false; wrongReceipt = true; outcome = "sent";
   await assert.rejects(cli("conn", "teams", "send", "Bad receipt"), /does not match/);
   assert.equal(messages.length, 7);
-  assert.ok(paths.every(path => ["/api/teams", "/api/teams/check", "/api/teams/send"].includes(path)));
+  assert.ok(paths.every(path => ["/api/teams", "/api/teams/check", "/api/teams/send"].includes(new URL(path, "http://localhost").pathname)));
 });
 
 test("connection command groups expose explicit Teams operations and reject local daemon connections", async () => {

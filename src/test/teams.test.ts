@@ -67,24 +67,35 @@ async function fixture(t: TestContext) {
       oldestCursor: selected[0]?.sequence ?? null, highWatermark: available.at(-1)?.sequence ?? 0,
       hasEarlier: false, hasMore: !query.options.tail && selected.length < matching.length } };
   };
-  const connector = new TeamsConnector({ home, store, transport: () => transport, changed: () => {}, intervalMs: 5, historyRead: read,
-    submit: async command => {
-      commands.push(command);
-      const messageId = `native-${command.id}`;
-      const result: CommandResult = { commandId: command.id, sessionId: command.sessionId, generation: command.generation,
-        status: outcome, ...(outcome === "accepted" ? { messageId } : {}) };
-      store.addCommand(command, result);
-      onSubmit?.(command, messageId);
-      return result;
-    } });
-  t.after(async () => { await connector.close(); store.close(); await rm(home, { recursive: true, force: true }); });
+  const connectors: TeamsConnector[] = [];
+  const services: (() => Promise<void>)[] = [];
+  const createConnector = (historyRead = read) => {
+    const connector = new TeamsConnector({ home, store, transport: () => transport, changed: () => {}, intervalMs: 5, historyRead,
+      submit: async command => {
+        commands.push(command);
+        const messageId = `native-${command.id}`;
+        const result: CommandResult = { commandId: command.id, sessionId: command.sessionId, generation: command.generation,
+          status: outcome, ...(outcome === "accepted" ? { messageId } : {}) };
+        store.addCommand(command, result);
+        onSubmit?.(command, messageId);
+        return result;
+      } });
+    connectors.push(connector);
+    return connector;
+  };
+  const connector = createConnector();
+  t.after(async () => {
+    for (const close of services) await close();
+    await Promise.all(connectors.map(item => item.close()));
+    store.close(); await rm(home, { recursive: true, force: true });
+  });
   const emit = (target: Session, type: string, data: Record<string, unknown>, id = randomUUID() as string) => {
     events.push({ sequence: events.length + 1, event: { id, sessionId: target.id, generation: target.generation,
       timestamp: new Date().toISOString(), type, data } });
   };
   const connect = (target = sessions[0]!) => connector.control({ action: "connect", id: randomUUID(),
     expectedRevision: connector.status().revision, sessionId: target.id, generation: target.generation });
-  return { home, store, sessions, transport, commands, connector, read, events, emit, connect,
+  return { home, store, sessions, transport, commands, connector, createConnector, services, read, events, emit, connect,
     outcome: (value: CommandResult["status"]) => { outcome = value; },
     onSubmit: (callback: (command: Command, messageId: string) => void) => { onSubmit = callback; } };
 }
@@ -110,6 +121,7 @@ test("Teams forwards one exact prompt and only its public native answer, keeping
     kind: "prompt", text: "PROMPT_BODY", mode: "immediate" });
   assert.doesNotMatch(JSON.stringify(f.transport.sends), /CHILD_PRIVATE|REASONING_PRIVATE|TOOL_PRIVATE|PRIVATE_REASONING/);
   assert.equal(f.transport.sends.at(-1)?.activityId, "activity-one");
+  await f.connector.close();
   const file = join(f.home, "teams-state.json");
   assert.doesNotMatch(await readFile(file, "utf8"), /PROMPT_BODY|PUBLIC_ANSWER|STALE_INPUT/);
   assert.equal((await stat(file)).mode & 0o777, 0o600);
@@ -165,17 +177,27 @@ test("switching targets stops old reply forwarding, discards old input and prese
   assert.doesNotMatch(JSON.stringify(f.transport.sends.slice(before)), /OLD_ANSWER/);
 });
 
-test("Teams rejects stale connection revisions and generations and stops on a replaced binding", async t => {
+test("Teams rejects stale controls, waits offline, and resumes only the original session's live generation", async t => {
   const f = await fixture(t), first = f.sessions[0]!;
   const previous = f.connector.status().revision;
-  f.connect(); await until(() => f.connector.status().status === "connected");
-  assert.throws(() => f.connector.control({ action: "disconnect", id: randomUUID(), expectedRevision: previous, sessionId: first.id }), /changed/);
-  assert.throws(() => f.connect({ ...first, generation: "wrong" }), /changed/);
-  f.store.putSession({ ...first, generation: "replacement" });
-  assert.equal(f.connector.status().status, "error");
-  f.transport.inbox.push({ cursor: "001", text: "Do not send" });
+  await f.connect(); await until(() => f.connector.status().status === "connected");
+  await assert.rejects(f.connector.control({ action: "disconnect", id: randomUUID(), expectedRevision: previous, sessionId: first.id }), /changed/);
+  await assert.rejects(f.connect({ ...first, generation: "wrong" }), /changed/);
+  const connected = f.connector.status();
+  f.store.putSession({ ...first, connected: false });
+  assert.equal(f.connector.status().status, "connecting");
+  assert.match(f.connector.status().error!, /waiting.*original session/i);
+  f.transport.inbox.push({ cursor: "001", text: "Resume on the same session" });
+  f.store.putSession({ ...f.sessions[1]!, generation: "other-generation" });
   await delay(40);
   assert.equal(f.commands.length, 0);
+  f.outcome("delivery_unknown");
+  f.store.putSession({ ...first, generation: "replacement" });
+  await until(() => f.commands.length === 1);
+  assert.equal(f.commands[0]!.sessionId, first.id);
+  assert.equal(f.commands[0]!.generation, "replacement");
+  assert.notEqual(f.connector.status().revision, connected.revision);
+  assert.equal(f.transport.sends.filter(item => item.text.startsWith("Connected to")).length, 1);
 });
 
 test("missing Azure login is a connection error, not a connected empty success", async t => {
@@ -260,7 +282,7 @@ test("switching Teams targets cannot redirect an in-flight manual send", async t
     sessionId: target.id, generation: target.generation, text: "Manual message" };
   const result = f.connector.send(query);
   await until(() => entered);
-  f.connect(f.sessions[1]);
+  await f.connect(f.sessions[1]);
   assert.equal((await result).status, "delivery_unknown");
   await until(() => f.connector.status().status === "connected");
   assert.equal(f.connector.status().sessionId, f.sessions[1]!.id);
@@ -268,7 +290,7 @@ test("switching Teams targets cannot redirect an in-flight manual send", async t
   assert.equal(f.transport.sends.some(item => item.text === "Manual message"), false);
 });
 
-test("server restart stays disconnected and a changed Azure account never acknowledges the previous account's rows", async t => {
+test("restoring a changed Azure identity pauses without polling until the original account returns", async t => {
   const f = await fixture(t), target = f.sessions[0]!;
   f.connect(); await until(() => f.connector.status().status === "connected");
   await f.connector.close();
@@ -282,15 +304,104 @@ test("server restart stays disconnected and a changed Azure account never acknow
   const next = new TeamsConnector({ home: f.home, store: f.store, transport: () => f.transport, historyRead: f.read,
     changed: () => {}, intervalMs: 5, submit: async () => assert.fail("Old input was replayed") });
   try {
-    assert.equal(next.status().status, "disconnected");
+    await next.restore();
+    await until(() => next.status().status === "error");
+    assert.match(next.status().error!, /account identity/);
+    assert.equal(next.status().sessionId, target.id);
     assert.equal(f.transport.registrations.length, 1);
-    next.control({ action: "connect", id: randomUUID(), expectedRevision: next.status().revision,
-      sessionId: target.id, generation: target.generation });
+    assert.deepEqual(acks, []);
+    f.transport.identity = async () => ({ oid, tenant });
+    f.transport.inbox = [];
     await until(() => next.status().status === "connected");
-    assert.deepEqual(acks[0], []);
+    assert.deepEqual(acks[0], ["old-account-row"]);
     assert.equal(f.transport.registrations[0], f.transport.registrations[1]);
+    assert.equal(f.transport.sends.length, 1, "Restoring must not resend its announcement");
     assert.equal(f.commands.length, 0);
   } finally { await next.close(); }
+});
+
+test("restart before durable admission preserves the inbox cursor and processes unsent input once", async t => {
+  const f = await fixture(t), target = f.sessions[0]!;
+  await f.connector.close();
+  let reading = false, release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const interrupted = f.createConnector(async (...args) => { reading = true; await paused; return f.read(...args); });
+  try {
+    await interrupted.control({ action: "connect", id: randomUUID(), expectedRevision: interrupted.status().revision,
+      sessionId: target.id, generation: target.generation });
+    await until(() => interrupted.status().status === "connected");
+    f.transport.inbox.push({ cursor: "001", text: "INPUT_NOT_YET_SUBMITTED" });
+    await until(() => reading);
+    await interrupted.close();
+    const state = await new TeamsStateFile(f.home).read();
+    assert.equal(state.cursor, "", "An unclaimed message must remain available after restarting");
+    assert.deepEqual(state.ack, []);
+    assert.equal(f.commands.length, 0);
+    f.outcome("delivery_unknown");
+    const restored = f.createConnector();
+    await restored.restore();
+    await until(() => f.transport.sends.some(item => item.text.includes("Delivery unconfirmed")));
+    assert.equal(f.commands.length, 1);
+    assert.equal(f.commands[0]!.kind === "prompt" && f.commands[0]!.text, "INPUT_NOT_YET_SUBMITTED");
+    assert.equal(f.transport.sends.filter(item => item.text.startsWith("Connected to")).length, 1);
+  } finally { release(); }
+});
+
+test("recovery waits through a transient pre-delivery history failure without dropping new input", async t => {
+  const f = await fixture(t);
+  await f.connect();
+  await until(() => f.connector.status().status === "connected");
+  await f.connector.close();
+  let unavailable = true, attempts = 0;
+  const restored = f.createConnector(async (...args) => {
+    attempts++;
+    if (unavailable) throw new HistorySourceError("Fixture reader is starting", 504, "history_unavailable");
+    return f.read(...args);
+  });
+  f.transport.inbox.push({ cursor: "001", text: "NEW_OFFLINE_INPUT" });
+  await restored.restore();
+  await until(() => attempts > 0);
+  await until(() => restored.status().status === "error");
+  assert.match(restored.status().error!, /waiting.*history/i);
+  assert.equal(f.commands.length, 0);
+  assert.equal((await new TeamsStateFile(f.home).read()).cursor, "");
+  unavailable = false;
+  f.outcome("delivery_unknown");
+  await until(() => f.transport.sends.some(item => item.text.includes("Delivery unconfirmed")));
+  assert.equal(f.commands.length, 1);
+  assert.equal(f.commands[0]!.kind === "prompt" && f.commands[0]!.text, "NEW_OFFLINE_INPUT");
+  assert.equal(f.transport.sends.filter(item => item.text.startsWith("Connected to")).length, 1);
+});
+
+test("restart after a durable command claim never replays it and continues with new offline input", async t => {
+  for (const outcome of ["queued", "accepted", "rejected", "delivery_unknown"] as const) {
+    await t.test(outcome, async t => {
+      const f = await fixture(t);
+      f.outcome(outcome);
+      f.onSubmit(command => {
+        if (command.kind === "prompt" && command.text === "ALREADY_CLAIMED") void f.connector.close();
+      });
+      await f.connect();
+      await until(() => f.connector.status().status === "connected");
+      f.transport.inbox.push({ cursor: "001", text: "ALREADY_CLAIMED" });
+      await until(() => f.commands.length === 1);
+      await f.connector.close();
+      const original = f.commands[0]!;
+      assert.equal(f.store.command(original.id)?.result.status, outcome);
+      const state = await new TeamsStateFile(f.home).read();
+      assert.equal(state.cursor, "", "Abort before the checkpoint leaves redelivery to the durable command guard");
+      f.transport.inbox.push({ cursor: "002", text: "NEW_DURING_DOWNTIME" });
+      f.outcome("delivery_unknown");
+      const restored = f.createConnector();
+      await restored.restore();
+      await until(() => f.transport.sends.some(item => item.text.includes("Delivery unconfirmed")));
+      assert.equal(f.commands.length, 2);
+      assert.deepEqual(f.commands.map(command => command.kind === "prompt" && command.text), ["ALREADY_CLAIMED", "NEW_DURING_DOWNTIME"]);
+      assert.equal(f.store.command(original.id)?.result.status, outcome, "Recovery cannot invent a delivery or completion receipt");
+      assert.equal(f.transport.sends.filter(item => item.text.startsWith("Connected to")).length, 1);
+      assert.doesNotMatch(await readFile(join(f.home, "teams-state.json"), "utf8"), /ALREADY_CLAIMED|NEW_DURING_DOWNTIME/);
+    });
+  }
 });
 
 test("Teams reply tracking stops at another root input rather than leaking its answer", async t => {
@@ -670,7 +781,7 @@ test("connector routes connection and health checks through the explicit account
   const connector = new TeamsConnector({ home: f.home, store: f.store, accounts, historyRead: f.read,
     transport: account => { used.push(account); return f.transport; },
     submit: () => assert.fail("Connecting must not send a model prompt"), changed: () => {}, intervalMs: 5 });
-  t.after(async () => { await connector.close(); accounts.close(); });
+  f.services.push(async () => { await connector.close(); accounts.close(); });
   const target = f.sessions[0]!;
   const query = { action: "connect" as const, id: randomUUID(), expectedRevision: connector.status().revision,
     sessionId: target.id, generation: target.generation, accountId: selectedId };
@@ -678,7 +789,7 @@ test("connector routes connection and health checks through the explicit account
   await until(() => connector.status().status === "connected");
   assert.equal(connector.status().accountId, selectedId);
   assert.equal(used[0]?.name, "other@example.com");
-  assert.throws(() => connector.control({ ...query, accountId: "e".repeat(64) }), /reused/);
+  await assert.rejects(connector.control({ ...query, accountId: "e".repeat(64) }), /reused/);
   source = source.map(item => ({ ...item, current: !item.current }));
   assert.equal((await connector.health()).accountMatches, true);
   assert.equal(used[1]?.id, selectedId);

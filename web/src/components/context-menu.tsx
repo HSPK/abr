@@ -60,7 +60,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (action === "fork") deferredAction = { action, target: captured };
+    if (action === "fork" || action === "project-alias" || action === "machine-alias") deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
@@ -128,7 +128,12 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy workspace path</ContextMenu.Item>
         </Show>
         <Show when={context()?.kind === "project"}>
+          <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="machines" />Set machine alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>
+        </Show>
+        <Show when={context()?.kind === "machine"}>
+          <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="edit" />Set machine alias</ContextMenu.Item>
         </Show>
         <Show when={context()?.kind === "workspace"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("notifications")}><Icon name="notifications" />Notifications</ContextMenu.Item>

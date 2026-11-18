@@ -129,7 +129,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .machine-copy { min-width: 64px; }
 .machines-table .machine-actions { text-align: right; }
 .session-panel { position: relative; min-width: 0; min-height: 0; display: flex; background: var(--panel); border-right: 1px solid var(--line); }
-.sidebar-resize { position: absolute; top: 0; bottom: 0; right: calc(-1 * var(--canvas-gap)); width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 35; }
+.sidebar-resize { position: absolute; top: 0; bottom: 0; right: calc(-1px - var(--canvas-gap)); width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 35; }
 .sidebar-resize::after { content: ""; position: absolute; top: calc(50% - 12px); left: calc(50% - 1.5px); width: 3px; height: 24px; border-radius: 999px; background: transparent; }
 .sidebar-resize:hover::after, .sidebar-resize:focus-visible::after { background: var(--muted); }
 .sidebar-resizing, .sidebar-resizing * { cursor: col-resize !important; user-select: none; }
@@ -339,11 +339,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .code-block code, .terminal-content { font: 12px/1.6 var(--mono); white-space: pre; }
 .copy-button { color: var(--muted); background: transparent; border: 0; border-radius: var(--radius); padding: 3px 6px; font-size: 10px; }
 .copy-button:hover { background: var(--hover); color: var(--text); }
-.activity-entry { width: 100%; margin: 0 0 10px; padding-block: 9px; padding-inline: var(--message-inset-start, 16px) var(--message-inset-end, 46px); border: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: 12px; }
-.activity-entry summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
-.activity-entry time { margin-left: auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
-.activity-entry pre { margin: 9px 0 0; white-space: pre-wrap; font: 11px/1.6 var(--mono); color: var(--muted); }
-.tool-call { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; }
+.tool-call { display: flex; align-items: center; gap: 6px; width: 100%; margin: 0 0 10px; padding: 0; border: 0; background: transparent; font-size: 12px; }
 .message-running { grid-column: 2; display: flex; height: 18px; }
 .running-mark { position: relative; display: inline-flex; flex: 0 0 18px; width: 18px; height: 18px; margin-inline-start: 6px; color: light-dark(#23854d, #60ba82); }
 .running-mark > span { position: absolute; inset: 2px; border-radius: 50%; background: conic-gradient(transparent, color-mix(in srgb, currentColor 15%, transparent) 55%, currentColor); mask: radial-gradient(transparent 45%, #000 50%); animation: running-orbit 1.2s linear infinite; }

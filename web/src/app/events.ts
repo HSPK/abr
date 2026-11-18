@@ -211,6 +211,6 @@ export function bindEvents(context: EventContext) {
 
   function pageFor(element: HTMLElement): Page {
   const page = element.dataset.page;
-  if (page === "sessions" || page === "machines" || page === "notifications") return page;
+  if (page === "sessions" || page === "machines" || page === "notifications" || page === "connections") return page;
   throw new Error("Invalid navigation page");
 }

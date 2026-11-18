@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanText, filterSessions, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
+import { cleanText, filterSessions, filterMachines, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
 import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
@@ -50,6 +50,24 @@ test("project groups trim only shared directory segments and retain machine iden
   assert.deepEqual(hosts.map(group => group.label), ["rl-bridge", "rl-bridge"]);
   const drives = [...groupSessionProjects([session("c", { cwd: "C:\\work\\repo" }), session("d", { cwd: "D:\\work\\repo" })]).values()];
   assert.deepEqual(drives.map(group => group.label), ["C:/work/repo", "D:/work/repo"]);
+});
+
+test("project aliases preserve exact grouping and sorting while search accepts aliases and original identities", () => {
+  const first = session("first", { projectAlias: "Build <box>", machineName: "Desk" });
+  const same = session("same", { cwd: first.cwd + "/", projectAlias: first.projectAlias });
+  const other = session("other", { machineId: "machine-b", projectAlias: "Review" });
+  const groups = [...groupSessionProjects([first, same, other]).values()];
+  assert.deepEqual(groups.map(group => group.label), ["Build <box>", "Review"]);
+  assert.equal(groups[0].path, first.cwd);
+  assert.deepEqual(groups[0].sessions, [first, same]);
+  const machine = { id: first.machineId, hostname: "long-original-host", alias: "Desk", connected: true };
+  const inventory = new SessionInventory([first, other], [machine]);
+  for (const query of ["Build <box>", "Desk", "long-original-host"]) {
+    assert.deepEqual(inventory.filter({ query }).map(item => item.id), ["first"]);
+  }
+  assert.equal(inventory.filter({ query: "/workspace/payments" }).length, 2);
+  for (const query of ["Desk", "long-original-host", "machine-a"]) assert.deepEqual(filterMachines([machine], { query }), [machine]);
+  assert.equal(first.cwd, "/workspace/payments");
 });
 
 test("session indicators distinguish activity and drafts while prioritizing human intervention", () => {

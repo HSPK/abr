@@ -4,6 +4,8 @@ import { MessageRecovery } from "../../web/src/features/timeline/message-recover
 import { BoundedCache, OrderedWindow } from "../../web/src/features/timeline/state.ts";
 import { Outbox } from "../../web/src/features/timeline/outbox.ts";
 import { loadHistory } from "../../web/src/features/timeline/history.ts";
+import { ReadingView } from "../../web/src/features/timeline/reading-view.ts";
+import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
 
 function fixture(context, request) {
   const event = { id: "reply", sessionId: "session", generation: "native:epoch", type: "assistant.message",
@@ -14,7 +16,8 @@ function fixture(context, request) {
     visible: true, booted: true, mainTail: true, activeSequence: null, pendingJump: null, version: 1,
     historyEpoch: "epoch", sourceUnavailable: false, rangedHistory: true,
     outbox: new Outbox(), publication: { active: false },
-    pendingDetails: new Map(), fullEvents: new BoundedCache(10), window: new OrderedWindow(80), live: new OrderedWindow(80),
+    pendingDetails: new Map(), fullEvents: new BoundedCache(10), historyPages: new BoundedCache(10),
+    window: new OrderedWindow(80), live: new OrderedWindow(80),
     list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item], following: true },
     ui: { "history-source-message": {}, "history-source-notice": { hidden: true } },
     active(version) { return this.version === version; },
@@ -36,6 +39,8 @@ function fixture(context, request) {
     onError: error => errors.push(error),
   };
   const recovery = new MessageRecovery(t);
+  t.reading = new ReadingView(t);
+  t.publication = new TimelinePublication(() => {});
   context.after(() => recovery.clear());
   const full = { sequence: 50, historyEpoch: "epoch", event: { ...event, data: { content: "Full native reply", phase: "final_answer" } } };
   return { t, item, recovery, full, reads, errors, windows, flush: async () => { while (tasks.length) await tasks.shift()(); } };
@@ -47,6 +52,7 @@ test("lazy body recovery retries network reads, coalesces requests and never tou
     if (++calls === 1) throw { kind: "network" };
     return f.full;
   });
+  f.t.rangedHistory = false;
   f.recovery.visible(f.item); f.recovery.visible(f.item);
   await f.flush();
   const failed = f.t.fullEvents.peek("reply");
@@ -80,7 +86,7 @@ test("a missing lastResponse outside the tail loads a contiguous reading window 
   assert.equal(f.windows.length, 1);
   assert.equal(f.windows[0].sequence, 50);
   assert.equal(f.windows[0].options.follow, false);
-  assert.deepEqual(f.windows[0].options.readingAnchor, { key: "event:reply", offset: 0 });
+  assert.equal(f.windows[0].options.readingAnchor, undefined, "A background read does not select the reply's first line");
   assert.equal(f.t.live.entries.length, 0);
   assert.equal(f.t.window.entries[0].event.id, "reply");
   f.t.mainTail = true;
@@ -144,7 +150,7 @@ test("scroll intent pauses recovery even before the controller's scroll callback
   assert.equal(f.windows.length, 0);
 });
 
-for (const outcome of ["follow", "scrolled", "published", "failed"]) test(`a delayed recovery page respects the current viewport: ${outcome}`, async context => {
+for (const outcome of ["follow", "scrolled", "published", "superseded", "failed"]) test(`a delayed recovery page respects the current viewport: ${outcome}`, async context => {
   let resolve, reject;
   const f = fixture(context, () => new Promise((done, fail) => { resolve = done; reject = fail; }));
   const before = { sequence: 40, event: { ...f.item.event, id: "before-reply", type: "user.message" } };
@@ -162,6 +168,7 @@ for (const outcome of ["follow", "scrolled", "published", "failed"]) test(`a del
   assert.equal(f.t.mainTail, true, "Fetching a background page must not disable follow intent");
   if (outcome === "scrolled" || outcome === "failed") { f.t.mainTail = false; f.t.list.following = false; }
   if (outcome === "published") f.t.window.merge([f.item]);
+  if (outcome === "superseded") f.t.session.lastResponse = { id: "newer-reply", completed: true };
   if (outcome === "failed") reject({ kind: "network" });
   else resolve({ events: [f.item], historyEpoch: "epoch", highWatermark: 50, cursor: 50, hasMore: false, hasEarlier: true });
   await pending;
@@ -175,6 +182,30 @@ for (const outcome of ["follow", "scrolled", "published", "failed"]) test(`a del
   }
   if (outcome === "scrolled" || outcome === "failed") assert.equal(f.t.mainTail, false);
   assert.deepEqual(f.errors, outcome === "failed" ? [{ kind: "network" }] : []);
+});
+
+test("recovering a reply behind background tools follows its end without splicing or following a disjoint live tail", async context => {
+  const f = fixture(context, async () => ({ events: [f.item, { ...f.item, sequence: 60,
+    event: { ...f.item.event, id: "later-tool", type: "tool.execution_start" } }],
+  historyEpoch: "epoch", cursor: 60, oldestCursor: 50, highWatermark: 100, hasMore: true, hasEarlier: true }));
+  const paints = [];
+  Object.assign(f.t, {
+    historyRevision: 0, windowReady: true, hasEarlier: true,
+    historyPath: () => "/page", cachedHistory: () => undefined, validatePage: value => value,
+    sourceRecovered() {}, stateChanged() {}, fillViewport() {}, activate() {},
+    paint: (follow, anchor) => paints.push({ follow, anchor }),
+  });
+  f.t.list.anchor = () => null;
+  const tail = { ...f.item, sequence: 100, event: { ...f.item.event, id: "tail-tool", type: "tool.execution_start" } };
+  f.t.window.replace([tail]); f.t.live.replace([tail]);
+  await loadHistory.call(f.t, "newer", 50, { follow: false, recoverReply: true });
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(paints, [{ follow: true, anchor: undefined }]);
+  assert.deepEqual(f.t.window.entries, [f.item]);
+  assert.deepEqual(f.t.live.entries, [tail]);
+  assert.equal(f.t.mainTail, false);
+  assert.equal(f.t.historyAfter.cursor, 50, "Later tool rows remain reachable through contiguous forward paging");
+  assert.equal(f.t.historyNavigation, false);
 });
 
 test("an older reply is cached without repeated reads or moving a pending prompt's window", async context => {

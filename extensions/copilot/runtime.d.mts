@@ -34,6 +34,7 @@ export interface JoinedSession {
       getStatus?(): Promise<{ isAuthenticated: boolean; login?: string; host?: string }>;
     };
     commands?: {
+      execute?(options: { commandName: string; args: string }): Promise<{ error?: string }>;
       enqueue?(options: { command: string }): Promise<{ queued: boolean; queueId?: string | null }>;
       list(options?: { includeBuiltins: boolean; includeSkills: boolean; includeClientCommands: boolean }): Promise<{
         commands: { name: string; description: string; kind?: string; aliases?: string[];

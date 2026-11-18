@@ -119,7 +119,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
           <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(fixedTarget())}
-            options={machines().map(item => ({ value: item.id, label: item.hostname || item.id }))} onChange={setMachine} />
+            options={machines().map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} onChange={setMachine} />
         </div>
         <div class="new-session-field"><label for="new-session-launcher">Launch in</label>
           <SelectControl id="new-session-launcher" label="Launch in" value={launcher()} disabled={attempted() || loading()}

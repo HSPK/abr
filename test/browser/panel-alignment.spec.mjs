@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { chooseMachineStatus } from "./panels.mjs";
+import { chooseMachineStatus, expectDividerCentered } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -23,7 +23,8 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     await control(request, "interactions", { requests: [{ requestId: "typed-form", kind: "form", fingerprint: "a".repeat(64),
       title: "Rollout settings", message: "Choose the reviewed settings.", canRespond: true, fields: [
         { name: "region", title: "Region", type: "select", required: true,
-          options: [{ value: "east", label: "East region" }, { value: "west", label: "West region" }, { value: "", label: "Empty value" }] },
+          options: [{ value: "east", label: "East region" }, { value: "west", label: "West region" }, { value: "", label: "Empty value" },
+            { value: "north", label: "North region" }, { value: "south", label: "South region" }, { value: "central", label: "Central region" }] },
         { name: "preview", title: "Preview", type: "boolean", required: true, default: false },
       ] }] });
     await page.route("**/interactions?**", async route => {
@@ -56,7 +57,7 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     const empty = page.getByRole("option", { name: "Empty value", exact: true });
     if (width <= 820) await empty.tap(); else await empty.click();
     await expect(region).toContainText("Empty value");
-    await expect(panel.getByRole("button", { name: /^Preview\b/ })).toContainText("No");
+    await expect(panel.getByRole("radio", { name: "No", exact: true })).toBeChecked();
     expect((await control(request, "commands")).commands).toHaveLength(0);
     await panel.getByRole("button", { name: "Send response", exact: true }).click();
     await expect(panel).toHaveCount(0);
@@ -82,6 +83,7 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
       expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
       if (name === "machines") {
         await expect(page.locator(".machine-row")).toHaveCount(2);
+        await page.getByRole("button", { name: "Filter machines", exact: true }).click();
         await page.locator("#machine-status-filter").click();
         await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
@@ -109,11 +111,34 @@ test("the machine select supports keyboard navigation, page changes and refresh 
   await page.reload();
   await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#machine-status-filter")).toHaveText("Offline");
+  await page.getByRole("button", { name: "Filter machines", exact: true }).click();
   await page.locator("#machine-status-filter").press("Enter");
+  await expect(page.getByRole("listbox", { name: "Machine status", exact: true })).toBeVisible();
   await page.keyboard.press("Home");
   await page.keyboard.press("Enter");
   await expect(page.locator("#machine-status-filter")).toHaveText("All states");
   await page.locator("#machine-status-filter").click();
   await page.locator("#sessions-tab").click();
   await expect(page.locator(".select-control-content")).toHaveCount(0);
+});
+
+test("inventory tab dividers stay in the middle of their panel gutters", async ({ page }) => {
+  await login(page);
+  for (const width of [1440, 1000]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [tab, name, before, after] of [
+      ["notifications", "Resize notification list", "#notification-list-panel", "#notification-detail"],
+      ["machines", "Resize machine list", "#machine-panel", "#machine-detail"],
+      ["connections", "Resize connection list", "#connection-list-panel", "#connection-detail"],
+    ]) {
+      await page.locator(`#${tab}-tab`).click();
+      const handle = page.getByRole("separator", { name, exact: true });
+      await expectDividerCentered(handle, page.locator(before), page.locator(after));
+      const initial = Number(await handle.getAttribute("aria-valuenow"));
+      await handle.focus();
+      await handle.press("ArrowRight");
+      await expect(handle).toHaveAttribute("aria-valuenow", String(initial + 10));
+      await expectDividerCentered(handle, page.locator(before), page.locator(after));
+    }
+  }
 });

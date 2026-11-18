@@ -45,13 +45,17 @@ async function fixture(context: TestContext, details = false) {
 
 test("large journal bootstrap reads a bounded tail, hydrates by position and reads only appended bytes", async context => {
   const f = await fixture(context);
+  const probe = await open(f.path, "r");
+  const reads = context.mock.method(Object.getPrototypeOf(probe), "read");
+  await probe.close();
   const initial = await f.reader.read(f.session, { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 80 } });
   const page = initial.data as SyncPage;
   assert.equal(page.events.events.length, 80);
   assert.deepEqual(page.events.events.map(item => item.event.id), f.recent.slice(-80).map(item => item.id));
   assert.equal(page.events.hasEarlier, true);
   assert.equal(page.highWatermark, f.bytes);
-  assert.ok(f.reader.stats().bytesRead < 5 * 1024 * 1024);
+  assert.ok(reads.mock.callCount() < 64, "A bounded tail must use chunked I/O rather than one filesystem read per record");
+  assert.ok(f.reader.stats().bytesRead < 1536 * 1024, "An 80-event bootstrap must not reread several megabytes of already bounded native records");
   assert.equal(f.reader.stats().projectionScans, 0);
   const uncached = f.all[1]!;
   const beforeHint = f.reader.stats().bytesRead;

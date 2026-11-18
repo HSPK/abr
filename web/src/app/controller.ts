@@ -38,6 +38,7 @@ import { createFavorites } from "../features/sessions/favorites.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
 import { CompletionNotifications } from "../features/notifications/controller.ts";
 import { ModelCatalog } from "../features/composer/model-catalog.ts";
+import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
@@ -54,6 +55,7 @@ export function startApplication(): ApplicationActions {
     persist: () => pageState?.schedule(), refresh: () => { rebuildInventory(); renderSessions(); } });
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
+  const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let inspectorCopyVersion = 0;
@@ -130,7 +132,7 @@ export function startApplication(): ApplicationActions {
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding, connection, draftKey,
   });
   const { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
-    state, ui, layout, render, request, confirmedTarget, notice, notify, disconnect,
+    state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, openInspector,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     toggleFinishNotification: id => completions.toggle(id),
@@ -184,6 +186,7 @@ export function startApplication(): ApplicationActions {
     if (!state.authenticated || state.manualRefresh) return;
     state.manualRefresh = "queued";
     if (state.page === "machines") setView("machineRefresh", value => value + 1);
+    if (state.page === "connections") void teamsConnection.panel.refresh();
     renderRefresh();
     requestSync(change, 0);
   }
@@ -219,9 +222,10 @@ export function startApplication(): ApplicationActions {
         if (markResponseRead(session, state.readResponses, state.manualUnread)) pageState?.schedule();
       }
       return { ...session, nativeTitle: session.title, title: annotation?.name || session.title, tags: annotation?.tags ?? [], starred: favorites.isStarred(session.id),
+        projectAlias: aliases.name({ kind: "project", machineId: session.machineId, cwd: session.cwd }), machineName: aliases.name({ kind: "machine", machineId: session.machineId }),
         unread: unreadResponse(session, state.readResponses, state.manualUnread), manualUnread: state.manualUnread.has(session.id) };
     });
-    state.inventory = new SessionInventory(state.sessions, state.machineRegistry);
+    state.inventory = new SessionInventory(state.sessions, state.machineRegistry.map(machine => ({ ...machine, alias: aliases.name({ kind: "machine", machineId: machine.id }) })));
   }
 
   function markCurrentResponseRead() {
@@ -341,7 +345,7 @@ export function startApplication(): ApplicationActions {
     setView("inspector", {
       id: inspectorId ?? undefined, title: safe(session?.title || inspectorId || "Unavailable"),
       source: session ? sourceLabels[session.adapter] : "Unavailable", status: session ? sessionStatus(session).label : "Unavailable",
-      machine: safe(session ? state.inventory.machineById.get(session.machineId)?.hostname || "Not reported" : "Unavailable"),
+      machine: safe(session ? machineLabel(session.machineId) : "Unavailable"),
       path: safe(session?.cwd || "No workspace path"), hasPath: Boolean(session?.cwd?.trim()),
       pid: session?.pid ? `PID ${session.pid}` : "PID unavailable",
       capability: session ? Object.entries(session.capabilities).filter(([key, enabled]) => ["read", "prompt", "interrupt"].includes(key) && enabled).map(([key]) => key).join(" · ") : "Unavailable",
@@ -426,7 +430,7 @@ export function startApplication(): ApplicationActions {
 
   function machineLabel(id: string) {
     const hostname = state.inventory.machineById.get(id)?.hostname;
-    return hostname || `Machine ${shortMachineId(id)}`;
+    return aliases.name({ kind: "machine", machineId: id }) || hostname || `Machine ${shortMachineId(id)}`;
   }
 
   function renderSessions() {
@@ -534,6 +538,7 @@ export function startApplication(): ApplicationActions {
     state.feedbackCommandId = null;
     if (session.capabilities.read) timeline.select(session);
     else timeline.clear();
+    pageState?.prepareReading();
     browserConnection.subscribe(session.capabilities.read ? session.id : null);
     layout.close();
     notice("action-error");
@@ -602,8 +607,8 @@ export function startApplication(): ApplicationActions {
         const machineIds = new Set(data.machines.map((machine) => machine.id));
         if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
         const firstConnection = state.authenticating;
-        teamsConnection.receive(data.teams);
         favorites.receive(data.favorites);
+        aliases.receive(data.aliases);
         const annotations = data.annotations ?? {};
         if (!object(annotations)) throw new RequestFailure("protocol");
         const parsedAnnotations: Record<string, SessionAnnotations> = {};
@@ -615,6 +620,7 @@ export function startApplication(): ApplicationActions {
         state.machineRegistry = data.machines;
         state.annotations = parsedAnnotations;
         rebuildInventory();
+        teamsConnection.receive(data.teams, data.teamsConnections);
         completions.observe();
         if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
         adoptGeneration();
@@ -629,7 +635,6 @@ export function startApplication(): ApplicationActions {
       setView("signedIn", true);
       renderAuth();
       const selected = currentSession();
-      const timelineVersion = timeline.version;
       const reconcileDelivery = timeline.outbox.awaitingNative(selected ?? null);
       const release = reconcileDelivery ? timeline.publication.hold() : () => {};
       try {
@@ -641,7 +646,10 @@ export function startApplication(): ApplicationActions {
         if (refreshPending || reconcileDelivery) await refreshCommands(epoch, signal);
       } finally { release(); }
       if (timeline.moreSync) { state.syncQueued = true; state.syncEvents = true; }
-      if (refreshEvents && !state.syncEvents && !state.forceSessions && timeline.version === timelineVersion) timeline.setSyncPending(false);
+      if (refreshEvents && !state.syncEvents && !state.forceSessions && !timeline.busy && !timeline.sourcePending &&
+          (!selected || timeline.session?.id === selected.id && timeline.session.generation === selected.generation)) {
+        timeline.setSyncPending(false);
+      }
       if (epoch !== state.epoch || signal.aborted) return;
       await pageState?.afterSync();
       markCurrentResponseRead();
@@ -708,6 +716,7 @@ export function startApplication(): ApplicationActions {
     state.machineRegistry = [];
     state.annotations = {};
     favorites.reset();
+    aliases.reset();
     state.inventory = new SessionInventory();
     state.selection = null;
     state.revision++;
@@ -772,7 +781,7 @@ export function startApplication(): ApplicationActions {
   renderAuth();
   void restoreSession();
   return { images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
-    setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
+    aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),

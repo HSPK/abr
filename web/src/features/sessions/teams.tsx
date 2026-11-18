@@ -6,6 +6,7 @@ import { view, openDialog, closeDialog, onDialogClose } from "../../app/state.ts
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { Modal, Button, Icon } from "../../components/index.tsx";
+import { ConnectionsController } from "../connections/controller.ts";
 import "./teams.css";
 
 interface Context {
@@ -14,6 +15,7 @@ interface Context {
   disconnect: (message?: string) => void;
 }
 export class TeamsConnection {
+  readonly panel: ConnectionsController;
   private readonly context: Context;
   private readonly store = createStore<{ status: TeamsStatus | null; target: SessionTarget | null; title: string;
     revision: string; loading: boolean; busy: boolean; error: string; accounts: TeamsAccounts | null; accountsLoading: boolean; accountsError: string;
@@ -24,9 +26,11 @@ export class TeamsConnection {
   });
   private controller: AbortController | undefined;
   private accountController: AbortController | undefined;
+  private supported = false;
   get view() { return this.store[0]; }
   constructor(context: Context) {
     this.context = context;
+    this.panel = new ConnectionsController(context);
     onDialogClose("teams-dialog", () => {
       this.controller?.abort();
       this.accountController?.abort();
@@ -39,20 +43,29 @@ export class TeamsConnection {
     } });
     onCleanup(() => { this.controller?.abort(); this.accountController?.abort(); });
   }
-  receive(value: unknown) {
+  receive(value: unknown, connections?: unknown) {
+    this.supported = value !== undefined;
     if (value === undefined) { this.store[1]("status", null); return; }
     const parsed = teamsStatusSchema.safeParse(value);
     if (!parsed.success) throw new RequestFailure("protocol");
-    if (parsed.data.revision === this.view.status?.revision && parsed.data.sequence < this.view.status.sequence) return;
-    this.store[1]("status", reconcile(parsed.data));
+    const statuses = connections === undefined ? [parsed.data] : teamsStatusSchema.array().max(64).parse(connections);
+    this.panel.receive(statuses, this.context.state.sessions);
+    const selected = this.view.selectedAccountId;
+    const status = selected ? this.panel.status(selected) : parsed.data;
+    if (status) this.receiveStatus(status);
+  }
+  private receiveStatus(status: TeamsStatus) {
+    this.panel.receiveStatus(status);
+    if (status.revision === this.view.status?.revision && status.sequence < this.view.status.sequence) return;
+    this.store[1]("status", reconcile(status));
   }
   isTarget(target: SessionTarget) {
-    return this.view.status?.sessionId === target.id && this.view.status.generation === target.generation &&
-      ["connecting", "connected"].includes(this.view.status.status);
+    return this.panel.view.statuses.some(status => status.sessionId === target.id && status.generation === target.generation &&
+      ["connecting", "connected"].includes(status.status));
   }
   available(session: NamedSession) {
     return this.context.state.authenticated && this.context.state.online && !this.context.state.authBusy &&
-      this.view.status !== null && (this.view.status.sessionId === session.id ||
+      this.supported && (this.panel.view.statuses.some(status => status.sessionId === session.id) ||
       session.connected && session.capabilities.prompt && session.capabilities.read);
   }
   open(target: SessionTarget) {
@@ -70,9 +83,10 @@ export class TeamsConnection {
     else this.store[1]("error", failureMessage(error));
   }
   selectAccount(id: string) {
-    if (this.view.busy || this.view.accountsLoading || this.view.target && this.isTarget(this.view.target)) return;
+    if (this.view.busy || this.view.accountsLoading) return;
     if (this.view.accounts?.accounts.some(account => account.id === id && account.type === "user")) {
-      this.store[1]({ selectedAccountId: id, accountsInitialized: true });
+      this.store[1]({ selectedAccountId: id, accountsInitialized: true, revision: "" });
+      void this.refreshStatus();
     }
   }
   async refreshAccounts() {
@@ -89,9 +103,11 @@ export class TeamsConnection {
       if (!parsed.success) throw new RequestFailure("protocol");
       const users = parsed.data.accounts.filter(account => account.type === "user" && account.id);
       const proposed = this.view.accountsInitialized ? this.view.selectedAccountId
-        : this.isTarget(target) ? this.view.status?.accountId : users.find(account => account.current)?.id;
+        : this.panel.view.statuses.find(status => status.sessionId === target.id && status.generation === target.generation &&
+          ["connecting", "connected"].includes(status.status))?.accountId ?? users.find(account => account.current)?.id;
       this.store[1]({ selectedAccountId: users.some(account => account.id === proposed) ? proposed! : "", accountsInitialized: true });
       this.store[1]("accounts", reconcile(parsed.data));
+      await this.refreshStatus();
     } catch (error) {
       if (epoch !== this.context.state.epoch || controller.signal.aborted || this.view.target !== target) return;
       if (error instanceof RequestFailure && error.kind === "auth") this.context.disconnect(failureMessage(error));
@@ -101,19 +117,26 @@ export class TeamsConnection {
     }
   }
   async refresh() {
+    this.store[1]("error", "");
+    await this.refreshAccounts();
+  }
+  private async refreshStatus() {
     const target = this.view.target;
     if (!target) return;
-    void this.refreshAccounts();
     this.controller?.abort();
     const controller = new AbortController(), epoch = this.context.state.epoch;
-    const previousRevision = this.view.status?.revision;
+    const accountId = this.view.selectedAccountId;
+    if (!accountId) { this.store[1]({ status: null, revision: "", loading: false }); return; }
+    const previousRevision = this.panel.status(accountId)?.revision;
     this.controller = controller;
     this.store[1]({ loading: true, error: "" });
     try {
-      const result = await this.context.request("/api/teams", { signal: controller.signal });
-      if (epoch !== this.context.state.epoch || controller.signal.aborted || this.view.target !== target) return;
+      const result = await this.context.request(`/api/teams?accountId=${encodeURIComponent(accountId)}`, { signal: controller.signal });
+      if (epoch !== this.context.state.epoch || controller.signal.aborted || this.view.target !== target || accountId !== this.view.selectedAccountId) return;
       const parsed = teamsStatusSchema.parse(result);
-      if (this.view.status?.revision === previousRevision || this.view.status?.revision === parsed.revision) this.receive(parsed);
+      if (parsed.accountId !== accountId) throw new RequestFailure("protocol");
+      const current = this.panel.status(accountId);
+      this.receiveStatus(!current || current.revision === previousRevision || current.revision === parsed.revision ? parsed : current);
       this.store[1]("revision", this.view.status!.revision);
     } catch (error) {
       if (!controller.signal.aborted && epoch === this.context.state.epoch && this.view.target === target) this.failure(error);
@@ -136,11 +159,13 @@ export class TeamsConnection {
     this.store[1]({ busy: true, error: "" });
     try {
       const result = await request("/api/teams", { method: "POST", signal: controller.signal,
-        body: { action, id, expectedRevision, sessionId: target.id,
-          ...(action === "connect" ? { generation: target.generation, accountId } : {}) } });
+        body: { action, id, expectedRevision, sessionId: target.id, accountId,
+          ...(action === "connect" ? { generation: target.generation } : {}) } });
       if (epoch !== state.epoch || controller.signal.aborted || this.view.target !== target) return;
       if (this.view.status.revision !== expectedRevision && this.view.status.operationId !== id) return;
-      this.receive(result);
+      const parsed = teamsStatusSchema.parse(result);
+      if (parsed.accountId !== accountId || parsed.operationId !== id) throw new RequestFailure("protocol");
+      this.receiveStatus(parsed);
       this.store[1]("revision", this.view.status!.revision);
     } catch (error) {
       if (epoch === state.epoch && !controller.signal.aborted && this.view.target === target) {
@@ -193,7 +218,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
           <For each={state().accounts?.accounts}>{account => <label class="teams-account" data-current={account.current}>
             <input type="radio" name="teams-account" aria-label={`${account.name}${account.tenant ? ` (${account.tenant})` : ""}`}
               checked={Boolean(account.id && state().selectedAccountId === account.id)}
-              disabled={!account.id || account.type !== "user" || state().busy || state().accountsLoading || active()}
+              disabled={!account.id || account.type !== "user" || state().busy || state().accountsLoading}
               onChange={() => { if (account.id) props.controller.selectAccount(account.id); }} />
             <Icon name={account.type === "user" ? "agents" : "machines"} />
             <span class="teams-account-name" title={account.name}>{account.name}</span>

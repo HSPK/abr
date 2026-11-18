@@ -33,7 +33,7 @@ export function InventoryToolbar(props: { searchId: string; label: string; icon:
   return <div class="sidebar-toolbar">
     <label class="visually-hidden" for={props.searchId}>{props.label}</label>
     <div class="search-field">{props.icon}<input id={props.searchId} type="search" placeholder="Search"
-      autocomplete="off" spellcheck={false} value={props.value} onInput={props.onInput} /></div>
+      autocomplete="off" spellcheck={false} value={props.value ?? ""} onInput={props.onInput} /></div>
     {props.children}
   </div>;
 }

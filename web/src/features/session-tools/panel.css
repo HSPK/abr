@@ -27,7 +27,7 @@
 [data-progress="running"] > summary .session-tool-dot { background: light-dark(#b8860b, #d6aa40); border-color: light-dark(#b8860b, #d6aa40); }
 [data-progress="failed"] > summary .session-tool-dot { background: #d34b42; border-color: #d34b42; }
 .session-tool-row pre { margin: 0; padding: 4px 12px 12px 23px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; }
-.session-tools-resize { position: absolute; left: calc(-1 * var(--canvas-gap)); top: 8px; bottom: 8px; width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 20; }
+.session-tools-resize { position: absolute; left: calc(-1px - var(--canvas-gap)); top: 8px; bottom: 8px; width: var(--canvas-gap); cursor: col-resize; touch-action: none; z-index: 20; }
 .session-tools-resize::after { content: ""; position: absolute; top: calc(50% - 12px); left: calc(50% - 1.5px); width: 3px; height: 24px; border-radius: 999px; background: transparent; }
 .session-tools-resize:hover::after, .session-tools-resize:focus-visible::after, .session-tools-resizing .session-tools-resize::after { background: var(--muted); }
 .session-tools-resizing, .session-tools-resizing * { cursor: col-resize !important; user-select: none; }
@@ -39,6 +39,7 @@
 .session-files-status-host { order: 1; flex: 0 0 auto; min-width: 0; }
 .session-files-status-host .file-document-footer { width: 100%; }
 .session-files-list { position: relative; display: flex; flex-direction: column; flex: 0 0 var(--session-file-list-width, 260px); min-width: 0; min-height: 0; border-right: 1px solid var(--line); overflow: visible; }
+.session-files-list > .pane-resize { right: -1px; }
 .session-files-list > :not(.pane-resize) { min-width: 0; }
 .session-files-list > .file-tree-scroll { flex: 1; }
 .session-files-preview { display: flex; flex: 1; min-width: 0; min-height: 0; }

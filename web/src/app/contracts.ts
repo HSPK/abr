@@ -10,6 +10,7 @@ export interface GlobalSessionResult {
 export interface GlobalCommandResult { name: string; description: string; usage: string }
 
 export interface ApplicationActions {
+  aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
   refreshModels(): Promise<void>;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;

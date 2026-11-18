@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { expectDividerCentered } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -34,7 +35,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
   ["narrow-dark", { width: 320, height: 640 }, "dark", true],
 ]) test.describe(name, () => {
   test.use({ viewport, colorScheme, hasTouch });
-  test("notifications form a bounded inbox and retain opening, read and dismiss behavior", async ({ page, request }, info) => {
+  test("notifications use list and detail panels and retain opening, read and dismiss behavior", async ({ page, request }, info) => {
     await control(request, "session", { id: DOCS, patch: { activity: "waiting_input", title: "Review the training comparison report" } });
     await login(page);
     await page.locator("#message").fill("Keep the Payments draft.");
@@ -46,15 +47,25 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     const item = page.locator(`.notification-item[data-session-id="${DOCS}"]`);
     await expect(item.locator(".session-indicator")).toHaveAttribute("data-state", "attention");
     await expect(item.locator(".notification-title")).toHaveCSS("font-weight", "400");
-    await expect(page.locator(".notification-list")).toHaveCSS("border-radius", "8px");
+    await expect(item).toHaveCSS("border-radius", "8px");
     await page.evaluate(() => document.fonts.ready);
     const inbox = await page.locator(".notifications-inbox").boundingBox();
     const list = await page.locator(".notification-list").boundingBox();
-    expect(inbox.width).toBeLessThanOrEqual(800);
-    expect(list.width).toBeLessThanOrEqual(744);
+    const panel = await page.locator("#notifications-page").boundingBox();
+    expect(Math.abs(inbox.x - panel.x)).toBeLessThan(1);
+    expect(list.x).toBeGreaterThanOrEqual(inbox.x);
+    expect(list.x + list.width).toBeLessThanOrEqual(inbox.x + inbox.width);
+    const detail = page.getByRole("region", { name: "Notification details", exact: true });
+    const resize = page.getByRole("separator", { name: "Resize notification list", exact: true });
+    await expect(page.locator("#notification-detail")).toBeEmpty();
     if (viewport.width >= 1440) {
-      const panel = await page.locator("#notifications-page").boundingBox();
-      expect(Math.abs(list.x + list.width / 2 - panel.x - panel.width / 2)).toBeLessThanOrEqual(9);
+      expect(inbox.width).toBe(268);
+      await expect(detail).toBeVisible();
+      await expectDividerCentered(resize, page.locator("#notification-list-panel"), detail);
+    } else {
+      expect(Math.abs(inbox.width - panel.width)).toBeLessThan(1);
+      await expect(detail).toBeHidden();
+      await expect(resize).toBeHidden();
     }
     await checkOverflow(page);
     await page.screenshot({ path: info.outputPath("one-pending.png"), animations: "disabled" });
@@ -99,6 +110,42 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await page.screenshot({ path: info.outputPath("empty-inbox.png"), animations: "disabled" });
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
+});
+
+test("notification list resizing stays centered and preserves drafts and list actions", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await control(request, "session", { id: DOCS, patch: { activity: "waiting_permission" } });
+  await login(page);
+  await page.locator("#message").fill("Preserve the draft while resizing notifications.");
+  await page.locator("#notifications-tab").click();
+  const list = page.locator("#notification-list-panel"), detail = page.locator("#notification-detail");
+  const handle = page.getByRole("separator", { name: "Resize notification list", exact: true });
+  await handle.focus();
+  await handle.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "278");
+  await expectDividerCentered(handle, list, detail);
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2);
+  await expect(handle).toHaveAttribute("aria-valuenow", "338");
+  await expectDividerCentered(handle, list, detail);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute("aria-valuenow", "278");
+  await handle.press("Home");
+  await expect(handle).toHaveAttribute("aria-valuenow", "220");
+  await expectDividerCentered(handle, list, detail);
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#message")).toHaveValue("Preserve the draft while resizing notifications.");
+  await page.locator("#notifications-tab").click();
+  await expect(handle).toHaveAttribute("aria-valuenow", "220");
+  await handle.dblclick();
+  await expect(handle).toHaveAttribute("aria-valuenow", "268");
+  await expectDividerCentered(handle, list, detail);
+  await expect(detail).toBeEmpty();
+  await expect(page.locator(`.notification-item[data-session-id="${DOCS}"]`)).toBeVisible();
+  expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
 test("long attention and completion lists share one scroll surface instead of splitting the viewport", async ({ page, request }) => {

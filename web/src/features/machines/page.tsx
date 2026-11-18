@@ -213,7 +213,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
       </div>}</For>
       <Show when={machine()}>{item => <footer class="machine-target-footer" aria-label="Current machine" data-machine-id={item().id}
         hidden={tabs().some(tab => tab.id === currentTab() && tab.kind === "terminal")}>
-        <span class="machine-target-name" title={item().hostname || item().id}>{item().hostname || "Unnamed machine"}</span>
+        <span class="machine-target-name" title={item().hostname || item().id}>{item().alias || item().hostname || "Unnamed machine"}</span>
         <span class="machine-target-status" data-online={item().connected}><span aria-hidden="true" />{item().connected ? "Online" : "Offline"}</span>
       </footer>}</Show>
     </section>

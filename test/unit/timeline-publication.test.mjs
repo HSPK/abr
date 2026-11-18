@@ -113,6 +113,23 @@ test("publication batches render once, preserves explicit anchors and invalidate
   assert.equal(paints.length, 2);
 });
 
+test("a deferred publication cannot override scrolling that happened while receipts were being read", () => {
+  const paints = [];
+  let position = { revision: 1, follow: true, anchor: null };
+  const publication = new TimelinePublication((follow, anchor) => paints.push({ follow, anchor }), () => {}, () => position);
+  const release = publication.hold();
+  publication.defer(true);
+  position = { revision: 2, follow: false, anchor: { key: "reading", offset: 19 } };
+  release();
+  assert.deepEqual(paints, [{ follow: false, anchor: position.anchor }]);
+  const next = publication.hold();
+  publication.defer(false, { key: "old-target", offset: 0 });
+  position = { revision: 3, follow: true, anchor: null };
+  publication.defer(false);
+  next();
+  assert.deepEqual(paints.at(-1), { follow: false, anchor: undefined }, "A later publication cannot inherit an obsolete jump anchor");
+});
+
 test("identity reads exclude old records and generations, and missing identities stop blocking publication", () => {
   const outbox = new Outbox(), session = { id: "s", generation: "g", activity: "running" };
   outbox.add({ id: "command", sessionId: "s", generation: "g", kind: "prompt", text: "same" }, session, 10, "epoch");

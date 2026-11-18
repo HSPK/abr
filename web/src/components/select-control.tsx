@@ -26,12 +26,15 @@ export function SelectControl(props: SelectControlProps) {
   const [open, setOpen] = createSignal(false);
   const options = createMemo<Option[]>(() => [
     ...(props.clearable ? [{ key: "unset", value: undefined, label: props.placeholder ?? "Choose…" }] : []),
-    ...props.options.map((option, index) => ({ ...option, key: `option:${index}` })),
+    ...props.options.map(option => ({ ...option, key: `option:${encodeURIComponent(option.value)}` })),
   ]);
   const selected = () => props.value === undefined ? null : options().find(option => option.value === props.value) ?? null;
   createEffect(() => { if (props.disabled) setOpen(false); });
   return <Select<Option> class="select-control" options={options()} optionValue="key" optionTextValue="label" optionDisabled="disabled"
-    value={selected()} onChange={option => props.onChange(option?.value)}
+    value={selected()} onChange={option => {
+      // Reconciliation can repeat or remove the current option; clearing uses the unset option.
+      if (option && !option.disabled && option.value !== props.value) props.onChange(option.value);
+    }}
     open={open()} onOpenChange={setOpen} disabled={props.disabled} required={props.required}
     validationState={props.invalid ? "invalid" : "valid"} disallowEmptySelection
     placeholder={props.placeholder ?? "Choose…"} modal={false} preventScroll={false}

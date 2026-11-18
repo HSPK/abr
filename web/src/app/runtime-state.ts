@@ -1,14 +1,14 @@
 import type { Command, CommandResult as Result, Session, Machine, SessionAnnotations } from "../../../src/protocol.ts";
-import { SessionInventory, SESSION_PAGE_SIZE } from "../domain/model.ts";
+import { SessionInventory, SESSION_PAGE_SIZE, type Session as DisplaySession } from "../domain/model.ts";
 import type { ConnectionStatus } from "../shared/connection.ts";
 import type { InputMode } from "../features/composer/controller.ts";
 
 export const MAX_PENDING_COMMANDS = 100;
-export type Page = "sessions" | "machines" | "notifications" | "settings";
+export type Page = "sessions" | "machines" | "notifications" | "connections" | "settings";
 export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
-export interface NamedSession extends Session { nativeTitle: string; tags: string[]; unread?: boolean; manualUnread?: boolean; starred?: boolean }
+export interface NamedSession extends DisplaySession { nativeTitle: string; tags: string[] }
 export interface Draft { text: string; mode: InputMode }
 export function draftKey(target: SessionTarget) { return `${target.id}\0${target.generation}`; }
 export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, previous?: SessionTarget) {

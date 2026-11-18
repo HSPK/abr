@@ -7,6 +7,7 @@
 .file-workspace-toolbar .file-path-input { flex: 1; width: 0; min-width: 0; min-height: 30px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text); font: 12px var(--mono); }
 .file-workspace-body { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .file-explorer-pane { position: relative; display: flex; flex-direction: column; flex: 0 0 var(--explorer-width, 240px); min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.file-explorer-pane > .pane-resize { right: -1px; }
 .file-preview-pane { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .file-tree-pane, .file-search-container { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .file-tree-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-block: 4px; }

@@ -5,7 +5,10 @@ import type { ReadingAnchor } from "./virtual-list.ts";
 import { projectTimeline, messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
 import { COMPACT_LAYOUT_QUERY } from "../../shared/viewport.ts";
 import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem } from "../../domain/model.ts";
-import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, validObject, cancelled } from "./history.ts";
+import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading } from "./history.ts";
+import { historyEpoch, timelinePage, userPage, validObject, cancelled } from "./history-validation.ts";
+import { ReadingView } from "./reading-view.ts";
+import { rebind, reloadSource } from "./source-handoff.ts";
 import { SessionCache } from "./session-cache.ts";
 import { Outbox } from "./outbox.ts";
 import { TimelinePublication } from "./publication.ts";
@@ -26,13 +29,15 @@ export class TimelineController {
   historyBefore: { oldest: number | null; cursor: number } | null = null;
   historyAfter: { newest: number; cursor: number } | null = null;
   rangedHistory = false;
+  sourcePending = false;
   sourceMissing = false;
   sourceRetryAt = 0;
   private sourceFailures = 0;
   private sourceRetryTimer: ReturnType<typeof setTimeout> | undefined;
-  sourceResetView: { anchor: ReadingAnchor | null; follow: boolean } | null = null;
   readonly navigation: UserNavigation;
-  readonly publication = new TimelinePublication((follow, anchor) => this.paint(follow, anchor), () => this.messageRecovery.refresh());
+  readonly reading = new ReadingView(this);
+  readonly publication = new TimelinePublication((follow, anchor) => this.paint(follow, anchor),
+    () => this.messageRecovery.refresh(), () => this.reading.capture());
   paint = paint;
   readonly sessions = new SessionCache();
   readonly outbox = new Outbox();
@@ -112,9 +117,11 @@ export class TimelineController {
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask ? 1 : 8,
       onMount: (item) => this.loadVisibleDetail(item),
-      onLayout: () => { this.messageArrival.play(this.list); this.updateCurrentUser(); this.fillViewport(); },
+      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.fillViewport(); },
       onScroll: ({ top, bottom, following, direction }) => {
         if (!this.visible) return;
+        this.reading.changed();
+        if (this.historySequence !== undefined) this.cancelHistory();
         if (!following) this.messageArrival.stop();
         this.sampleScroll(top, direction);
         this.updateCurrentUser();
@@ -172,13 +179,15 @@ export class TimelineController {
       this.userList.heights.clear();
       this.paintUsers(true);
     });
+    ui.events.addEventListener("touchmove", () => this.reading.changed(), { passive: true });
     ui.events.addEventListener("keydown", (event) => {
       if (this.visible && event.key === "End" && event.target instanceof Element && !event.target.closest("input,textarea,select")) {
         event.preventDefault();
         this.pendingJump = null;
         this.activate(null);
         this.cancelHistory();
-        this.mainTail = true;
+        this.reading.follow();
+        if (this.sourcePending) { this.onHistoryReset?.(); return; }
         this.hasEarlier ||= this.window.oldest !== null && this.window.oldest < this.live.oldest!;
         if (this.window.newest >= this.live.oldest!) this.window.merge(this.live.entries);
         else this.window.replace(this.live.entries);
@@ -191,19 +200,12 @@ export class TimelineController {
   }
 
   scope() { return this.session?.adapter === "extension" ? "" : `&generation=${encode(this.session!.generation)}`; }
-  path(suffix: string) {
-    const epoch = this.historyEpoch ? `${suffix.includes("?") ? "&" : "?"}historyEpoch=${encode(this.historyEpoch)}` : "";
-    return `/api/sessions/${encode(this.session!.id)}/${suffix}${epoch}`;
+  path(suffix: string, epoch: string | null = this.historyEpoch) {
+    const source = epoch ? `${suffix.includes("?") ? "&" : "?"}historyEpoch=${encode(epoch)}` : "";
+    return `/api/sessions/${encode(this.session!.id)}/${suffix}${source}`;
   }
   acceptSource(response: HistorySource) {
-    if (response.historyEpoch !== undefined) {
-      if (typeof response.historyEpoch !== "string" || !response.historyEpoch || response.historyEpoch.length > 256) throw new Error("Invalid history source identity");
-      if ((this.historyEpoch && this.historyEpoch !== response.historyEpoch) ||
-          (!this.historyEpoch && (this.booted || this.usersBooted))) {
-        throw Object.assign(new Error("Copilot history changed"), { code: "history_changed" });
-      }
-      this.historyEpoch = response.historyEpoch;
-    }
+    this.historyEpoch = historyEpoch(response, this.historyEpoch, this.booted || this.usersBooted);
   }
   sourceRecovered() {
     if (this.sourceUnavailable) this.messageRecovery.sourceRecovered();
@@ -223,27 +225,8 @@ export class TimelineController {
       if (now - this.lastSourceReset < 1000) {
         return this.handleSourceError({ code: "history_unavailable", sourceMessage: "Copilot history keeps changing. Retry when the native journal is stable." });
       }
-      const session = this.session;
-      const retained = { anchor: this.list.anchor(), follow: this.mainTail && this.list.following };
-      this.select(session);
-      this.historyEpoch = null;
-      this.booted = this.usersBooted = false;
-      this.live.clear();
-      this.liveCursor = this.userCursor = 0;
-      this.liveEarlier = this.usersEarlier = false;
-      this.moreSync = false;
-      this.historyBefore = this.historyAfter = null;
-      this.historyPages.clear();
-      this.rangedHistory = false;
-      this.windowReady = this.window.entries.length > 0;
-      this.loading = !this.windowReady;
-      this.mainTail = retained.follow;
-      this.sourceResetView = retained;
       this.lastSourceReset = now;
-      this.ui["history-source-notice"].hidden = true;
-      this.paint(retained.follow, retained.anchor);
-      this.paintUsers(true);
-      this.onHistoryReset?.();
+      reloadSource(this);
       return true;
     }
     this.sourceUnavailable = true;
@@ -308,38 +291,26 @@ export class TimelineController {
   prefetchDistance() {
     const height = this.ui.events.clientHeight;
     const velocity = this.scrollSample && performance.now() - this.scrollSample.at < 250 ? this.scrollVelocity : 0;
-    return Math.max(1200, height * 3, Math.min(height * 8, velocity * (this.historyLatency + 150)));
+    return Math.max(240, height * .75, Math.min(height * 4, velocity * (this.historyLatency + 150)));
   }
   validatePage(page: unknown): TimelinePage {
-    if (!validObject(page) || !Array.isArray(page.events) || typeof page.hasMore !== "boolean" ||
-        typeof page.hasEarlier !== "boolean" || !Number.isSafeInteger(page.cursor)) throw new Error("Invalid timeline response");
-    this.acceptSource(page);
-    let previous = 0;
-    for (const entry of page.events as unknown[]) {
-      if (!validObject(entry) || typeof entry.sequence !== "number" || !Number.isSafeInteger(entry.sequence) || entry.sequence <= previous || !validObject(entry.event) ||
-          entry.event.sessionId !== this.session!.id || !validObject(entry.event.data) ||
-          typeof entry.event.id !== "string" || typeof entry.event.type !== "string" ||
-          (this.session!.adapter !== "extension" && entry.event.generation !== this.session!.generation)) throw new Error("Invalid timeline event");
-      previous = entry.sequence;
-    }
-    const validated = page as TimelinePage;
-    if (validated.scanBefore !== undefined && (!Number.isSafeInteger(validated.scanBefore) || validated.scanBefore < 0 ||
-        validated.oldestCursor !== null && validated.scanBefore > validated.oldestCursor)) throw new Error("Invalid scanned history boundary");
+    const validated = timelinePage(page, this.session!, this.historyEpoch);
+    this.acceptSource(validated);
     this.lifecycle.merge(validated.events.filter(({ event }) =>
       event.data.agentId === undefined && event.data.parentToolCallId === undefined && lifecycleEvent(event)));
     return validated;
   }
   validateUsers(page: unknown): UserPage {
-    if (!validObject(page) || !Array.isArray(page.messages) || typeof page.hasMore !== "boolean" || !Number.isSafeInteger(page.cursor)) throw new Error("Invalid user-message index");
-    this.acceptSource(page);
-    for (const item of page.messages as unknown[]) {
-      if (!validObject(item) || !Number.isSafeInteger(item.sequence) || item.sessionId !== this.session!.id || typeof item.preview !== "string") throw new Error("Invalid user-message entry");
-    }
-    const validated = page as UserPage;
-    return { ...validated, messages: validated.messages.map((item) => ({ ...item, key: `user:${item.id}`, revision: item.id })) };
+    const validated = userPage(page, this.session!, this.historyEpoch);
+    this.acceptSource(validated);
+    return validated;
   }
 
   select(session: Session, restore = true) {
+    if (restore && this.session?.id === session.id && session.adapter === "extension") {
+      if (this.session.generation !== session.generation) rebind(this, session);
+      return;
+    }
     if (restore) this.sessions.remember(this);
     else this.sessions.forget(session);
     this.clear(true);
@@ -353,7 +324,8 @@ export class TimelineController {
   showOutgoing() {
     this.list.finishElastic(true);
     this.cancelHistory();
-    this.mainTail = true;
+    this.reading.follow();
+    if (this.sourcePending) { this.paint(true); this.onHistoryReset?.(); return; }
     this.window.replace(this.live.entries);
     this.windowReady = this.booted;
     this.loading = !this.booted;
@@ -389,7 +361,7 @@ export class TimelineController {
         userAnchor: this.userList.anchor(), userFollow: this.userList.following, indexOpen: this.indexOpen,
       } : null;
       if (this.savedView) this.mainTail = this.savedView.follow;
-      if (this.historySequence !== undefined) this.pendingJump = this.historySequence;
+      if (this.historyNavigation && this.historySequence !== undefined) this.pendingJump = this.historySequence;
       this.visible = false;
       this.list.setVisible(false);
       this.userList.setVisible(false);
@@ -431,6 +403,8 @@ export class TimelineController {
     this.stateChanged();
   }
   clear(keepSessions = false) {
+    this.reading.changed();
+    this.reading.cancelPublication();
     this.messageArrival.clear();
     this.messageRecovery.clear();
     clearTimeout(this.sourceRetryTimer);
@@ -455,12 +429,12 @@ export class TimelineController {
     this.contextController = new AbortController();
     this.session = null;
     this.historyEpoch = null;
+    this.sourcePending = false;
     this.sourceUnavailable = false;
     this.sourceMissing = false;
     this.cached = false;
     this.cacheAt = 0;
     this.lastSourceReset = 0;
-    this.sourceResetView = null;
     this.ui["history-source-notice"].hidden = true;
     this.ui["history-status-retry"].hidden = true;
     this.ui["history-source-message"].textContent = "";
@@ -523,8 +497,11 @@ export class TimelineController {
     }
   }
 
-  async jump(sequence: number) {
+  async jump(sequence: number, eventId?: string) {
     if (!this.session) return;
+    eventId ??= this.window.entries.find(entry => entry.sequence === sequence)?.event.id ??
+      this.users.entries.find(entry => entry.sequence === sequence)?.id;
+    this.reading.navigate(sequence, eventId);
     if (!this.visible) {
       this.pendingJump = sequence;
       this.hidePreview(); this.setIndexOpen(false);
@@ -537,8 +514,9 @@ export class TimelineController {
     this.setIndexOpen(false);
     const restoreSequence = this.activeSequence;
     this.activate(sequence);
-    this.mainTail = false;
+    if (this.sourcePending || !this.booted) { this.onHistoryReset?.(); return; }
     if (sequence >= (this.window.oldest ?? Infinity) && sequence <= this.window.newest && this.list.scrollToSequence(sequence)) {
+      this.reading.read();
       this.stateChanged();
       return;
     }
@@ -635,6 +613,7 @@ export class TimelineController {
   }
   loadTool(item: TimelineItem, force = false) {
     if (!this.visible || !this.session || !item.tool || !this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) return;
+    if (this.sourcePending) { this.notify("Native history is refreshing. Retry details when the reading window is ready."); return; }
     const key = this.toolKey(item);
     const tool = item.tool;
     const revision = item.toolRevision ?? item.sourceRevision ?? item.revision;
@@ -697,7 +676,8 @@ export class TimelineController {
     if (!this.visible || !this.list.canLayout()) return;
     const anchor = this.list.anchor();
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
-    const sequence = this.historySequence ?? this.pendingJump ?? (anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence);
+    const sequence = (this.historyNavigation ? this.historySequence : undefined) ??
+      this.pendingJump ?? (anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence);
     this.navigation.setCurrent(sequence);
     const users = this.users.entries;
     let low = 0, high = users.length;

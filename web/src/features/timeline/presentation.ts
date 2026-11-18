@@ -35,13 +35,13 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   // A raw read or a gated projection is not yet a replacement for the local message.
   const replacements = this.outbox.reconcile(items);
   const tail = items.at(-1);
-  const liveTail = !this.sourceUnavailable && this.window.newest !== null &&
+  const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
     (this.live.newest === null || this.window.newest >= this.live.newest);
   this.render.setRunningEntry(liveTail && !this.outbox.awaitingNative(this.session) && tail &&
     (tail.tool || tail.agentTask || tail.event.type === "assistant.message") ? tail.key : null);
   items.push(...this.outbox.project(this.session, outgoingWindow));
   this.messageArrival.prepare(items, this.windowReady,
-    follow && !this.loading && !this.cached && !this.restoringView && !this.sourceUnavailable, replacements);
+    follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
   this.ui.events.dataset.bufferedEvents = String(this.window.entries.length);
   this.ui.events.dataset.oldestSequence = String(this.window.oldest ?? 0);
   this.ui.events.dataset.bufferedUsers = String(items.filter(item => item.isUserMessage).length);

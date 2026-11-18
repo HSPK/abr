@@ -10,6 +10,7 @@ import { ContextSurface } from "../components/context-menu.tsx";
 import { SessionDialogs } from "../components/session-dialogs.tsx";
 import { NotificationsPage } from "../pages/inventory-pages.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
+import { ConnectionsPage } from "../features/connections/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
@@ -71,12 +72,12 @@ export function App() {
           <aside id="navigation-rail" class="navigation-rail" aria-label="Navigation">
             <span class="rail-brand" aria-label="abr"><BrandMark /></span>
             <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
-              <For each={["notifications", "sessions", "machines"]}>{page =>
+              <For each={["notifications", "sessions", "machines", "connections"]}>{page =>
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
                   title={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
                   aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
-                  <Icon name={page === "sessions" ? "messages" : page} />
+                  <Icon name={page === "sessions" ? "messages" : page === "connections" ? "plug" : page} />
                   <Show when={page === "notifications" && (view.notifications.sessions.length || view.notifications.unread)}><span class="notification-dot" aria-label="Unread notifications" /></Show>
                 </Button>
               }</For>
@@ -132,6 +133,7 @@ export function App() {
           <div id="workspace-pages" class="workspace-pages">
           <NotificationsPage actions={() => actions} />
           <SettingsPage actions={() => actions} />
+          <ConnectionsPage actions={() => actions} />
           <section id="sessions-page" class="session-page" role="tabpanel" aria-labelledby="sessions-tab" hidden={view.page !== "sessions"}>
           <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>

@@ -18,7 +18,7 @@ export const pageStateSchema = z.object({
   ])).max(100).optional(),
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
-  page: z.enum(["sessions", "machines", "notifications", "settings"]),
+  page: z.enum(["sessions", "machines", "notifications", "connections", "settings"]),
   completionNotices: z.array(completionNoticeSchema).max(100).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
@@ -39,6 +39,7 @@ export const pageStateSchema = z.object({
     epoch: z.string().min(1).max(256), sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     key: z.string().max(4096), offset: z.number().finite().min(-10_000_000).max(10_000_000),
     inset: z.number().finite().min(0).max(10000).optional(),
+    eventId: z.string().min(1).max(128).optional(),
   }).nullable(),
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
