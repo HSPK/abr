@@ -23,6 +23,19 @@ async function select(page, id) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("compressed startup assets and inventory render the conversation with smaller transfers", async ({ page }, info) => {
+  await login(page);
+  const transfers = await page.evaluate(paths => paths.map(path => {
+    const entry = performance.getEntriesByName(location.origin + path, "resource").at(-1);
+    return { path, encodedBytes: entry?.encodedBodySize ?? 0, decodedBytes: entry?.decodedBodySize ?? 0 };
+  }), ["/assets/app.js", "/assets/index.css", "/api/sessions"]);
+  for (const transfer of transfers) {
+    expect(transfer.encodedBytes, transfer.path).toBeGreaterThan(0);
+    expect(transfer.encodedBytes, transfer.path).toBeLessThan(transfer.decodedBytes / 2);
+  }
+  await info.attach("startup-transfers", { body: JSON.stringify(transfers), contentType: "application/json" });
+});
+
 test("a cold conversation opens with one small bootstrap without waiting for a slow inventory refresh", async ({ page, request }, info) => {
   await login(page);
   let release;

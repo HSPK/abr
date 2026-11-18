@@ -31,13 +31,11 @@ export class HttpError extends Error {
 const gzipAsync = promisify(gzip);
 let compressions = 0;
 
-function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string,
-  request?: IncomingMessage): void | Promise<void> {
-  const serialized = JSON.stringify(value);
-  const text = redact ? redact(serialized) : serialized;
+function sendResponse(response: ServerResponse, status: number, content: string | Buffer,
+  headers: Record<string, string>, request?: IncomingMessage): void | Promise<void> {
   const send = (data: string | Buffer, compressed = false) => {
     response.writeHead(status, {
-      "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+      ...headers,
       ...(request ? { vary: "Accept-Encoding", "content-length": Buffer.byteLength(data) } : {}),
       ...(compressed ? { "content-encoding": "gzip" } : {}),
     });
@@ -49,11 +47,19 @@ function json(response: ServerResponse, status: number, value: unknown, redact?:
     const q = quality === undefined ? 1 : Number(quality.trim().slice(2));
     return coding.trim() === "gzip" && Number.isFinite(q) && q > 0 && q <= 1;
   });
-  if (accepted && Buffer.byteLength(text) >= 1024 && compressions < 8) {
+  if (accepted && Buffer.byteLength(content) >= 1024 && compressions < 8) {
     compressions++;
-    return gzipAsync(text, { level: 1 }).then(data => send(data, true)).finally(() => { compressions--; });
+    return gzipAsync(content, { level: 1 }).then(data => send(data, true)).finally(() => { compressions--; });
   }
-  send(text);
+  send(content);
+}
+
+function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string,
+  request?: IncomingMessage): void | Promise<void> {
+  const serialized = JSON.stringify(value);
+  return sendResponse(response, status, redact ? redact(serialized) : serialized, {
+    "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+  }, request);
 }
 
 async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unknown> {
@@ -170,15 +176,13 @@ export function createHttpService(options: HttpOptions): Server {
         : url.pathname === "/file-preview-surface"
           ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
           : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-      response.writeHead(200, {
+      return sendResponse(response, 200, content, {
         "content-type": asset.type,
         "cache-control": "no-store",
         "content-security-policy": policy,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-      });
-      response.end(content);
-      return;
+      }, asset.type.startsWith("text/") ? request : undefined);
     }
     if (webAuth && url.pathname === "/api/auth/login" && request.method === "POST") {
       webAuth.sameOrigin(request, false);
@@ -209,9 +213,8 @@ export function createHttpService(options: HttpOptions): Server {
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
-      json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
-        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) }, redact);
-      return;
+      return json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
+        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) }, redact, request);
     }
     if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
       const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));

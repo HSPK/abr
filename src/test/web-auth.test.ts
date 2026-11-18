@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -145,6 +145,61 @@ test("login issues a persistent HttpOnly cookie and API JSON redacts the bearer 
   const historyText = await history.text();
   assert.doesNotMatch(historyText, new RegExp(token));
   assert.match(historyText, /\[redacted\]/);
+});
+
+test("session inventory negotiates compression without exposing credentials or changing authenticated data", async context => {
+  const token = "9".repeat(64);
+  const { service, base } = await startIsolated(context, token);
+  const cookie = await login(base, token);
+  for (let index = 0; index < 8; index++) addFixtureSession(service, token);
+  let expected: unknown;
+  for (const headers of [authHeaders(token), { cookie: cookieHeader(cookie.value) }]) {
+    for (const encoding of ["gzip", "gzip;q=0, identity"]) {
+      const response = await fetch(`${base}/api/sessions`, { headers: { ...headers, "accept-encoding": encoding } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
+      assert.equal(response.headers.get("vary"), "Accept-Encoding");
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      const text = await response.text(), data = JSON.parse(text);
+      assert.ok(!text.includes(token) && !text.includes(cookie.value));
+      assert.match(text, /\[redacted\]/);
+      assert.equal(data.sessions.length, 8);
+      if (expected) assert.deepEqual(data, expected);
+      else expected = data;
+      if (encoding === "gzip") assert.ok(Number(response.headers.get("content-length")) < Buffer.byteLength(text) / 2);
+    }
+  }
+  const denied = await fetch(`${base}/api/sessions`, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("content-encoding"), null);
+  await denied.arrayBuffer();
+});
+
+test("text UI assets negotiate compression without changing source bytes or security headers", async context => {
+  const { base } = await startIsolated(context, "8".repeat(64));
+  for (const path of ["/assets/app.js", "/assets/index.css"]) {
+    const expected = await readFile(new URL(`../web${path}`, import.meta.url));
+    let policy: string | null = null;
+    for (const encoding of ["gzip", "gzip;q=0, identity"]) {
+      const response = await fetch(`${base}${path}`, { headers: { "accept-encoding": encoding } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
+      assert.equal(response.headers.get("vary"), "Accept-Encoding");
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+      if (policy) assert.equal(response.headers.get("content-security-policy"), policy);
+      else policy = response.headers.get("content-security-policy");
+      assert.ok(policy);
+      assert.match(policy, /frame-ancestors 'none'/);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);
+      if (encoding === "gzip") assert.ok(Number(response.headers.get("content-length")) < expected.length / 2);
+    }
+  }
+  const image = await fetch(`${base}/assets/abr-app-192.png`, { headers: { "accept-encoding": "gzip" } });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("content-encoding"), null);
+  await image.arrayBuffer();
 });
 
 test("terminal renderer styles are isolated without relaxing the main application's CSP", async context => {

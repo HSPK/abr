@@ -232,8 +232,10 @@ History opens with a small tail, then fills a bounded read-ahead buffer accordin
 to the viewport and message density. Short tool rows do not leave the screen
 underfilled; slow scrolling reuses loaded messages, while fast scrolling can
 prefetch farther without moving the reading anchor. Cached sessions retain their
-scan boundaries, including pages without visible messages. Larger history
-responses support gzip compression after credential redaction.
+scan boundaries, including pages without visible messages. Larger history and
+session inventory responses support gzip compression after credential redaction.
+Text UI assets also negotiate gzip, reducing initial downloads without changing
+authentication, security headers or cache invalidation.
 
 If both the native directory and session process are confirmed missing, abr
 explains that the recorded reply requires restoring that history; a receipt alone
