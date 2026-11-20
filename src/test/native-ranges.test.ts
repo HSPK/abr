@@ -5,7 +5,7 @@ import { appendFile, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { NativeHistoryReader } from "../native-history.js";
 import { NativeEventMapper } from "../native-events.js";
-import { HistorySourceError, type HistoryReply } from "../history-source.js";
+import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryReply } from "../history-source.js";
 import { sessionKey, type Session } from "../protocol.js";
 import type { HistoryPage, SyncPage, StoredEvent } from "../store.js";
 import type { UserOverview, UserWindow } from "../navigation-protocol.js";
@@ -122,6 +122,29 @@ test("small backward pages do not repeatedly project messages outside the reques
   assert.equal(f.reader.stats().projectionScans, 0);
 });
 
+test("compact backward history fills sparse tool pages within one bounded read", async context => {
+  const f = await fixture(context);
+  const tools = Array.from({ length: 24 }, (_, index) => [
+    event("tool.execution_start", { toolCallId: `sparse-${index}`, toolName: "bash", arguments: { command: "fixture" } }),
+    event("tool.execution_complete", { toolCallId: `sparse-${index}`, success: true, result: { content: "x".repeat(96 * 1024) } }),
+  ]).flat();
+  const records = [...f.all.slice(0, 4), ...f.recent.slice(0, 100), ...tools];
+  await writeFile(f.path, records.map(value => JSON.stringify(value) + "\n").join(""));
+  const reply = await f.reader.read(f.session, { operation: "history",
+    options: { tail: true, compact: true, visible: true, limit: 80 } });
+  const page = reply.data as HistoryPage;
+  assert.deepEqual(page.events.map(item => item.event.id), records.slice(-80).map(item => item.id),
+    "A byte-limited tool slice must not require another browser round trip for every few capsules");
+  assert.equal(page.hasEarlier, true);
+  assert.ok(page.events.some(item => item.event.type === "assistant.message"));
+  assert.equal(f.reader.stats().toolLookupScans, 0);
+  assert.ok(f.reader.stats().bytesRead < 12 * 1024 * 1024, "Read-ahead must not scan the whole journal");
+  for (const item of page.events.filter(item => item.event.type.startsWith("tool."))) {
+    assert.equal(item.event.data.result, undefined);
+    assert.equal(item.event.data.arguments, undefined);
+  }
+});
+
 test("bounded backward pages advance through filtered records without losing messages or metadata", async context => {
   const f = await fixture(context);
   const first = event("user.message", { content: "Earlier request" });
@@ -149,9 +172,72 @@ test("bounded backward pages advance through filtered records without losing mes
     before = page.scanBefore;
   }
   assert.ok(finished);
-  assert.ok(emptyPages > 0);
+  assert.equal(emptyPages, 0, "A short filtered run should be crossed within the same request");
   assert.deepEqual(ids, [first.id, last.id]);
   assert.equal(f.reader.stats().toolLookupScans, 0);
+});
+
+test("sparse read-ahead stays bounded and advances across a long invisible run", async context => {
+  const f = await fixture(context);
+  const first = event("user.message", { content: "Before the hidden run" });
+  const records = [first, ...Array.from({ length: 144 }, (_, index) =>
+    event("assistant.turn_start", { turnId: `hidden-${index}`, ignored: "x".repeat(64 * 1024) }))];
+  const content = records.map(value => JSON.stringify(value) + "\n").join("");
+  await writeFile(f.path, content);
+  let before: number | undefined, epoch: string | undefined, finished = false;
+  const ids: string[] = [];
+  for (let count = 0; count < 6; count++) {
+    const reply = await f.reader.read(f.session, { operation: "history", ...(epoch ? { historyEpoch: epoch } : {}),
+      options: { compact: true, visible: true, limit: 80, ...(before === undefined ? { tail: true } : { before }) } });
+    const page = reply.data as HistoryPage;
+    epoch = reply.historyEpoch;
+    if (count === 0) { assert.deepEqual(page.events, []); assert.equal(page.hasEarlier, true); }
+    assert.ok(page.scanBefore !== undefined);
+    const end = before === undefined ? Buffer.byteLength(content) : before - 1;
+    assert.ok(end - (page.scanBefore - 1) <= 4 * 1024 * 1024 + 128 * 1024);
+    if (before !== undefined) assert.ok(page.scanBefore < before);
+    before = page.scanBefore;
+    ids.unshift(...page.events.map(item => item.event.id));
+    if (!page.hasEarlier) { finished = true; break; }
+  }
+  assert.ok(finished, "The browser must not need dozens of empty page requests");
+  assert.deepEqual(ids, [first.id]);
+  assert.equal(f.reader.stats().toolLookupScans, 0);
+});
+
+test("batched history respects the combined UTF-8 reply budget and snapshot without dropping boundary events", async context => {
+  const f = await fixture(context);
+  const messages = Array.from({ length: 120 }, () => event("assistant.message", { content: "\u4e2d".repeat(8192) }));
+  const tools = Array.from({ length: 4 }, (_, index) => [
+    event("tool.execution_start", { toolCallId: `budget-${index}`, toolName: "bash" }),
+    event("tool.execution_complete", { toolCallId: `budget-${index}`, success: true, result: { content: "x".repeat(128 * 1024) } }),
+  ]).flat();
+  const records = [...f.all.slice(0, 4), ...messages, ...tools];
+  await writeFile(f.path, records.map(value => JSON.stringify(value) + "\n").join(""));
+  const ids: string[] = [];
+  let before: number | undefined, epoch: string | undefined, snapshot: number | undefined, finished = false;
+  for (let count = 0; count < 8; count++) {
+    const reply = await f.reader.read(f.session, { operation: "history", ...(epoch ? { historyEpoch: epoch } : {}),
+      options: { compact: true, visible: true, limit: 200, ...(snapshot === undefined ? {} : { snapshot }),
+        ...(before === undefined ? { tail: true } : { before }) } });
+    const page = reply.data as HistoryPage;
+    assert.ok(Buffer.byteLength(JSON.stringify(reply)) <= HISTORY_REPLY_BUDGET);
+    if (count === 0) {
+      snapshot = page.highWatermark;
+      assert.equal(page.hasEarlier, true);
+      assert.ok(page.events.length < messages.length + tools.length);
+      await appendFile(f.path, JSON.stringify(event("assistant.message", { content: "After snapshot" })) + "\n");
+    }
+    assert.equal(page.highWatermark, snapshot);
+    epoch = reply.historyEpoch;
+    ids.unshift(...page.events.map(item => item.event.id));
+    if (!page.hasEarlier) { finished = true; break; }
+    assert.ok(page.scanBefore !== undefined);
+    if (before !== undefined) assert.ok(page.scanBefore < before);
+    before = page.scanBefore;
+  }
+  assert.ok(finished);
+  assert.deepEqual(ids, records.slice(1).map(item => item.id));
 });
 
 test("message navigation advances in resumable pieces and then reads indexed user records directly", async context => {

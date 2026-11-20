@@ -30,6 +30,7 @@ const maxToolPositions = 64;
 const maxBootstrapPages = 8;
 
 type ToolEventType = "tool.execution_start" | "tool.execution_complete";
+type RangeQuery = Extract<HistoryQuery, { operation: "history" | "user-messages" | "search" | "sync" }>;
 
 export interface NativeHistoryReaderOptions {
   copilotHome?: string;
@@ -592,7 +593,8 @@ export class NativeHistoryReader {
           const context = { session, epoch: index.historyEpoch, end: index.indexedBytes, file: journal.file };
           if (query.operation === "user-overview") return this.navigationReader.overview(context);
           if (query.operation === "user-window") return this.navigationReader.window(context, query.options);
-          if (query.operation === "history" || query.operation === "user-messages" || query.operation === "search" ||
+          if (query.operation === "history") return this.readHistoryRange(session, query, index, journal);
+          if (query.operation === "user-messages" || query.operation === "search" ||
               query.operation === "sync" && !query.options.q?.trim()) return this.readRange(session, query, index, journal);
           if (query.operation === "event") {
             const cached = this.eventPositions.get(JSON.stringify([session.id, query.eventId]));
@@ -760,7 +762,54 @@ export class NativeHistoryReader {
     while (this.eventPositions.size > 512) this.eventPositions.delete(this.eventPositions.keys().next().value!);
   }
 
-  private async readRange(session: Session, query: Extract<HistoryQuery, { operation: "history" | "user-messages" | "search" | "sync" }>, index: JournalIndex, journal: JournalHandle) {
+  private async readHistoryRange(session: Session, query: Extract<HistoryQuery, { operation: "history" }>, index: JournalIndex, journal: JournalHandle) {
+    const started = performance.now();
+    let page = await this.readRange(session, query, index, journal);
+    const options = query.options;
+    if (!options.compact || !options.visible || options.view && options.view !== "all" ||
+        !options.tail && options.before === undefined) return page;
+    const limit = options.limit ?? 100;
+    const end = options.before === undefined ? page.highWatermark : Math.min(page.highWatermark, options.before - 1);
+    const weight = (item: StoredEvent) => Buffer.byteLength(JSON.stringify(item)) + 1;
+    let bytes = page.events.reduce((sum, item) => sum + weight(item), 0);
+    let scanRecords = Math.min(500, limit);
+    // Sparse tool/internal records should not cost one network round trip per byte-limited slice.
+    for (let batch = 1; batch < 8 && page.hasEarlier && page.events.length < limit; batch++) {
+      const before = page.scanBefore;
+      if (before === undefined || before <= 1 || performance.now() - started >= 100) break;
+      const remainingBytes = RANGE_BYTES * 2 - (end - (before - 1));
+      if (remainingBytes <= 0) break;
+      scanRecords = Math.min(500, scanRecords * 2);
+      const next = await this.readRange(session, { ...query, options: {
+        ...options, tail: false, before, limit: limit - page.events.length,
+      } }, index, journal, scanRecords, Math.min(RANGE_BYTES, remainingBytes));
+      if (next.scanBefore === undefined || next.scanBefore >= before) throw new JournalChanged("Native history cursor did not advance");
+      let first = next.events.length;
+      while (first > 0) {
+        const cost = weight(next.events[first - 1]!);
+        if (bytes + cost > HISTORY_REPLY_BUDGET - 4096) break;
+        bytes += cost;
+        first--;
+      }
+      if (first === next.events.length && first > 0) break;
+      const events = [...next.events.slice(first), ...page.events];
+      page = {
+        ...page, events, oldestCursor: events[0]?.sequence ?? null,
+        cursor: events.at(-1)?.sequence ?? 0,
+        hasEarlier: first > 0 || next.hasEarlier,
+        scanBefore: first > 0 ? next.events[first]!.sequence : next.scanBefore,
+      };
+      if (first > 0) break;
+    }
+    return page;
+  }
+
+  private readRange(session: Session, query: Extract<HistoryQuery, { operation: "history" }>, index: JournalIndex, journal: JournalHandle,
+    scanRecords?: number, byteBudget?: number): Promise<HistoryPage>;
+  private readRange(session: Session, query: RangeQuery, index: JournalIndex, journal: JournalHandle,
+    scanRecords?: number, byteBudget?: number): Promise<HistoryPage | UserMessagesPage | SyncPage>;
+  private async readRange(session: Session, query: RangeQuery, index: JournalIndex, journal: JournalHandle,
+    scanRecords?: number, byteBudget = RANGE_BYTES) {
     const options: HistoryOptions = query.operation === "sync"
       ? { after: Math.min(query.options.after ?? 0, query.options.usersAfter ?? 0), ...(query.options.tail ? { tail: true } : {}) }
       : query.options;
@@ -769,9 +818,9 @@ export class NativeHistoryReader {
     const highWatermark = Math.min(index.indexedBytes, options.snapshot ?? index.indexedBytes);
     const end = options.snapshot === undefined ? index.indexedBytes : await afterRecord(journal.file, options.snapshot, index.indexedBytes, this.readBytes);
     const rangeBudget = query.operation === "search" || query.operation === "user-messages" ? RANGE_BYTES
-      : Math.min(RANGE_BYTES, Math.max(readChunkBytes, (query.options.limit ?? 200) * 4096));
+      : Math.min(byteBudget, Math.max(readChunkBytes, (scanRecords ?? query.options.limit ?? 200) * 4096));
     const recordLimit = query.operation === "history" && (!options.view || options.view === "all")
-      ? Math.min(500, options.limit ?? 100) : 4096;
+      ? scanRecords ?? Math.min(500, options.limit ?? 100) : 4096;
     const range = reversed
       ? await backwardRange(journal.file, options.before === undefined ? end :
         await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes, rangeBudget, true, recordLimit)
