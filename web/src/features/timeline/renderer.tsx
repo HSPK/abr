@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type Setter } from "solid-js";
 import { render as mount } from "solid-js/web";
-import { marked } from "marked";
+import { marked, Marked } from "marked";
 import DOMPurify from "dompurify";
 import { cleanText, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
 import type { AgentRecord, Session, TimelineItem, UserMessageItem } from "../../domain/model.ts";
@@ -23,6 +23,8 @@ import { renderCitations } from "./citations.ts";
 import { localFileReference } from "../../../../src/local-report-protocol.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { MessageAvatar } from "./message-avatar.tsx";
+import { mathExtension, plainMathParts, FORMULAS_PER_MESSAGE, type Formula, type FormulaFormat } from "./math-syntax.ts";
+import { MathFormula, formulaFor, exportFormula } from "./math.tsx";
 
 export interface RendererOptions {
   localLink?: (sessionId: string, href: string) => string | null;
@@ -82,20 +84,44 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     catch { announce("Clipboard access was denied. Select and copy the text manually."); return; }
     announce(label);
   }
+  async function copyFormula(formula: Formula, format: FormulaFormat) {
+    let value: string;
+    try { value = await exportFormula(formula, format); }
+    catch { notify("Formula could not be exported. Copy LaTeX to preserve its source."); return; }
+    await copy(value, `Formula copied as ${format === "latex" ? "LaTeX" : format === "markdown" ? "Markdown" : format === "mathml" ? "MathML" : "HTML"}`);
+  }
+  function plainMessage(text: string) {
+    return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} />);
+  }
   function markdown(value: unknown, citations?: unknown, sessionId?: string) {
     const tableSources = new Map<string, string>();
+    const mathSources = new Map<string, Formula>();
+    const parser = new Marked(mathExtension(formula => {
+      if (mathSources.size >= FORMULAS_PER_MESSAGE) return `<code>${formula.latex.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`;
+      const id = commandId();
+      mathSources.set(id, formula);
+      return `<span data-abr-math="${id}"></span>`;
+    }));
     const renderer = new marked.Renderer();
     renderer.table = function (token) {
       const id = commandId();
       tableSources.set(id, token.raw.trim());
       return marked.Renderer.prototype.table.call(this, token).replace("<table>", `<table data-abr-table="${id}">`);
     };
-    const fragment = DOMPurify.sanitize(marked.parse(safe(value), { async: false, gfm: true, renderer }), {
+    const fragment = DOMPurify.sanitize(parser.parse(safe(value), { async: false, gfm: true, renderer }), {
       RETURN_DOM_FRAGMENT: true,
-      ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td"],
-      ALLOWED_ATTR: ["href", "title", "start", "data-abr-table"],
+      ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td", "span"],
+      ALLOWED_ATTR: ["href", "title", "start", "data-abr-table", "data-abr-math"],
       ALLOWED_URI_REGEXP: /^(?:(?:https?|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     });
+    for (const placeholder of fragment.querySelectorAll("[data-abr-math]")) {
+      const formula = mathSources.get(placeholder.getAttribute("data-abr-math") ?? "");
+      placeholder.removeAttribute("data-abr-math");
+      if (formula) {
+        const element = <MathFormula formula={formula} />;
+        if (element instanceof HTMLElement) placeholder.replaceWith(element);
+      }
+    }
     renderCitations(fragment, citations, safe(value).length, safe);
     for (const anchor of fragment.querySelectorAll("a")) {
       try {
@@ -181,7 +207,8 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     let touch: { id: number; x: number; y: number } | null = null;
     const assistant = () => props.entry.event.type === "assistant.message";
     const content = createMemo(() => safe(props.entry.messageText ?? messageText(props.entry.event.data)));
-    const rendered = createMemo(() => assistant() ? markdown(content(), props.entry.event.data.citations, props.entry.event.sessionId) : content());
+    const rendered = createMemo(() => assistant() ? markdown(content(), props.entry.event.data.citations, props.entry.event.sessionId) :
+      plainMessage(content()));
     const automatic = createMemo(() => props.entry.isUserMessage ? automaticInput(content()) : undefined);
     const notification = () => automatic()?.kind === "notification";
     const showHeader = () => !notification() && (!assistant() || props.entry.showAssistantHeader !== false);
@@ -207,13 +234,13 @@ export function createRenderer(getSecret: () => string, notify: (message: string
         const selection = getSelection();
         if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
         event.stopPropagation();
-        openContextMenu(event.currentTarget, { x: event.clientX, y: event.clientY });
+        openContextMenu(event.target.closest<HTMLElement>(".math-formula") ?? event.currentTarget, { x: event.clientX, y: event.clientY });
       }}>
       <Show when={showHeader()}><Speaker entry={props.entry} /></Show>
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
       <Show when={automatic()} fallback={<Show when={assistant()} fallback={
-        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{content()}</pre>}>
-          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} read={readImage!} />
+        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{rendered()}</pre>}>
+          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
         </Show>}><div class="markdown">{rendered()}</div></Show>}>
         {input => <Notice entry={props.entry} input={input()} />}
       </Show>
@@ -508,5 +535,5 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     closeDialog("tool-dialog");
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  return { node, safe, copy, event, marker, createInputView, messageFor, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
+  return { node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
 }

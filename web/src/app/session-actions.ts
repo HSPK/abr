@@ -17,6 +17,7 @@ import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
 import type { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
+import { formulaFormats } from "../features/timeline/math-syntax.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   state: RuntimeState;
@@ -189,7 +190,7 @@ export function createSessionActions(context: SessionActionsContext) {
     const message = target?.closest<HTMLElement>(".event");
     if (message) {
       const text = render.messageFor(message);
-      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent };
+      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent, formula: render.formulaFor(target) };
     }
     const tool = target?.closest<HTMLElement>(".tool-call");
     if (tool) return { ...base, kind: "tool", key: tool.dataset.entryKey, text: tool.querySelector(".tool-name")?.textContent, revision: state.revision };
@@ -198,6 +199,8 @@ export function createSessionActions(context: SessionActionsContext) {
 
   function contextAction(action: ContextAction, context: ContextTarget) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
+    const format = formulaFormats.find(format => action === `copy-formula-${format}`);
+    if (format && context.kind === "message" && context.formula) { void render.copyFormula(context.formula, format); return; }
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
     else if (action === "copy-code" && context.kind === "message") void render.copy(context.code);
     else if (action === "copy-selection") void render.copy(context.selection);

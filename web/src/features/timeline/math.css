@@ -1,0 +1,15 @@
+.math-formula { position: relative; min-width: 0; max-width: 100%; }
+.math-formula:not(.math-display) { display: inline-block; vertical-align: middle; }
+.math-formula:not(.math-display) > .math-content { display: block; overflow-x: auto; }
+.math-display { display: block; margin: 10px 0; padding: 8px 36px 8px 0; }
+.math-content { max-width: 100%; }
+.math-display > .math-content { display: block; overflow-x: auto; overscroll-behavior-x: contain; }
+.math-content > .katex-display { margin: 0; }
+.math-content .katex { font-size: 1.1em; }
+.math-content .cjk_fallback { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
+.math-status { display: block; color: var(--muted); font-size: 11px; }
+.math-formula code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.math-formula .formula-actions { position: absolute; top: 4px; right: 0; display: grid; place-items: center; width: 28px; height: 28px; padding: 6px; opacity: 0; pointer-events: none; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.formula-actions .ui-icon { width: 14px; height: 14px; fill: none; }
+.math-formula:hover > .formula-actions, .math-formula:focus-within > .formula-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .math-formula .formula-actions { opacity: 1; pointer-events: auto; } }

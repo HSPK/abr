@@ -1,0 +1,139 @@
+import { test, expect } from "@playwright/test";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+
+const formulas = [
+  String.raw`p=\frac{#{i:r_i=1}}{n}, \qquad L_i=\sum_{\text{该 rollout 的所有轮次}}\text{输出 token 数}`,
+  String.raw`\boxed{\widetilde R_i=r_i-0.25,p,\frac{L_i}{129024}}`,
+  String.raw`\boxed{ A_i=\widetilde R_i-\overline{\widetilde R} =(r_i-\bar r)-0.25,p,\frac{L_i-\bar L}{129024} }`,
+];
+const sample = formulas.map(source => `[ ${source} ]`).join("\n\n");
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function login(page, request, source = sample) {
+  await control(request, "reset");
+  await control(request, "events", { prefix: `${source}\n\n` });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+}
+async function copy(page, formula, format) {
+  await formula.hover();
+  await formula.getByRole("button", { name: "Formula actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: `Copy formula as ${format}`, exact: true }).click();
+  await expect(page.locator("#toast")).toHaveText(`Formula copied as ${format}`);
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+for (const width of [1440, 390]) test(`renders the experiment formulas with local fonts and bounded layout at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const failures = [];
+  await page.addInitScript(() => {
+    window.mathStyleViolations = [];
+    document.addEventListener("securitypolicyviolation", event => {
+      if (event.effectiveDirective === "style-src-attr") window.mathStyleViolations.push(event.blockedURI);
+    });
+  });
+  page.on("response", response => { if (response.status() >= 400 && /katex|KaTeX|noto-sans-sc-chinese/.test(response.url())) failures.push(response.url()); });
+  await login(page, request);
+  await expect(page.locator(".math-formula")).toHaveCount(3);
+  await expect(page.locator(".math-content .katex")).toHaveCount(3);
+  await expect(page.locator(".math-content math")).toHaveCount(3);
+  await expect(page.locator(".math-status")).toHaveCount(0);
+  expect(await page.locator(".math-content .katex-strut").first().evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(10);
+  expect(await page.locator(".math-content .frac-line").first().evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(5);
+  await page.evaluate(async () => { await document.fonts.load('16px "Noto Sans SC"', "该轮次输出数"); await document.fonts.ready; });
+  expect(await page.evaluate(() => document.fonts.check('16px "Noto Sans SC"', "该轮次输出数"))).toBe(true);
+  expect(failures).toEqual([]);
+  expect(await page.evaluate(() => window.mathStyleViolations)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const formula = page.locator(".math-formula").last();
+  await formula.scrollIntoViewIfNeeded();
+  await formula.focus();
+  await formula.press("Shift+F10");
+  await expect(page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
+  await page.screenshot({ path: info.outputPath("experiment-formulas.png"), fullPage: true });
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("copies exact LaTeX, Markdown, portable HTML and MathML without changing the message", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page, request);
+  const formula = page.locator(".math-formula").nth(1);
+  await expect(formula.locator(".katex")).toBeVisible();
+  expect(await copy(page, formula, "LaTeX")).toBe(formulas[1]);
+  expect(await copy(page, formula, "Markdown")).toBe(`$$\n${formulas[1]}\n$$`);
+  const html = await copy(page, formula, "HTML");
+  expect(html).toMatch(/^<div><math /);
+  expect(html).toContain('xmlns="http://www.w3.org/1998/Math/MathML"');
+  expect(html).not.toMatch(/<script|<style|https?:\/\/(?!www.w3.org)/);
+  const mathml = await copy(page, formula, "MathML");
+  expect(mathml).toMatch(/^<math /);
+  expect(await page.evaluate(source => new DOMParser().parseFromString(source, "application/xml").querySelector("parsererror")?.textContent ?? "", mathml)).toBe("");
+  await formula.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy message", exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(sample);
+});
+
+test("invalid math remains copyable, raw HTML stays sanitized and code is not rendered as math", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page, request, [
+    "$$\\frac{$$", "`$not_math$`", "```tex\n\\[not_math\\]\n```",
+    "[Link](https://example.com)", "[ordinary brackets]", "$5 and $10",
+    '<img src="https://invalid.example/image"><span style="color:red" onclick="alert(1)" data-abr-math="forged">Raw HTML</span>',
+    String.raw`$$\href{javascript:alert(1)}{link}+\includegraphics{https://invalid.example/image}$$`,
+  ].join("\n\n"));
+  const invalid = page.locator(".math-formula").first();
+  await expect(invalid).toContainText("Formula unavailable");
+  await expect(page.locator(".math-formula")).toHaveCount(2);
+  expect(await copy(page, invalid, "LaTeX")).toBe("\\frac{");
+  await expect(page.locator(".markdown [onclick],.markdown img,.markdown a[href^='javascript:'],.markdown [data-abr-math]")).toHaveCount(0);
+  await expect(page.locator(".markdown code").filter({ hasText: "$not_math$" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Link", exact: true })).toBeVisible();
+});
+
+test.describe("touch formulas", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("formula copy is accessible by tap and uses the existing clipboard fallback", async ({ page, request, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await login(page, request, `${sample}\n\nInline \\(r_i\\).`);
+    await expect(page.locator(".math-content .katex")).toHaveCount(4);
+    await page.evaluate(() => {
+      window.nativeClipboard = navigator.clipboard;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    });
+
+    const button = page.locator(".math-formula").nth(1).getByRole("button", { name: "Formula actions", exact: true });
+    await expect(button).toHaveCSS("opacity", "1");
+    await button.tap();
+    await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
+    expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(formulas[1]);
+    await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);
+    await page.locator(".math-formula").last().tap();
+    await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
+    expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe("r_i");
+  });
+});
+
+test("user-message math renders without converting the surrounding literal text", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page, request, "Assistant text without formulas");
+  await control(request, "events", { type: "user.message", prefix: String.raw`Literal **bold** and <b>HTML</b>. Inline \(r_i\).
+
+\[A_i=r_i-\bar r\]
+
+` });
+  const user = page.locator(".event.user").last();
+  await expect(user.locator(".katex")).toHaveCount(2);
+  await expect(user).toContainText("Literal **bold** and <b>HTML</b>");
+  await expect(user.locator(".event-content b,.event-content strong")).toHaveCount(0);
+  await user.locator(".math-formula").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("r_i");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});

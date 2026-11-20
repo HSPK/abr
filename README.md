@@ -118,6 +118,11 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
 
 ## Everyday use
 
+- Messages render inline and display math (`$...$`, `$$...$$`, `\(...\)` and
+  `\[...\]`), including standalone `[ ... ]` lines containing LaTeX commands.
+  Right-click a formula, or tap the formula/copy icon on mobile, to copy **LaTeX**,
+  **Markdown**, **HTML** or **MathML**. HTML exports embed MathML without external
+  stylesheets. Code stays literal, and **Copy message** retains the original text.
 - Select a session in the browser to read history and send messages. Enter sends;
   Shift+Enter adds a newline. Stars, search and filters organize the session list.
   Local file links open the original file in a new tab through port **7790**

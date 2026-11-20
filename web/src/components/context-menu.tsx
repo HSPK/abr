@@ -67,6 +67,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
   const canRestart = () => { const current = context(); return current?.kind === "session" && current.restart; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
+  const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} overlap fitViewport overflowPadding={8}
     onOpenChange={open => {
       if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(open));
@@ -99,6 +100,13 @@ export function ContextSurface(props: ContextSurfaceProps) {
           setContext(null);
         }}>
         <Show when={context()?.selection}><ContextMenu.Item class="context-item" onSelect={() => run("copy-selection")}><Icon name="copy" />Copy selection</ContextMenu.Item></Show>
+        <Show when={formula()}>
+          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-latex")}><Icon name="copy" />Copy formula as LaTeX</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-markdown")}><Icon name="copy" />Copy formula as Markdown</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-html")}><Icon name="copy" />Copy formula as HTML</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-mathml")}><Icon name="copy" />Copy formula as MathML</ContextMenu.Item>
+          <ContextMenu.Separator class="context-separator" />
+        </Show>
         <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
         <Show when={code()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-code")}><Icon name="copy" />Copy code</ContextMenu.Item></Show>
         <Show when={context()?.kind === "tool"}>

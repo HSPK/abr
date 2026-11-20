@@ -1,10 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import type { TimelineItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { messageImages, splitImageText, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
 import type { Picture, ReadMessageImage } from "./message-image-cache.ts";
 import "./message-images.css";
-export function ImageMessage(props: { entry: TimelineItem; text: string; read: ReadMessageImage; onAuthError?: () => void }) {
+export function ImageMessage(props: { entry: TimelineItem; text: string; renderText?: (text: string) => JSX.Element; read: ReadMessageImage; onAuthError?: () => void }) {
   const images = createMemo(() => messageImages(props.entry.event.data), [], {
     equals: (a, b) => a.length === b.length && a.every((image, index) => image.index === b[index]?.index &&
       image.name === b[index]?.name && image.mimeType === b[index]?.mimeType),
@@ -17,7 +17,7 @@ export function ImageMessage(props: { entry: TimelineItem; text: string; read: R
       ...images().filter(image => !placed.has(image.name)).map(image => ({ type: "image" as const, index: image.index }))];
   });
   return <div class="message-media-content"><For each={parts()}>{part => part.type === "text"
-    ? <Show when={part.text.trim()}><pre class="event-content">{part.text}</pre></Show>
+    ? <Show when={part.text.trim()}><pre class="event-content">{props.renderText ? props.renderText(part.text) : part.text}</pre></Show>
     : <MessagePicture entry={props.entry} image={images().find(image => image.index === part.index)!} read={props.read} onAuthError={props.onAuthError} />
   }</For></div>;
 }

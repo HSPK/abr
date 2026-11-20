@@ -152,6 +152,9 @@ export function createHttpService(options: HttpOptions): Server {
       "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
       "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
       "/assets/source-view.js": { file: "./web/assets/source-view.js", type: "text/javascript; charset=utf-8" },
+      "/assets/katex.js": { file: "./web/assets/katex.js", type: "text/javascript; charset=utf-8" },
+      "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff2", type: "font/woff2" },
+      "/assets/noto-sans-sc-chinese-simplified-400-normal.woff": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff", type: "font/woff" },
       "/assets/index.css": { file: "./web/assets/index.css", type: "text/css; charset=utf-8" },
       "/assets/copilot.svg": { file: "../web/assets/copilot.svg", type: "image/svg+xml" },
       "/assets/abr.svg": { file: "../web/assets/abr.svg", type: "image/svg+xml" },
@@ -166,6 +169,16 @@ export function createHttpService(options: HttpOptions): Server {
       "/fonts/plex-mono-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", type: "font/woff2" },
       "/fonts/noto-sans-sc-nav.ttf": { file: "../web/assets/noto-sans-sc-nav.ttf", type: "font/ttf" },
     };
+    if (url.pathname.startsWith("/assets/KaTeX_")) {
+      for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular",
+        "Main-Bold", "Main-BoldItalic", "Main-Italic", "Main-Regular", "Math-BoldItalic", "Math-Italic",
+        "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular",
+        "Size1-Regular", "Size2-Regular", "Size3-Regular", "Size4-Regular", "Typewriter-Regular"]) {
+        for (const format of ["woff2", "woff", "ttf"]) {
+          assets[`/assets/KaTeX_${name}.${format}`] = { file: `./web/assets/KaTeX_${name}.${format}`, type: `font/${format}` };
+        }
+      }
+    }
     const asset = assets[url.pathname];
     if (options.web && request.method === "GET" && asset) {
       let content = await readFile(new URL(asset.file, import.meta.url));
