@@ -17,10 +17,11 @@ export class SessionLaunchSettingsFile {
       const file = await open(path, "r");
       try {
         if ((await file.stat()).size > 4096) throw new Error("Oversized settings");
-        return sessionLaunchSettingsSchema.parse(JSON.parse(await file.readFile("utf8")));
+        const settings = sessionLaunchSettingsSchema.parse(JSON.parse(await file.readFile("utf8")));
+        return { ...settings, defaultLauncher: settings.defaultLauncher ?? "tmux" };
       } finally { await file.close(); }
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return { revision: 0, tmux: { mode: "isolated" } };
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" };
       throw new HttpError(409, "Session launch settings are invalid or inaccessible. Check session-launch-settings.json on the daemon.");
     }
   }
@@ -29,7 +30,7 @@ export class SessionLaunchSettingsFile {
     const operation = this.writing.catch(() => {}).then(async () => {
       const previous = await this.read();
       if (settings.revision !== previous.revision) throw new HttpError(409, "Launch settings changed. Reload before saving.");
-      const next = { ...settings, revision: settings.revision + 1 };
+      const next = { ...previous, ...settings, revision: settings.revision + 1 };
       const path = join(this.home, "session-launch-settings.json"), temporary = `${path}.${randomUUID()}.tmp`;
       try {
         const file = await open(temporary, "wx", 0o600);

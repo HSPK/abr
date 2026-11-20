@@ -8,7 +8,7 @@ import { workspaceQuerySchema, tmuxTargetSchema, herdrTargetSchema } from "./mac
 interface LaunchOptions extends ClientOptions {
   cwd?: string; launcher: "tmux" | "herdr"; tmuxMode?: string; tmuxSocket?: string; tmuxSession?: string;
   herdrSession?: string; herdrNewSession?: boolean; herdrSpace?: string; herdrNewSpace?: string; herdrTab?: string;
-  revision?: number;
+  revision?: number; defaultLauncher?: "tmux" | "herdr";
 }
 
 function tmux(options: LaunchOptions) {
@@ -71,18 +71,27 @@ export function registerSessionLaunchCommands(group: Command, clientFor: ClientF
       const options = command.optsWithGlobals<ClientOptions>(), client = await clientFor(options);
       display("Launch capabilities", await client.workspace((await selectMachine(client, target)).id, { operation: "session-capabilities" }), options.json);
     });
-  const settings = launch.command("settings").description("Read or update revision-bound tmux launch defaults")
+  const settings = launch.command("settings").description("Read or update revision-bound session launch defaults")
     .argument("<machine>", "Machine ID, hostname or unique match").option("--json", "Output JSON")
     .option("--revision <number>", "Expected revision (required when updating)", integer)
+    .addOption(new Option("--default-launcher <launcher>", "Default browser session manager").choices(["tmux", "herdr"]))
     .addOption(new Option("--tmux-mode <mode>", "Saved tmux target").choices(["isolated", "shared"]))
     .option("--tmux-socket <name>", "Shared tmux socket").option("--tmux-session <name>", "Shared tmux session");
   settings.action(async (target: string, _options, command: Command) => {
     const options = command.optsWithGlobals<LaunchOptions>(), targetSettings = tmux(options);
-    if ((targetSettings === undefined) !== (options.revision === undefined)) throw new Error("Updating settings requires both --revision and --tmux-mode");
+    const updating = targetSettings !== undefined || options.defaultLauncher !== undefined;
+    if (updating !== (options.revision !== undefined)) throw new Error("Updating settings requires --revision and --tmux-mode or --default-launcher");
     const client = await clientFor(options), machine = await selectMachine(client, target);
-    if (targetSettings) {
+    if (updating) {
+      let savedTarget = targetSettings;
+      if (!savedTarget) {
+        const current = await client.workspace(machine.id, { operation: "session-capabilities" });
+        if (current.operation !== "session-capabilities" || !current.settings) throw new Error("Launch settings are unavailable");
+        savedTarget = current.settings.tmux;
+      }
       display("Launch settings", await client.workspace(machine.id, { operation: "session-launch-settings",
-        settings: { revision: options.revision!, tmux: targetSettings } }), options.json);
+        settings: { revision: options.revision!, tmux: savedTarget,
+          ...(options.defaultLauncher === undefined ? {} : { defaultLauncher: options.defaultLauncher }) } }), options.json);
     } else {
       const result = await client.workspace(machine.id, { operation: "session-capabilities" });
       if (result.operation !== "session-capabilities" || !result.settings) throw new Error("Launch settings are unavailable");

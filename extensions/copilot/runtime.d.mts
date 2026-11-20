@@ -13,12 +13,20 @@ export interface CopilotEvent {
 export interface JoinedSession {
   readonly sessionId: string;
   readonly rpc?: InteractionRpc & {
+    queue?: {
+      pendingItems(): Promise<{ items: { id: string; kind: string; displayText: string; messageId?: string; source?: string }[]; steeringMessages?: string[] }>;
+      updateText(options: { id: string; prompt: string; displayPrompt: string }): Promise<{ updated: boolean }>;
+      removeAt(options: { id: string }): Promise<{ removed: boolean }>;
+    };
+    eventLog?: { tail(): Promise<{ cursor: string }> };
+    history?: { rewind(options: { eventId: string; mode: "conversation" }): Promise<{ outcome: string; eventsRemoved?: number }> };
     plan?: { readSqlTodos?(): Promise<unknown> };
     tasks?: { list?(): Promise<unknown> };
     quota?: { get?(): Promise<unknown> };
     mcp?: { listConfigured?(): Promise<unknown> };
     lsp?: { list?(options: Record<string, never>): Promise<unknown> };
     skills?: { list?(): Promise<unknown> };
+    extensions?: { list(): Promise<{ extensions: unknown[] }>; reload(): Promise<void> };
     metadata?: {
       getContextAttribution?(): Promise<unknown>;
       snapshot?(): Promise<{
@@ -56,6 +64,7 @@ export interface JoinedSession {
       switchTo?(options: {
         modelId: string; requireAvailable: boolean; runCompactionPreflight: boolean; deferIfModelChangeQueued: boolean;
         reasoningEffort?: string | null;
+        contextTier?: "default" | "long_context";
       }): Promise<{ modelId?: string; deferred?: boolean; status?: string; confirmation?: unknown; persistenceError?: string; warning?: string }>;
     };
   };

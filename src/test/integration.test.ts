@@ -62,6 +62,87 @@ test("explicit HTTP daemon origins authenticate with the server token and still 
   assert.equal(server.store.machines().filter(machine => machine.connected).length, 1);
 });
 
+test("batch extension reload crosses both hops, isolates failures, revalidates claims and never sends prompts", async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-extension-reload-"));
+  const config = await initialize(home);
+  const server = await startServer({ host: "127.0.0.1", port: 0, token: config.server.token, home });
+  const daemon = await startDaemon({ host: "127.0.0.1", port: 0, token: config.daemon.token, home,
+    machineId: config.machineId, upstream: { url: origin(server.server), token: config.server.token } });
+  config.daemon.port = Number(new URL(origin(daemon.server)).port);
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  const bridges: Awaited<ReturnType<typeof startBridge>>[] = [];
+  context.after(async () => {
+    for (const bridge of bridges) await bridge.stop();
+    await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true });
+  });
+  const reloads: string[] = [];
+  let sends = 0, aborts = 0;
+  for (const name of ["first", "second", "busy", "legacy"]) {
+    const listeners = new Set<(event: CopilotEvent) => void>();
+    const session: JoinedSession = {
+      sessionId: `reload-${name}`, on(handler) { listeners.add(handler); return () => { listeners.delete(handler); }; },
+      async send() { sends++; return "unexpected"; }, async abort() { aborts++; },
+      rpc: { metadata: { isProcessing: async () => ({ processing: false }) },
+        ...(name === "legacy" ? {} : { extensions: {
+          list: async () => ({ extensions: [{ name: "abr" }] }),
+          reload: async () => { reloads.push(name); },
+        } }) },
+    };
+    bridges.push(await startBridge({ session, home, shutdownGraceMs: 0 }));
+    for (const listener of listeners) listener({ type: name === "busy" ? "user.message" : "session.idle",
+      data: name === "busy" ? { content: "Fixture work" } : {} });
+  }
+  const client = new AbrClient(origin(server.server), config.server.token);
+  const sessions = await until(() => client.sessions(), rows => rows.length === 4 && rows.every(row =>
+    row.connected && row.activity === (row.nativeSessionId === "reload-busy" ? "running" : "idle")));
+  const target = (name: string) => {
+    const session = sessions.find(row => row.nativeSessionId === `reload-${name}`)!;
+    return { commandId: randomUUID(), sessionId: session.id, generation: session.generation };
+  };
+  const input = { targets: ["first", "busy", "legacy", "second"].map(target) };
+  const url = `${origin(server.server)}/api/sessions/extensions/reload`;
+  const headers = { authorization: `Bearer ${config.server.token}`, "content-type": "application/json" };
+  assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(input) })).status, 403);
+  const result = await client.reloadExtensions(input);
+  assert.deepEqual(result.results.map(row => row.status), ["submitted", "not_sent", "not_sent", "submitted"]);
+  for (const index of [0, 3]) {
+    await until(() => client.command(input.targets[index]!.commandId), row => row.result.status === "completed");
+  }
+  assert.deepEqual(reloads.sort(), ["first", "second"], "sessions sharing a PID remain independent targets");
+  await client.reloadExtensions(input);
+  assert.equal(reloads.length, 2, "repeated batches reuse durable command claims");
+  assert.equal((await client.reloadExtensions({ targets: [{ ...target("first"), generation: "stale" }] })).results[0]?.status, "not_sent");
+  const first = server.store.getSession(target("first").sessionId)!;
+  await server.store.putSession({ ...first, connected: false });
+  assert.equal((await client.reloadExtensions({ targets: [target("first")] })).results[0]?.status, "not_sent");
+  await server.store.putSession(first);
+  const duplicate = target("first");
+  for (const invalid of [{ targets: [] }, { targets: [duplicate, { ...duplicate, commandId: randomUUID() }] },
+    { targets: [duplicate, { ...target("second"), commandId: duplicate.commandId }] },
+    { targets: Array.from({ length: 65 }, (_, index) => ({ ...target("first"), sessionId: `session-${index}` })) },
+    { targets: [{ ...duplicate, text: "do not send this" }] }]) {
+    assert.equal((await fetch(url, { method: "POST", headers, body: JSON.stringify(invalid) })).status, 400);
+  }
+  const claim = server.store.claimCommand.bind(server.store);
+  server.store.claimCommand = async (command, receipt) => {
+    const result = await claim(command, receipt);
+    const session = server.store.getSession(command.sessionId)!;
+    await server.store.putSession({ ...session, activity: "running" });
+    return result;
+  };
+  try {
+    const changed = await client.reloadExtensions({ targets: [target("first")] });
+    assert.equal(changed.results[0]?.status, "submitted");
+    if (changed.results[0]?.status === "submitted") assert.equal(changed.results[0].receipt.status, "rejected");
+  } finally { server.store.claimCommand = claim; }
+  const local = new AbrClient(origin(daemon.server), config.daemon.token);
+  const direct = { targets: [target("second")] };
+  await local.reloadExtensions(direct);
+  await until(() => local.command(direct.targets[0]!.commandId), row => row.result.status === "completed");
+  assert.deepEqual(reloads, ["first", "second", "second"]);
+  assert.equal(sends, 0); assert.equal(aborts, 0);
+});
+
 test("read-only session panels cross both authenticated hops with exact generation and no task output copies", async context => {
   const home = await mkdtemp(join(tmpdir(), "abr-inspection-integration-"));
   const config = await initialize(home);

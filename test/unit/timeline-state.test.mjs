@@ -10,7 +10,7 @@ import { cancelHistory, fillViewport, updateLoading } from "../../web/src/featur
 test("message sync indicator follows active reads without covering cached history or following Working", () => {
   const syncing = { hidden: true }, loading = { hidden: true, dataset: {}, firstElementChild: { textContent: "" } };
   const timeline = { session: { id: "session", activity: "running" }, visible: true, busy: true, syncPending: false, cached: true,
-    loading: false, filling: false, list: { items: [{}] }, messageRecovery: { pending: false },
+    loading: false, filling: false, list: { items: [{}], scrollTop: 0 }, messageRecovery: { pending: false },
     publication: { active: false }, reading: { pending: false },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} }, "history-loading": loading, "history-syncing": syncing } };
   updateLoading.call(timeline);

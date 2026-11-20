@@ -10,6 +10,8 @@ export interface GlobalSessionResult {
 export interface GlobalCommandResult { name: string; description: string; usage: string }
 
 export interface ApplicationActions {
+  messageControls: import("../features/messages/controller.ts").MessageControls;
+  boardPreviews: import("../features/boards/previews.ts").BoardPreviews;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
   refreshModels(): Promise<void>;
@@ -40,7 +42,7 @@ export interface ApplicationActions {
   openModel(): void;
   toggleUsage(): void;
   closeComposerPanel(): void;
-  applyModel(modelId: string, reasoningEffort?: string | null): void;
+  applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context"): void;
   copyInspectorField(field: "workspace" | "session"): void;
   cancelInterrupt(): void;
   confirmInterrupt(): void;

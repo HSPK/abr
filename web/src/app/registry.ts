@@ -2,6 +2,8 @@ import { sessionStatus, sourceLabels, readablePath, currentModelName, summarize,
 import { setView, updateRows } from "./state.ts";
 import { restoreDraft, type RuntimeState } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
+import { reconcile } from "solid-js/store";
+import { boardSession } from "../features/boards/model.ts";
 
 const sessionTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 export function renderRegistry(context: {
@@ -11,6 +13,8 @@ export function renderRegistry(context: {
 }) {
   const { state, ui, safe, machineLabel, shortMachineId } = context;
   const { counts } = state.inventory.view();
+  setView("boards", "sessions", reconcile(state.inventory.view().sessions.map(session =>
+    boardSession(session, machineLabel(session.machineId), state.inventory.machineById.get(session.machineId)?.connected === true)), { key: "id" }));
   const machines = state.inventory.machines;
   const previous = state.machineFilter;
   updateRows("registry", "machines", machines.map(id => ({ id, label: machineLabel(id) })));

@@ -15,6 +15,7 @@ import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } f
 import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./interaction-protocol.js";
 import { validateHistoryReply } from "./history-rpc.js";
 import type { HistoryQuery } from "./history-source.js";
+import { extensionReloadRequestSchema, extensionReloadReplySchema, type ExtensionReloadRequest } from "./session-extension-protocol.js";
 
 const historySchema = z.object({
   events: z.array(z.object({ sequence: z.number().int(), event: eventSchema })),
@@ -236,5 +237,24 @@ export class AbrClient {
     return this.request(`/api/commands/${encodeURIComponent(id)}`, z.object({
       command: commandMetadataSchema, pendingCommand: commandSchema.optional(), fingerprint: z.string(), result: resultSchema,
     }));
+  }
+
+  async reloadExtensions(input: ExtensionReloadRequest) {
+    const query = extensionReloadRequestSchema.parse(input);
+    let reply;
+    try { reply = await this.mutate("/api/sessions/extensions/reload", extensionReloadReplySchema, query); }
+    catch (error) {
+      if (error instanceof ClientHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+      throw new Error(`Batch outcome unconfirmed; no automatic retry. Query command IDs: ${query.targets.map(target => target.commandId).join(", ")}.`, { cause: error });
+    }
+    if (reply.results.length !== query.targets.length || reply.results.some((result, index) => {
+      const target = query.targets[index]!;
+      return result.commandId !== target.commandId || result.sessionId !== target.sessionId || result.generation !== target.generation ||
+        result.status === "submitted" && (result.receipt.commandId !== target.commandId ||
+          result.receipt.sessionId !== target.sessionId || result.receipt.generation !== target.generation);
+    })) {
+      throw new Error(`Batch response binding mismatch; outcome unconfirmed. No automatic retry. Query command IDs: ${query.targets.map(target => target.commandId).join(", ")}.`);
+    }
+    return reply;
   }
 }

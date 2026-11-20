@@ -34,6 +34,24 @@ test("outbox rejects excess memory and discards definitive rejections", () => {
   assert.equal(outbox.canAdd("more"), true);
 });
 
+test("native queue changes update only the matching receipt identity and generation", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session); outbox.add(prompt("two"), session);
+  outbox.update("one", "accepted", { messageId: "native-one" });
+  outbox.update("two", "accepted", { messageId: "native-two" });
+  const revision = outbox.project(session)[0].revision;
+  outbox.changeMessage("other", "g", "native-one", "Wrong session");
+  outbox.changeMessage("s", "other", "native-one");
+  assert.equal(outbox.project(session)[0].messageText, prompt("one").text);
+  outbox.changeMessage("s", "g", "native-one", "Edited queued prompt");
+  assert.equal(outbox.project(session)[0].messageText, "Edited queued prompt");
+  assert.notEqual(outbox.project(session)[0].revision, revision);
+  assert.equal(outbox.project(session)[0].localStatus, undefined);
+  outbox.changeMessage("s", "g", "native-one");
+  assert.deepEqual([...outbox.entries.keys()], ["two"]);
+  assert.equal(outbox.project(session)[0].messageText, prompt("two").text);
+});
+
 test("delivery labels follow backend receipts, never activity or the requested input mode", () => {
   for (const activity of ["idle", "running", "waiting"]) for (const mode of ["immediate", "enqueue"]) {
     const outbox = new Outbox(), target = { ...session, activity };

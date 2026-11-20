@@ -60,13 +60,14 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (action === "fork" || action === "project-alias" || action === "machine-alias") deferredAction = { action, target: captured };
+    if (["fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
   const canRestart = () => { const current = context(); return current?.kind === "session" && current.restart; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
+  const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} overlap fitViewport overflowPadding={8}
     onOpenChange={open => {
@@ -108,6 +109,10 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Separator class="context-separator" />
         </Show>
         <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
+        <Show when={messageTarget()}>
+          <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Withdraw from here</ContextMenu.Item>
+        </Show>
         <Show when={code()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-code")}><Icon name="copy" />Copy code</ContextMenu.Item></Show>
         <Show when={context()?.kind === "tool"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("tool-details")}><Icon name="info" />Open tool details</ContextMenu.Item>

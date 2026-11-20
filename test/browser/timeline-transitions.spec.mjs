@@ -46,13 +46,13 @@ async function olderReading(page) {
   const oldest = Number(await events.getAttribute("data-oldest-sequence"));
   await events.evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200 }));
-    element.scrollTop = 0;
+    element.scrollTop = -element.scrollHeight;
   });
   await expect.poll(async () => Number(await events.getAttribute("data-oldest-sequence"))).toBeLessThan(oldest);
   await expect(events).toHaveAttribute("aria-busy", "false");
   await events.evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1200 }));
-    element.scrollTop = 1000;
+    element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight);
   });
   await expect(events).not.toContainText("Response 0249");
   return reading(page);

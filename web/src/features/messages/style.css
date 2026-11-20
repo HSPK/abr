@@ -1,0 +1,7 @@
+.message-controls-body { display: grid; gap: 12px; min-width: 0; padding: 16px; }
+.message-controls-body p { margin: 0; overflow-wrap: anywhere; }
+.message-controls-body textarea { width: 100%; min-height: 128px; resize: vertical; }
+.message-control-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.message-control-row > p { flex-basis: 100%; }
+.message-control-preview { white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.message-controls-body .dialog-actions { margin-top: 0; flex-wrap: wrap; }

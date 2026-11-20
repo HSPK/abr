@@ -18,6 +18,7 @@ import {
   type BridgeOptions, type CopilotEvent, type JoinedSession,
 } from "../../extensions/copilot/runtime.mjs";
 import { promptSyntaxError } from "../../extensions/copilot/input.mjs";
+import { projectInspection } from "../../extensions/copilot/session-inspection.mjs";
 
 class FakeSession implements JoinedSession {
   readonly listeners = new Set<(event: CopilotEvent) => void>();
@@ -44,6 +45,58 @@ class FakeSession implements JoinedSession {
   }
 }
 
+  test("native message edits are durably claimed, exact-targeted and never sent as prompts", async context => {
+    let edits = 0;
+    const items = [{ id: "queued-id", messageId: "message-id", kind: "message", displayText: "Original queued text" }];
+    const snapshot = projectInspection("messages", { items });
+    if (snapshot.kind !== "messages") throw new Error("Missing snapshot");
+    const f = await fixture(context, {}, session => {
+      session.rpc = {
+        metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: process.cwd(), isRemote: false }) },
+        queue: { pendingItems: async () => ({ items }),
+          updateText: async ({ prompt }) => { edits++; items[0]!.displayText = prompt; return { updated: true }; },
+          removeAt: async () => ({ removed: true }) },
+      };
+    });
+    assert.equal(f.bridge.registration.capabilities.input?.messageControls?.queue, true);
+    const command: Command = { id: randomUUID(), sessionId: f.command().sessionId, generation: f.bridge.generation,
+      kind: "message", action: "edit", targetId: "queued-id", expected: snapshot.rows[0]!.fingerprint, text: "Revised queued text" };
+    f.send(command);
+    await until(() => f.results(command.id), results => results.length === 1);
+    assert.equal(f.results(command.id)[0]?.status, "completed");
+    f.send(command);
+    await until(() => f.results(command.id), results => results.length === 2);
+    assert.equal(f.results(command.id)[1]?.status, "completed");
+    f.send({ ...command, targetId: "different-item" });
+    await until(() => f.results(command.id), results => results.length === 3);
+    assert.equal(f.results(command.id)[2]?.status, "rejected");
+    assert.equal(edits, 1);
+    assert.equal(f.session.prompts.length, 0);
+    assert.equal(f.session.aborts, 0);
+  });
+
+  test("native message controls do not dispatch after a timed-out queue preflight", async context => {
+    let blocked = false, release!: () => void, edits = 0;
+    const items = [{ id: "queued-id", kind: "message", displayText: "Original" }];
+    const snapshot = projectInspection("messages", { items });
+    if (snapshot.kind !== "messages") throw new Error("Missing snapshot");
+    const f = await fixture(context, { commandTimeoutMs: 30 }, session => {
+      session.rpc = {
+        metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: process.cwd(), isRemote: false }) },
+        queue: { pendingItems: async () => { if (blocked) await new Promise<void>(resolve => { release = resolve; }); return { items }; },
+          updateText: async () => { edits++; return { updated: true }; }, removeAt: async () => ({ removed: true }) },
+      };
+    });
+    blocked = true;
+    const command: Command = { id: randomUUID(), sessionId: f.command().sessionId, generation: f.bridge.generation,
+      kind: "message", action: "edit", targetId: "queued-id", expected: snapshot.rows[0]!.fingerprint, text: "New" };
+    f.send(command);
+    await until(() => f.results(command.id), results => results.length === 1);
+    assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+    release(); await delay(50);
+    assert.equal(edits, 0);
+    assert.equal(f.session.prompts.length, 0);
+  });
 test("root usage snapshots and the model catalog stay bounded and survive reconnect without journaling", async context => {
   const f = await fixture(context, {}, session => {
     session.rpc = { model: {
@@ -503,7 +556,7 @@ for (const scenario of [
   } else {
     const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
     assert.equal(sessions[0]?.nativeSessionId, `host-bootstrap-fixture-${scenario.namespaces[0]!.slice(1)}`, diagnostics);
-    assert.equal(sessions[0]?.extensionVersion, "0.1.18");
+    assert.equal(sessions[0]?.extensionVersion, "0.1.21");
   }
 });
 
@@ -1263,6 +1316,146 @@ test("an unconfirmed model switch remains uncertain rather than claiming a safe 
   assert.equal(f.session.prompts.length, 0);
 });
 
+test("context tier changes are validated, confirmed and published without sending prompts or repeating a switch", async context => {
+  const switches: unknown[] = [];
+  let contextTier = "default";
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      model: {
+        getCurrent: async () => ({ modelId: "tiered", contextTier }),
+        list: async () => ({ list: [
+          { id: "tiered", supportedContextTiers: ["default", "long_context"], supportedReasoningEfforts: ["high"] },
+          { id: "legacy" },
+        ] }),
+        switchTo: async options => {
+          switches.push(options);
+          contextTier = options.contextTier!;
+          session.emit("session.model_change", { newModel: options.modelId });
+          return { modelId: options.modelId };
+        },
+      },
+      metadata: { contextInfo: async () => ({ contextInfo: { totalTokens: 12345, limit: contextTier === "default" ? 200000 : 1000000 } }) },
+    };
+  });
+  assert.equal(f.bridge.registration.contextTier, "default");
+  assert.match(f.bridge.registration.capabilities.input?.slashCommands.find(command => command.name === "model")?.usage ?? "", /--context/);
+  for (const tier of ["long_context", "default"]) {
+    const command = { ...f.command(`/model tiered --reasoning high --context ${tier}`), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "completed");
+    assert.match(f.results(command.id)[0]?.output ?? "", new RegExp(`Context tier: ${tier}`));
+    await until(() => f.bridge.registration.contextTier, value => value === tier);
+    await until(() => f.bridge.registration.usage?.context?.tokenLimit, value => value === (tier === "default" ? 200000 : 1000000));
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 2);
+  }
+  for (const input of ["tiered --context invented", "legacy --context long_context", "tiered --context default extra"]) {
+    const command = { ...f.command(`/model ${input}`), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "rejected");
+  }
+  assert.deepEqual(switches, ["long_context", "default"].map(tier => ({
+    modelId: "tiered", reasoningEffort: "high", contextTier: tier,
+    requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+  })));
+  f.session.emit("session.model_change", { newModel: "tiered", contextTier: "long_context" }, "child");
+  assert.equal(f.bridge.registration.contextTier, "default");
+  f.connections.at(-1)?.close();
+  await until(() => f.frames.filter(({ frame }) => frame.type === "register").length, count => count === 2);
+  const registration = f.frames.flatMap(({ frame }) => frame.type === "register" ? [frame.session] : []).at(-1);
+  assert.equal(registration?.contextTier, "default");
+  assert.equal(f.session.prompts.length, 0);
+});
+
+for (const outcome of ["confirmation", "deferred", "unconfirmed"] as const) {
+  test(`context ${outcome} never auto-approves, repeats or claims the new window is active`, async context => {
+    const switches: unknown[] = [];
+    const f = await fixture(context, {}, session => {
+      session.rpc = { model: {
+        getCurrent: async () => ({ modelId: "tiered", contextTier: "default" }),
+        list: async () => ({ list: [{ id: "tiered", supportedContextTiers: ["default", "long_context"] }] }),
+        switchTo: async options => {
+          switches.push(options);
+          return { modelId: options.modelId, ...(outcome === "confirmation" ? { confirmation: { required: true } }
+            : outcome === "deferred" ? { deferred: true } : {}) };
+        },
+      } };
+    });
+    const command = { ...f.command("/model tiered --context long_context"), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, { confirmation: "rejected", deferred: "accepted", unconfirmed: "delivery_unknown" }[outcome]);
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 2);
+    assert.deepEqual(switches, [{
+      modelId: "tiered", contextTier: "long_context", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+    }]);
+    assert.equal(f.bridge.registration.contextTier, "default");
+    assert.equal(f.session.prompts.length, 0);
+  });
+}
+
+test("a stale context metadata read cannot overwrite a newer model change", async context => {
+  let current = { modelId: "tiered", contextTier: "default" };
+  let delayNext = false;
+  let finish!: (value: typeof current) => void;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: { getCurrent: async () => {
+      if (delayNext) { delayNext = false; return new Promise(resolve => { finish = resolve; }); }
+      return current;
+    } } };
+  });
+  delayNext = true;
+  f.session.emit("session.model_change", { newModel: "tiered" });
+  await until(() => typeof finish, value => value === "function");
+  current = { modelId: "new-model", contextTier: "default" };
+  f.session.emit("session.model_change", { newModel: "new-model", contextTier: "default" });
+  await until(() => f.bridge.registration.contextTier, value => value === "default");
+  finish({ modelId: "tiered", contextTier: "long_context" });
+  await delay(20);
+  assert.equal(f.bridge.registration.model, "new-model");
+  assert.equal(f.bridge.registration.contextTier, "default");
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("initial model metadata preserves native usage reported while the model read was pending", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: { getCurrent: async () => {
+      session.emit("session.usage_info", { currentTokens: 32100, tokenLimit: 200000 });
+      return { modelId: "tiered", contextTier: "default" };
+    } } };
+  });
+  assert.equal(f.bridge.registration.contextTier, "default");
+  assert.equal(f.bridge.registration.usage?.context?.tokenLimit, 200000);
+  assert.equal(f.bridge.registration.usage?.context?.currentTokens, 32100);
+});
+
+test("context catalog validation finishing after the command deadline never starts a switch", async context => {
+  let delayed = false, switches = 0;
+  const catalog = { list: [{ id: "tiered", supportedContextTiers: ["default", "long_context"] }] };
+  let finish!: (value: typeof catalog) => void;
+  const f = await fixture(context, { commandTimeoutMs: 30 }, session => {
+    session.rpc = { model: {
+      getCurrent: async () => ({ modelId: "tiered", contextTier: "default" }),
+      list: async () => delayed ? new Promise(resolve => { finish = resolve; }) : catalog,
+      switchTo: async options => { switches++; return { modelId: options.modelId }; },
+    } };
+  });
+  delayed = true;
+  const command = { ...f.command("/model tiered --context long_context"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  finish(catalog);
+  await delay(20);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(switches, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
 test("native slash commands settle late compaction receipts and deduplicate schedules without prompt emulation", async context => {
   const invocations: { name: string; input: string }[] = [];
   let finish!: (result: { kind: string; text: string }) => void;
@@ -1307,6 +1500,100 @@ test("native slash commands settle late compaction receipts and deduplicate sche
   ]);
   assert.equal(f.session.prompts.length, 0);
   assert.equal(f.session.aborts, 0);
+});
+
+for (const disconnected of [false, true]) test(`native extension reload is durably claimed and not repeated after ${disconnected ? "disconnect" : "completion"}`, async context => {
+  let reloads = 0, receiptPath = "";
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      extensions: { list: async () => ({ extensions: [{ name: "abr" }] }), reload: async () => {
+        const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+        assert.equal(receipt.result.status, "delivery_unknown", "claim must reach disk before native reload");
+        reloads++;
+        if (disconnected) throw new Error("Extension disconnected during native reload");
+      } },
+    };
+  });
+  assert.ok(f.bridge.registration.capabilities.input?.slashCommands.some(item => item.name === "extensions"));
+  f.session.emit("session.idle", {});
+  const command = { ...f.command("/extensions reload"), kind: "slash" };
+  receiptPath = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"), `${command.id}.json`);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "completed");
+  await f.bridge.stop();
+  const restarted = await f.start();
+  f.session.emit("session.idle", {});
+  const previous = f.results(command.id).length;
+  f.send({ ...command, generation: restarted.generation });
+  await until(() => f.results(command.id).length, count => count > previous);
+  assert.equal(reloads, 1);
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.session.aborts, 0);
+});
+
+test("native extension reload refuses busy SDK state and a race to running during preflight", async context => {
+  let processing = true, race = false, reloads = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => {
+        if (race) session.emit("user.message", { content: "Work started during the read" });
+        return { processing };
+      } },
+      extensions: { list: async () => ({ extensions: [{ name: "abr" }] }), reload: async () => { reloads++; } },
+    };
+  });
+  for (const text of ["/extensions reload", "/extensions enable abr", "/extensions reload"]) {
+    f.session.emit("session.idle", {});
+    const command = { ...f.command(text), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "rejected");
+    processing = false; race = true;
+  }
+  assert.equal(reloads, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("timed-out extension reload preflight never invokes the native reload later", async context => {
+  let reloads = 0;
+  let finish!: (value: { processing: boolean }) => void;
+  const f = await fixture(context, { commandTimeoutMs: 30 }, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => new Promise(resolve => { finish = resolve; }) },
+      extensions: { list: async () => ({ extensions: [{ name: "abr" }] }), reload: async () => { reloads++; } },
+    };
+  });
+  f.session.emit("session.idle", {});
+  const command = { ...f.command("/extensions reload"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  finish({ processing: false });
+  await delay(20);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(reloads, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("older runtimes do not advertise extension reload and reject it without sending input", async context => {
+  let reloads = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      extensions: { list: async () => { throw new Error("Method not found"); }, reload: async () => { reloads++; } },
+    };
+  });
+  assert.equal(f.bridge.registration.capabilities.input?.slashCommands.some(item => item.name === "extensions"), false);
+  f.session.emit("session.idle", {});
+  const command = { ...f.command("/extensions reload"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  assert.equal(reloads, 0);
+  assert.equal(f.session.prompts.length, 0);
 });
 
 for (const name of ["restart", "exit"]) for (const disconnected of [false, true]) test(`native ${name} is executed without queueing, durably claimed and not replayed after ${disconnected ? "disconnect" : "execution"}`, async context => {
@@ -1615,7 +1902,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.18");
+  assert.equal(registered.extensionVersion, "0.1.21");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1628,7 +1915,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.18");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.21");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

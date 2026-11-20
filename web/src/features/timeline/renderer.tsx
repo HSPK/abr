@@ -11,6 +11,7 @@ import { ImageMessage } from "./message-images.tsx";
 import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
 import { Button, Icon, Modal } from "../../components/index.tsx";
+import { CompactNotice } from "../../components/compact-notice.tsx";
 import { openContextMenu } from "../../shared/menu-trigger.ts";
 import { openDialog, closeDialog, dialogOpen, onDialogClose } from "../../app/state.ts";
 import type { UIElements } from "../../shared/dom.ts";
@@ -193,15 +194,10 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     </div><Show when={props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
   function Notice(props: EntryProps & { input: AutomaticInput; timestamp?: string }) {
-    return <details class="automatic-input" data-input-kind={props.input.kind} open={expandedNotices.peek(props.entry.key) === true}
-      onToggle={event => expandedNotices.set(props.entry.key, event.currentTarget.open)}>
-      <summary><svg class="automatic-input-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-        <span class="automatic-input-label">{props.input.label}</span>
-        <Show when={props.input.preview}><span class="automatic-input-preview">{props.input.preview}</span></Show>
-      </summary>
-      <pre class="event-content">{props.input.body}</pre>
+    return <CompactNotice kind={props.input.kind} label={props.input.label} title={props.input.preview} body={props.input.body}
+      open={expandedNotices.peek(props.entry.key) === true} onToggle={open => expandedNotices.set(props.entry.key, open)}>
       <Show when={props.timestamp}>{timestamp => <time dateTime={timestamp()}>{new Date(timestamp()).toLocaleTimeString()}</time>}</Show>
-    </details>;
+    </CompactNotice>;
   }
   function Message(props: EntryProps) {
     let touch: { id: number; x: number; y: number } | null = null;
@@ -313,6 +309,16 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     const entry = roots.get(element)?.read?.();
     if (!entry || !["assistant.message", "user.message"].includes(entry.event.type)) return null;
     return safe(entry.messageText ?? messageText(entry.event.data));
+  }
+  function messageTarget(element: HTMLElement) {
+    const entry = roots.get(element)?.read();
+    if (!entry?.isUserMessage || entry.localCommandId || entry.event.type !== "user.message" ||
+        entry.event.data.agentId || entry.event.data.parentToolCallId) return undefined;
+    const text = messageFor(element) ?? "";
+    if (automaticInput(text)) return undefined;
+    return { sessionId: entry.event.sessionId, eventId: entry.event.id, text,
+      editable: text.length > 0 && text.length <= 65536 && !entry.event.data.contentTruncated && !entry.event.data.contentRedacted &&
+        !entry.event.data.attachmentCount && !messageImages(entry.event.data).length };
   }
 
   function createInputView(ui: UIElements, choose: (command: SlashCommand) => void) {
@@ -535,5 +541,5 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     closeDialog("tool-dialog");
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  return { node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
+  return { node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
 }

@@ -1,11 +1,11 @@
-.math-formula { position: relative; min-width: 0; max-width: 100%; }
-.math-formula:not(.math-display) { display: inline-block; vertical-align: middle; }
-.math-formula:not(.math-display) > .math-content { display: block; overflow-x: auto; }
+.math-formula { position: relative; min-width: 0; max-width: 100%; overflow: visible; }
+.math-formula:not(.math-display) { display: inline; }
 .math-display { display: block; margin: 10px 0; padding: 8px 36px 8px 0; }
-.math-content { max-width: 100%; }
-.math-display > .math-content { display: block; overflow-x: auto; overscroll-behavior-x: contain; }
+.math-content { max-width: 100%; overflow: visible; white-space: normal; }
+.math-display > .math-content { display: block; }
 .math-content > .katex-display { margin: 0; }
-.math-content .katex { font-size: 1.1em; }
+.math-content > .katex-display > .katex { white-space: normal; }
+.math-content .katex { font-size: calc(1.1em * var(--math-scale, 1)); }
 .math-content .cjk_fallback { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
 .math-status { display: block; color: var(--muted); font-size: 11px; }
 .math-formula code { white-space: pre-wrap; overflow-wrap: anywhere; }

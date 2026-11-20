@@ -17,9 +17,17 @@ import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
 import type { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
+import { MessageControls } from "../features/messages/controller.ts";
+import type { InputComposer } from "../features/composer/controller.ts";
+import type { ImageDrafts } from "../features/composer/images.ts";
+import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
+  input: InputComposer;
+  images: ImageDrafts;
+  timeline: TimelineController;
+  storeDraft(): void;
   state: RuntimeState;
   aliases: InventoryAliases;
   ui: UIElements;
@@ -52,6 +60,7 @@ export function createSessionActions(context: SessionActionsContext) {
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
+  const messageControls = new MessageControls(context);
   let annotationEdit: AnnotationEdit | null = null;
   onDialogClose("annotation-dialog", () => { annotationEdit = null; });
 
@@ -75,7 +84,7 @@ export function createSessionActions(context: SessionActionsContext) {
     setComposerPanel("model");
   }
 
-  function applyModel(modelId: string, reasoningEffort?: string | null) {
+  function applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context") {
     const session = confirmedTarget();
     const model = modelId.trim();
     if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
@@ -93,7 +102,10 @@ export function createSessionActions(context: SessionActionsContext) {
       }
     }
     const effort = reasoningEffort === null ? " --reasoning-default" : reasoningEffort === undefined ? "" : ` --reasoning ${reasoningEffort}`;
-    void context.submitModel(`/model ${model}${effort}`, modelTarget);
+    if (contextTier !== undefined && !option.contextTiers?.some(tier => tier.id === contextTier)) {
+      notice("model-error", "Choose a context length advertised by this model."); return;
+    }
+    void context.submitModel(`/model ${model}${effort}${contextTier === undefined ? "" : ` --context ${contextTier}`}`, modelTarget);
     setComposerPanel("");
     ui.message.focus({ preventScroll: true });
     layout.resizeComposer();
@@ -190,7 +202,9 @@ export function createSessionActions(context: SessionActionsContext) {
     const message = target?.closest<HTMLElement>(".event");
     if (message) {
       const text = render.messageFor(message);
-      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent, formula: render.formulaFor(target) };
+      const entry = render.messageTarget(message);
+      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent, formula: render.formulaFor(target),
+        ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
     }
     const tool = target?.closest<HTMLElement>(".tool-call");
     if (tool) return { ...base, kind: "tool", key: tool.dataset.entryKey, text: tool.querySelector(".tool-name")?.textContent, revision: state.revision };
@@ -201,6 +215,9 @@ export function createSessionActions(context: SessionActionsContext) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
     const format = formulaFormats.find(format => action === `copy-formula-${format}`);
     if (format && context.kind === "message" && context.formula) { void render.copyFormula(context.formula, format); return; }
+    if ((action === "edit-message" || action === "withdraw-message") && context.kind === "message" && context.target) {
+      messageControls.openHistory(context.target, action === "edit-message"); return;
+    }
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
     else if (action === "copy-code" && context.kind === "message") void render.copy(context.code);
     else if (action === "copy-selection") void render.copy(context.selection);
@@ -254,5 +271,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor);
   }
 
-  return { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
+  return { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
 }

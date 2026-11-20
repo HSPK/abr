@@ -18,7 +18,7 @@ export const pageStateSchema = z.object({
   ])).max(100).optional(),
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
-  page: z.enum(["sessions", "machines", "notifications", "connections", "settings"]),
+  page: z.enum(["sessions", "boards", "machines", "notifications", "connections", "settings"]),
   completionNotices: z.array(completionNoticeSchema).max(100).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),

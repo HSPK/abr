@@ -194,7 +194,7 @@ test("scrolling a capsule into view does not create hover overlays", async ({ pa
   await page.mouse.wheel(0, -10000);
   await expect(page.locator("#events")).toHaveAttribute("data-total-items", "163");
   await page.mouse.wheel(0, -10000);
-  await expect.poll(() => page.locator("#events").evaluate((element) => element.scrollTop)).toBe(0);
+  await expect.poll(() => page.locator("#events").evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeLessThan(1);
   await page.locator(".tool-badge").last().hover();
   await expect(page.locator("#tool-preview")).toHaveCount(0);
 });

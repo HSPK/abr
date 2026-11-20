@@ -39,6 +39,7 @@ import { BrowserPwa } from "../features/pwa/platform.ts";
 import { CompletionNotifications } from "../features/notifications/controller.ts";
 import { ModelCatalog } from "../features/composer/model-catalog.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
+import { BoardPreviews } from "../features/boards/previews.ts";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
@@ -49,6 +50,7 @@ export function startApplication(): ApplicationActions {
   const state = createRuntimeState();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
+  const boardPreviews = new BoardPreviews(request, () => disconnect("Your sign-in expired. Sign in again."));
   const modelCatalog = new ModelCatalog(request, disconnect);
   const pwa: BrowserPwa = new BrowserPwa(target => completions.open(target), notify);
   const completions: CompletionNotifications = new CompletionNotifications({ state, request, pwa, notify, disconnect, select: selectSession,
@@ -131,8 +133,8 @@ export function startApplication(): ApplicationActions {
     timeline, state, ui, input, images, layout, request, safe, notice, notify, currentSession, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding, connection, draftKey,
   });
-  const { teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
-    state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect,
+  const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
+    state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, openInspector,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     toggleFinishNotification: id => completions.toggle(id),
@@ -185,6 +187,10 @@ export function startApplication(): ApplicationActions {
   function manualRefresh(change: SyncChange) {
     if (!state.authenticated || state.manualRefresh) return;
     state.manualRefresh = "queued";
+    if (state.page === "boards") {
+      boardPreviews.clear();
+      setView("boards", "refresh", value => value + 1);
+    }
     if (state.page === "machines") setView("machineRefresh", value => value + 1);
     if (state.page === "connections") void teamsConnection.panel.refresh();
     renderRefresh();
@@ -408,7 +414,7 @@ export function startApplication(): ApplicationActions {
     const userNavigation = state.page === "sessions" && session?.adapter === "extension";
     const canInterrupt = Boolean(state.confirmation && ready && state.confirmation.id === target?.id && state.confirmation.generation === target?.generation);
     setView("controls", {
-      canSend: state.canSend, sending: state.sending, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, ready, running,
+      canSend: state.canSend, sending: state.sending, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
       metadataLive: Boolean(session?.connected && state.online),
       readOnly: !target || !session?.capabilities.prompt || state.sending,
       interrupt: Boolean(session?.capabilities.interrupt),
@@ -694,6 +700,7 @@ export function startApplication(): ApplicationActions {
   }
 
   function disconnect(message = "", preservePage = false) {
+    boardPreviews.clear();
     modelCatalog.clear();
     pageState?.deactivate(preservePage);
     pwa.deactivate(preservePage); completions.clear();
@@ -780,12 +787,12 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+  return { boardPreviews, images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
     aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
     ...createGlobalSearchActions({ state, timeline, request, ui, currentSession }),
-    teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField, cancelInterrupt, confirmInterrupt,
+    messageControls, teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField, cancelInterrupt, confirmInterrupt,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

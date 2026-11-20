@@ -13,7 +13,7 @@ async function openConversation(page, request, options = {}) {
   await page.keyboard.press("End");
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
   await expect.poll(() => page.locator("#events").evaluate((element) =>
-    Math.abs(element.scrollHeight - element.scrollTop - element.clientHeight))).toBeLessThan(40);
+    Math.abs(element.scrollTop))).toBeLessThan(40);
   await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
 }
 
@@ -52,7 +52,7 @@ test("returning to a visible page does not reconnect a healthy socket or reflow 
 
 test("remeasuring an unchanged multiline composer cannot clamp the transcript scroll position", async ({ page, request }, info) => {
   await openConversation(page, request, { denseTools: 0, history: 100 });
-  await expect.poll(() => page.locator("#events").evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => page.locator("#events").evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
   const samples = await page.evaluate(async () => {
     const samples = [];
     for (let iteration = 0; iteration < 3; iteration++) {
@@ -141,7 +141,7 @@ test("real composer size changes preserve a reader's anchor without changing its
   await page.locator("#events").focus();
   await page.keyboard.press("End");
   await page.locator("#message").fill("Line one\nLine two\nLine three\nLine four\nLine five\nLine six\nLine seven");
-  const bottom = await page.locator("#events").evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+  const bottom = await page.locator("#events").evaluate((element) => -element.scrollTop);
   expect(Math.abs(bottom)).toBeLessThan(2);
 });
 

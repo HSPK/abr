@@ -15,7 +15,7 @@ export function historyEpoch(response: HistorySource, expected: string | null, i
   return response.historyEpoch;
 }
 
-export function timelinePage(page: unknown, session: Session, epoch: string | null): TimelinePage {
+export function timelinePage(page: unknown, session: Pick<Session, "id" | "adapter" | "generation">, epoch: string | null): TimelinePage {
   if (!validObject(page) || !Array.isArray(page.events) || typeof page.hasMore !== "boolean" ||
       typeof page.hasEarlier !== "boolean" || !Number.isSafeInteger(page.cursor)) throw new Error("Invalid timeline response");
   historyEpoch(page, epoch);

@@ -202,6 +202,10 @@
 .model-options { display: grid; align-content: start; flex: 1 1 auto; min-height: 0; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 210px; overflow: auto; }
 .model-popover .model-option { justify-content: flex-start; white-space: normal; text-align: left; overflow-wrap: anywhere; min-height: 30px; padding: 5px 7px; font-size: 11px; }
 .model-option[aria-pressed="true"] { background: var(--surface); }
+.model-context-options { flex: 0 0 auto; min-width: 0; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.model-context-options h3 { margin: 0 0 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.model-context-options .select-control-trigger { min-height: 30px; padding: 5px 7px; font-size: 11px; }
+.model-context-options .field-help { margin: 6px 0 0; }
 .reasoning-options { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 7px; border-left: 1px solid var(--line); }
 .reasoning-choices { display: flex; flex-direction: column; min-height: 0; overflow: auto; gap: 2px; }
 .effort-option { --effort-color: var(--muted); position: relative; display: flex; align-items: center; flex: 0 0 auto; min-height: 30px; gap: 5px; padding: 4px 5px; border-radius: var(--radius); font-size: 11px; cursor: pointer; transition: background-color 200ms var(--ease-out), color 180ms var(--ease-out); }
@@ -278,10 +282,10 @@
   .workspace-tab { padding-inline: 8px; min-height: 44px; }
   .app-layout, .app-layout.single-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--navigation-height) minmax(0, 1fr); }
   .navigation-rail { flex-direction: row; width: 100%; height: var(--navigation-height); }
-  .rail-brand { width: 44px; height: 44px; }
+  .rail-brand { width: 44px; height: 44px; flex-shrink: 0; }
   .navigation-rail .workspace-tab, .system-bar .button { flex: 0 0 36px; width: 36px; min-width: 36px; height: 36px; min-height: 36px; }
-  .navigation-rail .workspace-tabs { flex-direction: row; align-self: center; gap: 4px; padding: 0; }
-  .system-bar { flex-direction: row; gap: 4px; margin: 0 4px 0 auto; padding: 0; }
+  .navigation-rail .workspace-tabs { flex-direction: row; align-self: center; gap: 4px; padding: 0; overflow-x: auto; scrollbar-width: none; }
+  .system-bar { flex-direction: row; flex-shrink: 0; gap: 4px; margin: 0 4px 0 auto; padding: 0; }
   .conversation-heading { padding: 2px 10px; min-height: 48px; }
   .history-status-slot { flex-basis: 18px; width: 18px; }
   .sidebar-toolbar { padding: 6px 8px; min-height: 52px; }
@@ -344,6 +348,9 @@
 }
 @media (max-height: 440px) {
   .auth-screen { justify-content: flex-start; }
+}
+@media (max-width: 360px) {
+  .navigation-rail .rail-brand { display: none; }
 }
 @media (min-width: 821px) and (any-pointer: coarse) and (max-height: 500px) {
   .tool-detail-dialog .modal-heading { padding-block: 2px; }

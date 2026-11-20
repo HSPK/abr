@@ -10,7 +10,7 @@ import { isRecord } from "../../shared/guards.ts";
 interface Slot { data: InspectionSnapshot | null; loading: boolean; error: string; updatedAt: number }
 const slot = (): Slot => ({ data: null, loading: false, error: "", updatedAt: 0 });
 const slots = (): Record<InspectionKind, Slot> => ({
-  todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(),
+  todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(), messages: slot(),
 });
 export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | "" {
   return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" ? "" : panel;

@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js";
 import { Button } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
-import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings } from "../../../../src/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
 import "./launch-settings.css";
 
@@ -26,7 +26,9 @@ export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxT
 }
 
 export function SessionLaunchSettingsPanel(props: { machineId: string; active: boolean; online: boolean; actions: MachineActions }) {
+  const launcherId = createUniqueId();
   const [settings, setSettings] = createSignal<SessionLaunchSettings>();
+  const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [target, setTarget] = createSignal<TmuxTarget>({ mode: "isolated" });
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
@@ -42,7 +44,7 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
       if (reply.operation !== "session-capabilities" || !reply.background || !reply.settings) {
         setError("Update the daemon for background session settings."); return;
       }
-      setSettings(reply.settings); setTarget(reply.settings.tmux);
+      setSettings(reply.settings); setTarget(reply.settings.tmux); setLauncher(reply.settings.defaultLauncher ?? "tmux");
     } catch (failure) { if (token === version && !controller.signal.aborted) setError(machineError(failure)); }
     finally { if (token === version) setLoading(false); }
   }
@@ -60,18 +62,25 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
     setSaving(true); setError("");
     try {
       const reply = await props.actions.machineRequest(props.machineId, {
-        operation: "session-launch-settings", settings: { revision: current.revision, tmux: parsed.data },
+        operation: "session-launch-settings", settings: { revision: current.revision, tmux: parsed.data,
+          ...(current.defaultLauncher === undefined ? {} : { defaultLauncher: launcher() }) },
       }, controller?.signal);
       if (token !== version || reply.operation !== "session-launch-settings") return;
-      setSettings(reply.settings); setTarget(reply.settings.tmux);
+      setSettings(reply.settings); setTarget(reply.settings.tmux); setLauncher(reply.settings.defaultLauncher ?? "tmux");
     } catch (failure) { if (token === version) { setSettings(undefined); setError(machineError(failure)); } }
     finally { if (token === version) setSaving(false); }
   }
   return <div class="session-launch-settings">
     <Show when={settings()} fallback={<p class="field-help">{loading() ? "Loading…" : error() || "Machine is offline."}</p>}>
+      <label for={launcherId}>Default launcher</label>
+      <SelectControl id={launcherId} label="Default launcher" value={launcher()} disabled={saving() || !props.online || settings()?.defaultLauncher === undefined}
+        options={[{ value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}
+        onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
+      <Show when={settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
       <TmuxTargetFields value={target()} change={setTarget} disabled={saving() || !props.online} />
       <Show when={error()}><p class="field-help" role="alert">{error()}</p></Show>
-      <Button class="button secondary" disabled={saving() || !props.online || JSON.stringify(settings()?.tmux) === JSON.stringify(target())}
+      <Button class="button secondary" disabled={saving() || !props.online ||
+        (settings()?.defaultLauncher ?? "tmux") === launcher() && JSON.stringify(settings()?.tmux) === JSON.stringify(target())}
         onClick={() => void save()}>{saving() ? "Saving…" : "Save launch settings"}</Button>
     </Show>
     <Show when={!loading() && !settings() && props.online}>

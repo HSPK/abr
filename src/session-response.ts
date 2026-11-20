@@ -2,6 +2,7 @@ import type { BridgeEvent, Session } from "./protocol.js";
 
 export function responseAfterEvent(previous: Session["lastResponse"], event: BridgeEvent): Session["lastResponse"] {
   if (event.data.agentId !== undefined || event.data.parentToolCallId !== undefined) return previous;
+  if (event.type === "session.snapshot_rewind") return undefined;
   if (event.type === "user.message") return undefined;
   if (event.type === "assistant.message") {
     if (typeof event.data.phase === "string" && /(?:^|[^a-z])(analysis|thinking|reasoning)(?:[^a-z]|$)/i.test(event.data.phase)) return previous;

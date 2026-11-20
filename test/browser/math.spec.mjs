@@ -28,6 +28,45 @@ async function copy(page, formula, format) {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
+async function expectUnscrollableMath(page) {
+  await expect.poll(() => page.locator(".math-formula, .math-content").evaluateAll(elements => elements.every(element => {
+    const style = getComputedStyle(element);
+    element.scrollLeft = 10;
+    element.scrollTop = 10;
+    return style.overflowX === "visible" && style.overflowY === "visible" && element.scrollLeft === 0 && element.scrollTop === 0;
+  }))).toBe(true);
+  await expect.poll(() => page.locator(".math-content .katex-html > .katex-base").evaluateAll(elements => elements.length > 0 && elements.every(element => {
+    const bounds = element.closest(".markdown, .event-content").getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+  }))).toBe(true);
+}
+
+for (const type of ["assistant.message", "user.message"]) test(`${type} formulas flow without scroll containers and resize without clipping`, async ({ page, request }) => {
+  const source = `Short inline \\(r_i^2\\) stays in the text.\n\n${sample}\n\n` +
+    `Long inline \\(${Array.from({ length: 30 }, (_, index) => `x_{${index}}`).join("+")}\\).\n\n` +
+    `Boxed inline \\(\\boxed{${Array.from({ length: 20 }, (_, index) => `x_{${index}}`).join("+")}}\\).\n\n`;
+  await login(page, request, type === "assistant.message" ? source : "Assistant text without formulas");
+  if (type === "user.message") await control(request, "events", { type, prefix: source });
+  await expect(page.locator(".math-content .katex")).toHaveCount(6);
+  await expect(page.locator(".math-status")).toHaveCount(0);
+  await expectUnscrollableMath(page);
+  const boxed = page.locator(".math-formula").last().locator(".katex");
+  const originalFontSize = await boxed.evaluate(element => getComputedStyle(element).fontSize);
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectUnscrollableMath(page);
+    if (width === 390) {
+      expect(parseFloat(await boxed.evaluate(element => getComputedStyle(element).fontSize))).toBeLessThan(parseFloat(originalFontSize));
+      const lines = await page.locator(".math-formula").nth(4).locator(".katex-html > .katex-base")
+        .evaluateAll(elements => new Set(elements.map(element => Math.round(element.getBoundingClientRect().top))).size);
+      expect(lines).toBeGreaterThan(1);
+    }
+  }
+  await expect(boxed).toHaveCSS("font-size", originalFontSize);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
 for (const width of [1440, 390]) test(`renders the experiment formulas with local fonts and bounded layout at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const failures = [];
@@ -50,6 +89,7 @@ for (const width of [1440, 390]) test(`renders the experiment formulas with loca
   expect(failures).toEqual([]);
   expect(await page.evaluate(() => window.mathStyleViolations)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectUnscrollableMath(page);
   const formula = page.locator(".math-formula").last();
   await formula.scrollIntoViewIfNeeded();
   await formula.focus();
@@ -114,7 +154,7 @@ test.describe("touch formulas", () => {
     await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
     expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(formulas[1]);
     await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);
-    await page.locator(".math-formula").last().tap();
+    await page.locator(".math-formula").last().locator(".katex-html").tap();
     await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
     expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe("r_i");
   });
@@ -132,7 +172,7 @@ test("user-message math renders without converting the surrounding literal text"
   await expect(user.locator(".katex")).toHaveCount(2);
   await expect(user).toContainText("Literal **bold** and <b>HTML</b>");
   await expect(user.locator(".event-content b,.event-content strong")).toHaveCount(0);
-  await user.locator(".math-formula").first().click({ button: "right" });
+  await user.locator(".math-formula").first().locator(".katex-html").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("r_i");
   expect((await control(request, "commands")).commands).toHaveLength(0);

@@ -46,7 +46,7 @@ for (const width of [1440, 390]) for (const scenario of ["tail", "reading", "ima
     if (reading) {
       await page.locator("#events").evaluate(element => {
         element.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
-        element.scrollTop = element.scrollHeight * .55;
+        element.scrollTop = element.scrollHeight * .55 - (element.scrollHeight - element.clientHeight);
       });
     }
     await frames(page);
@@ -69,7 +69,7 @@ for (const width of [1440, 390]) for (const scenario of ["tail", "reading", "ima
         if (message) window.__switchPositions.push({
           offset: message.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
           top: viewport.scrollTop, height: viewport.clientHeight,
-          bottom: viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight,
+          bottom: -viewport.scrollTop,
         });
         if (window.__watchSwitch) requestAnimationFrame(sample);
       };

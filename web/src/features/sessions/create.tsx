@@ -1,9 +1,11 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { Button, Modal } from "../../components/index.tsx";
+import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
+import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
 import { tmuxTargetSchema, herdrTargetSchema, type RecentSession, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/machine-workspace-protocol.ts";
@@ -36,7 +38,11 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [loading, setLoading] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
   const [attempted, setAttempted] = createSignal(false);
-  const [error, setError] = createSignal("");
+  const [error, setError] = createSignal<{ message: string; unconfirmed: boolean }>();
+  const showError = (message: string, unconfirmed = false) => setError({ message, unconfirmed });
+  const errorTitle = () => error()?.unconfirmed
+    ? forkTarget() ? "Fork not confirmed" : resumeTarget() ? "Resume not confirmed" : "Session start not confirmed"
+    : forkTarget() ? "Fork unavailable" : resumeTarget() ? "Resume unavailable" : "Could not create session";
   const [launch, setLaunch] = createSignal<{ reply: Extract<WorkspaceReply, { operation: "session-open" | "session-fork" | "session-resume" }>; sessionId: string }>();
   const [waiting, setWaiting] = createSignal(false);
   const machines = createMemo(() => view.machine.all.filter(item => item.connected));
@@ -53,7 +59,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   createEffect(on(opened, isOpen => {
     if (!isOpen) { version++; setForkTarget(undefined); setResumeTarget(undefined); return; }
     setMachine(fixedTarget()?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
-    setCreating(false); setAttempted(false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setWaiting(false); setError("");
+    setCreating(false); setAttempted(false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setWaiting(false); setError(undefined);
     setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
   }));
   createEffect(() => {
@@ -61,15 +67,16 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     if (!opened() || !id || launch()) return;
     const token = ++version, controller = new AbortController();
     setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
-    setCapabilities(undefined); setLoading(true); setError("");
+    setCapabilities(undefined); setLoading(true); setError(undefined);
     setDirectory(fixedTarget()?.cwd ?? (view.target.machineId === id ? view.target.path ?? "" : ""));
     void props.actions().machineRequest(id, { operation: "session-capabilities" }, controller.signal).then(reply => {
       if (token !== version || reply.operation !== "session-capabilities") return;
       setCapabilities(reply);
+      setLauncher(reply.settings?.defaultLauncher ?? "tmux");
       setTmux(reply.settings?.tmux ?? { mode: "isolated" });
       const path = directory().trim(), root = reply.root;
       if (!fixedTarget() && (!path || root && path !== root && !path.startsWith(`${root.replace(/\/$/, "")}/`))) setDirectory(root ?? "");
-    }).catch(failure => { if (token === version && !controller.signal.aborted) setError(machineError(failure)); })
+    }).catch(failure => { if (token === version && !controller.signal.aborted) showError(machineError(failure)); })
       .finally(() => { if (token === version) setLoading(false); });
     onCleanup(() => controller.abort());
   });
@@ -87,13 +94,13 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   async function create(event: SubmitEvent) {
     event.preventDefault();
     if (!opened() || attempted() || launch() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !machines().some(item => item.id === machine())) return;
-    if (!forkAvailable()) { setError("The source session disconnected or changed, or this daemon does not support Fork. Reopen Fork."); return; }
-    if (!resumeAvailable()) { setError("Update the owning daemon to resume saved sessions."); return; }
-    if (!supportsSecureIds()) { setError("Secure randomness is unavailable in this browser."); return; }
+    if (!forkAvailable()) { showError("The source session disconnected or changed, or this daemon does not support Fork. Reopen Fork."); return; }
+    if (!resumeAvailable()) { showError("Update the owning daemon to resume saved sessions."); return; }
+    if (!supportsSecureIds()) { showError("Secure randomness is unavailable in this browser."); return; }
     const target = tmuxTargetSchema.safeParse(tmux());
-    if (launcher() === "tmux" && !target.success) { setError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
+    if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
     const id = commandId(), machineId = machine(), cwd = directory().trim(), token = version, source = forkTarget(), resume = resumeTarget();
-    setCreating(true); setAttempted(true); setError("");
+    setCreating(true); setAttempted(true); setError(undefined);
     try {
       const reply = await props.actions().machineRequest(machineId, { ...(resume
         ? { operation: "session-resume" as const, cwd, source: { nativeSessionId: resume.nativeSessionId, modifiedAt: resume.modifiedAt } }
@@ -107,14 +114,14 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         sessionId: sessionKey(machineId, "extension", reply.nativeSessionId) });
     } catch (failure) {
       if (token !== version || !opened()) return;
-      setError(`${machineError(failure)} Check the session list before starting another; no automatic retry was sent.`);
+      const rejected = failure instanceof RequestFailure &&
+        (failure.kind === "auth" || failure.kind === "http" && failure.status >= 400 && failure.status < 500);
+      showError(machineError(failure), !rejected);
     } finally { if (token === version) setCreating(false); }
   }
   return <Modal id="new-session-dialog" title={resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "New session"} class="new-session-dialog" closeId="new-session-close"
     initialFocus={fixedTarget() ? "new-session-close" : "new-session-machine"}>
     <Show when={launch()} fallback={<form class="new-session-form" onSubmit={create}>
-      <Show when={forkTarget()}>{source => <p class="field-help">Copy saved history from <strong>{source().title}</strong> into a separate background session.
-        The original session stays open. Project files are shared; this does not create a worktree.</p>}</Show>
       <Show when={resumeTarget()}>{source => <p class="field-help">Continue <strong>{source().title}</strong> with its saved conversation history.</p>}</Show>
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
@@ -143,7 +150,10 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       <Show when={forkTarget() && capabilities() && !capabilities()?.fork}><p class="field-help">Update the owning daemon for independent session forks.</p></Show>
       <Show when={forkTarget() && capabilities()?.fork && !forkAvailable()}><p class="field-help">The source session disconnected or changed. Reopen Fork.</p></Show>
       <Show when={resumeTarget() && capabilities() && !resumeAvailable()}><p class="field-help">Update the owning daemon to resume saved sessions.</p></Show>
-      <Show when={error()}><p class="notice danger" role="alert">{error()}</p></Show>
+      <Show when={error()}>{notice => <div class="new-session-feedback" role="alert">
+        <CompactNotice kind="notification" label="Notification" title={errorTitle()} body={notice().message} />
+        <Show when={notice().unconfirmed}><p class="field-help">Check the session list before trying again; no automatic retry.</p></Show>
+      </div>}</Show>
       <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
       <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !resumeAvailable() || !machines().some(item => item.id === machine())}>
         {creating() ? "Starting…" : resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "Create session"}

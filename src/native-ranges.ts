@@ -40,7 +40,7 @@ export async function afterRecord(file: FileHandle, after: number, end: number, 
   return end;
 }
 
-export async function backwardRange(file: FileHandle, end: number, read: Read = readBytes, budget = RANGE_BYTES, oversized = true): Promise<ReadRange> {
+export async function backwardRange(file: FileHandle, end: number, read: Read = readBytes, budget = RANGE_BYTES, oversized = true, recordLimit = 4096): Promise<ReadRange> {
   const buffer = Buffer.alloc(chunkBytes), records: RecordRange[] = [];
   let recordEnd = end, consumed = 0;
   for (let position = end; position > 0;) {
@@ -54,7 +54,7 @@ export async function backwardRange(file: FileHandle, end: number, read: Read = 
       if (offset < recordEnd) {
         records.push({ offset, length: recordEnd - offset - 1 });
         recordEnd = offset;
-        if (records.length >= 4096) return { from: recordEnd, to: end, records: records.reverse() };
+        if (records.length >= recordLimit) return { from: recordEnd, to: end, records: records.reverse() };
       }
       index = newline - 1;
     }

@@ -3,10 +3,11 @@ import { detailSnapshot } from "./tool-details.mjs";
 import { createHash } from "node:crypto";
 import { projectEnvironment } from "./environment-inspection.mjs";
 import { projectContext } from "./context-inspection.mjs";
-import { modelReasoningOptions } from "./input.mjs";
+import { modelReasoningOptions, modelContextOptions } from "./input.mjs";
+import { readMessageControls, projectMessageControls } from "./message-controls.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models"];
+const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages"];
 export function projectInspection(kind, value, secrets = []) {
   let shortened = false;
   const clean = (value, limit) => {
@@ -20,6 +21,7 @@ export function projectInspection(kind, value, secrets = []) {
     return value === undefined ? [] : [[key, value]];
   }));
   if (!object(value)) throw new Error("Missing SDK snapshot");
+  if (kind === "messages") return projectMessageControls(value, secrets);
   let rows, total, plan, notice, context;
   if (kind === "models") {
     if (!Array.isArray(value.list)) throw new Error("Missing model catalog");
@@ -30,7 +32,7 @@ export function projectInspection(kind, value, secrets = []) {
       const id = clean(source.id, 512);
       if (id !== source.id) continue;
       const name = clean(source.name, 512)?.trim() || id;
-      models.set(id, { id, name, ...modelReasoningOptions(source),
+      models.set(id, { id, name, ...modelReasoningOptions(source), ...modelContextOptions(source),
         ...(typeof source.capabilities?.supports?.vision === "boolean" ? { supportsImages: source.capabilities.supports.vision } : {}) });
     }
     rows = [...models.values()].slice(0, 128);
@@ -131,6 +133,7 @@ export function projectInspection(kind, value, secrets = []) {
 export function createInspectionReads(session, secrets = [], timeoutMs = 3000, onSnapshot = () => {}) {
   const rpc = session.rpc;
   const readers = {
+    messages: typeof rpc?.queue?.pendingItems === "function" ? () => readMessageControls(session) : undefined,
     todos: typeof rpc?.plan?.readSqlTodos === "function" ? () => rpc.plan.readSqlTodos() : undefined,
     schedules: typeof rpc?.schedule?.list === "function" ? () => rpc.schedule.list() : undefined,
     tasks: typeof rpc?.tasks?.list === "function" ? () => rpc.tasks.list() : undefined,

@@ -17,7 +17,7 @@ async function open(page, request) {
   await page.locator("#events").press("End");
   await expect.poll(() => atBottom(page)).toBeLessThan(2);
 }
-const atBottom = page => page.locator("#events").evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight);
+const atBottom = page => page.locator("#events").evaluate(element => Math.abs(element.scrollTop));
 const isReply = entry => entry.event.data.content?.startsWith("Native recorded answer.");
 
 test("returning to the tail clears old scroll direction before a delayed zero-delta scroll event", async ({ page }) => {

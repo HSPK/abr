@@ -10,8 +10,11 @@
 .herdr-space-label { position: relative; display: flex; align-items: center; min-height: 18px; padding-right: 28px; }
 .herdr-space-label .icon-button { position: absolute; right: 0; top: -1px; min-width: 24px; width: 24px; height: 20px; min-height: 20px; padding: 2px; }
 .herdr-space-label .ui-icon { width: 13px; height: 13px; }
-.new-session-form .tmux-target-fields { gap: 6px; padding: 10px; }
+.new-session-form .tmux-target-fields { gap: 6px; padding: 0; }
+.new-session-form .tmux-target-fields .select-control { width: 100%; max-width: none; }
 .new-session-form > .button { justify-self: end; }
+.new-session-feedback { display: grid; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.new-session-feedback .event-content { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--muted); }
 .new-session-startup { padding: 16px; display: grid; gap: 12px; min-height: 0; overflow: auto; }
 .new-session-startup p { margin: 0; font-size: 12px; }
 .new-session-startup .button { justify-self: start; }

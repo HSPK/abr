@@ -8,6 +8,7 @@ import {
 } from "./protocol.js";
 import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "./event-public.js";
 import { responseIdentity } from "../extensions/copilot/input.mjs";
+import { messageControlIdentity } from "../extensions/copilot/message-controls.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage } from "./store-protocol.js";
 import { favoriteKey, favoriteTargetSchema, favoritesSchema, type FavoriteTarget, type FavoriteChange } from "./favorites.js";
@@ -30,7 +31,7 @@ export function commandFingerprint(command: Command): string {
   const parsed = commandSchema.parse(command);
   const identity: unknown[] = [
     parsed.id, parsed.sessionId, parsed.generation, parsed.kind,
-    parsed.kind === "respond" ? responseIdentity(parsed) : parsed.kind === "interrupt" ? null : parsed.text,
+    parsed.kind === "message" ? messageControlIdentity(parsed) : parsed.kind === "respond" ? responseIdentity(parsed) : parsed.kind === "interrupt" ? null : parsed.text,
     parsed.kind === "prompt" ? parsed.mode ?? null : null,
   ];
   if (parsed.kind === "prompt" && parsed.attachments?.length) identity.push(imageIdentity(parsed.attachments));

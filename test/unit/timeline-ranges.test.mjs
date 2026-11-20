@@ -56,13 +56,13 @@ test("a prefetched page survives a density change without another read but never
 test("slow scrolling leaves a useful reading buffer, while fast scrolling can prefetch farther ahead", () => {
   const timeline = Object.assign(Object.create(TimelineController.prototype), {
     hasEarlier: true, ui: { events: { clientHeight: 600, scrollTop: 1400 } },
-    list: { totalHeight: 3000 }, window: { entries: Array(80), newest: 100, limit: 10000, weight: 10000, maxWeight: 1000000 },
+    list: { totalHeight: 3000, scrollTop: 1400 }, window: { entries: Array(80), newest: 100, limit: 10000, weight: 10000, maxWeight: 1000000 },
     live: { newest: 100 }, historyLatency: 500, scrollSample: null, scrollVelocity: 0,
   });
   assert.equal(needsHistory.call(timeline, "older", false), false, "A small scroll with two screens still buffered must not start another read");
-  timeline.ui.events.scrollTop = 200;
+  timeline.list.scrollTop = 200;
   assert.equal(needsHistory.call(timeline, "older", false), true);
-  timeline.ui.events.scrollTop = 1400;
+  timeline.list.scrollTop = 1400;
   timeline.scrollSample = { at: performance.now(), top: 1400, direction: "older" };
   timeline.scrollVelocity = 3;
   assert.equal(needsHistory.call(timeline, "older", false), true, "Read-ahead responds to measured speed and latency");
@@ -74,7 +74,7 @@ test("slow scrolling leaves a useful reading buffer, while fast scrolling can pr
 
 test("a missing virtual anchor cannot reuse an offset beyond a replacement window", () => {
   const list = { positions: new Map([["kept", 0]]), cache: new Map(), itemRows: [0], prefix: [0],
-    layoutRows: [{ gap: 0, height: 900 }], totalHeight: 900, viewport: { scrollTop: 24000, clientHeight: 600 } };
+    layoutRows: [{ gap: 0, height: 900 }], totalHeight: 900, leadingSpace: 0, scrollTop: 24000, viewport: { clientHeight: 600 } };
   assert.equal(VirtualList.prototype.offset.call(list, { key: "missing", offset: 10 }, false), 300);
   assert.equal(VirtualList.prototype.offset.call(list, { key: "kept", offset: 650 }, false), 650,
     "An available anchor still permits the intentional bottom slack used by history navigation");

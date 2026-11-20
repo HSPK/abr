@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { forkNativeSession } from "../session-fork.js";
 
-async function fixture(t: TestContext, behavior = "success") {
+async function fixture(t: TestContext, behavior = "success", protocolVersion: unknown = 3) {
   const home = await mkdtemp(join(tmpdir(), "abr-native-fork-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const source = randomUUID(), fork = randomUUID(), executable = join(home, "runtime");
@@ -26,7 +26,7 @@ process.stdin.on("data", chunk => {
   fs.appendFileSync("requests", JSON.stringify(request)+"\\n");
   if (${JSON.stringify(behavior)} === "timeout") return;
   if (${JSON.stringify(behavior)} === "oversized") { process.stdout.write("x".repeat(9000)); return; }
-  const reply = {jsonrpc:"2.0", id:request.id, result:request.method === "ping" ? {protocolVersion:3} : {sessionId:${JSON.stringify(fork)}}};
+  const reply = {jsonrpc:"2.0", id:request.id, result:request.method === "ping" ? {protocolVersion:${JSON.stringify(protocolVersion)}} : {sessionId:${JSON.stringify(fork)}}};
   if (request.method === "sessions.fork") {
     if (${JSON.stringify(behavior)} === "same-source") reply.result.sessionId = request.params.sessionId;
     if (${JSON.stringify(behavior)} === "error") { delete reply.result; reply.error = {code:-32601,message:"PRIVATE_CONFIG"}; }
@@ -39,8 +39,8 @@ process.stdin.on("data", chunk => {
   return { home, source, fork, executable };
 }
 
-test("native fork uses only ping and sessions.fork, accepts split frames and stops its helper", async t => {
-  const f = await fixture(t);
+for (const protocolVersion of [3, 4]) test(`native fork supports protocol ${protocolVersion} with one fork request and stops its helper`, async t => {
+  const f = await fixture(t, "success", protocolVersion);
   assert.equal(await forkNativeSession(f.executable, f.source, f.home, { ...process.env, COPILOT_HOME: f.home }), f.fork);
   const requests = (await readFile(join(f.home, "requests"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual(requests.map(request => request.method), ["ping", "sessions.fork"]);
@@ -48,6 +48,14 @@ test("native fork uses only ping and sessions.fork, accepts split frames and sto
   assert.deepEqual(JSON.parse(await readFile(join(f.home, "args"), "utf8")), ["--headless", "--stdio", "--no-auto-update", "--no-auto-login"]);
   const pid = Number(await readFile(join(f.home, "pid"), "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+for (const version of [2, 5, "4", null]) test(`native fork rejects protocol ${JSON.stringify(version)} before requesting a fork`, async t => {
+  const f = await fixture(t, "success", version);
+  await assert.rejects(forkNativeSession(f.executable, f.source, f.home, process.env),
+    /No fork was requested/);
+  const requests = (await readFile(join(f.home, "requests"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(requests.map(request => request.method), ["ping"]);
 });
 
 for (const behavior of ["same-source", "error", "oversized", "timeout"]) test(`native fork fails explicitly for ${behavior} without retrying`, async t => {

@@ -17,6 +17,7 @@ import { plainTerminalText } from "./terminal-text.js";
 import { registerMachineCommands } from "./machine-cli.js";
 import { registerSessionLaunchCommands } from "./session-launch-cli.js";
 import { registerSessionToolsCommands } from "./session-tools-cli.js";
+import { registerSessionExtensionCommands } from "./session-extension-cli.js";
 
 const program = new CliCommand().name("abr").description("Agent Bridge")
   .version(version).showHelpAfterError();
@@ -136,6 +137,7 @@ async function clientFor(options: { server?: string; local?: boolean; tokenFile?
 const sessions = registerSessionCommands(program, clientFor);
 registerSessionLaunchCommands(sessions, clientFor);
 registerSessionToolsCommands(sessions, clientFor);
+registerSessionExtensionCommands(sessions, clientFor);
 registerMachineCommands(program, clientFor);
 registerConnectionCommands(program, clientFor);
 

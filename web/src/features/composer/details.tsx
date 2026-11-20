@@ -8,6 +8,9 @@ import { formatClock, formatDuration, outputRate } from "../../shared/format.ts"
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
+import { SelectControl } from "../../components/select-control.tsx";
+
+const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(tokens);
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
@@ -30,6 +33,7 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         </>}>
           <span id="composer-model" class="composer-model" aria-label="Current model">{view.controls.model || "Model"}</span>
           <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
+          <Show when={view.usage?.context?.tokenLimit}>{limit => <span class="composer-effort" aria-label={`Current context length: ${tokenCount(limit())} tokens`}>{contextSize(limit())}</span>}</Show>
         </Show>
       </Popover.Trigger>
       <Popover.Portal>
@@ -56,15 +60,18 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
   const [selected, setSelected] = createSignal(view.controls.modelId ?? "");
   const [effort, setEffort] = createSignal<string | null>(view.controls.reasoningEffort ?? null);
   const effortGroup = createUniqueId();
+  const contextId = createUniqueId();
+  const [contextTier, setContextTier] = createSignal<"default" | "long_context" | undefined>(view.controls.contextTier);
   const model = createMemo(() => catalog.rows.find(item => item.id === selected()));
   const efforts = () => model()?.supportedReasoningEfforts ?? [];
   createEffect(() => {
     if (!catalog.loaded || catalog.loading) return;
     if (!catalog.rows.some(item => item.id === selected())) { setSelected(""); setEffort(null); }
     else if (effort() !== null && !efforts().includes(effort()!)) setEffort(null);
+    if (!model()?.contextTiers?.some(tier => tier.id === contextTier())) setContextTier(undefined);
   });
   function apply() {
-    if (model() && !catalog.loading) props.actions().applyModel(selected(), efforts().length ? effort() : undefined);
+    if (model() && !catalog.loading) props.actions().applyModel(selected(), efforts().length ? effort() : undefined, contextTier());
   }
   return <>
         <div class="model-picker-grid">
@@ -81,7 +88,8 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
           <div class="model-options" role="group" aria-label="Available models">
             <For each={catalog.rows}>{model => <Button class="button model-option"
               aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
-              onClick={() => { setSelected(model.id); setEffort(model.id === view.controls.modelId ? view.controls.reasoningEffort ?? null : null); }}>{model.name}</Button>}</For>
+              onClick={() => { setSelected(model.id); setEffort(model.id === view.controls.modelId ? view.controls.reasoningEffort ?? null : null);
+                setContextTier(model.id === view.controls.modelId ? view.controls.contextTier : undefined); }}>{model.name}</Button>}</For>
           </div>
         </Show>
         <Show when={catalog.rows.length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>
@@ -107,6 +115,20 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
           </div>
         </Show>
         </div>
+        <Show when={model()}>{selectedModel => <section class="model-context-options">
+          <h3>Context length</h3>
+          <Show when={selectedModel().contextTiers?.length} fallback={<p class="field-help">
+            {selectedModel().contextWindowTokens ? `Model maximum: ${tokenCount(selectedModel().contextWindowTokens)} tokens. This runtime does not advertise selectable capacities.` : "This runtime has not reported selectable context capacities."}
+          </p>}>
+            <SelectControl id={contextId} label="Context length" value={contextTier() ?? "inherit"} disabled={!view.controls.modelEnabled || catalog.loading}
+              options={[{ value: "inherit", label: "Runtime default" }, ...(selectedModel().contextTiers ?? []).map(tier => ({
+                value: tier.id, label: tier.contextWindowTokens
+                  ? `${contextSize(tier.contextWindowTokens)} tokens · ${tier.id === "default" ? "Default" : "Long context"}`
+                  : `${tier.id === "default" ? "Default" : "Long context"}${tier.maxPromptTokens ? ` · ${contextSize(tier.maxPromptTokens)} input tokens` : " · capacity not reported"}`,
+              }))]} onChange={value => setContextTier(value === "default" || value === "long_context" ? value : undefined)} />
+            <p class="field-help">Only runtime-supported capacities are selectable. Pricing may vary; reducing context may need local confirmation.</p>
+          </Show>
+        </section>}</Show>
         <Notice id="model-error" class="notice danger" alert />
         <div class="model-apply"><Button class="button secondary" aria-label="Use model" disabled={!view.controls.modelEnabled || catalog.loading || !model()} onClick={apply}>Apply</Button></div>
   </>;
@@ -127,6 +149,7 @@ function UsageDetails(props: { actions: () => ApplicationActions }) {
         </div>
         <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens</p>
       </>}</Show>
+      <Show when={view.controls.contextTier}><p class="field-help">Context tier: {view.controls.contextTier === "long_context" ? "Long context" : "Default"}</p></Show>
     </section>
     <QuotaUsage actions={props.actions} />
     <section><h3 aria-label={`Latest model call${view.usage?.lastCall ? `, reported ${reportTime(view.usage.lastCall.reportedAt)}` : ""}`}>Latest call</h3>

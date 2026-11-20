@@ -306,7 +306,7 @@ for (const width of [1440, 390]) test(`cached reading anchors survive session sw
   await page.evaluate(() => document.fonts.ready);
   await page.locator("#events").evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
-    element.scrollTop = element.scrollHeight * .4;
+    element.scrollTop = element.scrollHeight * .4 - (element.scrollHeight - element.clientHeight);
   });
   await expect(page.locator("#events")).not.toContainText("Response 0099");
   const anchor = await page.locator("#events").evaluate(element => {

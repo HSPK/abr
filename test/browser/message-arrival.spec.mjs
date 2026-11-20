@@ -38,7 +38,7 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
   test("new replies fade in place while the conversation follows downward", async ({ page, request }, info) => {
     await open(page);
     expect(await arrivals(page)).toEqual([]);
-    const before = await page.locator("#events").evaluate(element => element.scrollTop);
+    const before = await page.locator("#events").evaluate(element => element.scrollHeight - element.clientHeight + element.scrollTop);
     await page.evaluate(() => { window.__holdArrivals = true; });
     const content = "A quieter arrival\n\n" + Array.from({ length: 8 }, (_, index) =>
       `Paragraph ${index + 1}: New replies appear without shifting the text during reading.`).join("\n\n");
@@ -54,7 +54,7 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
         const style = getComputedStyle(wrapper);
         samples.push({ opacity: Number(style.opacity), transform: style.transform,
           messageTop: wrapper.getBoundingClientRect().top,
-          top: viewport.scrollTop, height: viewport.scrollHeight, rowHeight: wrapper.offsetHeight,
+          top: viewport.scrollHeight - viewport.clientHeight + viewport.scrollTop, height: viewport.scrollHeight, rowHeight: wrapper.offsetHeight,
           composer: composer.getBoundingClientRect().top });
       }
       animation.currentTime = 120;
@@ -79,7 +79,7 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
     await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
     await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
     expect((await arrivals(page)).length).toBe(1);
-    expect(await page.locator("#events").evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThan(2);
+    expect(await page.locator("#events").evaluate(element => Math.abs(element.scrollTop))).toBeLessThan(2);
   });
 });
 

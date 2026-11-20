@@ -355,7 +355,7 @@ test("the 80-event first page keeps the reading anchor and composer stable when 
     await page.mouse.wheel(0, -1);
     await page.waitForTimeout(200);
     expect(reads, "A slight upward scroll must not immediately download another page").toEqual([]);
-    await page.locator("#events").evaluate(element => { element.scrollTop = element.clientHeight / 2; });
+    await page.locator("#events").evaluate(element => { element.scrollTop = element.clientHeight * 1.5 - element.scrollHeight; });
     await expect.poll(() => typeof release).toBe("function");
     expect(pageLimit).toBe(80);
     await page.waitForTimeout(200);

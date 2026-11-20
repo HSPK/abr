@@ -12,6 +12,8 @@ import { NotificationsPage } from "../pages/inventory-pages.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionsPage } from "../features/connections/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
+import { BoardsPage } from "../features/boards/page.tsx";
+import { MessageControlsButton, MessageControlsDialog } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
 import { RecentSessionsDialog } from "../features/sessions/recents.tsx";
@@ -72,12 +74,12 @@ export function App() {
           <aside id="navigation-rail" class="navigation-rail" aria-label="Navigation">
             <span class="rail-brand" aria-label="abr"><BrandMark /></span>
             <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
-              <For each={["notifications", "sessions", "machines", "connections"]}>{page =>
+              <For each={["notifications", "sessions", "boards", "machines", "connections"]}>{page =>
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
                   title={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
                   aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
-                  <Icon name={page === "sessions" ? "messages" : page === "connections" ? "plug" : page} />
+                  <Icon name={page === "sessions" ? "messages" : page === "boards" ? "grid" : page === "connections" ? "plug" : page} />
                   <Show when={page === "notifications" && (view.notifications.sessions.length || view.notifications.unread)}><span class="notification-dot" aria-label="Unread notifications" /></Show>
                 </Button>
               }</For>
@@ -203,6 +205,7 @@ export function App() {
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
                     <Button id="input-mode" class="button queue-control queue-button" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help">Queue</Button>
+                    <MessageControlsButton actions={() => actions} />
                     <Button id="input-mode-reset" class="button text-button compact" hidden>Reset mode</Button>
                     <ComposerMetadata actions={() => actions} />
                     <SessionToolsToggle actions={() => actions} />
@@ -217,10 +220,12 @@ export function App() {
           </section>
         </section>
         <MachinesPage actions={callbacks} />
+        <BoardsPage actions={() => actions} />
       </div>
       </ContextSurface>
     </main>
     <SessionDialogs actions={() => actions} />
+    <MessageControlsDialog actions={() => actions} />
     <GlobalSearch actions={() => actions} />
     <NewSessionDialog actions={() => actions} />
     <RecentSessionsDialog actions={() => actions} />

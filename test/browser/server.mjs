@@ -205,7 +205,7 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
     if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, root: workspace.root,
-      settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" } },
+      settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" },
       launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
     if (query.operation === "herdr-sessions") return { operation: query.operation, sessions: [
       { name: "", running: true }, { name: "dev", running: true }, { name: "slow", running: true }, { name: "saved", running: false },
@@ -216,7 +216,7 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
       ] };
     if (query.operation === "session-launch-settings") {
       if (query.settings.revision !== (launchSettings.get(id)?.revision ?? 0)) throw new HttpError(409, "Launch settings changed");
-      const settings = { ...query.settings, revision: query.settings.revision + 1 };
+      const settings = { ...launchSettings.get(id), ...query.settings, revision: query.settings.revision + 1 };
       launchSettings.set(id, settings);
       return { operation: query.operation, settings };
     }
@@ -228,8 +228,10 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
         attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` };
     }
     if (query.operation === "session-fork") {
-      const source = sessions().find(session => session.id === query.source.sessionId && session.generation === query.source.generation && session.machineId === id);
-      if (!source?.connected) throw new HttpError(409, "Fork source disconnected or changed");
+      const source = service.store.getSession(query.source.sessionId);
+      if (!source?.connected || source.generation !== query.source.generation || source.machineId !== id) {
+        throw new HttpError(409, "Fork source disconnected or changed");
+      }
       const nativeSessionId = randomUUID();
       putSession({ ...source, id: `${id}:extension:${nativeSessionId}`, nativeSessionId, generation: "forked-session", title: "Forked Copilot session", activity: "idle" });
       return { operation: query.operation, id: query.id, nativeSessionId, cwd: source.cwd, launcher: query.launcher,
@@ -326,6 +328,25 @@ async function connectMachine(machineId, hostname, inventory = []) {
     if (frame.type !== "command") return;
     commands.push(frame.command);
     if (deferCommands) return;
+    if (frame.command.kind === "message") {
+      const command = frame.command, key = `${command.sessionId}:messages`;
+      const snapshot = inspectionSnapshots.get(key);
+      if (command.action === "rewind") {
+        const all = service.store.sessions().flatMap(session => journal.history(session.id, { after: 0, limit: 1000 }).events);
+        const boundary = all.find(entry => entry.event.sessionId === command.sessionId && entry.event.id === command.targetId);
+        if (!boundary) throw new Error("Unknown fixture rewind boundary");
+        const retained = all.filter(entry => entry.event.sessionId !== command.sessionId || entry.sequence < boundary.sequence);
+        journal.close(); journal = new BridgeStore(":memory:"); historyEpoch = randomUUID(); bindJournal();
+        for (const session of service.store.sessions()) journal.putSession(session);
+        journal.addEvents(retained.map(entry => entry.event));
+        putSession({ ...service.store.getSession(command.sessionId), lastResponse: undefined });
+        service.store.notifyHistory(command.sessionId);
+      } else if (snapshot) {
+        snapshot.rows = command.action === "withdraw" ? snapshot.rows.filter(row => row.id !== command.targetId)
+          : snapshot.rows.map(row => row.id === command.targetId ? { ...row, text: command.text } : row);
+        snapshot.total = snapshot.rows.length;
+      }
+    }
     if (frame.command.kind === "respond") {
       const session = service.store.getSession(frame.command.sessionId);
       const pending = pendingInteractions.get(session.id) ?? [];

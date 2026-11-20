@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { HttpError } from "./http.js";
+import { nativeSessionProtocolSchema } from "./native-session-protocol.js";
 
 const forkResult = z.object({ sessionId: z.string().uuid() });
 
@@ -60,8 +61,8 @@ export async function forkNativeSession(executable: string, sessionId: string, c
           }
           if (!("result" in frame)) throw new Error("Missing result");
           if (expected === 1) {
-            if (!frame.result || typeof frame.result !== "object" || !("protocolVersion" in frame.result) || frame.result.protocolVersion !== 3) {
-              finish(new HttpError(409, "This Copilot runtime does not support the native fork protocol.")); return;
+            if (!nativeSessionProtocolSchema.safeParse(frame.result).success) {
+              finish(new HttpError(409, "This version of abr cannot use the Copilot runtime's native protocol. Update abr on the owning machine. No fork was requested.")); return;
             }
             expected = 2;
             send("sessions.fork", { sessionId });

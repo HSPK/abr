@@ -1,7 +1,8 @@
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
+import type { BoardSession } from "../features/boards/model.ts";
 
-export type WorkspacePage = "notifications" | "sessions" | "machines" | "connections" | "settings";
+export type WorkspacePage = "notifications" | "sessions" | "boards" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface SessionRow {
   id: string;
@@ -37,7 +38,7 @@ export interface MachineRow {
   lastSeenAt?: string;
   contact: string;
 }
-export interface ModelOption { id: string; name: string; supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string }
+export type ModelOption = NonNullable<Session["models"]>[number];
 export interface TargetView {
   title?: string;
   source?: string;
@@ -60,6 +61,7 @@ export interface ControlsView {
   model?: string;
   modelId?: string;
   reasoningEffort?: string;
+  contextTier?: "default" | "long_context";
   ready?: boolean;
   metadataLive?: boolean;
   readOnly?: boolean;
@@ -121,6 +123,7 @@ export interface UIState {
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
+  boards: { sessions: BoardSession[]; refresh: number };
   machine: { rows: MachineRow[]; all: MachineRow[];
     total: number; online: number; matches: number; filtered: boolean; status: "all" | "online" | "offline" };
   dialogs: Record<string, boolean>;
@@ -161,6 +164,7 @@ function initialView(): UIState { return {
   controls: { models: [] },
   usage: null,
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all" },
+  boards: { sessions: [], refresh: 0 },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
   dialogs: {},
   toast: "",

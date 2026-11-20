@@ -134,13 +134,22 @@ test("launch settings persist per machine and reject stale edits", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-launch-settings-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const file = new SessionLaunchSettingsFile(home);
-  assert.deepEqual(await file.read(), { revision: 0, tmux: { mode: "isolated" } });
+  assert.deepEqual(await file.read(), { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
+  await writeFile(join(home, "session-launch-settings.json"),
+    JSON.stringify({ revision: 0, tmux: { mode: "isolated" } }), { mode: 0o600 });
+  assert.equal((await file.read()).defaultLauncher, "tmux");
   const settings = { revision: 0, tmux: { mode: "shared" as const, socket: "default", session: "work" } };
   const results = await Promise.allSettled([file.write(settings), file.write(settings)]);
   assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
-  assert.deepEqual(await new SessionLaunchSettingsFile(home).read(), { ...settings, revision: 1 });
+  assert.deepEqual(await new SessionLaunchSettingsFile(home).read(), { ...settings, revision: 1, defaultLauncher: "tmux" });
   assert.equal((await stat(join(home, "session-launch-settings.json"))).mode & 0o777, 0o600);
   assert.deepEqual(await readdir(home), ["session-launch-settings.json"]);
+  await file.write({ revision: 1, tmux: settings.tmux, defaultLauncher: "herdr" });
+  assert.equal((await new SessionLaunchSettingsFile(home).read()).defaultLauncher, "herdr");
+  await file.write({ revision: 2, tmux: { mode: "isolated" } });
+  assert.equal((await file.read()).defaultLauncher, "herdr");
+  await file.write({ revision: 3, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
+  assert.equal((await file.read()).defaultLauncher, "tmux");
 });
 
 test("old PTY launch requests are rejected and missing capabilities never fall back to a terminal", async t => {

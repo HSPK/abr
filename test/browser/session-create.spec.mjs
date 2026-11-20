@@ -112,6 +112,65 @@ test("machine launch defaults persist and are used by new session creation", asy
   await expect(page.locator("#new-session-dialog").getByLabel("Socket name", { exact: true })).toHaveValue("default");
 });
 
+test("saved default launcher survives refresh and initializes create, fork and resume without changing explicit choices", async ({ page, request }) => {
+  await setup(page, request);
+  await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: /^Default launcher / }).click();
+  await page.getByRole("option", { name: "Herdr", exact: true }).click();
+  await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save launch settings", exact: true })).toBeDisabled();
+  await page.reload();
+  await page.locator("#sessions-tab").click();
+  for (const kind of ["create", "fork", "resume"]) {
+    if (kind === "create") await page.getByRole("button", { name: "New session", exact: true }).click();
+    else if (kind === "fork") {
+      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
+    } else {
+      await page.getByRole("button", { name: "Recent sessions", exact: true }).click();
+      await page.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
+    }
+    await expect(page.locator("#new-session-launcher")).toHaveText("Herdr");
+    await page.locator("#new-session-launcher").click();
+    await page.getByRole("option", { name: "tmux", exact: true }).click();
+    await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
+    await page.locator("#new-session-close").click();
+  }
+});
+
+test("an unavailable saved Herdr default is not silently replaced by tmux", async ({ page, request }) => {
+  await setup(page, request);
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON()?.operation !== "session-capabilities") return route.continue();
+    const response = await route.fetch(), data = await response.json();
+    data.settings.defaultLauncher = "herdr";
+    data.launchers.find(launcher => launcher.id === "herdr").available = false;
+    return route.fulfill({ json: data });
+  });
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await expect(page.locator("#new-session-launcher")).toHaveText("Herdr · Unavailable");
+  await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
+});
+
+test("legacy daemon launch settings remain editable without sending a new launcher field", async ({ page, request }) => {
+  await setup(page, request);
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON()?.operation !== "session-capabilities") return route.continue();
+    const response = await route.fetch(), data = await response.json();
+    delete data.settings.defaultLauncher;
+    return route.fulfill({ json: data });
+  });
+  await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Default launcher / })).toBeDisabled();
+  await page.locator("#machine-settings .tmux-target-fields .select-control-trigger").click();
+  await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
+  const saved = page.waitForRequest(request => request.postDataJSON()?.operation === "session-launch-settings");
+  await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
+  expect((await saved).postDataJSON().settings.defaultLauncher).toBeUndefined();
+});
+
 test("old daemon capabilities cannot enable a foreground terminal fallback", async ({ page, request }) => {
   await setup(page, request);
   await page.route("**/api/machines/*/workspace", route => route.request().postDataJSON()?.operation === "session-capabilities"
@@ -146,9 +205,12 @@ test("navigation tabs preserve pinning and explicit sidebar controls own pin cha
   await page.waitForTimeout(250);
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#sessions-tab").press("ArrowRight");
+  await expect(page.locator("#boards-tab")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
   await expect(page.locator("#machine-panel")).toBeHidden();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
   await page.locator("#machines-tab").press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.mouse.move(900, 600);
   await page.locator("#sessions-tab").hover();
@@ -166,8 +228,11 @@ test("navigation tabs preserve pinning and explicit sidebar controls own pin cha
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
   await page.locator("#machines-tab").focus();
   await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#boards-tab")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
+  await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
   await expect(page.locator("#machine-panel").getByRole("button", { name: /Add|New/ })).toHaveCount(0);

@@ -102,6 +102,7 @@ export class TimelineController {
     this.contextController = new AbortController();
     this.list = new VirtualList<TimelineItem>({
       viewport: ui.events, empty: ui["history-empty"],
+      origin: "end",
       render: (item, existing) => render.event(item, existing),
       dispose: render.disposeEvent,
       estimate: (item) => item.speakerHeader ? 32 : item.tool || item.agentTask ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, messageText(item.event.data).length / 3) : 70,
@@ -117,7 +118,7 @@ export class TimelineController {
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask ? 1 : 8,
       onMount: (item) => this.loadVisibleDetail(item),
-      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.fillViewport(); },
+      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.messageRecovery.refresh(); this.fillViewport(); },
       onScroll: ({ top, bottom, following, direction }) => {
         if (!this.visible) return;
         this.reading.changed();
@@ -125,7 +126,7 @@ export class TimelineController {
         if (!following) this.messageArrival.stop();
         this.sampleScroll(top, direction);
         this.updateCurrentUser();
-        this.updateLoading();
+        this.messageRecovery.refresh();
         if (!this.session) return;
         if (!following) this.mainTail = false;
         if (this.loading) return;

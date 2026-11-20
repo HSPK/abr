@@ -15,6 +15,7 @@ import { workspaceQuerySchema, type WorkspaceQuery, type WorkspaceReply, type Se
 import { teamsControlSchema, type TeamsStatus } from "../teams-protocol.js";
 import { favoriteMutationSchema } from "../favorites.js";
 import { MAX_IMAGE_BYTES } from "../../extensions/copilot/image-input.mjs";
+import { extensionReloadRequestSchema, type ExtensionReloadRequest } from "../session-extension-protocol.js";
 
 const execute = promisify(execFile), cliPath = fileURLToPath(new URL("../cli.js", import.meta.url));
 
@@ -30,6 +31,7 @@ async function fixture(context: TestContext) {
   const sessions = [session], machines = [{ id: machineId, hostname: "fixture-host", connected: true },
     { id: randomUUID(), hostname: "empty-host", connected: true }];
   const paths: { method: string; url: string; authorization: string }[] = [], queries: WorkspaceQuery[] = [], commands: Command[] = [];
+  const reloads: ExtensionReloadRequest[] = [];
   let settings: SessionLaunchSettings = { revision: 0, tmux: { mode: "isolated" } };
   let annotation: SessionAnnotations = { revision: 0, name: "", tags: [] };
   let teams: TeamsStatus = { status: "disconnected", revision: randomUUID(), sequence: 0, serverHost: "fixture", busy: false };
@@ -124,6 +126,20 @@ async function fixture(context: TestContext) {
       if (url.pathname.endsWith("/tool-calls/tool-one")) {
         send({ status: "found", tool: { toolCallId: "tool-one", agentId: "agent-one", output: "explicit tool output" }, historyEpoch: "native-epoch" }); return;
       }
+      if (url.pathname === "/api/sessions/extensions/reload") {
+        assert.equal(request.method, "POST");
+        const query = extensionReloadRequestSchema.parse(await input()); reloads.push(query);
+        if (failure === "drop") { response.destroy(); return; }
+        if (failure === "http") { response.writeHead(403); send({ error: "Synthetic permission failure" }); return; }
+        if (failure === "invalid") { send({ results: [] }); return; }
+        send({ results: query.targets.map(target => failure === "stale"
+          ? { ...target, status: "not_sent", error: "Session changed; select it again" }
+          : { ...target, status: "submitted", receipt: {
+            commandId: target.commandId, sessionId: target.sessionId,
+            generation: failure === "mismatch" ? "wrong-generation" : target.generation, status: "queued",
+          } }) });
+        return;
+      }
       if (url.pathname === "/api/commands") {
         const query = commandSchema.parse(await input()); commands.push(query);
         send({ result: { commandId: query.id, sessionId: query.sessionId, generation: query.generation, status: "accepted" } }); return;
@@ -169,9 +185,72 @@ async function fixture(context: TestContext) {
   await writeFile(tokenFile, config.server.token, { mode: 0o600 });
   return { home, cli, client: new AbrClient(`http://127.0.0.1:${address.port}`, config.server.token),
     session, sessions, machines, machineId, queries, paths, commands, fingerprint, requestId, accountId, content,
-    tokenFile,
+    tokenFile, reloads,
     fail: (mode: typeof failure) => { failure = mode; } };
 }
+
+test("extension reload CLI registers help and preserves exact batch targets, connection options and output", async context => {
+  const f = await fixture(context);
+  assert.match(await f.cli("session", "extension", "reload", "--help"), /--all[\s\S]*--machine[\s\S]*--json/);
+  const json = JSON.parse(await f.cli("session", "--local", "extension", "reload", f.session.nativeSessionId, "--json"));
+  assert.equal(json.results[0].receipt.status, "queued");
+  assert.deepEqual(f.reloads[0], { targets: [{
+    commandId: json.results[0].commandId, sessionId: f.session.id, generation: "binding-1",
+  }] });
+  const text = await f.cli("session", "--server", f.client.url, "--token-file", f.tokenFile,
+    "extension", "reload", "--all", "--machine", "fixture-host");
+  assert.match(text, /Extension reload[\s\S]*Generation[\s\S]*Command[\s\S]*queued/);
+  assert.match(text, /No automatic retries/);
+  assert.doesNotMatch(text, /DO-NOT-PRINT|PRIVATE|Bearer/);
+  assert.equal(f.paths.filter(path => path.url === "/api/sessions/extensions/reload").length, 2);
+  assert.equal(f.paths.filter(path => path.url === "/api/sessions").length, 2, "one inventory read per batch");
+  assert.equal(f.commands.length, 0);
+});
+
+test("extension reload resolves all targets before mutation and rejects ambiguous, duplicate or unbounded batches", async context => {
+  const f = await fixture(context);
+  f.sessions.push({ ...f.session, id: `${f.machineId}:extension:other`, nativeSessionId: "other" });
+  for (const args of [[], ["--all", f.session.id], ["--machine", "fixture-host", f.session.id],
+    [f.session.id, f.machineId], [f.session.id, f.session.nativeSessionId]]) {
+    await assert.rejects(f.cli("session", "extension", "reload", ...args));
+  }
+  assert.equal(f.reloads.length, 0);
+  for (let index = 0; index < 64; index++) f.sessions.push({ ...f.session, id: `extra-${index}`, nativeSessionId: `extra-${index}` });
+  await assert.rejects(f.cli("session", "extension", "reload", "--all"));
+  assert.equal(f.reloads.length, 0);
+});
+
+test("extension reload prints per-target failures and never retries ambiguous HTTP mutations", async context => {
+  const f = await fixture(context);
+  f.fail("stale");
+  await assert.rejects(f.cli("session", "extension", "reload", f.session.id, "--json"), error => {
+    assert.ok(error instanceof Error && "stdout" in error);
+    assert.equal(JSON.parse(String(error.stdout)).results[0].status, "not_sent");
+    return true;
+  });
+  for (const failure of ["drop", "mismatch", "invalid"] as const) {
+    f.fail(failure);
+    await assert.rejects(f.client.reloadExtensions({ targets: [{
+      commandId: randomUUID(), sessionId: f.session.id, generation: f.session.generation,
+    }] }), /unconfirmed[\s\S]*[Nn]o automatic retry|[Nn]o automatic retry[\s\S]*command IDs/);
+  }
+  f.fail("http");
+  await assert.rejects(f.cli("session", "extension", "reload", f.session.id), /Synthetic permission failure/);
+  assert.equal(f.reloads.length, 5);
+});
+
+test("launch CLI updates the default browser launcher without replacing tmux settings", async context => {
+  const f = await fixture(context);
+  assert.match(await f.cli("session", "launch", "settings", "--help"), /--default-launcher/);
+  const result = JSON.parse(await f.cli("session", "launch", "settings", f.machineId,
+    "--revision", "0", "--default-launcher", "herdr", "--json"));
+  assert.equal(result.settings.defaultLauncher, "herdr");
+  assert.deepEqual(result.settings.tmux, { mode: "isolated" });
+  assert.deepEqual(f.queries.at(-1), { operation: "session-launch-settings",
+    settings: { revision: 0, defaultLauncher: "herdr", tmux: { mode: "isolated" } } });
+  await assert.rejects(f.cli("session", "launch", "settings", f.machineId, "--default-launcher", "tmux"), /requires --revision/);
+  await assert.rejects(f.cli("session", "launch", "settings", f.machineId, "--revision", "1", "--default-launcher", "other"));
+});
 
 test("launch CLI registers help and sends exact create/fork/settings/Herdr requests with safe receipts", async context => {
   const f = await fixture(context);

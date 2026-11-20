@@ -19,7 +19,7 @@ async function geometry(page) {
       error: Math.max(...wrappers.map((wrapper, index) => Math.abs(wrapper.getBoundingClientRect().height -
         badges[index].height - parseFloat(wrapper.style.paddingTop) - parseFloat(wrapper.style.paddingBottom)))),
       tail: viewport.getBoundingClientRect().bottom - badges.at(-1).bottom,
-      bottom: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      bottom: -viewport.scrollTop,
       scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
       oldest: Number(viewport.dataset.oldestSequence),
     };
@@ -90,7 +90,7 @@ test("input capability changes do not enlarge capsules or move the visible readi
   const viewport = page.locator("#events");
   await viewport.hover();
   await page.mouse.wheel(0, -300);
-  await expect.poll(() => viewport.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeGreaterThan(100);
+  await expect.poll(() => viewport.evaluate(element => -element.scrollTop)).toBeGreaterThan(100);
   const anchor = await viewport.evaluate(element => {
     const top = element.getBoundingClientRect().top;
     const tool = [...element.querySelectorAll(".tool-call")].find(item => item.getBoundingClientRect().bottom > top);

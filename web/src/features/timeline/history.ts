@@ -19,7 +19,7 @@ function pageSize(t: TimelineController) {
 }
 
 export function updateLoading(this: TimelineController) {
-  const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.ui.events.scrollTop < 48);
+  const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.list.scrollTop < 48);
   const status = this.ui["history-loading"];
   const syncing = Boolean(this.session && this.visible &&
     (this.busy || this.syncPending || this.reconnecting || this.publication.active || this.reading.pending || this.messageRecovery.pending));
@@ -250,7 +250,7 @@ export function needsHistory(this: TimelineController, direction: Direction | nu
   const viewport = this.ui.events;
   if (follow) return this.list.totalHeight < viewport.clientHeight * 3 && this.window.entries.length < this.window.limit &&
     this.window.weight < this.window.maxWeight * .9;
-  const distance = direction === "older" ? viewport.scrollTop : this.list.totalHeight - viewport.scrollTop - viewport.clientHeight;
+  const distance = direction === "older" ? this.list.scrollTop : this.list.distanceFromEnd;
   return distance < (apply ? Math.max(240, viewport.clientHeight * .75) : this.prefetchDistance());
 }
 

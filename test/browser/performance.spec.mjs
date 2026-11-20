@@ -49,7 +49,7 @@ test("100k events remain virtualized and user indexes stay live across toolbar p
     const viewport = document.querySelector("#events");
     let previous = performance.now();
     for (let index = 0; index < 30; index++) {
-      viewport.scrollTop = viewport.scrollHeight * (.25 + (index % 5) * .1);
+      viewport.scrollTop = viewport.scrollHeight * (.25 + (index % 5) * .1) - (viewport.scrollHeight - viewport.clientHeight);
       await new Promise(requestAnimationFrame);
       const now = performance.now(); durations.push(now - previous); previous = now;
     }

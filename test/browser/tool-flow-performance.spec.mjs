@@ -33,7 +33,7 @@ test("100k dense tool events stay virtualized and never load details on hover", 
     const samples = [];
     let previous = performance.now();
     for (let index = 0; index < 40; index++) {
-      element.scrollTop = (element.scrollHeight - element.clientHeight) * (.25 + (index % 5) * .1);
+      element.scrollTop = (element.scrollHeight - element.clientHeight) * (-.75 + (index % 5) * .1);
       await new Promise(requestAnimationFrame);
       const now = performance.now(); samples.push(now - previous); previous = now;
     }

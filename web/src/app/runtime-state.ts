@@ -4,7 +4,7 @@ import type { ConnectionStatus } from "../shared/connection.ts";
 import type { InputMode } from "../features/composer/controller.ts";
 
 export const MAX_PENDING_COMMANDS = 100;
-export type Page = "sessions" | "machines" | "notifications" | "connections" | "settings";
+export type Page = "sessions" | "boards" | "machines" | "notifications" | "connections" | "settings";
 export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
@@ -25,7 +25,7 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
   }
   return draft;
 }
-export type ComposerCommand = Exclude<Command, { kind: "respond" }>;
+export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
 export interface PendingCommand {
   command: ComposerCommand;
   status: Result["status"] | "sending";

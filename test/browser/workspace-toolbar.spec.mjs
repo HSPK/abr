@@ -162,7 +162,7 @@ test("late history responses cannot change a hidden page or its saved reading po
     await login(page);
     await page.locator("#events").hover();
     await page.mouse.wheel(0, -1);
-    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000; });
+    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight); });
     await expect.poll(() => typeof release).toBe("function");
     const before = await page.locator("#events").evaluate((element) => {
       const top = element.getBoundingClientRect().top;
@@ -212,15 +212,15 @@ test("prefetched pages stay cached without repainting when the reader has moved 
     await login(page);
     await page.locator("#events").hover();
     await page.mouse.wheel(0, -1);
-    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000; });
+    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight); });
     await expect.poll(() => typeof release).toBe("function");
-    await page.locator("#events").evaluate((element) => { element.scrollTop = element.scrollHeight / 2; });
+    await page.locator("#events").evaluate((element) => { element.scrollTop = element.clientHeight - element.scrollHeight / 2; });
     release();
     release = undefined;
     await page.waitForTimeout(150);
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "500");
     await page.mouse.wheel(0, -1);
-    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000; });
+    await page.locator("#events").evaluate((element) => { element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight); });
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "1000");
     expect(reads).toBe(1);
   } finally { release?.(); }

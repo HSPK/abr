@@ -164,6 +164,29 @@ test("model projection bounds catalogs and refuses altered or malformed selectab
   assert.equal(inspectionSnapshotSchema.safeParse(result).success, true);
 });
 
+test("model context projection exposes only advertised tiers and valid public token limits", () => {
+  const result = projectInspection("models", { list: [
+    { id: "tiered", capabilities: { limits: { max_context_window_tokens: 1100000 } },
+      billing: { tokenPrices: { maxPromptTokens: 200000, longContext: { maxPromptTokens: 1000000, privateKey: "never-expose" } } } },
+    { id: "provider", supportedContextTiers: ["long_context", "default", "private-tier", "default"],
+      capabilities: { limits: { max_prompt_tokens: 1000000 } } },
+    { id: "legacy", capabilities: { limits: { max_context_window_tokens: 128000 } } },
+    { id: "explicit", supportedContextTiers: ["default"], billing: { tokenPrices: { longContext: {} } } },
+    { id: "malformed", supportedContextTiers: ["long_context"], capabilities: { limits: { max_context_window_tokens: -1 } },
+      billing: { tokenPrices: { longContext: { maxPromptTokens: Infinity } } } },
+  ] }, []);
+  assert.ok(result.kind === "models");
+  assert.deepEqual(result.rows, [
+    { id: "tiered", name: "tiered", contextWindowTokens: 1100000,
+      contextTiers: [{ id: "default", maxPromptTokens: 200000 }, { id: "long_context", maxPromptTokens: 1000000 }] },
+    { id: "provider", name: "provider", contextTiers: [{ id: "default" }, { id: "long_context" }] },
+    { id: "legacy", name: "legacy", contextWindowTokens: 128000 },
+    { id: "explicit", name: "explicit", contextTiers: [{ id: "default" }] },
+    { id: "malformed", name: "malformed", contextTiers: [{ id: "long_context" }] },
+  ]);
+  assert.equal(inspectionSnapshotSchema.safeParse(result).success, true);
+});
+
 test("MCP and skill projections whitelist metadata, redact details and remain bounded", () => {
   const mcp = projectInspection("mcp", { servers: [
     { name: "github", displayName: "GitHub", enabled: true, source: "builtin", live: { status: "connected", toolsLoaded: true },

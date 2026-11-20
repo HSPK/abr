@@ -770,9 +770,11 @@ export class NativeHistoryReader {
     const end = options.snapshot === undefined ? index.indexedBytes : await afterRecord(journal.file, options.snapshot, index.indexedBytes, this.readBytes);
     const rangeBudget = query.operation === "search" || query.operation === "user-messages" ? RANGE_BYTES
       : Math.min(RANGE_BYTES, Math.max(readChunkBytes, (query.options.limit ?? 200) * 4096));
+    const recordLimit = query.operation === "history" && (!options.view || options.view === "all")
+      ? Math.min(500, options.limit ?? 100) : 4096;
     const range = reversed
       ? await backwardRange(journal.file, options.before === undefined ? end :
-        await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes, rangeBudget)
+        await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes, rangeBudget, true, recordLimit)
       : await forwardRange(journal.file, await afterRecord(journal.file, options.after ?? 0, end, this.readBytes), end, this.readBytes, rangeBudget);
     this.rangeReads++;
     const scanRange = async (from: number, to: number,
@@ -786,11 +788,16 @@ export class NativeHistoryReader {
           range.from - candidate.offset <= RANGE_BYTES && (!cachedMapper || candidate.offset > cachedMapper.offset)) cachedMapper = candidate;
     }
     const mapper = cachedMapper ? cachedMapper.mapper.fork() : new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
+    const observeContext = (record: ParsedNativeRecord) => {
+      if (object(record.event) && typeof record.event.type === "string" &&
+          ["user.message", "assistant.message", "session.task_complete"].includes(record.event.type)) return;
+      mapper.map(record.event, record.message);
+    };
     if (cachedMapper) {
-      await scanRange(cachedMapper.offset, range.from, record => { mapper.map(record.event, record.message); });
+      await scanRange(cachedMapper.offset, range.from, observeContext);
     } else if (range.from > 0) {
       const context = await backwardRange(journal.file, range.from, this.readBytes, 256 * 1024, false);
-      await scanRange(context.from, context.to, record => { mapper.map(record.event, record.message); });
+      await scanRange(context.from, context.to, observeContext);
     }
     const rememberMapper = (offset: number, value: NativeEventMapper) => {
       const key = JSON.stringify([session.id, offset]);

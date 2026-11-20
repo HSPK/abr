@@ -16,6 +16,7 @@ interface LocalPrompt {
   nativeTail: number;
   nativeEpoch: string | null;
   identityUnavailable: boolean;
+  edited?: number;
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
@@ -41,6 +42,12 @@ export class Outbox {
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
     if (result.messageId) item.messageId = result.messageId;
+  }
+  changeMessage(sessionId: string, generation: string, messageId: string, text?: string) {
+    for (const [id, item] of this.entries) if (item.command.sessionId === sessionId && item.command.generation === generation && item.messageId === messageId) {
+      if (text === undefined) this.entries.delete(id);
+      else { item.command.text = text; item.edited = (item.edited ?? 0) + 1; }
+    }
   }
   private followsSubmission(item: LocalPrompt, entry: TimelineEntry, epoch: string | null) {
     return item.command.sessionId === entry.event.sessionId && (epoch !== item.nativeEpoch || entry.sequence > item.nativeCursor);
@@ -100,7 +107,7 @@ export class Outbox {
         const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
           generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
-          revision: `${item.status}:${item.messageId ?? ""}`, isUserMessage: true, messageText: content,
+          revision: `${item.status}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
           localStatus: status, localDeliveryUnconfirmed: item.status === "delivery_unknown", localCommandId: item.command.id };
         return { ...entry, speaker: messageSpeaker(entry) };
       });

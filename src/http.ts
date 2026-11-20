@@ -23,6 +23,7 @@ import { connectionDeliverySchema } from "./connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "./navigation-protocol.js";
 import { PersistenceError } from "./store-persistence.js";
 import { reportRequestSchema } from "./local-report-protocol.js";
+import { extensionReloadRequestSchema, type ExtensionReloadReply } from "./session-extension-protocol.js";
 
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -99,6 +100,7 @@ export interface ToolDetailsResponse {
 export function createHttpService(options: HttpOptions): Server {
   const avatars = new GitHubAvatars();
   let avatarCallers = 0;
+  let extensionReloadBatches = 0;
   const webAuth = options.web ? new WebAuth(options.token, options.store) : undefined;
   const redact = webAuth ? (serialized: string) => webAuth.redactJson(serialized) : undefined;
   const server = createServer((request, response) => {
@@ -580,6 +582,41 @@ export function createHttpService(options: HttpOptions): Server {
         ...(snapshot === undefined ? {} : { snapshot }),
         ...(generation === undefined ? {} : { generation }),
       } }, url), redact, request);
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/sessions/extensions/reload") {
+      if (!request.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Expected application/json");
+      const parsed = extensionReloadRequestSchema.safeParse(await body(request, 64 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid extension reload targets; provide 1-64 unique sessions and command IDs");
+      if (extensionReloadBatches >= 2) throw new HttpError(429, "Too many extension reload batches");
+      extensionReloadBatches++;
+      try {
+        const results: ExtensionReloadReply["results"] = [];
+        const deadline = Date.now() + 30000;
+        // Stop admitting new work after disconnect/deadline; claimed commands are never resent.
+        for (const target of parsed.data.targets) {
+          if (request.aborted || response.destroyed || Date.now() >= deadline) {
+            results.push({ ...target, status: "not_sent", error: "Batch ended before this target was submitted" });
+            continue;
+          }
+          try {
+            const receipt = await options.submit({ id: target.commandId, sessionId: target.sessionId,
+              generation: target.generation, kind: "slash", text: "/extensions reload" });
+            if (receipt.commandId !== target.commandId || receipt.sessionId !== target.sessionId || receipt.generation !== target.generation) {
+              throw new HttpError(409, "Command ID belongs to another binding; query its existing receipt");
+            }
+            results.push({ ...target, status: "submitted", receipt });
+          } catch (error) {
+            if (error instanceof HttpError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+              results.push({ ...target, status: "not_sent", error: error.message.slice(0, 4096) });
+            } else {
+              console.error(`[${options.name}] extension reload outcome unconfirmed: ${errorMessage(error)}`);
+              results.push({ ...target, status: "unconfirmed", error: "Submission outcome unconfirmed. Query this command ID; no automatic retry." });
+            }
+          }
+        }
+        json(response, 200, { results }, redact);
+      } finally { extensionReloadBatches--; }
       return;
     }
     if (request.method === "POST" && url.pathname === "/api/commands") {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models"]);
+export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages"]);
 export type InspectionKind = z.infer<typeof inspectionKindSchema>;
 const text = (size: number) => z.string().max(size);
 const common = { truncated: z.boolean(), total: z.number().int().min(0) };
@@ -11,8 +11,17 @@ export const modelOptionSchema = z.object({
   supportedReasoningEfforts: z.array(z.string().regex(/^[a-z0-9_-]{1,64}$/i)).max(16).optional(),
   defaultReasoningEffort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).optional(),
   supportsImages: z.boolean().optional(),
+  contextWindowTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  contextTiers: z.array(z.object({
+    id: z.enum(["default", "long_context"]),
+    maxPromptTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    contextWindowTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  }).strict()).max(2).optional(),
 });
 export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("messages"), ...common, historyVersion: text(64).regex(/^[a-f0-9]{64}$/).optional(),
+    rows: z.array(z.object({ id: text(256).min(1), messageId: text(256).min(1).optional(), text: text(8192),
+      fingerprint: text(64).regex(/^[a-f0-9]{64}$/), editable: z.boolean() }).strict()).max(32) }).strict(),
   z.object({ kind: z.literal("models"), ...common, rows: z.array(modelOptionSchema.strict()).max(128) }).strict(),
   z.object({ kind: z.literal("context"), ...common, summary: z.object({
     totalTokens: tokens, limit: tokens, promptTokenLimit: tokens, bufferTokens: tokens, compactionThreshold: tokens,

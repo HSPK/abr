@@ -18,8 +18,10 @@ function fixture(context, request) {
     outbox: new Outbox(), publication: { active: false },
     pendingDetails: new Map(), fullEvents: new BoundedCache(10), historyPages: new BoundedCache(10),
     window: new OrderedWindow(80), live: new OrderedWindow(80),
-    list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item], following: true },
-    ui: { "history-source-message": {}, "history-source-notice": { hidden: true } },
+    list: { mounted: new Set([item.key]), positions: new Map([[item.key, 0]]), items: [item], following: true,
+      cache: new Map([[item.key, { wrapper: { getBoundingClientRect: () => ({ top: 100, bottom: 200 }) } }]]) },
+    ui: { events: { getBoundingClientRect: () => ({ top: 0, bottom: 600 }) },
+      "history-source-message": {}, "history-source-notice": { hidden: true } },
     active(version) { return this.version === version; },
     acceptSource(result) { assert.equal(result.historyEpoch, this.historyEpoch); },
     signal: () => new AbortController().signal,
@@ -71,6 +73,22 @@ test("lazy body recovery retries network reads, coalesces requests and never tou
   f.recovery.refresh(); f.recovery.visible(f.item);
   assert.equal(calls, 2);
   assert.ok(f.reads.every(path => path === "/api/sessions/session/events/reply?sequence=50&historyEpoch=epoch"));
+});
+
+test("overscan message bodies do not occupy read slots before they enter the viewport", async context => {
+  let f, top = -400;
+  f = fixture(context, async () => f.full);
+  f.t.list.cache.get(f.item.key).wrapper.getBoundingClientRect = () => ({ top, bottom: top + 200 });
+  f.recovery.visible(f.item);
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.reads.length, 0);
+  assert.equal(f.t.pendingDetails.size, 0);
+  top = -50;
+  f.recovery.refresh();
+  await f.flush();
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
 });
 
 test("a missing lastResponse outside the tail loads a contiguous reading window without splicing the live source", async context => {

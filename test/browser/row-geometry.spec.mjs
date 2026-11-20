@@ -19,7 +19,7 @@ test(follow ? "scrolling back to the live edge follows the final arriving tool r
   await expect(viewport).toHaveAttribute("data-buffered-events", "2401");
   await viewport.evaluate((element) => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -600 }));
-    element.scrollTop = Math.max(0, element.scrollTop - 600);
+    element.scrollTop -= 600;
   });
   for (let index = 0; index < 12; index++) {
     await request.post(`${CONTROL_URL}/events`, {
@@ -32,17 +32,17 @@ test(follow ? "scrolling back to the live edge follows the final arriving tool r
   await expect.poll(async () => Number(await viewport.getAttribute("data-synced-through"))).toBeGreaterThanOrEqual(latest.highWatermark);
   await viewport.evaluate((element, follow) => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: 100000 }));
-    element.scrollTop = element.scrollHeight - element.clientHeight - (follow ? 0 : 300);
+    element.scrollTop = follow ? 0 : -300;
   }, follow);
   await expect(viewport).toHaveAttribute("data-buffered-events", "2413");
   if (!follow) {
-    const distance = await viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
+    const distance = await viewport.evaluate((element) => -element.scrollTop);
     expect(distance).toBeGreaterThanOrEqual(300);
     return;
   }
   const last = page.locator('.tool-call[data-tool-call-id="arriving-11"] .tool-badge');
   await expect(last).toHaveCount(1);
-  await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(1);
+  await expect.poll(() => viewport.evaluate((element) => Math.abs(element.scrollTop))).toBeLessThanOrEqual(1);
   const bottom = await last.evaluate((element) => element.getBoundingClientRect().bottom);
   expect(bottom).toBeLessThanOrEqual((await viewport.boundingBox()).y + (await viewport.boundingBox()).height + 1);
 });
@@ -53,7 +53,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const releases = [];
     await page.route("**/events?**", async (route) => {
-      if (!new URL(route.request().url()).searchParams.has("before")) { await route.continue(); return; }
+      if (!new URL(route.request().url()).searchParams.has("before") || releases.length) { await route.continue(); return; }
       const response = await route.fetch();
       await new Promise((resolve) => releases.push(resolve));
       await route.fulfill({ response });
@@ -63,7 +63,7 @@ for (const width of [1440, 390]) {
       const viewport = page.locator("#events");
       await viewport.evaluate((element) => {
         element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 }));
-        element.scrollTop = 0;
+        element.scrollTop = -element.scrollHeight;
       });
       await expect.poll(() => releases.length).toBeGreaterThan(0);
       await expect(page.locator("#history-loading")).toHaveAttribute("data-edge", "older");
@@ -94,7 +94,7 @@ for (const width of [1440, 390]) {
       await expect(target).toBeVisible();
       const offset = await target.evaluate((element) => element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
       expect(Math.abs(offset - waiting.offset)).toBeLessThan(1);
-      expect(await viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeGreaterThan(0);
       expect((await page.locator("#message-form").boundingBox()).y).toBe(waiting.composerTop);
       await expect(page.locator("#history-loading")).toBeHidden();
       await info.attach("upper-boundary-anchor", { body: JSON.stringify({ width, before: waiting.offset, after: offset }), contentType: "application/json" });
@@ -118,7 +118,7 @@ for (const width of [1440, 390]) {
       const last = viewport.querySelector('.tool-call[data-tool-call-id="dense-1199"] .tool-badge');
       return {
         maximumHeightError: Math.max(...errors.map(Math.abs)),
-        tailGap: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        tailGap: -viewport.scrollTop,
         lastBottom: last?.getBoundingClientRect().bottom,
         viewportBottom: viewport.getBoundingClientRect().bottom,
       };

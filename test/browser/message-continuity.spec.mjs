@@ -112,7 +112,7 @@ for (const width of [1440, 390]) test(`scrolling slightly after sending does not
   await stable(page, [text]);
   await page.locator("#events").evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
-    element.scrollTop = element.scrollHeight;
+    element.scrollTop = 0;
   });
   await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
   await stable(page, [text]);

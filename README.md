@@ -131,6 +131,33 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   When using HTTPS, also put the file port behind a TLS reverse proxy.
   Model selection loads the session's current catalog; use **Refresh models** to
   retry or fetch changes. Existing sessions need the updated abr extension loaded.
+  **Context length** offers Default / Long context only when advertised by that
+  model, with input-token limits when available. Choose a tier and **Apply**;
+  the composer and Usage show the runtime-reported active window, not a guessed
+  model maximum. When the runtime reports complete tier limits, the picker shows
+  numeric capacities such as **200K tokens** or **1M tokens**; arbitrary capacities
+  outside the model's advertised tiers are not offered.
+  Reducing context may require confirmation in the local Copilot
+  terminal; abr never approves compaction or retries the change automatically.
+  CLI users can use `abr session send <session> "/model <model-id> --context long_context"`
+  (or `--context default`; optional `--reasoning <level>` goes before `--context`).
+  To pick up installed extension updates in multiple sessions, use
+  `abr session extension reload --all` or select explicit session IDs. Only idle
+  sessions advertising `/extensions reload` are eligible. This reloads **all
+  extensions in each selected session**, not the Copilot process, and sends no
+  prompt. Old abr extensions need a one-time native reload to gain this control.
+  Update extension files on each machine first; the reload command does not copy
+  files between machines.
+- **Manage queued messages** beside Queue lets you edit or withdraw native queued
+  messages. For a sent user message, use its menu's **Edit message** or
+  **Withdraw from here**: after confirmation, native rewind removes that message
+  and later turns, without rolling back project files. Editing restores a draft;
+  it never resends automatically. Rewind requires an idle session with no queued
+  work. Update/reload the session's extension to enable these native controls.
+- **Boards** groups sessions by machine and project into vertically stacked sections
+  with responsive session panels. Each panel shows status, model and a recent
+  reply, with shortcuts to star or open the session. Only visible panels read
+  bounded history previews; opening the board never sends a prompt.
 - Settings provides PWA installation and notification permissions (HTTPS or localhost).
   Enable **Notify when finish** in a session's menu for continuous Working → Idle
   alerts while abr is open. Click a notification to open its session.
@@ -162,6 +189,8 @@ abr session create <machine> --launcher herdr --herdr-session "" \
 abr session history <session> --tail --limit 50
 abr session search <session> "deployment"
 abr session inspect <session> models
+abr session extension reload <session> <another-session> --json
+abr session extension reload --all --machine <machine>
 abr session requests <session> --json
 abr session respond <session> <request-id> --fingerprint <hash> \
   --response '{"action":"allow_once"}'
@@ -192,6 +221,13 @@ everything. Launch and delivery receipts are not task completion; no mutation
 retries automatically, including after an unconfirmed network outcome. Launches
 return native and full session identities, but never print attach shell commands.
 Independent terminal interaction remains in the browser.
+
+Choose the default browser launcher under **Machines → Settings → Default launcher**.
+The per-machine setting persists across restarts and initializes New, Fork and
+Resume dialogs; each dialog can override it. An unavailable default is shown as
+unavailable, never silently replaced. CLI launches retain their explicit
+`--launcher` option (tmux by default). To update the browser default from the CLI,
+use `abr session launch settings <machine> --revision <revision> --default-launcher herdr`.
 
 See the [API/CLI capability matrix](docs/cli-api-coverage.md) for all exposed
 operations and intentionally internal/browser-only endpoints.

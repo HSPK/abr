@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NativeHistoryReader } from "../native-history.js";
+import { NativeEventMapper } from "../native-events.js";
 import { HistorySourceError, type HistoryReply } from "../history-source.js";
 import { sessionKey, type Session } from "../protocol.js";
 import type { HistoryPage, SyncPage, StoredEvent } from "../store.js";
@@ -98,6 +99,61 @@ test("backward range pages retain every public event, including an oversized rec
   assert.ok(f.reader.stats().maxBufferedRecordBytes <= 256 * 1024);
 });
 
+test("small backward pages do not repeatedly project messages outside the requested window", async context => {
+  const f = await fixture(context);
+  const mapping = context.mock.method(NativeEventMapper.prototype, "map");
+  let before: number | undefined, epoch: string | undefined;
+  const ids: string[] = [];
+  for (let index = 0; index < 3; index++) {
+    const reply = await f.reader.read(f.session, { operation: "history", ...(epoch ? { historyEpoch: epoch } : {}),
+      options: { compact: true, visible: true, limit: 20, ...(before === undefined ? { tail: true } : { before }) } });
+    const page = reply.data as HistoryPage;
+    epoch = reply.historyEpoch;
+    ids.unshift(...page.events.map(item => item.event.id));
+    before = page.scanBefore;
+    assert.equal(page.events.length, 20);
+    assert.equal(page.hasEarlier, true);
+  }
+  assert.deepEqual(ids, f.recent.slice(-60).map(item => item.id));
+  const messages = mapping.mock.calls.filter(call => ["user.message", "assistant.message"].includes(
+    (call.arguments[0] as { type: string }).type));
+  assert.equal(messages.length, 60, "Only returned messages need public projection; context scans need metadata, not message bodies");
+  assert.equal(f.reader.stats().toolLookupScans, 0);
+  assert.equal(f.reader.stats().projectionScans, 0);
+});
+
+test("bounded backward pages advance through filtered records without losing messages or metadata", async context => {
+  const f = await fixture(context);
+  const first = event("user.message", { content: "Earlier request" });
+  const last = event("assistant.message", { content: "Later reply" });
+  const records = [
+    event("assistant.turn_start", { turnId: "oversized", ignored: "x".repeat(12 * 1024 * 1024) }),
+    event("session.start", { selectedModel: "recorded-model" }), first,
+    ...Array.from({ length: 60 }, (_, index) => event("assistant.turn_start", { turnId: `turn-${index}` })),
+    last,
+  ];
+  await writeFile(f.path, records.map(value => JSON.stringify(value) + "\n").join(""));
+  const ids: string[] = [];
+  let before: number | undefined, epoch: string | undefined, emptyPages = 0, finished = false;
+  for (let count = 0; count < 10; count++) {
+    const reply = await f.reader.read(f.session, { operation: "history", ...(epoch ? { historyEpoch: epoch } : {}),
+      options: { compact: true, visible: true, limit: 10, ...(before === undefined ? { tail: true } : { before }) } });
+    const page = reply.data as HistoryPage;
+    epoch = reply.historyEpoch;
+    ids.unshift(...page.events.map(item => item.event.id));
+    for (const item of page.events) assert.equal(item.event.data.model, "recorded-model");
+    if (!page.events.length) emptyPages++;
+    if (!page.hasEarlier) { finished = true; break; }
+    assert.ok(page.scanBefore !== undefined);
+    if (before !== undefined) assert.ok(page.scanBefore < before);
+    before = page.scanBefore;
+  }
+  assert.ok(finished);
+  assert.ok(emptyPages > 0);
+  assert.deepEqual(ids, [first.id, last.id]);
+  assert.equal(f.reader.stats().toolLookupScans, 0);
+});
+
 test("message navigation advances in resumable pieces and then reads indexed user records directly", async context => {
   const f = await fixture(context);
   let reply: HistoryReply, calls = 0;
@@ -127,7 +183,7 @@ test("message navigation advances in resumable pieces and then reads indexed use
 test("a previously read record rewritten away from endpoint guards is detected when revisited", async context => {
   const f = await fixture(context);
   const initial = await f.reader.read(f.session, { operation: "history", options: { tail: true, compact: true, limit: 80 } });
-  const value = f.recent[300]!, modified = JSON.stringify({ ...value, data: { ...value.data, content: String(value.data.content).replace("Recent", "Edited") } }) + "\n";
+  const value = f.recent[350]!, modified = JSON.stringify({ ...value, data: { ...value.data, content: String(value.data.content).replace("Recent", "Edited") } }) + "\n";
   const file = await open(f.path, "r+");
   try { await file.write(Buffer.from(modified), 0, Buffer.byteLength(modified), f.offsets.get(value.id)!); }
   finally { await file.close(); }

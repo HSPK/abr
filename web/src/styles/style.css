@@ -255,6 +255,8 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .event.user { background: var(--user-section); }
 .event.user.user-anchor-active { background: var(--selected-message); }
 .virtual-spacer { width: 1px; pointer-events: none; }
+.virtual-end-origin { display: flex; flex-direction: column-reverse; }
+.virtual-end-origin > .virtual-spacer, .virtual-end-origin > .virtual-rows { flex: 0 0 auto; }
 .virtual-rows { min-width: 0; }
 .virtual-flow { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 6px; }
 .virtual-flow > .virtual-item { flex: 0 0 100%; width: 100%; }

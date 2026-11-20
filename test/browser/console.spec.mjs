@@ -220,7 +220,7 @@ test("one timeline renders sanitized messages together with tool calls and their
   expect(typography.loaded).toBeTruthy();
   expect(typography.left).toBe(52);
   expect(typography.right).toBe(46);
-  await page.locator("#events").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#events").evaluate((element) => { element.scrollTop = -element.scrollHeight; });
   await page.locator("#toast").waitFor({ state: "hidden" });
   await page.screenshot({ path: info.outputPath("console-desktop.png"), fullPage: true });
   await page.locator("#theme-toggle").click();

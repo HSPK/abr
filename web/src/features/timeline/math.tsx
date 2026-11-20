@@ -30,11 +30,38 @@ export async function exportFormula(formula: Formula, format: FormulaFormat): Pr
   return `<${tag}>${math.outerHTML}</${tag}>`;
 }
 
+function fitFormula(content: HTMLElement) {
+  const bases = [...content.querySelectorAll<HTMLElement>(".katex-html > .katex-base")];
+  let container = content;
+  while (container.parentElement && ["inline", "contents"].includes(getComputedStyle(container).display)) container = container.parentElement;
+  let scale = 1;
+  let frame = 0;
+  const fit = () => {
+    frame = 0;
+    const style = getComputedStyle(container);
+    const available = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const widest = Math.max(0, ...bases.map(base => base.getBoundingClientRect().width)) / scale;
+    if (available <= 1 || !widest) return;
+    // Keep normal line breaks; shrink only when an indivisible expression cannot fit.
+    const next = Math.min(1, (available - 1) / widest);
+    if (Math.abs(next - scale) < 0.001) return;
+    scale = next;
+    content.style.setProperty("--math-scale", String(scale));
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+  const observer = new ResizeObserver(schedule);
+  observer.observe(container);
+  for (const base of bases) observer.observe(base);
+  schedule();
+  return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+}
+
 export function MathFormula(props: { formula: Formula }) {
   let content!: HTMLSpanElement;
   let disposed = false;
+  let disposeLayout: (() => void) | undefined;
   const [status, setStatus] = createSignal("Loading formula");
-  onCleanup(() => { disposed = true; });
+  onCleanup(() => { disposed = true; disposeLayout?.(); });
   const element = <span class={`math-formula${props.formula.display ? " math-display" : ""}`} tabIndex={0}
     aria-label="Formula" aria-busy={true} ref={node => { formulas.set(node, props.formula); }}>
     <span ref={content} class="math-content"><code>{props.formula.latex}</code></span>
@@ -59,6 +86,7 @@ export function MathFormula(props: { formula: Formula }) {
     // Apply generated geometry via CSSOM; do not weaken the page's inline-style CSP.
     for (const { element, properties } of styles) for (const [name, value] of properties) element.style.setProperty(name, value);
     setStatus("");
+    disposeLayout = fitFormula(content);
   }).catch(() => {
     if (!disposed) setStatus("Formula unavailable; LaTeX can still be copied.");
   }).finally(() => {

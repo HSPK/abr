@@ -2,7 +2,7 @@ import { HttpError } from "./http.js";
 import type { Command, CommandResult, Session } from "./protocol.js";
 import { commandFingerprint, type BridgeStore } from "./store.js";
 import type { StoreAccess } from "./store-protocol.js";
-import { promptSyntaxError } from "../extensions/copilot/input.mjs";
+import { messageControlError, promptSyntaxError } from "../extensions/copilot/input.mjs";
 import { MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
 
 export function commandResult(command: Command, status: CommandResult["status"], error?: string): CommandResult {
@@ -33,6 +33,13 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
   if (session.adapter !== "extension") throw new HttpError(403, "Only extension sessions are supported");
   if (!session.connected) throw new HttpError(409, "Session is disconnected");
   if (session.generation !== command.generation) throw new HttpError(409, "Session changed; select it again");
+  if (command.kind === "message") {
+    const error = messageControlError(command, session.capabilities.input?.messageControls) ||
+      (command.action === "edit" && promptSyntaxError(command.text!));
+    if (error) throw new HttpError(400, error);
+    if (command.action === "rewind" && (session.activity !== "idle" || session.pendingInteractions)) throw new HttpError(409, "Rewind requires an idle session");
+    return session;
+  }
   if (command.kind === "respond") {
     if (!session.capabilities.interactions) throw new HttpError(403, "This extension does not support web interaction responses");
     return session;
@@ -58,7 +65,15 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
     if (name === "context") throw new HttpError(400, "Open Usage > Context window to view context composition.");
     if (!name) throw new HttpError(400, "Use a slash command such as /help or /model");
     if (session.adapter !== "extension" || !session.capabilities.input?.slashCommands.some((item) => item.name === name)) {
-      throw new HttpError(403, "Unsupported web slash command; see the session's supported commands or use the local Copilot terminal");
+      throw new HttpError(403, name === "extensions"
+        ? "This session does not advertise extension reload. Update its abr extension files and reload once in Copilot to enable this control."
+        : "Unsupported web slash command; see the session's supported commands or use the local Copilot terminal");
+    }
+    if (name === "extensions") {
+      if (!/^\/extensions\s+reload$/i.test(command.text.trim())) throw new HttpError(400, "Use /extensions reload");
+      if (session.activity !== "idle" || session.pendingInteractions) {
+        throw new HttpError(409, "Extension reload requires an idle session without pending interactions; nothing was sent");
+      }
     }
   }
   return session;

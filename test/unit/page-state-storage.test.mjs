@@ -58,3 +58,8 @@ test("machine pin preference persists independently while old page snapshots sta
   f.state.write(snapshot());
   assert.equal(f.state.read("a".repeat(64)).machinePinned, undefined);
 });
+test("boards page restores without changing the saved session or draft", () => {
+  const f = fixture(), value = { ...snapshot(), page: "boards" };
+  f.state.write(value);
+  assert.deepEqual(f.state.read(value.scope), value);
+});

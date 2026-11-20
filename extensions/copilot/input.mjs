@@ -33,10 +33,59 @@ export function modelReasoningOptions(model) {
     ...(efforts.includes(model.defaultReasoningEffort) ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}) } : {};
 }
 
+export function modelContextOptions(model) {
+  if (!object(model)) return {};
+  const positive = value => Number.isSafeInteger(value) && value > 0;
+  const limits = model.capabilities?.limits;
+  const prices = model.billing?.tokenPrices;
+  const advertised = Array.isArray(model.supportedContextTiers) ? model.supportedContextTiers
+    : object(prices?.longContext) ? ["default", "long_context"] : [];
+  const tiers = ["default", "long_context"].filter(id => advertised.includes(id));
+  return {
+    ...(positive(limits?.max_context_window_tokens) ? { contextWindowTokens: limits.max_context_window_tokens } : {}),
+    ...(tiers.length ? { contextTiers: tiers.map(id => {
+      const limit = id === "long_context" ? prices?.longContext?.maxPromptTokens : prices?.maxPromptTokens;
+      const output = limits?.max_output_tokens;
+      return { id, ...(positive(limit) ? { maxPromptTokens: limit } : {}),
+        ...(positive(limit) && positive(output) && positive(limit + output) ? { contextWindowTokens: limit + output } : {}) };
+    }) } : {}),
+  };
+}
+
 export function promptSyntaxError(text) {
   if (text.trimStart().startsWith("/")) return "Slash commands require kind: slash; use /help for supported commands";
   if (text.trimStart().startsWith("!")) return "Shell escapes (! commands) require the local Copilot terminal. Enter an ordinary-language prompt instead.";
   if (/(?:^|\s)@(?:\S|$)/u.test(text)) return "Native @ file/attachment expansion is not supported by abr input. Write paths as ordinary text or attach files in the local Copilot terminal.";
+}
+
+export function messageControlError(command, capabilities) {
+  if (!["edit", "withdraw", "rewind"].includes(command.action) ||
+      typeof command.targetId !== "string" || !command.targetId || command.targetId.length > 256 ||
+      typeof command.expected !== "string" || !/^[a-f0-9]{64}$/.test(command.expected) ||
+      command.mode !== undefined || command.attachments !== undefined) return "Invalid message control";
+  if (!capabilities?.[command.action === "rewind" ? "rewind" : "queue"]) return "Reload this session's extension to enable native message controls";
+  if (command.action === "edit" ? typeof command.text !== "string" || !command.text.trim() || command.text.length > 65536
+    : command.text !== undefined) return "Invalid message edit";
+}
+
+async function discoverMessageControls(session, timeoutMs) {
+  const rpc = session.rpc;
+  if (typeof rpc?.queue?.pendingItems !== "function" || typeof rpc?.metadata?.snapshot !== "function") return undefined;
+  let timer;
+  try {
+    const [metadata, pending] = await Promise.race([
+      Promise.all([rpc.metadata.snapshot(), rpc.queue.pendingItems()]),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Message control discovery timed out")), timeoutMs); }),
+    ]);
+    if (metadata?.isRemote !== false || !Array.isArray(pending?.items)) return undefined;
+    return {
+      queue: typeof rpc.queue.updateText === "function" && typeof rpc.queue.removeAt === "function",
+      rewind: typeof rpc.history?.rewind === "function" && typeof rpc.eventLog?.tail === "function" && typeof rpc.metadata.isProcessing === "function",
+    };
+  } catch {
+    // Older hosts expose SDK stubs without implementing the native control RPCs.
+    return undefined;
+  } finally { clearTimeout(timer); }
 }
 
 export async function inputCapabilities(session, timeoutMs = 3000) {
@@ -44,6 +93,21 @@ export async function inputCapabilities(session, timeoutMs = 3000) {
     { name: "help", description: "Show commands supported by abr web input", usage: "/help" },
     { name: "status", description: "Show session activity and input delivery state", usage: "/status" },
   ];
+  if (typeof session.rpc?.extensions?.reload === "function" && typeof session.rpc.extensions.list === "function" &&
+      typeof session.rpc?.metadata?.isProcessing === "function") {
+    let timer;
+    try {
+      const catalog = await Promise.race([
+        session.rpc.extensions.list(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Extension discovery timed out")), timeoutMs); }),
+      ]);
+      if (Array.isArray(catalog?.extensions) && catalog.extensions.length) {
+        slashCommands.push({ name: "extensions", description: "Reload all session extensions while idle", usage: "/extensions reload" });
+      }
+    } catch {
+      // Older hosts may expose SDK methods without implementing extension controls.
+    } finally { clearTimeout(timer); }
+  }
   if (typeof session.rpc?.model?.getCurrent === "function") {
     const alternatives = [
       ...(typeof session.rpc.model.list === "function" ? ["list"] : []),
@@ -51,7 +115,7 @@ export async function inputCapabilities(session, timeoutMs = 3000) {
     ];
     slashCommands.push({
       name: "model", description: "Show the current model, list models, or request a model change",
-      usage: alternatives.length ? `/model [${alternatives.join(" | ")}]${typeof session.rpc.model.switchTo === "function" && typeof session.rpc.model.list === "function" ? " [--reasoning level | --reasoning-default]" : ""}` : "/model",
+      usage: alternatives.length ? `/model [${alternatives.join(" | ")}]${typeof session.rpc.model.switchTo === "function" && typeof session.rpc.model.list === "function" ? " [--reasoning level | --reasoning-default] [--context default|long_context]" : ""}` : "/model",
     });
     if (typeof session.rpc.model.list === "function") {
       slashCommands.push({ name: "models", description: "List available model IDs", usage: "/models" });
@@ -85,7 +149,9 @@ export async function inputCapabilities(session, timeoutMs = 3000) {
       // Older hosts may expose the SDK methods without implementing the RPC.
     } finally { clearTimeout(timer); }
   }
-  return { modes: [...modes], defaultMode: "immediate", slashCommands, ...(typeof session.send === "function" ? { images: true } : {}) };
+  const messageControls = await discoverMessageControls(session, timeoutMs);
+  return { modes: [...modes], defaultMode: "immediate", slashCommands, ...(messageControls ? { messageControls } : {}),
+    ...(typeof session.send === "function" ? { images: true } : {}) };
 }
 
 export function responseIdentity(command) {
@@ -96,6 +162,11 @@ export function responseIdentity(command) {
 }
 
 export function validateInput(command, capabilities) {
+  if (command.kind === "message") {
+    const error = messageControlError(command, capabilities.messageControls) || (command.action === "edit" && promptSyntaxError(command.text));
+    if (error) throw new InputRejected(error);
+    return;
+  }
   if (command.attachments !== undefined) {
     if (command.kind !== "prompt" || !capabilities.images) throw new InputRejected("Image attachments require a supported prompt session");
     const error = imageInputError(command.attachments);
@@ -219,8 +290,26 @@ async function dispatchNative(session, { name, input }, activity, signal) {
   throw new Error(`/${name} returned a result that needs the local Copilot terminal`);
 }
 
-export async function dispatchSlash(session, parsed, capabilities, activity, signal) {
+export async function dispatchSlash(session, parsed, capabilities, activity, signal, reloadReady) {
   const { name, input } = parsed;
+  if (name === "extensions") {
+    if (input !== "reload") throw new InputRejected("Use /extensions reload");
+    if (typeof session.rpc?.extensions?.reload !== "function" || typeof session.rpc?.metadata?.isProcessing !== "function") {
+      throw new InputRejected("Extension reload is unavailable in this Copilot runtime");
+    }
+    const requireIdle = () => {
+      if (activity !== "idle" || reloadReady && !reloadReady()) {
+        throw new InputRejected("Extension reload requires an idle session without pending input or interactions");
+      }
+      signal?.throwIfAborted();
+    };
+    requireIdle();
+    const state = await session.rpc.metadata.isProcessing();
+    requireIdle();
+    if (state?.processing !== false) throw new InputRejected("Copilot is busy or its idle state is unconfirmed; extensions were not reloaded");
+    await session.rpc.extensions.reload();
+    return { status: "completed", output: "Native extension reload returned. Check the session's loaded version after reconnect; no prompt was sent." };
+  }
   if (name === "restart" || name === "exit") {
     noArguments(input, name);
     const commands = session.rpc?.commands;
@@ -277,24 +366,30 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
       output: bounded(`Current model: ${bounded(current.modelId, 256)}${current.reasoningEffort ? `\nReasoning effort: ${bounded(current.reasoningEffort, 64)}` : ""}${current.contextTier ? `\nContext tier: ${bounded(current.contextTier, 64)}` : ""}\nUse /model list for IDs; /model <model-id> to request a change.`),
     };
   }
-  const selection = /^([a-z0-9][a-z0-9._:/-]{0,255})(?:\s+--reasoning\s+([a-z0-9_-]{1,64})|\s+(--reasoning-default))?$/i.exec(input);
-  if (!selection) throw new InputRejected("Use /model <model-id> [--reasoning <level> | --reasoning-default]");
+  const selection = /^([a-z0-9][a-z0-9._:/-]{0,255})(?:\s+--reasoning\s+([a-z0-9_-]{1,64})|\s+(--reasoning-default))?(?:\s+--context\s+(default|long_context))?$/i.exec(input);
+  if (!selection) throw new InputRejected("Use /model <model-id> [--reasoning <level> | --reasoning-default] [--context default|long_context]");
   const modelId = selection[1];
   const reasoningEffort = selection[3] ? null : selection[2];
+  const contextTier = selection[4];
   if (!model.switchTo) throw new InputRejected("Model switching is unavailable; use /model in the local Copilot terminal");
-  if (reasoningEffort !== undefined) {
-    if (!model.list) throw new InputRejected("Reasoning choices are not available from this SDK");
+  if (reasoningEffort !== undefined || contextTier !== undefined) {
+    if (!model.list) throw new InputRejected("Model options are not available from this SDK");
     const catalog = await model.list();
     if (!Array.isArray(catalog?.list)) throw new Error("Copilot returned an invalid model catalog");
     const selected = catalog.list.find(item => object(item) && item.id === modelId);
     const efforts = modelReasoningOptions(selected).supportedReasoningEfforts;
-    if (!efforts?.length || reasoningEffort !== null && !efforts.includes(reasoningEffort)) {
+    if (reasoningEffort !== undefined && (!efforts?.length || reasoningEffort !== null && !efforts.includes(reasoningEffort))) {
       throw new InputRejected("This model does not advertise the selected reasoning effort");
     }
+    if (contextTier !== undefined && !modelContextOptions(selected).contextTiers?.some(tier => tier.id === contextTier)) {
+      throw new InputRejected("This model does not advertise the selected context tier");
+    }
   }
+  signal?.throwIfAborted();
   const result = await model.switchTo({
     modelId, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    ...(contextTier === undefined ? {} : { contextTier }),
   });
   if (result.confirmation || ["confirmation_required", "cancelled"].includes(result.status)) {
     throw new InputRejected("Model switch needs confirmation or was not applied; complete /model in the local Copilot terminal. No approval was supplied by abr.");
@@ -303,10 +398,17 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     return { status: "accepted", output: "Model change admitted to Copilot's queue; the active model is unchanged until that queue drains." };
   }
   if (result.modelId !== modelId) throw new Error("Copilot did not confirm the requested model; check /model before trying again");
+  if (contextTier !== undefined) {
+    const current = await model.getCurrent();
+    if (current?.modelId !== modelId || current.contextTier !== contextTier) {
+      throw new Error("Copilot did not confirm the requested context tier; check /model before trying again");
+    }
+  }
   return {
     status: "completed",
     output: bounded([
       `Current model: ${result.modelId}`,
+      ...(contextTier === undefined ? [] : [`Context tier: ${contextTier}`]),
       ...(result.persistenceError ? ["The model changed, but its settings could not be persisted; check the local terminal."] : []),
       ...(typeof result.warning === "string" ? [result.warning] : []),
     ].join("\n")),

@@ -21,7 +21,7 @@ async function nearOlderEdge(page) {
   // WebKit scales large wheel deltas; establish scroll intent before positioning the reading window.
   await page.mouse.wheel(0, -1);
   await page.waitForTimeout(200);
-  await viewport.evaluate((element) => { element.scrollTop = element.clientHeight / 2; });
+  await viewport.evaluate((element) => { element.scrollTop = element.clientHeight * 1.5 - element.scrollHeight; });
 }
 
 test("slow history is prefetched before the edge without shifting the visible message or composer", async ({ page, request }, info) => {
@@ -29,7 +29,7 @@ test("slow history is prefetched before the edge without shifting the visible me
   let release, requestedTop;
   await page.route("**/events?**", async (route) => {
     if (!new URL(route.request().url()).searchParams.has("before") || release) { await route.continue(); return; }
-    requestedTop = await page.locator("#events").evaluate((element) => element.scrollTop);
+    requestedTop = await page.locator("#events").evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop);
     const response = await route.fetch();
     await new Promise((resolve) => { release = resolve; });
     await route.fulfill({ response });
@@ -85,7 +85,7 @@ test("thousands of compact events remain cached while rendered messages and fram
     const durations = [];
     for (let index = 0; index < 50; index++) {
       const start = performance.now();
-      element.scrollTop = element.scrollHeight * (.25 + (index % 5) * .1);
+      element.scrollTop = element.scrollHeight * (.25 + (index % 5) * .1) - (element.scrollHeight - element.clientHeight);
       await new Promise(requestAnimationFrame);
       durations.push(performance.now() - start);
     }
@@ -314,7 +314,7 @@ test("fast scrolling prefetches several screens ahead without merging until the 
   });
   await page.route("**/events?**", async (route) => {
     if (!new URL(route.request().url()).searchParams.has("before") || release) { await route.continue(); return; }
-    requestedDistance = await page.locator("#events").evaluate((element) => element.scrollTop / element.clientHeight);
+    requestedDistance = await page.locator("#events").evaluate((element) => (element.scrollHeight - element.clientHeight + element.scrollTop) / element.clientHeight);
     const response = await route.fetch();
     await new Promise((resolve) => { release = resolve; });
     await route.fulfill({ response });
@@ -325,12 +325,12 @@ test("fast scrolling prefetches several screens ahead without merging until the 
     await page.mouse.wheel(0, -1);
     await page.waitForTimeout(300);
     await page.locator("#events").evaluate((element) => {
-      element.scrollTop = element.clientHeight * 5;
+      element.scrollTop = element.clientHeight * 6 - element.scrollHeight;
       element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
     });
     await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
     await page.locator("#events").evaluate(element => {
-      element.scrollTop = element.clientHeight * 3.5;
+      element.scrollTop = element.clientHeight * 4.5 - element.scrollHeight;
       element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
     });
     await expect.poll(() => typeof release).toBe("function");
@@ -341,7 +341,7 @@ test("fast scrolling prefetches several screens ahead without merging until the 
     await response;
     await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
-    await page.locator("#events").evaluate((element) => { element.scrollTop = element.clientHeight / 2; });
+    await page.locator("#events").evaluate((element) => { element.scrollTop = element.clientHeight * 1.5 - element.scrollHeight; });
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "160");
     await expect(page.locator("#history-loading")).toBeHidden();
     expect(reads).toBe(1);

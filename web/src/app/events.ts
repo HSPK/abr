@@ -104,7 +104,10 @@ export function bindEvents(context: EventContext) {
       if (page === "machines") setView("machinePreview", false);
       if (page === "sessions") { setView("sidebarPreview", false); setSidebar(false); }
     }
-    if (focus) ui[`${page}-tab`].focus({ preventScroll: true });
+    if (focus) {
+      ui[`${page}-tab`].focus({ preventScroll: true });
+      if (mobile.matches) ui[`${page}-tab`].scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
   for (const tab of pageTabs) tab.addEventListener("click", () => {
     if (tab.dataset.page === "sessions" && mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
@@ -211,6 +214,6 @@ export function bindEvents(context: EventContext) {
 
   function pageFor(element: HTMLElement): Page {
   const page = element.dataset.page;
-  if (page === "sessions" || page === "machines" || page === "notifications" || page === "connections") return page;
+  if (page === "sessions" || page === "boards" || page === "machines" || page === "notifications" || page === "connections") return page;
   throw new Error("Invalid navigation page");
 }

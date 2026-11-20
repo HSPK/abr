@@ -25,7 +25,7 @@ for (const width of [1440, 390, 320]) {
           })).values()].sort((a, b) => a.top - b.top);
           return {
             endGap: element.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
-            scrollBottom: element.scrollHeight - element.scrollTop - element.clientHeight,
+            scrollBottom: -element.scrollTop,
             rowGaps: rows.slice(1).map((row, index) => row.top - rows[index].bottom),
             viewportPadding: getComputedStyle(element).padding,
           };

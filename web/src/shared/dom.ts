@@ -37,6 +37,7 @@ export interface UIElements {
   interrupt: HTMLButtonElement;
   "notifications-tab": HTMLButtonElement;
   "sessions-tab": HTMLButtonElement;
+  "boards-tab": HTMLButtonElement;
   "machines-tab": HTMLButtonElement;
   "workspace-menu-toggle": HTMLButtonElement;
   "session-actions-toggle": HTMLButtonElement;

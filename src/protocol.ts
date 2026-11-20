@@ -12,6 +12,7 @@ export const activitySchema = z.enum([
 export const extensionVersionSchema = z.string().max(64).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 export const inputModeSchema = z.enum(["auto", "enqueue", "immediate"]);
 export const inputCapabilitiesSchema = z.object({
+  messageControls: z.object({ queue: z.boolean(), rewind: z.boolean() }).optional(),
   images: z.boolean().optional(),
   modes: z.array(inputModeSchema).min(1).max(3),
   defaultMode: inputModeSchema,
@@ -28,7 +29,7 @@ export const capabilitiesSchema = z.object({
   terminal: z.boolean(),
   input: inputCapabilitiesSchema.optional(),
   interactions: z.boolean().optional(),
-  inspection: z.array(inspectionKindSchema).max(9).optional(),
+  inspection: z.array(inspectionKindSchema).max(10).optional(),
 });
 export const sessionUserSchema = z.object({
   login: z.string().min(1).max(128).regex(/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i),
@@ -41,6 +42,7 @@ export const sessionMetadataSchema = z.object({
   model: z.string().trim().min(1).max(512).optional(),
   modelName: z.string().trim().min(1).max(512).optional(),
   reasoningEffort: z.string().min(1).max(64).optional(),
+  contextTier: z.enum(["default", "long_context"]).optional(),
   models: z.array(modelOptionSchema).max(128).optional(),
   usage: z.object({
     context: z.object({
@@ -124,12 +126,18 @@ export const commandSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({ kind: z.literal("slash"), text: z.string().min(1).max(4096) }).strict(),
   commandTargetSchema.extend({ kind: z.literal("interrupt") }).strict(),
   commandTargetSchema.extend({ kind: z.literal("respond"), ...interactionCommandFields }).strict(),
+  commandTargetSchema.extend({
+    kind: z.literal("message"), action: z.enum(["edit", "withdraw", "rewind"]),
+    targetId: z.string().min(1).max(256), expected: z.string().regex(/^[a-f0-9]{64}$/),
+    text: z.string().min(1).max(65536).optional(),
+  }).strict().refine(value => value.action === "edit" ? Boolean(value.text?.trim()) : value.text === undefined, "Invalid message edit"),
 ]).refine(command => command.kind !== "prompt" || Boolean(command.text.trim() || command.attachments?.length), "Prompt must contain text or images");
 export const commandMetadataSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({ kind: z.literal("prompt"), mode: inputModeSchema.optional() }).strict(),
   commandTargetSchema.extend({ kind: z.literal("slash") }).strict(),
   commandTargetSchema.extend({ kind: z.literal("interrupt") }).strict(),
   commandTargetSchema.extend({ kind: z.literal("respond") }).strict(),
+  commandTargetSchema.extend({ kind: z.literal("message") }).strict(),
 ]);
 export const resultSchema = z.object({
   commandId: z.string().uuid(),

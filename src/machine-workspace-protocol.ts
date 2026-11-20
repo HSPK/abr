@@ -37,6 +37,7 @@ export const recentSessionSchema = resumeSourceSchema.extend({
 export type RecentSession = z.infer<typeof recentSessionSchema>;
 export const sessionLaunchSettingsSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), tmux: tmuxTargetSchema,
+  defaultLauncher: sessionLauncherKindSchema.optional(),
 }).strict();
 export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [

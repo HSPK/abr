@@ -116,6 +116,7 @@ export function eventData(event, secrets = [], metadataOnly = false, hasUnretain
         permissionRequest: object(data.permissionRequest) ? metadata(data.permissionRequest, ["kind", "toolCallId", "toolName"], secrets) : {},
       };
     case "session.idle": return metadata(data, ["aborted"], secrets);
+    case "session.snapshot_rewind": return metadata(data, ["eventId", "eventsRemoved"], secrets);
     case "session.error": return metadata(data, metadataOnly ? ["errorType", "errorCode", "statusCode"] : ["errorType", "errorCode", "message", "statusCode"], secrets);
     case "session.shutdown": return metadata(data, metadataOnly ? ["shutdownType"] : ["shutdownType", "errorReason"], secrets);
     case "session.title_changed": return metadata(data, ["title"], secrets);

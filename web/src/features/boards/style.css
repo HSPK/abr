@@ -1,0 +1,24 @@
+#boards-page { width: 100%; padding: 20px; }
+.boards-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 24px; }
+.boards-heading h1 { margin: 0; font-size: 20px; font-weight: 500; }
+.board-section { margin-bottom: 28px; }
+.board-section-heading { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin-bottom: 10px; }
+.board-section-heading h2 { margin: 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.board-section-heading > .field-help { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.board-panel { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel); }
+.board-panel > header { display: flex; align-items: center; gap: 8px; }
+.board-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.board-open > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.board-panel-meta { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin: 8px 0; }
+.board-panel-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; align-content: start; overflow: hidden; width: 100%; height: 110px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; font-size: 13px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.board-panel footer { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+.board-panel footer > span { flex: 1; }
+.board-panel button[aria-pressed="true"] { color: var(--star-color); }
+.board-panel button[aria-pressed="true"] .icon-star { fill: currentColor; }
+@media (max-width: 600px) {
+  #boards-page { padding: 12px; }
+  .board-section-heading { flex-direction: column; gap: 4px; }
+  .board-section-heading > .field-help { max-width: 100%; }
+}

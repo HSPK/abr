@@ -14,6 +14,7 @@ import { createInteractionReads } from "./interaction-reads.mjs";
 import { createInspectionReads, projectInspection } from "./session-inspection.mjs";
 import extensionManifest from "./version.json" with { type: "json" };
 import { imageIdentity, MAX_COMMAND_BYTES, MAX_PENDING_INPUT_BYTES } from "./image-input.mjs";
+import { dispatchMessageControl, messageControlIdentity } from "./message-controls.mjs";
 
 if (typeof extensionManifest.version !== "string" || extensionManifest.version.length > 64 ||
     !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(extensionManifest.version)) {
@@ -306,6 +307,9 @@ export async function startBridge({
   let controlCommands = 0;
   let persistenceFailed = false;
   let modelRevision = 0;
+  let modelRead;
+  let modelRefreshRequested = false;
+  let requestedModel;
   let authRead;
   let authRefreshRequested = false;
   let interactionUpdateQueued = false;
@@ -343,6 +347,7 @@ export async function startBridge({
       ...(registration.user ? { user: registration.user } : {}),
       ...modelMetadata(registration.model),
       ...(registration.reasoningEffort ? { reasoningEffort: registration.reasoningEffort } : {}),
+      ...(registration.contextTier ? { contextTier: registration.contextTier } : {}),
       ...(registration.models ? { models: registration.models } : {}),
       usage: registration.usage,
     };
@@ -352,8 +357,18 @@ export async function startBridge({
     if (ready && !stopped) send({ type: "session-metadata", sessionId, generation, metadata: currentMetadata() });
   }
 
-  function setRootModel(model, effort, updateEffort = false) {
-    if (registration.model && registration.model !== model) { delete registration.usage.context; delete registration.reasoningEffort; }
+  function setRootModel(model, effort, updateEffort = false, contextTier, updateContext = false) {
+    if (registration.model && (registration.model !== model || updateContext && registration.contextTier !== contextTier)) {
+      delete registration.usage.context;
+    }
+    if (registration.model !== model) {
+      delete registration.contextTier;
+      delete registration.reasoningEffort;
+    }
+    if (updateContext) {
+      delete registration.contextTier;
+      if (["default", "long_context"].includes(contextTier)) registration.contextTier = contextTier;
+    }
     if (updateEffort) {
       if (typeof effort === "string" && /^[a-z0-9_-]{1,64}$/i.test(effort)) registration.reasoningEffort = effort;
       else delete registration.reasoningEffort;
@@ -363,6 +378,37 @@ export async function startBridge({
     Object.assign(registration, modelMetadata(model));
     modelRevision++;
     publishMetadata();
+  }
+
+  function refreshRootModel(expectedModel) {
+    requestedModel = expectedModel;
+    if (modelRead) { modelRefreshRequested = true; return modelRead; }
+    const revision = modelRevision;
+    modelRead = readMetadata(session.rpc?.model, "getCurrent", "model.getCurrent").then(async current => {
+      const model = publicModel(current?.modelId);
+      if (stopped || revision !== modelRevision || !model || expectedModel && expectedModel !== model) return;
+      setRootModel(model, current.reasoningEffort, true, current.contextTier, true);
+      await refreshRootContext();
+    }).finally(() => {
+      modelRead = undefined;
+      if (modelRefreshRequested && !stopped) {
+        modelRefreshRequested = false;
+        void refreshRootModel(requestedModel);
+      }
+    });
+    return modelRead;
+  }
+
+  async function refreshRootContext() {
+    if (stopped || registration.usage.context) return;
+    const contextRevision = modelRevision;
+    const result = await readMetadata(session.rpc?.metadata, "contextInfo", "metadata.contextInfo", { promptTokenLimit: 0, outputTokenLimit: 0 });
+    if (stopped || contextRevision !== modelRevision || registration.usage.context || result?.contextInfo == null) return;
+    const { totalTokens, limit } = result.contextInfo;
+    if (Number.isSafeInteger(totalTokens) && totalTokens >= 0 && Number.isSafeInteger(limit) && limit > 0) {
+      registration.usage.context = { currentTokens: totalTokens, tokenLimit: limit, reportedAt: new Date().toISOString() };
+      publishMetadata();
+    } else metadataWarning("metadata.contextInfo", "invalid context counters");
   }
 
   function refreshUser() {
@@ -460,13 +506,13 @@ export async function startBridge({
     }
     const path = join(directory, `${command.id.toLowerCase()}.json`);
     const identity = [
-      command.sessionId, command.kind, command.kind === "respond" ? [command.generation, ...responseIdentity(command)] : command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
+      command.sessionId, command.kind, command.kind === "message" ? [command.generation, ...messageControlIdentity(command)] : command.kind === "respond" ? [command.generation, ...responseIdentity(command)] : command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
     ];
     if (command.attachments?.length) identity.push(imageIdentity(command.attachments));
     const fingerprint = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const matchesFingerprint = (record) => record.fingerprint === fingerprint ||
       // Old no-mode receipts remain final across upgrades; never re-send them.
-      (!command.attachments?.length && command.kind !== "respond" && command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
+      (!command.attachments?.length && command.kind !== "respond" && command.kind !== "message" && command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
         command.sessionId, command.kind, command.text ?? null,
       ])).digest("hex"));
     const duplicate = await readReceipt(path);
@@ -484,7 +530,9 @@ export async function startBridge({
       return;
     }
     // Claim the ID durably before entering Copilot. A crash here must never cause a resend.
-    const uncertain = resultFor(command, "delivery_unknown", "Delivery started but acceptance is unconfirmed; not automatically retried");
+    const uncertain = resultFor(command, "delivery_unknown", parsedSlash?.name === "extensions"
+      ? "Extension reload outcome is unconfirmed. Check the loaded version and generation after reconnect; no automatic retry."
+      : "Delivery started but acceptance is unconfirmed; not automatically retried");
     try {
       await writeReceipt(directory, path, { version: 1, fingerprint, result: uncertain }, true);
     } catch (error) {
@@ -512,6 +560,12 @@ export async function startBridge({
     try {
       result = await deadline(async (signal) => {
         if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
+        if (command.kind === "message") {
+          const outcome = await dispatchMessageControl(session, command, signal,
+            () => !stopped && (command.action !== "rewind" || registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1));
+          if (ready) send({ type: "history-changed", sessionId, generation });
+          return { ...resultFor(command, outcome.status), output: outcome.output };
+        }
         if (command.kind === "respond") {
           signal.throwIfAborted();
           const outcome = await interactions.respond(command);
@@ -540,8 +594,11 @@ export async function startBridge({
             ...(text(messageId, 256) ? { messageId } : {}) };
         }
         if (command.kind === "slash") {
-          slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal).then(outcome =>
-            ({ ...resultFor(command, outcome.status), output: detailSnapshot(stripVTControlCharacters(outcome.output), secrets).text.slice(0, 8192) }));
+          slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal,
+            () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1).then(outcome => {
+            if (parsedSlash.name === "model" && outcome.status === "completed") void refreshRootModel();
+            return { ...resultFor(command, outcome.status), output: detailSnapshot(stripVTControlCharacters(outcome.output), secrets).text.slice(0, 8192) };
+          });
           return await slashExecution;
         }
         await session.abort();
@@ -624,7 +681,7 @@ export async function startBridge({
         deliverResult(resultFor(command, "rejected", describe(error)), false);
         return;
       }
-      const signature = createHash("sha256").update(JSON.stringify([command.sessionId, command.generation, command.kind, command.kind === "respond" ? responseIdentity(command) : command.text ?? null, command.mode ?? null, imageIdentity(command.attachments)])).digest("hex");
+      const signature = createHash("sha256").update(JSON.stringify([command.sessionId, command.generation, command.kind, command.kind === "message" ? messageControlIdentity(command) : command.kind === "respond" ? responseIdentity(command) : command.text ?? null, command.mode ?? null, imageIdentity(command.attachments)])).digest("hex");
       if (activeCommands.has(id)) {
         if (activeCommands.get(id) !== signature) {
           deliverResult(resultFor(command, "rejected", "Command ID is already in flight with different input"), false);
@@ -633,7 +690,7 @@ export async function startBridge({
       }
       const control = command.kind === "interrupt" || command.kind === "respond" || (command.kind === "prompt" && command.mode === "immediate");
       const inputBytes = Buffer.byteLength(raw);
-      const needsInputBudget = command.kind === "prompt" || command.kind === "slash";
+      const needsInputBudget = command.kind === "prompt" || command.kind === "slash" || command.kind === "message";
       if ((control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) ||
           needsInputBudget && queuedInputBytes + retainedImageBytes + inputBytes > MAX_PENDING_INPUT_BYTES) {
         deliverResult(resultFor(command, "rejected", "Command queue capacity reached; no task was sent"), false);
@@ -846,7 +903,12 @@ export async function startBridge({
     }
     if (event.type === "session.model_change") {
       const model = publicModel(event.data.newModel);
-      if (rootEvent) setRootModel(model, event.data.reasoningEffort, Object.hasOwn(event.data, "reasoningEffort"));
+      if (rootEvent) {
+        const tiered = registration.contextTier !== undefined || registration.models?.some(item => item.id === model && item.contextTiers?.length);
+        setRootModel(model, event.data.reasoningEffort, Object.hasOwn(event.data, "reasoningEffort"), event.data.contextTier, true);
+        if (ready && tiered && !Object.hasOwn(event.data, "contextTier")) void refreshRootModel(model);
+        else if (ready && tiered) void refreshRootContext();
+      }
       Object.assign(data, modelMetadata(model));
       for (const field of ["newModel", "previousModel"]) {
         const value = publicModel(data[field]);
@@ -940,7 +1002,7 @@ export async function startBridge({
       if (modelRevision !== initialModelRevision || stopped) return;
       const model = publicModel(current?.modelId) ?? publicModel(snapshot?.selectedModel);
       if (!model) metadataWarning("model.identity", "selected model not supplied");
-      setRootModel(model, current?.reasoningEffort, true);
+      setRootModel(model, current?.reasoningEffort, true, current?.contextTier, true);
     }),
     readMetadata(session.rpc?.model, "list", "model.list").then((catalog) => {
       if (!Array.isArray(catalog?.list)) {
@@ -950,16 +1012,7 @@ export async function startBridge({
       acceptModels(projectInspection("models", catalog, secrets));
     }),
   ]);
-  if (!stopped && !registration.usage.context) {
-    const revision = modelRevision;
-    const result = await readMetadata(session.rpc?.metadata, "contextInfo", "metadata.contextInfo", { promptTokenLimit: 0, outputTokenLimit: 0 });
-    if (!stopped && revision === modelRevision && !registration.usage.context && result?.contextInfo != null) {
-      const { totalTokens, limit } = result.contextInfo;
-      if (Number.isSafeInteger(totalTokens) && totalTokens >= 0 && Number.isSafeInteger(limit) && limit > 0) {
-        registration.usage.context = { currentTokens: totalTokens, tokenLimit: limit, reportedAt: new Date().toISOString() };
-      } else metadataWarning("metadata.contextInfo", "invalid context counters");
-    }
-  }
+  await refreshRootContext();
   if (!stopped) connect();
   return { generation, registration, stop };
 }

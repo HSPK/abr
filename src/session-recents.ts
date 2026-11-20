@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import { HttpError } from "./http.js";
 import { recentSessionSchema, type RecentSession } from "./machine-workspace-protocol.js";
+import { nativeSessionProtocolSchema } from "./native-session-protocol.js";
 
 const LIMIT = 100;
 const MAX_FRAME = 2 * 1024 * 1024;
@@ -68,7 +69,7 @@ export function readNativeSessions(executable: string, cwd: string, env: NodeJS.
             finish(new HttpError(409, "Copilot could not read saved sessions. Check the owning machine's CLI version and session history.")); return;
           }
           if (expected === 1) {
-            z.object({ protocolVersion: z.union([z.literal(3), z.literal(4)]) }).parse(frame.result);
+            nativeSessionProtocolSchema.parse(frame.result);
             expected = 2;
             send(sessionId ? "session.getMetadata" : "sessions.list", sessionId
               ? { sessionId } : { source: "local", metadataLimit: LIMIT, includeDetached: false });

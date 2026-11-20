@@ -165,10 +165,10 @@ test("refresh restores an older reading anchor without saving conversation bodie
   await login(page, "Response 0249");
   const events = page.locator("#events");
   const oldest = Number(await events.getAttribute("data-oldest-sequence"));
-  await events.evaluate(element => { element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); element.scrollTop = 0; });
+  await events.evaluate(element => { element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); element.scrollTop = -element.scrollHeight; });
   await expect.poll(async () => Number(await events.getAttribute("data-oldest-sequence"))).toBeLessThan(oldest);
   await expect(events).toHaveAttribute("aria-busy", "false");
-  await events.evaluate(element => { element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); element.scrollTop = 1000; });
+  await events.evaluate(element => { element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight); });
   await expect(events).not.toContainText("Response 0249");
   const anchor = await events.evaluate(element => {
     const top = element.getBoundingClientRect().top;

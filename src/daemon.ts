@@ -402,7 +402,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (message.sessionId !== session.id || message.generation !== session.generation) throw new Error("Metadata target mismatch");
           const current = store.getSession(session.id);
           if (!current || current.generation !== session.generation) throw new Error("Stale metadata target");
-          const { user: _user, model: _model, modelName: _modelName, reasoningEffort: _reasoningEffort, models: _models, usage: _usage, pendingInteractions: _pendingInteractions, ...binding } = current;
+          const { user: _user, model: _model, modelName: _modelName, reasoningEffort: _reasoningEffort, contextTier: _contextTier, models: _models, usage: _usage, pendingInteractions: _pendingInteractions, ...binding } = current;
           session = {
             ...binding, ...message.metadata,
             title: message.metadata.title ?? binding.title,
