@@ -120,7 +120,7 @@ test("native histories recover on retry and reconnect; generation changes discar
   await docs.scrollIntoViewIfNeeded();
   await expect(docs).toContainText("History unavailable");
   await control(request, "native-history", { id: DOCS, unavailable: false });
-  await docs.getByRole("button", { name: "Refresh history" }).click();
+  await cardAction(page, docs, "Refresh history");
   await expect(docs.getByRole("log")).toContainText("Documentation build is complete");
   await control(request, "events", { id: DOCS, prefix: "Updated board reply" });
   await page.locator("#refresh").click();
@@ -164,12 +164,12 @@ test("board timelines render safe Markdown and preserve existing messages on ref
   expect(remoteImages).toEqual([]);
   expect(await page.evaluate(() => window.boardUnsafe)).toBeUndefined();
   const refreshed = page.waitForResponse(response => response.url().includes(encodeURIComponent(DOCS)) && historyRequest(response.request()));
-  await panel(page, DOCS).getByRole("button", { name: "Refresh history" }).click();
+  await cardAction(page, panel(page, DOCS), "Refresh history");
   await refreshed;
-  await expect(panel(page, DOCS).getByRole("button", { name: "Refresh history" })).toBeEnabled();
+  await expect(preview).toHaveAttribute("aria-busy", "false");
   await expect(preview.locator("pre")).toHaveAttribute("data-stable", "original");
   await control(request, "events", { id: DOCS, prefix: "## Changed reply\n\nUpdated **body**." });
-  await panel(page, DOCS).getByRole("button", { name: "Refresh history" }).click();
+  await cardAction(page, panel(page, DOCS), "Refresh history");
   await expect(preview.getByRole("heading", { name: "Changed reply" })).toBeVisible();
   await expect(preview).toContainText("A readable reply");
   await expect(preview.locator("strong")).toHaveText(["Important", "body"]);
@@ -191,6 +191,9 @@ test("status columns track running, unread, input and offline without dispatchin
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle", lastResponse: { id: "board-unread", completed: true } } });
   await expect(inLane("unread")).toHaveCount(1);
   await expect(inLane("running")).toHaveCount(0);
+  await inLane("unread").getByRole("button", { name: "Star session", exact: true }).click();
+  await expect(inLane("unread")).toHaveCount(0);
+  await expect(inLane("idle").getByRole("button", { name: "Unstar session", exact: true })).toBeVisible();
   await control(request, "session", { id: PAYMENTS, patch: { activity: "waiting_permission", pendingInteractions: 1 } });
   await expect(inLane("attention")).toHaveCount(1);
   await control(request, "session", { id: PAYMENTS, patch: { connected: false } });

@@ -161,6 +161,11 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   }
   function clearToolMeasurements() { toolWidths.clear(); measureFont = null; }
 
+  function MessageLoading(props: EntryProps) {
+    return <Show when={props.entry.messageLoading}>{message =>
+      <span class="field-help message-load-note" data-state="loading" role="status" title={message()}>{message()}</span>
+    }</Show>;
+  }
   function Speaker(props: EntryProps) {
     const speaker = () => props.entry.speaker ?? messageSpeaker(props.entry);
     const time = () => {
@@ -170,6 +175,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     return <><MessageAvatar speaker={speaker()} cache={avatars} safe={safe} /><div class="event-header"><div class="sender-line">
       <h3 class="event-label">{safe(speaker().name)}</h3>
       <time dateTime={props.entry.event.timestamp}>{time()}</time>
+      <MessageLoading entry={props.entry} />
       <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
       <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" title="Delivery unconfirmed" data-command-id={props.entry.localCommandId}>
         <Icon name="info" /><span class="visually-hidden">Delivery unconfirmed</span>
@@ -179,7 +185,9 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   function Notice(props: EntryProps & { input: AutomaticInput; timestamp?: string }) {
     return <CompactNotice kind={props.input.kind} label={props.input.label} title={props.input.preview} body={props.input.body}
       open={expandedNotices.peek(props.entry.key) === true} onToggle={open => expandedNotices.set(props.entry.key, open)}>
-      <Show when={props.timestamp}>{timestamp => <time dateTime={timestamp()}>{new Date(timestamp()).toLocaleTimeString()}</time>}</Show>
+      <Show when={props.timestamp}>{timestamp => <div class="sender-line">
+        <time dateTime={timestamp()}>{new Date(timestamp()).toLocaleTimeString()}</time><MessageLoading entry={props.entry} />
+      </div>}</Show>
     </CompactNotice>;
   }
   function Message(props: EntryProps) {
@@ -223,10 +231,10 @@ export function createRenderer(getSecret: () => string, notify: (message: string
         <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{rendered()}</pre>}>
           <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
         </Show>}><div class="markdown">{rendered()}</div></Show>}>
-        {input => <Notice entry={props.entry} input={input()} />}
+        {input => <Notice entry={props.entry} input={input()} timestamp={notification() ? props.entry.event.timestamp : undefined} />}
       </Show>
       <Show when={isRunningEntry(props.entry.key)}><span class="message-running"><RunningMark /></span></Show>
-      <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
+      <Show when={readState()?.state !== "loading" && readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
         <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
     </article>;
   }

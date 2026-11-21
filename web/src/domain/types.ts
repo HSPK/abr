@@ -146,6 +146,7 @@ export interface TimelineItem extends TimelineEntry {
   messageText?: string;
   messagePhase?: string;
   messageDetailLoaded?: boolean;
+  messageLoading?: string;
   detailError?: string;
   toolRevision?: string;
   sourceRevision?: string;

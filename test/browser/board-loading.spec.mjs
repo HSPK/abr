@@ -59,7 +59,7 @@ for (const width of [1440, 320]) test(`initially offline panels have one centere
   await expect(log(page)).toHaveAttribute("aria-busy", "false");
   await expect(panel(page).locator(".panel-history-bar")).toHaveCount(0);
   await page.locator("#boards-tab").hover();
-  await expect(panel(page).getByRole("button", { name: "Refresh history" })).toHaveCSS("opacity", "0");
+  await expect(panel(page).locator("header").getByRole("button", { name: "Refresh history" })).toHaveCount(0);
   const geometry = await empty.evaluate(element => {
     const text = element.firstElementChild.getBoundingClientRect(), box = element.parentElement.getBoundingClientRect();
     return { center: Math.abs((text.top + text.bottom) / 2 - (box.top + box.bottom) / 2), overflows: element.scrollWidth > element.clientWidth };

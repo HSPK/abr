@@ -21,6 +21,28 @@ test("tool-first assistant turns have one sender header before their capsules", 
   assert.equal(rows[3].showAssistantHeader, false);
 });
 
+test("pending full messages share their sender timestamp row without adding rows or mutating projections", () => {
+  const projected = projectTimeline([
+    entry(1, "user.message", { content: "Partial input", contentTruncated: true }),
+    entry(2, "tool.execution_start", { toolCallId: "call", toolName: "view" }),
+    entry(3, "assistant.message", { content: "First partial reply", contentTruncated: true }),
+    entry(4, "assistant.message", { content: "Second partial reply", contentTruncated: true }),
+    entry(5, "assistant.message", { agentId: "child", content: "Child reply" }),
+  ]);
+  const loading = presentTimeline(projected);
+  assert.deepEqual(loading.filter(row => row.messageLoading).map(row => [row.sequence, Boolean(row.speakerHeader)]), [[1, false], [2, true]]);
+  assert.ok(loading.filter(row => row.messageLoading).every(row => row.speaker && row.messageLoading === "Loading full message\u2026"));
+  assert.ok(projected.every(row => !row.messageLoading));
+  const partial = presentTimeline(projected.map(row => row.sequence === 3 ? { ...row, messageDetailLoaded: true } : row));
+  assert.ok(partial.find(row => row.speakerHeader).messageLoading);
+  const loaded = presentTimeline(projected.map(row => ({ ...row, messageDetailLoaded: true })));
+  assert.deepEqual(loaded.map(row => row.key), loading.map(row => row.key));
+  assert.ok(loaded.every(row => !row.messageLoading));
+  assert.notEqual(loaded[1].revision, loading[1].revision);
+  const failed = presentTimeline(projected.map(row => ({ ...row, detailError: "Retry this read" })));
+  assert.ok(failed.every(row => !row.messageLoading));
+});
+
 test("model changes and missing historical models do not label or split sender groups", () => {
   const rows = presentTimeline(projectTimeline([
     entry(1, "tool.execution_start", { toolCallId: "call", toolName: "view", model: "old-model" }),

@@ -175,9 +175,12 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   devices keep the menu accessible. Each panel uses the same live conversation
   renderer as its session, with independent scrolling and paged native history.
   Scroll up for earlier messages; press End in the history area to return to
-  the live tail. The refresh icon sits immediately left of the star in the
-  panel header; it only rereads that conversation. Compact text and controls
-  leave the message area free of floating refresh or Latest buttons.
+  the live tail. Clicking an unread panel marks that reply read without leaving
+  the board; new replies become unread again. Star and collapse sit directly
+  beside the title; **Refresh history** is in the corner menu and only rereads
+  that conversation. Compact text and controls leave the header and message area
+  free of refresh or Latest buttons.
+  Full-message loading status sits beside the timestamp without adding a row.
   The single-line input sends to that exact session and generation on Enter;
   drafts stay separate. Native slash commands and attachments use the session page.
   Unconfirmed delivery is never resent automatically.

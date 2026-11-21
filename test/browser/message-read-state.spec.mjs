@@ -1,18 +1,70 @@
 import { test, expect } from "@playwright/test";
-import { TEST_TOKEN, CONTROL_URL, DOCS } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, DOCS, expandBoardProjects } from "./fixtures.mjs";
 
 const source = "Long native response. ".repeat(4000).slice(0, 70000);
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
 }
-async function login(page) {
+async function login(page, board = false) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
-  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  if (board) {
+    await page.locator("#boards-tab").click();
+    await expandBoardProjects(page);
+  } else await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+for (const width of [1440, 320]) for (const board of [false, true]) for (const type of ["assistant.message", "user.message"]) {
+  test(`${type} loading stays beside time without changing vertical layout in ${board ? "board" : "chat"} at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await control(request, "events", { id: DOCS, type, prefix: source.slice(0, 4000) });
+    let release, preview;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route(`**/api/sessions/${encodeURIComponent(DOCS)}/events/*`, async route => {
+      const response = await route.fetch(), data = await response.json();
+      await gate;
+      data.event.data.content = preview ?? data.event.data.content;
+      delete data.event.data.contentTruncated;
+      delete data.event.data.truncated;
+      delete data.event.data.fullContentLength;
+      await route.fulfill({ response, json: data });
+    });
+    try {
+      await login(page, board);
+      const log = board ? page.locator(`.board-panel[data-session-id="${DOCS}"]`).getByRole("log") : page.locator("#events");
+      const note = log.locator(".sender-line .message-load-note");
+      await expect(note).toHaveAttribute("data-state", "loading");
+      await expect(note).toHaveText("Loading full message\u2026");
+      expect(await note.evaluate(element => element.previousElementSibling?.tagName)).toBe("TIME");
+      await expect(log.locator(".event > .message-load-note")).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      await note.scrollIntoViewIfNeeded();
+      await expect(note).toBeInViewport();
+      const article = log.locator(type === "assistant.message" ? ".event.assistant" : ".event.user").last();
+      preview = await article.locator(".markdown, .event-content").textContent();
+      const layout = () => log.evaluate(element => [...element.querySelectorAll(".event, .speaker-row")].map(row => {
+        const bounds = row.getBoundingClientRect(), body = row.querySelector(".markdown, .event-content")?.getBoundingClientRect();
+        return { key: row.dataset.entryKey, height: bounds.height, bodyTop: body ? body.top - bounds.top : null };
+      }));
+      const before = await layout();
+      const metadata = await note.evaluate(element => {
+        const note = element.getBoundingClientRect(), time = element.previousElementSibling.getBoundingClientRect();
+        return { afterTime: note.left >= time.right, aligned: Math.abs(note.top - time.top),
+          fits: element.parentElement.scrollWidth <= element.parentElement.clientWidth };
+      });
+      expect(metadata.afterTime).toBe(true);
+      expect(metadata.aligned).toBeLessThan(1);
+      expect(metadata.fits).toBe(true);
+      await page.screenshot({ path: info.outputPath("inline-message-loading.png"), animations: "disabled" });
+      release();
+      await expect(log.locator(".message-load-note")).toHaveCount(0);
+      await expect.poll(layout).toEqual(before);
+    } finally { release(); }
+  });
+}
 
 for (const width of [1440, 390]) {
   test.describe(`message read limits at ${width}px`, () => {
@@ -66,11 +118,11 @@ test("retry immediately leaves the failure state and removes the notice after a 
     await expect(article.locator(".message-load-note")).toHaveAttribute("data-state", "error");
     await page.locator("#message").fill("Draft survives retries.");
     await article.locator(".message-detail-retry").click();
-    await expect(article.locator(".message-load-note")).toHaveAttribute("data-state", "loading");
+    await expect(page.locator("#events .sender-line .message-load-note")).toHaveAttribute("data-state", "loading");
     await expect(article.locator(".message-detail-retry")).toHaveCount(0);
     expect(attempts).toBe(2);
     release();
-    await expect(article.locator(".message-load-note")).toHaveCount(0);
+    await expect(page.locator("#events .message-load-note")).toHaveCount(0);
     await expect(article.locator(".message-detail-retry")).toHaveCount(0);
     await expect(page.locator("#message")).toHaveValue("Draft survives retries.");
   } finally { release(); }

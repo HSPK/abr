@@ -26,7 +26,7 @@
 .panel-history .event-label, .panel-history .markdown { font-size: 12px; }
 .panel-history .markdown, .panel-history .event-content { line-height: 1.55; }
 .panel-history .copilot-avatar-icon { width: 16px; height: 16px; }
-.panel-history .event time, .panel-history .speaker-row time, .panel-history .local-message-status { font-size: 10px; }
+.panel-history .event time, .panel-history .speaker-row time, .panel-history .local-message-status, .panel-history .sender-line > .message-load-note { font-size: 10px; }
 .panel-history .local-message-error { align-self: center; }
 .panel-history .markdown :is(h1, h2, h3, h4, h5, h6) { margin-top: 10px; font-size: 1em; }
 .panel-history .markdown h1 { font-size: 1.33em; }

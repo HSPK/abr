@@ -19,6 +19,55 @@ async function login(page, request, options = {}) {
 const card = (page, id = PAYMENTS) => page.locator(`.board-panel[data-session-id="${id}"]`);
 const history = (page, id = PAYMENTS) => card(page, id).getByRole("log");
 const input = (page, id = PAYMENTS) => card(page, id).getByRole("textbox");
+async function refreshHistory(page, id = PAYMENTS) {
+  await card(page, id).getByRole("button", { name: "Card actions", exact: true }).click();
+  await page.getByRole("dialog", { name: "Card actions", exact: true }).getByRole("button", { name: "Refresh history", exact: true }).click();
+}
+
+for (const width of [1440, 320]) test(`clicking an unread panel marks only its reply read and preserves controls at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request);
+  const docs = card(page, DOCS);
+  await expect(history(page, DOCS)).toContainText("Documentation build is complete");
+  for (const [id, reply] of [[DOCS, "docs-unread"], [PAYMENTS, "payments-unread"]]) {
+    await control(request, "session", { id, patch: { activity: "idle", lastResponse: { id: reply, completed: true } } });
+  }
+  await expect(docs).toHaveAttribute("data-state", "unread");
+  await docs.hover();
+  await expect(docs).toHaveAttribute("data-state", "unread");
+  await docs.locator(".board-panel-meta").click();
+  await expect(docs).toHaveAttribute("data-state", "idle");
+  await expect(card(page)).toHaveAttribute("data-state", "unread");
+  await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.readResponses)).toContainEqual([DOCS, "docs-unread"]);
+  await page.reload();
+  await expect(docs).toHaveAttribute("data-state", "idle");
+  await expect(card(page)).toHaveAttribute("data-state", "unread");
+
+  await docs.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+  await expect(docs).toHaveAttribute("data-state", "unread");
+  await input(page, DOCS).click();
+  await expect(docs).toHaveAttribute("data-state", "idle");
+  await expect(input(page, DOCS)).toBeFocused();
+  await input(page, DOCS).fill("Keep this panel draft");
+
+  await control(request, "session", { id: DOCS, patch: { lastResponse: { id: "docs-next", completed: true } } });
+  await expect(docs).toHaveAttribute("data-state", "unread");
+  await docs.getByRole("button", { name: "Star session", exact: true }).click();
+  await expect(docs.getByRole("button", { name: "Unstar session", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(docs).toHaveAttribute("data-state", "idle");
+  await expect(input(page, DOCS)).toHaveValue("Keep this panel draft");
+
+  await control(request, "session", { id: DOCS, patch: { lastResponse: { id: "docs-collapse", completed: true } } });
+  await expect(docs).toHaveAttribute("data-state", "unread");
+  await docs.getByRole("button", { name: "Collapse card", exact: true }).click();
+  await expect(docs).toHaveAttribute("data-collapsed", "true");
+  await expect(docs).toHaveAttribute("data-state", "idle");
+  await docs.getByRole("button", { name: "Restore card", exact: true }).click();
+  await expect(input(page, DOCS)).toHaveValue("Keep this panel draft");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
 
 test("panels render the session timeline and receive independent live replies without selecting or sending", async ({ page, request }) => {
   const failures = [];
@@ -150,7 +199,7 @@ test("unconfirmed panel delivery is never resent; rejected input is restored onl
   await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
   await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
   await expect(input(page)).toHaveValue("");
-  await card(page).getByRole("button", { name: "Refresh history" }).click();
+  await refreshHistory(page);
   await page.locator("#machines-tab").click();
   await page.locator("#boards-tab").click();
   await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
@@ -270,7 +319,7 @@ test("resize grips and card menu are quiet until hover or keyboard focus", async
   expect(await grip.evaluate(element => getComputedStyle(element, "::after").backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
 });
 
-for (const width of [1440, 320]) test(`compact panel typography and header refresh leave the message area clear at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 320]) test(`compact panel headings keep star and collapse beside the title at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
   const docs = card(page, DOCS), log = history(page, DOCS);
@@ -280,15 +329,27 @@ for (const width of [1440, 320]) test(`compact panel typography and header refre
   await expect(input(page, DOCS)).toHaveCSS("font-size", "12px");
   await expect(docs.locator(".panel-history button[aria-label='Refresh history'], .panel-latest, .panel-history-tools")).toHaveCount(0);
   await expect(docs).not.toContainText("Live updates reconnecting");
-  const refresh = docs.locator("header").getByRole("button", { name: "Refresh history" });
-  await expect(refresh).toBeEnabled();
-  expect(await refresh.evaluate(element => element.nextElementSibling?.classList.contains("board-star"))).toBe(true);
+  await expect(docs.locator("header").getByRole("button", { name: "Refresh history" })).toHaveCount(0);
+  const geometry = await docs.locator("header").evaluate(element => {
+    const title = element.querySelector(".board-open"), star = element.querySelector(".board-star"), collapse = element.querySelector(".board-collapse");
+    const titleBox = title.getBoundingClientRect(), starBox = star.getBoundingClientRect(), collapseBox = collapse.getBoundingClientRect();
+    return { next: title.nextElementSibling === star && star.nextElementSibling === collapse,
+      titleGap: starBox.left - titleBox.right, buttonGap: collapseBox.left - starBox.right,
+      baseline: Math.abs(starBox.y - collapseBox.y), overflows: element.scrollWidth > element.clientWidth };
+  });
+  expect(geometry.next).toBe(true);
+  expect(geometry.titleGap).toBeGreaterThanOrEqual(0);
+  expect(geometry.titleGap).toBeLessThanOrEqual(4);
+  expect(geometry.buttonGap).toBeLessThanOrEqual(4);
+  expect(geometry.baseline).toBeLessThan(1);
+  expect(geometry.overflows).toBe(false);
+  expect(await docs.locator(".board-open").evaluate(element => getComputedStyle(element).flexGrow)).toBe("0");
   const reads = [];
   page.on("request", item => { if (/\/(?:bootstrap|sync)\?/.test(item.url())) reads.push(item); });
-  await refresh.click();
+  await refreshHistory(page, DOCS);
   await expect.poll(() => reads.length).toBeGreaterThan(0);
   expect(reads.every(item => item.method() === "GET" && item.url().includes(encodeURIComponent(DOCS)))).toBe(true);
-  await expect(refresh).toBeEnabled();
+  await expect(log).toHaveAttribute("aria-busy", "false");
   await page.screenshot({ path: info.outputPath("compact-panels.png"), animations: "disabled" });
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
@@ -360,7 +421,7 @@ test("one panel update does not reread other panels or a hidden main conversatio
   await page.locator("#boards-tab").click();
   await expect(history(page, DOCS)).toContainText("Documentation build is complete");
   await expect(history(page)).toContainText("Retry strategy");
-  await expect(card(page).getByRole("button", { name: "Refresh history" })).toBeEnabled();
+  await expect(history(page)).toHaveAttribute("aria-busy", "false");
   await page.waitForTimeout(150);
   const reads = [];
   page.on("request", item => { if (/\/(?:bootstrap|sync)\?/.test(item.url())) reads.push(item.url()); });

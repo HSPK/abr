@@ -304,16 +304,26 @@ export function messageSpeaker(item: TimelineItem, session?: Session | null): Sp
 
 export function presentTimeline(items: readonly TimelineItem[], session?: Session | null): TimelineItem[] {
   const rows: TimelineItem[] = [];
+  let header: TimelineItem | undefined;
   for (const item of items) {
     if (item.showAssistantHeader && (item.tool || item.agentTask)) {
       const speaker = messageSpeaker(item, session);
-      rows.push({ key: `speaker:${item.key}`, revision: `${item.revision}:${JSON.stringify(speaker)}`,
-        sequence: item.sequence, event: item.event, speaker, speakerHeader: true });
+      header = { key: `speaker:${item.key}`, revision: `${item.revision}:${JSON.stringify(speaker)}`,
+        sequence: item.sequence, event: item.event, speaker, speakerHeader: true };
+      rows.push(header);
     }
     if (item.event.type === "user.message" || (item.event.type === "assistant.message" && item.showAssistantHeader)) {
       const speaker = messageSpeaker(item, session);
-      rows.push({ ...item, speaker, revision: `${item.revision}:${JSON.stringify(speaker)}` });
+      header = { ...item, speaker, revision: `${item.revision}:${JSON.stringify(speaker)}` };
+      rows.push(header);
     } else rows.push(item);
+    if (header && !header.messageLoading && ["user.message", "assistant.message"].includes(item.event.type)) {
+      const readState = messageReadState(item, (item.messageText ?? messageText(item.event.data)).length);
+      if (readState?.state === "loading") {
+        header.messageLoading = readState.message;
+        header.revision += ":message-loading";
+      }
+    }
   }
   return rows;
 }
