@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PAGE_STATE_KEY, PageStateStorage } from "../../web/src/app/page-state-storage.ts";
 import { defaultBoardPreferences } from "../../web/src/features/boards/preferences.ts";
+import { defaultBoardWorkspace, addBoardTab } from "../../web/src/features/boards/tabs.ts";
 
 const snapshot = () => ({
   version: 1, scope: "a".repeat(64), selection: { id: "session", generation: "old", needsConfirmation: true },
@@ -86,4 +87,14 @@ test("legacy board preferences adopt collapsed projects without losing drafts or
   assert.deepEqual(restored.selection, value.selection);
   assert.deepEqual(restored.boardPreferences, { ...value.boardPreferences, projectsCollapsed: true, expandedProjects: [] });
   assert.deepEqual(f.warnings, []);
+});
+
+test("multiple board tabs persist within the login scope without changing session drafts", () => {
+  const f = fixture();
+  const boardWorkspace = addBoardTab(defaultBoardWorkspace(), "status", "status", "Operations");
+  boardWorkspace.tabs[1].preferences.query = "api";
+  const value = { ...snapshot(), page: "boards", boardWorkspace };
+  f.state.write(value);
+  assert.deepEqual(f.state.read(value.scope), value);
+  assert.equal(f.state.read("b".repeat(64)), null);
 });

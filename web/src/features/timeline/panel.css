@@ -35,3 +35,8 @@
 .panel-composer { display: flex; align-items: center; gap: 4px; margin: 0; padding: 4px 8px; border-top: 1px solid var(--line); }
 .panel-composer input { flex: 1; min-width: 0; min-height: 28px; padding: 4px; border: 0; font-size: 12px; }
 .panel-composer input:focus-visible { background: transparent; }
+.session-conversation > .interaction-panel { border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; max-height: min(280px, 40dvh); }
+.session-conversation .interaction-heading { min-height: 30px; padding: 5px 10px; }
+.session-conversation .interaction-heading h2, .session-conversation .interaction-message { font-size: 12px; }
+.session-conversation .interaction-body { padding: 8px 10px; }
+.session-conversation .interaction-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }

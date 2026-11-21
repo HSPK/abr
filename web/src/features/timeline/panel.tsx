@@ -8,6 +8,8 @@ import { TimelineController } from "./controller.ts";
 import type { PanelServices } from "./panel-services.ts";
 import type { TimelineUI } from "./types.ts";
 import type { Session } from "../../domain/model.ts";
+import { createInteractionState, InteractionController } from "../interactions/controller.ts";
+import { InteractionPanel } from "../interactions/panel.tsx";
 import "./panel.css";
 
 export interface PanelHistoryControls {
@@ -37,6 +39,11 @@ export function SessionConversation(props: {
   const [reading, setReading] = createSignal(false);
   const [sourceIssue, setSourceIssue] = createSignal("");
   const [readError, setReadError] = createSignal("");
+  const interactions = new InteractionController({
+    state: createInteractionState(),
+    request: (path, options) => options?.method === "POST" ? props.services.context.request(path, options) : props.services.queue.read(path, options),
+    onError: error => props.services.context.disconnect(failureMessage(error)),
+  });
   let composing = false, disposed = false, queued = false, running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
@@ -65,7 +72,7 @@ export function SessionConversation(props: {
     if (disposed || running || timer || !props.active || availability() !== "ready") return;
     timer = setTimeout(() => { timer = undefined; void sync(); }, delay);
   }
-  function invalidate(read = true) {
+  function invalidate(read = true, readInteractions = read) {
     if (disposed) return;
     const wasAvailable = availability() === "ready", wasLive = live();
     const next = props.services.session(props.sessionId);
@@ -74,6 +81,10 @@ export function SessionConversation(props: {
     setConnected(props.services.connected(props.sessionId));
     setAvailability(props.services.historyAvailability(props.sessionId));
     setLive(props.services.live());
+    const wasEnabled = interactions.view.enabled;
+    interactions.setSession(next ?? null, props.active && connected());
+    if (readInteractions && wasEnabled && interactions.view.enabled &&
+        (interactions.view.waiting || interactions.view.requests.length || interactions.view.error)) void interactions.sync();
     if (next) { setDraft(props.services.draft(next)); setCommandError(props.services.error(next)); }
     if (!read && next && timeline) timeline.session = { ...next };
     timeline?.schedulePaint();
@@ -156,6 +167,7 @@ export function SessionConversation(props: {
     invalidate();
     onCleanup(() => {
       disposed = true; clearTimeout(timer); unwatch?.();
+      interactions.setSession(null, false);
       props.onControls?.(undefined);
       if (timeline) { services.remember(props.sessionId, timeline); timeline.dispose(); }
       renderer.dispose();
@@ -165,7 +177,10 @@ export function SessionConversation(props: {
     if (!timeline) return;
     timeline.setVisible(active);
     if (active) invalidate();
-    else { clearTimeout(timer); timer = undefined; timeline.contextController.abort(); timeline.contextController = new AbortController(); }
+    else {
+      interactions.setSession(session() ?? null, false);
+      clearTimeout(timer); timer = undefined; timeline.contextController.abort(); timeline.contextController = new AbortController();
+    }
   }));
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -192,6 +207,7 @@ export function SessionConversation(props: {
       </div></Show>
     </div>
     <Show when={subscriptionError() || error() || commandError()}><p class="panel-feedback" role="status">{subscriptionError() || error() || commandError()}</p></Show>
+    <InteractionPanel view={interactions.view} respond={(request, response) => interactions.respond(request, response)} refresh={() => interactions.refresh()} />
     <form class="panel-composer" aria-label={`Message ${props.title}`} onSubmit={submit}>
       <input type="text" aria-label={`Message ${props.title}`} value={draft()} maxLength={65536} autocomplete="off"
         placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || sending()}

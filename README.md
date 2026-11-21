@@ -154,9 +154,16 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   and later turns, without rolling back project files. Editing restores a draft;
   it never resends automatically. Rewind requires an idle session with no queued
   work. Update/reload the session's extension to enable these native controls.
-- **Boards** places independent session panels on the background canvas, with a
-  compact search/layout bar and **Board options** for grouping, filtering and
-  display settings. It offers grid, list and horizontal status-column layouts, grouped by
+- **Boards** places independent session panels on the background canvas. Search
+  and controls sit at the left, with board tabs directly after the search field.
+  The default **Projects** tab groups panels by project. **New board tab** adds
+  Projects, Machines, Status, Starred or Custom views (up to 16); **Tab actions**
+  renames or removes a view without closing sessions. The default tab cannot be
+  removed. Each tab saves its own search, filters, order, sizes and collapsed
+  groups; inactive tabs release their readers and subscriptions. Existing saved
+  settings migrate to Projects, or a separate Saved view for non-project layouts.
+  **Board options** controls grouping, filtering and display settings for the
+  current tab. It offers grid, list and horizontal status-column layouts, grouped by
   project, machine or across all sessions. Optional status groups follow Running,
   Needs input, Unread, Waiting, Idle and Offline automatically; dragging never
   changes a session's runtime state. Filter by text, status or stars, and sort by
@@ -183,10 +190,15 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   Full-message loading status sits beside the timestamp without adding a row.
   The single-line input sends to that exact session and generation on Enter;
   drafts stay separate. Native slash commands and attachments use the session page.
+  Pending ask-user forms, questions and one-shot permission requests use the same
+  interaction component as session chat, directly inside each panel. Answers
+  target the exact session, generation and request fingerprint. Queued and
+  uncertain response locks survive panel/tab switches; hidden panels stop reads,
+  and reconnecting revalidates pending requests before enabling responses.
   Unconfirmed delivery is never resent automatically.
   Layout, filters, order and recent card settings survive refresh in the current
-  browser tab and login scope; **Reset board view** restores defaults. Only visible,
-  expanded cards read history, with at most three concurrent reads and 63 live
+  browser tab and login scope; **Reset board view** resets only the current tab.
+  Only visible, expanded cards read history, with at most three concurrent reads and 63 live
   panel subscriptions. Offscreen panels release their readers and restore their
   reading position when shown again. History loads over HTTP without waiting for
   the live-update connection; while that connection is unavailable, visible

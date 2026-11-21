@@ -30,13 +30,15 @@ const initial = (resetKey = 0): InteractionView => ({
   loading: false, authoritative: false, requests: [], incomplete: false,
   note: "", error: "", deliveries: {},
 });
-const [interactionView, updateInteractionView] = createStore<InteractionView>(initial());
+export const createInteractionState = () => createStore<InteractionView>(initial());
+const defaultState = createInteractionState();
+const [interactionView] = defaultState;
 export { interactionView };
 export function interactionKey(request: PendingInteraction) {
   return JSON.stringify([request.kind, request.requestId, request.fingerprint]);
 }
-export function interactionLocked(request: PendingInteraction) {
-  const status = interactionView.deliveries[interactionKey(request)]?.status;
+export function interactionLocked(request: PendingInteraction, view = interactionView) {
+  const status = view.deliveries[interactionKey(request)]?.status;
   return status !== undefined && status !== "rejected";
 }
 
@@ -60,10 +62,21 @@ const receiptSchema = z.object({
 });
 interface Target { sessionId: string; generation: string }
 interface Receipt extends Target { id: string; key: string; requestId: string; fingerprint: string; status: DeliveryStatus }
-interface Options { request: Request; onError: (error: unknown) => void; onChange?: () => void }
+interface Options { request: Request; onError: (error: unknown) => void; onChange?: () => void; state?: ReturnType<typeof createInteractionState> }
 const MAX_RECEIPTS = 32;
+const receiptScopes = new Map<string, Map<string, Receipt>>();
+const MAX_RECEIPT_SCOPES = 128;
+const deliveryMessages: Record<DeliveryStatus, string> = {
+  sending: "Sending response…",
+  queued: "Response queued. Waiting for Copilot to resolve this request.",
+  completed: "Response completed by Copilot. Waiting for this request to leave the pending list; it cannot be submitted again.",
+  rejected: "Copilot rejected this response. Refresh the request before trying again, or continue in the local terminal.",
+  delivery_unknown: "Delivery is uncertain. This request is locked to prevent duplicate responses. Refresh or check the local terminal.",
+};
 
 export class InteractionController {
+  readonly view: ReturnType<typeof createInteractionState>[0];
+  private readonly update: ReturnType<typeof createInteractionState>[1];
   private target: Target | null = null;
   private epoch = 0;
   private readVersion = 0;
@@ -72,13 +85,17 @@ export class InteractionController {
   private rerun = false;
   private receipts = new Map<string, Receipt>();
   private options: Options;
-  constructor(options: Options) { this.options = options; }
+  constructor(options: Options) { this.options = options; [this.view, this.update] = options.state ?? defaultState; }
+  private scope() { return JSON.stringify([this.target?.sessionId, this.target?.generation]); }
+  private bindReceipts() { this.receipts = receiptScopes.get(this.scope()) ?? this.receipts; }
 
   setSession(session: Session | null, enabled: boolean): void {
+    const interactionView = this.view, updateInteractionView = this.update;
     const changed = session?.id !== this.target?.sessionId || session?.generation !== this.target?.generation;
     if (changed) {
-      this.clear();
+      this.reset();
       this.target = session ? { sessionId: session.id, generation: session.generation } : null;
+      this.bindReceipts();
     }
     const supported = Boolean(session?.capabilities.interactions);
     const ready = Boolean(session && enabled && supported && session.connected);
@@ -94,11 +111,16 @@ export class InteractionController {
   }
 
   clear(): void {
+    receiptScopes.clear();
+    this.reset();
+  }
+
+  private reset(): void {
     this.epoch++;
     this.invalidateRead();
     this.target = null;
-    this.receipts.clear();
-    updateInteractionView(reconcile(initial(interactionView.resetKey + 1)));
+    this.receipts = new Map();
+    this.update(reconcile(initial(this.view.resetKey + 1)));
     this.options.onChange?.();
   }
 
@@ -111,8 +133,10 @@ export class InteractionController {
   }
 
   sync(signal?: AbortSignal): Promise<void> {
+    const interactionView = this.view, updateInteractionView = this.update;
     if (!this.target || !interactionView.enabled || signal?.aborted) return Promise.resolve();
     if (this.operation) { this.rerun = true; return this.operation; }
+    this.bindReceipts();
     const target = { ...this.target }, epoch = this.epoch, version = this.readVersion;
     const controller = new AbortController();
     this.readAbort = controller;
@@ -140,8 +164,10 @@ export class InteractionController {
           for (const [key] of this.receipts) {
             if (!keys.has(key) && !snapshot.incomplete) this.receipts.delete(key);
           }
+          if (!this.receipts.size) receiptScopes.delete(this.scope());
           const deliveries = Object.fromEntries(Object.entries(interactionView.deliveries)
-            .filter(([key]) => keys.has(key) || this.receipts.has(key)));
+            .filter(([key, delivery]) => keys.has(key) && delivery.status === "rejected"));
+          for (const [key, receipt] of this.receipts) deliveries[key] = { status: receipt.status, message: deliveryMessages[receipt.status] };
           batch(() => {
             updateInteractionView("deliveries", reconcile(deliveries));
             updateInteractionView("requests", reconcile(snapshot.requests, { key: "fingerprint" }));
@@ -175,7 +201,7 @@ export class InteractionController {
   }
 
   private delivery(key: string, status: DeliveryStatus, message: string) {
-    updateInteractionView("deliveries", key, { status, message });
+    this.update("deliveries", key, { status, message });
     this.options.onChange?.();
   }
 
@@ -189,19 +215,13 @@ export class InteractionController {
     // Keep settled markers until authoritative removal: pending snapshots can lag SDK success.
     if (receipt.status === "delivery_unknown" || receipt.status === "completed") return;
     receipt.status = status;
-    const messages = {
-      queued: "Response queued. Waiting for Copilot to resolve this request.",
-      completed: "Response completed by Copilot. Waiting for this request to leave the pending list; it cannot be submitted again.",
-      rejected: "Copilot rejected this response. Refresh the request before trying again, or continue in the local terminal.",
-      delivery_unknown: "Delivery is uncertain. This request is locked to prevent duplicate responses. Check the local terminal.",
-    };
     if (status === "rejected") this.receipts.delete(receipt.key);
-    this.delivery(receipt.key, status, messages[status]);
+    this.delivery(receipt.key, status, deliveryMessages[status]);
   }
 
   private async reconcileReceipts(signal: AbortSignal, current: () => boolean) {
     for (const receipt of [...this.receipts.values()]) {
-      if (receipt.status !== "queued") continue;
+      if (receipt.status !== "queued" && receipt.status !== "sending") continue;
       const raw = await this.options.request(`/api/commands/${encodeURIComponent(receipt.id)}`, { signal });
       if (!current()) return;
       const parsed = receiptSchema.safeParse(raw);
@@ -220,10 +240,12 @@ export class InteractionController {
   }
 
   async respond(request: PendingInteraction, response: InteractionResponse): Promise<void> {
+    const interactionView = this.view;
+    this.bindReceipts();
     const key = interactionKey(request);
     const known = interactionView.requests.find(item => interactionKey(item) === key);
     if (!this.target || !interactionView.enabled || !interactionView.authoritative || !known ||
-        !known.canRespond || this.receipts.has(key) || interactionLocked(known)) return;
+        !known.canRespond || this.receipts.has(key) || interactionLocked(known, interactionView)) return;
     const valid = interactionResponseSchema.safeParse(response);
     const matching = known.kind === "permission" ? ["allow_once", "deny"] :
       known.kind === "question" ? ["answer", "decline"] : ["submit", "cancel"];
@@ -235,7 +257,7 @@ export class InteractionController {
       this.delivery(key, "rejected", "This response is not supported by the current request. Check the fields or use the local terminal.");
       return;
     }
-    if (this.receipts.size >= MAX_RECEIPTS) {
+    if (this.receipts.size >= MAX_RECEIPTS || !receiptScopes.has(this.scope()) && receiptScopes.size >= MAX_RECEIPT_SCOPES) {
       this.delivery(key, "rejected", "Too many responses are awaiting confirmation. Refresh or continue in the local terminal.");
       return;
     }
@@ -248,6 +270,7 @@ export class InteractionController {
     const epoch = this.epoch;
     const receipt: Receipt = { ...this.target, id, key, requestId: known.requestId, fingerprint: known.fingerprint, status: "sending" };
     this.receipts.set(key, receipt);
+    receiptScopes.set(this.scope(), this.receipts);
     this.delivery(key, "sending", "Sending response…");
     try {
       const raw = await this.options.request<{ result?: unknown }>("/api/commands", {
@@ -262,7 +285,7 @@ export class InteractionController {
         (error.kind === "auth" || (error.kind === "http" && error.status >= 400 && error.status < 500));
       receipt.status = rejected ? "rejected" : "delivery_unknown";
       if (rejected) this.receipts.delete(key);
-      updateInteractionView("authoritative", false);
+      this.update("authoritative", false);
       this.delivery(key, receipt.status, rejected ? failureMessage(error) :
         "Delivery is uncertain. This request is locked to prevent duplicate responses. Refresh or check the local terminal.");
       this.forwardAuth(error);

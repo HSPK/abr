@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects, savedBoardPreferences } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -210,7 +210,7 @@ test("status columns track running, unread, input and offline without dispatchin
   await expect(page.locator(".board-section")).toHaveCount(1);
   await page.getByRole("button", { name: "Toggle group All sessions", exact: true }).click();
   await expect(panel(page)).toBeHidden();
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardPreferences?.collapsedGroups?.includes("all"))).toBe(true);
+  await expect.poll(async () => (await savedBoardPreferences(page))?.collapsedGroups?.includes("all")).toBe(true);
   await page.reload();
   await expect(page.getByRole("button", { name: "Toggle group All sessions", exact: true })).toHaveAttribute("aria-expanded", "false");
   await boardAction(page, "Restore all cards");
@@ -239,7 +239,7 @@ test("board name, star and updated sorting combines with filters and survives re
   await boardAction(page, "Starred only");
   await expect.poll(ids).toEqual([PAYMENTS]);
   await choose(page, "board-layout", "List");
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardPreferences?.layout)).toBe("list");
+  await expect.poll(async () => (await savedBoardPreferences(page))?.layout).toBe("list");
   await page.reload();
   await options(page);
   await expect(page.locator("#board-layout")).toHaveAttribute("data-value", "list");
@@ -273,7 +273,7 @@ test("manual drag and keyboard moves persist within groups without changing nati
   await cardAction(page, source, "Move later");
   const changed = [original[0], original[2], original[1], ...original.slice(3)];
   await expect.poll(order).toEqual(changed);
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardPreferences?.order?.length ?? 0)).toBeGreaterThan(0);
+  await expect.poll(async () => (await savedBoardPreferences(page))?.order?.length ?? 0).toBeGreaterThan(0);
   await page.reload();
   await expect.poll(order).toEqual(changed);
   const before = await order();
@@ -317,7 +317,7 @@ for (const width of [1440, 390, 320]) test(`cards resize, scroll independently a
   await expect(card).toHaveAttribute("data-expanded", "true");
   await card.getByRole("button", { name: "Collapse card", exact: true }).click();
   await expect(preview).toBeHidden();
-  await expect.poll(() => page.evaluate(id => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardPreferences?.cards?.find(([key]) => key === id)?.[1]?.collapsed, PAYMENTS)).toBe(true);
+  await expect.poll(async () => (await savedBoardPreferences(page))?.cards?.find(([key]) => key === PAYMENTS)?.[1]?.collapsed).toBe(true);
   await page.reload();
   await expect(card).toHaveAttribute("data-collapsed", "true");
   await card.getByRole("button", { name: "Restore card", exact: true }).click();
@@ -373,7 +373,8 @@ for (const width of [1440, 390, 320]) test(`board canvas has independent panels 
   await expect(panel(page, DOCS).getByRole("log")).toContainText("Documentation build is complete");
   await canvas.evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: info.outputPath("canvas-panels.png"), animations: "disabled" });
-  await page.getByRole("button", { name: "Status columns view", exact: true }).click();
+  if (width < 600) await choose(page, "board-layout", "Status columns");
+  else await page.getByRole("button", { name: "Status columns view", exact: true }).click();
   const laneColors = await page.locator(".board-lane").evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor));
   expect(laneColors.every(color => color === "rgba(0, 0, 0, 0)")).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -407,7 +408,7 @@ test("card width follows pointer independently, cancels and persists; list and c
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect.poll(async () => (await card.boundingBox()).width).toBe(original + 90);
-  await expect.poll(() => page.evaluate(id => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardPreferences?.cards?.find(([key]) => key === id)?.[1]?.width, PAYMENTS)).toBe(original + 90);
+  await expect.poll(async () => (await savedBoardPreferences(page))?.cards?.find(([key]) => key === PAYMENTS)?.[1]?.width).toBe(original + 90);
   await page.reload();
   await expect.poll(async () => (await card.boundingBox()).width).toBe(original + 90);
   await page.getByRole("button", { name: "List view", exact: true }).click();

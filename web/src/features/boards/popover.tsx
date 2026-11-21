@@ -10,7 +10,7 @@ export function BoardPopover(props: { label: string; icon: string; children: JSX
     </Popover.Trigger>
     <Popover.Portal><Popover.Content class={`board-options${props.dismissOnAction ? " board-card-menu" : ""}`} aria-label={props.label}
       onClick={event => {
-        if (props.dismissOnAction && event.target instanceof Element && event.target.closest(".board-option-actions button:not(:disabled)")) setOpen(false);
+        if (props.dismissOnAction && event.target instanceof Element && event.target.closest(".board-option-actions button")) setOpen(false);
       }}>
       <Show when={!props.dismissOnAction} fallback={<Popover.Title class="visually-hidden">{props.label}</Popover.Title>}>
         <div class="board-options-heading"><Popover.Title>{props.label}</Popover.Title>

@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on }
 import type { InteractionField, InteractionResponse, PendingInteraction } from "../../../../src/interaction-protocol.ts";
 import { Button } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
-import { interactionKey, interactionLocked, interactionView } from "./controller.ts";
+import { interactionKey, interactionLocked, interactionView as defaultInteractionView, type InteractionView } from "./controller.ts";
 import "./panel.css";
 
 type Value = string | boolean | string[] | undefined;
@@ -11,6 +11,7 @@ function own<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 export interface InteractionPanelProps {
+  view?: InteractionView;
   respond: (request: PendingInteraction, response: InteractionResponse) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -83,6 +84,7 @@ function fieldValue(field: InteractionField, value: Value, allowFreeform = false
 }
 
 export function InteractionPanel(props: InteractionPanelProps) {
+  const interactionView = props.view ?? defaultInteractionView;
   const id = createUniqueId();
   const [active, setActive] = createSignal("");
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
@@ -111,7 +113,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
   const visible = () => Boolean(interactionView.sessionId &&
     (requests().length || interactionView.waiting && (!interactionView.supported || interactionView.error || refreshError())));
   const disabled = (request: PendingInteraction) => !interactionView.enabled || !interactionView.authoritative ||
-    !request.canRespond || interactionLocked(request) || unsupported(request);
+    !request.canRespond || interactionLocked(request, interactionView) || unsupported(request);
   const feedback = () => {
     const request = selected();
     return request ? interactionView.deliveries[interactionKey(request)] : undefined;

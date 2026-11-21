@@ -13,9 +13,10 @@ interface PanelContext {
   subscribe(ids: string[]): void; draftChanged(target: SessionTarget, text: string): void;
   submit(target: SessionTarget, text: string, timeline: TimelineController): Promise<void>;
 }
+type PanelUpdate = (read: boolean, interactions?: boolean) => void;
 
 export class PanelServices {
-  private readonly watchers = new Map<string, Set<(read: boolean) => void>>();
+  private readonly watchers = new Map<string, Set<PanelUpdate>>();
   private readonly versions = new Map<string, string>();
   private inventory: RuntimeState["sessions"] | undefined;
   private readonly targets = new Map<string, RuntimeState["sessions"][number]>();
@@ -55,7 +56,7 @@ export class PanelServices {
     return state.authenticated && state.online && state.socketStatus.state === "connected" &&
       state.machineRegistry.some(machine => machine.id === session?.machineId && machine.connected);
   }
-  watch(id: string, update: (read: boolean) => void) {
+  watch(id: string, update: PanelUpdate) {
     if (!this.watchers.has(id) && this.watchers.size >= 63) throw new Error("Too many visible conversations. Collapse a group, then refresh this history to enable live updates.");
     const callbacks = this.watchers.get(id) ?? new Set();
     callbacks.add(update); this.watchers.set(id, callbacks);
@@ -72,8 +73,9 @@ export class PanelServices {
   invalidate(change: SyncChange = { events: true }) {
     const changed = change.sessionIds ? new Set(change.sessionIds) : undefined;
     if (!change.sessions) {
-      if (change.events) for (const id of changed ?? this.watchers.keys()) {
-        for (const callback of this.watchers.get(id) ?? []) callback(true);
+      // sessionIds scopes history changes; command receipts are broadcast independently.
+      if (change.events || change.commands) for (const id of change.commands ? this.watchers.keys() : changed ?? this.watchers.keys()) {
+        for (const callback of this.watchers.get(id) ?? []) callback(Boolean(change.events && (!changed || changed.has(id))), true);
       }
       return;
     }
@@ -82,7 +84,7 @@ export class PanelServices {
       const read = Boolean(change.events && (!changed || changed.has(id))) ||
         Boolean(change.sessions && version !== this.versions.get(id));
       if (change.sessions) this.versions.set(id, version);
-      if (read || change.sessions) for (const callback of callbacks) callback(read);
+      if (read || change.sessions) for (const callback of callbacks) callback(read, true);
     }
   }
   receive(change: SyncChange) {

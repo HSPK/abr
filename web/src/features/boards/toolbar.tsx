@@ -3,17 +3,20 @@ import { Button, Icon } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { boardStates, boardStateLabels, type BoardPreferences } from "./preferences.ts";
 import { BoardPopover } from "./popover.tsx";
+import { BoardTabBar } from "./tab-bar.tsx";
+import type { BoardWorkspace, BoardTabType } from "./tabs.ts";
 
 export function BoardToolbar(props: {
-  preferences: BoardPreferences; count: number; total: number;
+  preferences: BoardPreferences; workspace: BoardWorkspace;
+  addTab(id: string, type: BoardTabType, name: string): void; renameTab(name: string): void; removeTab(): void;
   change(patch: Partial<BoardPreferences>): void; reset(): void; collapse(value: boolean): void;
 }) {
   const p = () => props.preferences;
   return <header class="boards-heading">
-    <div class="boards-title"><h1>Boards</h1><span class="board-count" role="status" aria-label={`${props.count} of ${props.total} sessions`}>{props.count}</span></div>
       <label class="board-search"><span class="visually-hidden">Search board</span>
         <Icon name="search" /><input type="search" placeholder="Search…" value={p().query} maxLength={512}
           onInput={event => props.change({ query: event.currentTarget.value })} /></label>
+    <BoardTabBar workspace={props.workspace} add={props.addTab} rename={props.renameTab} remove={props.removeTab} />
     <div class="board-layout-switch" role="group" aria-label="Board layout shortcuts">
       <For each={[{ value: "grid", label: "Grid view", icon: "grid" }, { value: "list", label: "List view", icon: "menu" },
         { value: "columns", label: "Status columns view", icon: "sidebar" }] as const}>{item =>

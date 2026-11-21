@@ -1,33 +1,65 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+import { Tabs } from "@kobalte/core/tabs";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.tsx";
 import { boardSections, type BoardLane } from "./model.ts";
-import { boardGroupCollapsed, defaultBoardPreferences, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
+import { boardGroupCollapsed, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
+import { activeBoardTab, addBoardTab, removeBoardTab, boardTabPreferences } from "./tabs.ts";
 import { BoardToolbar } from "./toolbar.tsx";
 import { BoardPanel } from "./card.tsx";
 import "./style.css";
 
 export function BoardsPage(props: { actions: () => ApplicationActions }) {
   return <section id="boards-page" class="page-panel boards-page" role="tabpanel" aria-labelledby="boards-tab" hidden={view.page !== "boards"}>
-    <Show when={view.signedIn && view.page === "boards"}><BoardContents actions={props.actions} /></Show>
+    <Show when={view.signedIn && view.page === "boards"}><BoardWorkspace actions={props.actions} /></Show>
   </section>;
 }
 
-function BoardContents(props: { actions: () => ApplicationActions }) {
+function BoardWorkspace(props: { actions: () => ApplicationActions }) {
+  const workspace = () => view.boards.workspace;
+  const active = () => activeBoardTab(workspace());
+  const persist = () => document.dispatchEvent(new Event("abr:page-state"));
+  const change = (patch: Partial<BoardPreferences>) => {
+    setView("boards", "workspace", "tabs", tab => tab.id === workspace().activeId, "preferences", patch);
+    persist();
+  };
+  return <Tabs class="board-workspace" value={workspace().activeId} onChange={id => {
+    if (id === workspace().activeId) return;
+    setView("boards", "workspace", "activeId", id); persist();
+    document.getElementById("boards-page")?.scrollTo({ top: 0 });
+  }}>
+    <BoardToolbar preferences={active().preferences} workspace={workspace()} change={change}
+      addTab={(id, type, name) => {
+        const next = addBoardTab(workspace(), id, type, name);
+        // Register the new trigger before asking the tab collection to select it.
+        setView("boards", "workspace", "tabs", reconcile(next.tabs));
+        setView("boards", "workspace", "activeId", next.activeId); persist();
+      }}
+      renameTab={name => { setView("boards", "workspace", "tabs", tab => tab.id === workspace().activeId, "name", name); persist(); }}
+      removeTab={() => { setView("boards", "workspace", reconcile(removeBoardTab(workspace(), workspace().activeId))); persist(); }}
+      reset={() => { setView("boards", "workspace", "tabs", tab => tab.id === workspace().activeId, "preferences", reconcile(boardTabPreferences(active().type))); persist(); }}
+      collapse={value => change({ collapsed: value, cards: active().preferences.cards.map(([id, card]) => [id, { ...card, collapsed: value }]),
+        ...(!value ? { projectsCollapsed: false, expandedProjects: [], collapsedGroups: [] } : {}) })} />
+    <Show keyed when={workspace().activeId}>{id =>
+      <Tabs.Content value={id} class="board-tab-content">
+        <BoardContents actions={props.actions} preferences={() => active().preferences} change={change} />
+      </Tabs.Content>
+    }</Show>
+  </Tabs>;
+}
+
+function BoardContents(props: { actions: () => ApplicationActions; preferences: () => BoardPreferences; change(patch: Partial<BoardPreferences>): void }) {
   const [visible, setVisible] = createSignal(!document.hidden);
   const [announcement, setAnnouncement] = createSignal("");
   const [groups, setGroups] = createStore<ReturnType<typeof boardSections>>([]);
-  const preferences = () => view.boards.preferences;
+  const preferences = props.preferences;
   const cards = createMemo(() => new Map(preferences().cards));
   const collapsed = createMemo(() => new Set(preferences().collapsedGroups));
   const manual = () => preferences().sort === "manual" && view.boards.sessions.length <= 2048;
   let dragging: string | null = null;
-  const change = (patch: Partial<BoardPreferences>) => {
-    setView("boards", "preferences", patch);
-    document.dispatchEvent(new Event("abr:page-state"));
-  };
+  const change = props.change;
   const toggle = (id: string) => change({ collapsedGroups: toggleBoardGroup(preferences().collapsedGroups, id) });
   const groupCollapsed = (id: string) => boardGroupCollapsed(preferences(), id);
   const toggleGroup = (id: string) => {
@@ -55,10 +87,6 @@ function BoardContents(props: { actions: () => ApplicationActions }) {
     onCleanup(() => document.removeEventListener("visibilitychange", visibility));
   });
   return <div class="board-contents" style={{ "--board-card-width": `${preferences().cardWidth}px` }}>
-    <BoardToolbar preferences={preferences()} count={groups.reduce((sum, group) => sum + group.count, 0)} total={view.boards.sessions.length}
-      change={change} reset={() => { setView("boards", "preferences", reconcile(defaultBoardPreferences())); document.dispatchEvent(new Event("abr:page-state")); }}
-      collapse={value => change({ collapsed: value, cards: preferences().cards.map(([id, card]) => [id, { ...card, collapsed: value }]),
-        ...(!value ? { projectsCollapsed: false, expandedProjects: [], collapsedGroups: [] } : {}) })} />
     <p class="visually-hidden" aria-live="polite" aria-atomic="true">{announcement()}</p>
     <Show when={preferences().sort === "manual" && !manual()}><p role="status">Manual ordering is available for boards with up to 2,048 sessions. Use name, updated or starred sorting.</p></Show>
     <Show when={groups.length} fallback={<p class="empty-copy">{view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."}</p>}>

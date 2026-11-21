@@ -16,8 +16,8 @@ test("panel inventory and receipt updates do not reread unrelated histories", ()
   const f = fixture();
   f.panels.invalidate({ sessions: true });
   assert.deepEqual(f.calls.splice(0), [{ id: "a", read: false }, { id: "b", read: false }]);
-  f.panels.invalidate({ commands: true });
-  assert.deepEqual(f.calls, []);
+  f.panels.invalidate({ commands: true, sessionIds: [] });
+  assert.deepEqual(f.calls.splice(0), [{ id: "a", read: false }, { id: "b", read: false }]);
   f.panels.invalidate({ events: true, sessionIds: ["b"] });
   assert.deepEqual(f.calls.splice(0), [{ id: "b", read: true }]);
   f.state.selection = { id: "a" };

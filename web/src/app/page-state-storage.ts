@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { completionNoticeSchema } from "../domain/completion-notifications.ts";
 import { boardPreferencesSchema } from "../features/boards/preferences.ts";
+import { boardWorkspaceSchema } from "../features/boards/tabs.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
 const maximumLength = 1_000_000;
@@ -21,6 +22,7 @@ export const pageStateSchema = z.object({
   sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
   page: z.enum(["sessions", "boards", "machines", "notifications", "connections", "settings"]),
   boardPreferences: boardPreferencesSchema.optional(),
+  boardWorkspace: boardWorkspaceSchema.optional(),
   completionNotices: z.array(completionNoticeSchema).max(100).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
