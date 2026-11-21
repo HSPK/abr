@@ -162,6 +162,10 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   changes a session's runtime state. Filter by text, status or stars, and sort by
   stars, update time, name or manual order. Drag a card's handle within its group,
   use Up/Down on the handle, or use Move earlier/later for manual ordering.
+  Projects start collapsed, including newly discovered projects. Opening a project
+  loads its visible panels; closing it unmounts those panels, releases history
+  subscriptions and cancels pending reads/retries. Reopening catches up from native
+  history without resending messages. Project expansion choices survive refresh.
   Collapse projects, status groups or individual cards; **Restore all cards**
   expands them without starting or resuming any session. Expand a card for more
   space from its corner menu, adjust the default card width/history height, or drag

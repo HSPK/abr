@@ -139,7 +139,7 @@ test("board lanes follow authoritative status with offline and pending-input pre
     session({ id: "machine-offline", machineConnected: false, statusTone: "warn" }),
   ];
   assert.deepEqual(rows.map(boardState), ["running", "unread", "waiting", "attention", "idle", "offline", "offline"]);
-  const preferences = { ...defaultBoardPreferences(), statusGroups: true };
+  const preferences = { ...defaultBoardPreferences(), projectsCollapsed: false, statusGroups: true };
   const result = boardSections(rows, preferences);
   assert.equal(result.length, 1);
   assert.equal(result[0].count, 7);
@@ -166,6 +166,21 @@ test("board layouts combine machine/project grouping, filtering and deterministi
   assert.equal(boardSections(rows, { ...defaults, grouping: "none", layout: "columns" })[0].lanes.length, 1);
   assert.equal(boardSections(rows, { ...defaults, grouping: "none", layout: "columns", showEmptyGroups: true })[0].lanes.length, 6);
   assert.deepEqual(rows.map(row => row.id), ["a", "b", "c"]);
+});
+
+test("projects default to headers only, including new projects; expanding materializes only the selected project", () => {
+  const rows = [session({ id: "a", cwd: "/a" }), session({ id: "b", cwd: "/b" })];
+  const defaults = defaultBoardPreferences(), initial = boardSections(rows, defaults);
+  assert.deepEqual(initial.map(group => [group.count, group.lanes]), [[1, []], [1, []]]);
+  const preferences = { ...defaults, expandedProjects: [initial[0].id] };
+  const expanded = boardSections([...rows, session({ id: "new", cwd: "/new" })], preferences);
+  assert.deepEqual(expanded.flatMap(group => group.lanes.flatMap(lane => lane.sessions.map(row => row.id))), ["a"]);
+  const collapsed = boardSections(rows, { ...preferences, collapsedGroups: [initial[0].id] });
+  assert.ok(collapsed.every(group => !group.lanes.length));
+  const all = boardSections(rows, { ...defaults, projectsCollapsed: false });
+  assert.ok(all.every(group => group.lanes.length));
+  const machine = boardSections(rows, { ...defaults, grouping: "machine" });
+  assert.equal(machine[0].lanes[0].sessions.length, 2);
 });
 
 test("manual order preserves filtered-out sessions and card settings remain bounded across restores", () => {

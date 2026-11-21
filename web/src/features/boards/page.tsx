@@ -4,7 +4,7 @@ import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.tsx";
 import { boardSections, type BoardLane } from "./model.ts";
-import { defaultBoardPreferences, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
+import { boardGroupCollapsed, defaultBoardPreferences, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
 import { BoardToolbar } from "./toolbar.tsx";
 import { BoardPanel } from "./card.tsx";
 import "./style.css";
@@ -29,6 +29,12 @@ function BoardContents(props: { actions: () => ApplicationActions }) {
     document.dispatchEvent(new Event("abr:page-state"));
   };
   const toggle = (id: string) => change({ collapsedGroups: toggleBoardGroup(preferences().collapsedGroups, id) });
+  const groupCollapsed = (id: string) => boardGroupCollapsed(preferences(), id);
+  const toggleGroup = (id: string) => {
+    if (preferences().grouping !== "project" || !preferences().projectsCollapsed) { toggle(id); return; }
+    change({ expandedProjects: toggleBoardGroup(preferences().expandedProjects, id),
+      collapsedGroups: preferences().collapsedGroups.filter(key => key !== id) });
+  };
   createEffect(() => setGroups(reconcile(boardSections(view.boards.sessions, preferences()), { key: "id" })));
   const laneFor = (id: string) => groups.flatMap(group => group.lanes).find(lane => lane.sessions.some(session => session.id === id));
   const canDrop = (target: string) => dragging && dragging !== target && manual() &&
@@ -52,19 +58,19 @@ function BoardContents(props: { actions: () => ApplicationActions }) {
     <BoardToolbar preferences={preferences()} count={groups.reduce((sum, group) => sum + group.count, 0)} total={view.boards.sessions.length}
       change={change} reset={() => { setView("boards", "preferences", reconcile(defaultBoardPreferences())); document.dispatchEvent(new Event("abr:page-state")); }}
       collapse={value => change({ collapsed: value, cards: preferences().cards.map(([id, card]) => [id, { ...card, collapsed: value }]),
-        ...(!value ? { collapsedGroups: [] } : {}) })} />
+        ...(!value ? { projectsCollapsed: false, expandedProjects: [], collapsedGroups: [] } : {}) })} />
     <p class="visually-hidden" aria-live="polite" aria-atomic="true">{announcement()}</p>
     <Show when={preferences().sort === "manual" && !manual()}><p role="status">Manual ordering is available for boards with up to 2,048 sessions. Use name, updated or starred sorting.</p></Show>
     <Show when={groups.length} fallback={<p class="empty-copy">{view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."}</p>}>
       <For each={groups}>{group =>
         <section class="board-section" aria-label={group.machine ? `${group.machine} / ${group.label}` : group.label} data-project-id={group.id}>
           <header class="board-section-heading">
-            <h2><Button class="board-group-toggle" aria-label={`Toggle group ${group.label}`} aria-expanded={!collapsed().has(group.id)}
-              onClick={() => toggle(group.id)}><Icon name="chevron" /><span><Show when={group.machine}>{group.machine} / </Show>{group.label}</span>
+            <h2><Button class="board-group-toggle" aria-label={`Toggle group ${group.label}`} aria-expanded={!groupCollapsed(group.id)}
+              onClick={() => toggleGroup(group.id)}><Icon name="chevron" /><span><Show when={group.machine}>{group.machine} / </Show>{group.label}</span>
               <span class="field-help">{group.count}</span></Button></h2>
             <Show when={group.path}><span class="field-help" title={group.path}>{group.path}</span></Show>
           </header>
-          <div class="board-lanes" hidden={collapsed().has(group.id)} data-layout={preferences().layout}>
+          <Show when={!groupCollapsed(group.id)}><div class="board-lanes" data-layout={preferences().layout}>
             <For each={group.lanes}>{lane =>
               <section class="board-lane" aria-label={lane.label} data-state={lane.state ?? "all"}
                 style={{ "--board-lane-width": `${Math.max(preferences().cardWidth, ...lane.sessions.map(session => cards().get(session.id)?.width ?? 0))}px` }}
@@ -72,9 +78,9 @@ function BoardContents(props: { actions: () => ApplicationActions }) {
                 <Show when={lane.state}><h3><Button class="board-group-toggle" aria-label={`Toggle ${lane.label} group`}
                   aria-expanded={!collapsed().has(lane.id)} onClick={() => toggle(lane.id)}><Icon name="chevron" />
                   <span>{lane.label}</span><span class="field-help">{lane.sessions.length}</span></Button></h3></Show>
-                <div class="board-grid" hidden={collapsed().has(lane.id)}>
+                <Show when={!collapsed().has(lane.id)}><div class="board-grid">
                   <For each={lane.sessions}>{(session, index) =>
-                    <BoardPanel session={session} actions={props.actions} active={visible() && !collapsed().has(group.id) && !collapsed().has(lane.id)}
+                    <BoardPanel session={session} actions={props.actions} active={visible()}
                       card={cards().get(session.id) ?? {}} collapsed={cards().get(session.id)?.collapsed ?? preferences().collapsed}
                       height={preferences().cardHeight} width={preferences().cardWidth} manual={manual()} first={index() === 0} last={index() === lane.sessions.length - 1}
                       change={patch => change({ cards: updateBoardCard(preferences().cards, session.id, patch) })}
@@ -93,10 +99,10 @@ function BoardContents(props: { actions: () => ApplicationActions }) {
                       }} />
                   }</For>
                   <Show when={!lane.sessions.length}><p class="empty-copy">No sessions</p></Show>
-                </div>
+                </div></Show>
               </section>
             }</For>
-          </div>
+          </div></Show>
         </section>
       }</For>
     </Show>

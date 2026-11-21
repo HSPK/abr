@@ -24,6 +24,8 @@ export const boardPreferencesSchema = z.object({
   cardWidth: z.number().int().min(260).max(600),
   cardHeight: z.number().int().min(100).max(640),
   collapsed: z.boolean(),
+  projectsCollapsed: z.boolean().default(true),
+  expandedProjects: z.array(z.string().min(1).max(16384)).max(128).default([]),
   collapsedGroups: z.array(z.string().min(1).max(16384)).max(128),
   cards: z.array(z.tuple([id, cardSchema])).max(256),
   order: z.array(id).max(2048),
@@ -34,7 +36,12 @@ export type BoardCardPreferences = z.infer<typeof cardSchema>;
 export function defaultBoardPreferences(): BoardPreferences {
   return { layout: "grid", grouping: "project", statusGroups: false, showEmptyGroups: false, sort: "manual", direction: "desc",
     query: "", status: "all", starredOnly: false, cardWidth: 300, cardHeight: 180, collapsed: false,
-    collapsedGroups: [], cards: [], order: [] };
+    projectsCollapsed: true, expandedProjects: [], collapsedGroups: [], cards: [], order: [] };
+}
+
+export function boardGroupCollapsed(preferences: BoardPreferences, id: string) {
+  return preferences.collapsedGroups.includes(id) || preferences.grouping === "project" &&
+    preferences.projectsCollapsed && !preferences.expandedProjects.includes(id);
 }
 
 export function updateBoardCard(cards: BoardPreferences["cards"], id: string, patch: BoardCardPreferences): BoardPreferences["cards"] {

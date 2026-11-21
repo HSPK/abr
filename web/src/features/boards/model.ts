@@ -1,5 +1,5 @@
 import { currentModelName, groupSessionProjects, sessionStatus, type Session } from "../../domain/model.ts";
-import { boardStates, boardStateLabels, defaultBoardPreferences, type BoardPreferences, type BoardState } from "./preferences.ts";
+import { boardStates, boardStateLabels, boardGroupCollapsed, defaultBoardPreferences, type BoardPreferences, type BoardState } from "./preferences.ts";
 
 export interface BoardSession {
   id: string;
@@ -90,6 +90,9 @@ export function boardSections(sessions: readonly BoardSession[], preferences = d
     })) : [{ id: "all", label: "All sessions", path: "", machine: undefined, sessions: filtered }];
   const statusGroups = preferences.statusGroups || preferences.layout === "columns";
   return groups.filter(group => group.sessions.length).map(group => {
+    if (boardGroupCollapsed(preferences, group.id)) return {
+      id: group.id, label: group.label, machine: group.machine, path: group.path, count: group.sessions.length, lanes: [],
+    };
     const ordered = sortBoardSessions(group.sessions, preferences);
     return { id: group.id, label: group.label, machine: group.machine, path: group.path, count: ordered.length,
       lanes: statusGroups ? boardStates.map(state => ({

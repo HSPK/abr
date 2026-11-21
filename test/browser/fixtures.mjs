@@ -8,6 +8,12 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export async function expandBoardProjects(page) {
+  await page.getByRole("button", { name: "Board options", exact: true }).click();
+  await page.getByRole("dialog", { name: "Board options", exact: true }).getByRole("button", { name: "Restore all cards", exact: true }).click();
+  await page.getByRole("button", { name: "Close Board options", exact: true }).click();
+}
+
 export const INPUT_CAPABILITIES = {
   images: true,
   modes: ["auto", "enqueue", "immediate"],

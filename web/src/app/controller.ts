@@ -308,7 +308,7 @@ export function startApplication(): ApplicationActions {
     storeDraft();
     layout.close();
     input.close();
-    if (page !== "sessions") timeline.setVisible(false);
+    if (page !== "sessions") { timeline.setVisible(false); browserConnection.subscribe(null); }
     batch(() => {
       setView("composerPanel", "");
       state.page = page;
@@ -386,6 +386,7 @@ export function startApplication(): ApplicationActions {
   function updateReaders() {
     const session = currentSession();
     const visible = state.authenticated && state.viewVisible && state.page === "sessions" && Boolean(state.selection);
+    browserConnection.subscribe(visible && session?.capabilities.read ? session.id : null);
     timeline.setVisible(visible && Boolean(session?.capabilities.read), {
       retainInteraction: state.authenticated && !state.viewVisible && state.page === "sessions",
     });
@@ -641,7 +642,7 @@ export function startApplication(): ApplicationActions {
       setView("signedIn", true);
       renderAuth();
       const selected = currentSession();
-      const reconcileDelivery = timeline.outbox.awaitingNative(selected ?? null);
+      const reconcileDelivery = timeline.visible && timeline.outbox.awaitingNative(selected ?? null);
       const release = reconcileDelivery ? timeline.publication.hold() : () => {};
       try {
         if (selected && refreshEvents && (timeline.visible || reconcileDelivery)) {

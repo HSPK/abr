@@ -67,11 +67,23 @@ test("boards page restores without changing the saved session or draft", () => {
 test("board preferences round-trip within login scope and legacy snapshots remain valid", () => {
   const f = fixture();
   const boardPreferences = { ...defaultBoardPreferences(), layout: "columns", grouping: "machine", sort: "name", query: "api",
-    cards: [["session", { collapsed: true, expanded: true, height: 400, width: 480 }]], collapsedGroups: ["project"], order: ["session"] };
+    cards: [["session", { collapsed: true, expanded: true, height: 400, width: 480 }]], expandedProjects: ["open-project"], collapsedGroups: ["project"], order: ["session"] };
   const value = { ...snapshot(), page: "boards", boardPreferences };
   f.state.write(value);
   assert.deepEqual(f.state.read(value.scope), value);
   assert.equal(f.state.read("b".repeat(64)), null);
   f.state.write(snapshot());
   assert.equal(f.state.read(value.scope).boardPreferences, undefined);
+});
+
+test("legacy board preferences adopt collapsed projects without losing drafts or existing preferences", () => {
+  const f = fixture();
+  const { projectsCollapsed, expandedProjects, ...legacy } = defaultBoardPreferences();
+  const value = { ...snapshot(), page: "boards", boardPreferences: { ...legacy, sort: "name", collapsedGroups: ["project"] } };
+  f.entries.set(PAGE_STATE_KEY, JSON.stringify(value));
+  const restored = f.state.read(value.scope);
+  assert.deepEqual(restored.drafts, value.drafts);
+  assert.deepEqual(restored.selection, value.selection);
+  assert.deepEqual(restored.boardPreferences, { ...value.boardPreferences, projectsCollapsed: true, expandedProjects: [] });
+  assert.deepEqual(f.warnings, []);
 });

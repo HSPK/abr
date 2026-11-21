@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -44,6 +44,7 @@ for (const width of [1440, 390, 320]) test(`boards group sessions, keep stable r
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("#boards-tab")).toBeFocused();
   await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "true");
+  await expandBoardProjects(page);
   const section = page.locator(".board-section").filter({ has: panel(page) });
   await panel(page).scrollIntoViewIfNeeded();
   await expect(panel(page).getByRole("log")).toContainText("Retry strategy");
@@ -86,6 +87,7 @@ test("boards lazily read only visible panels, cap concurrency and stop hidden re
     active--;
   });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   await expect.poll(() => reads.length).toBeGreaterThan(0);
   await expect.poll(() => active).toBe(0);
   expect(new Set(reads.map(url => new URL(url).pathname)).size).toBeLessThan(20);
@@ -113,6 +115,7 @@ test("native histories recover on retry and reconnect; generation changes discar
   await login(page, request);
   await control(request, "native-history", { id: DOCS, unavailable: true });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const docs = panel(page, DOCS);
   await docs.scrollIntoViewIfNeeded();
   await expect(docs).toContainText("History unavailable");
@@ -148,6 +151,7 @@ test("board timelines render safe Markdown and preserve existing messages on ref
     "<script>window.boardUnsafe = true</script>",
   ].join("\n\n") });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const preview = panel(page, DOCS).getByRole("log");
   await expect(preview.getByRole("heading", { name: "A readable reply" })).toBeVisible();
   await expect(preview.locator("strong")).toHaveText("Important");
@@ -176,6 +180,7 @@ test("status columns track running, unread, input and offline without dispatchin
   await login(page, request);
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/services/payments-api" } });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   await choose(page, "board-layout", "Status columns");
   const section = page.locator(".board-section").filter({ has: panel(page) });
   await expect(section.locator(".board-lane")).toHaveCount(2);
@@ -215,6 +220,7 @@ test("board name, star and updated sorting combines with filters and survives re
   await control(request, "session", { id: DOCS, patch: { title: "Sort Alpha", cwd: "/workspace/services/payments-api" } });
   await control(request, "session", { id: PAYMENTS, patch: { title: "Sort Zulu" } });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   await page.getByRole("searchbox", { name: "Search board", exact: true }).fill("Sort");
   const ids = () => page.locator(".board-panel").evaluateAll(items => items.map(item => item.dataset.sessionId));
   await choose(page, "board-sort", "Name");
@@ -244,13 +250,14 @@ test("board name, star and updated sorting combines with filters and survives re
   await expect(page.locator(".boards-page")).toContainText("No sessions match these filters");
   await boardAction(page, "Reset board view");
   await expect(page.getByRole("button", { name: "Grid view", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".board-panel")).toHaveCount(3);
+  await expect(page.locator(".board-panel")).toHaveCount(0);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
 test("manual drag and keyboard moves persist within groups without changing native states", async ({ page, request }) => {
   await login(page, request, { manySessions: 3 });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const group = page.locator(".board-section").filter({ has: panel(page) });
   const order = () => group.locator(".board-panel").evaluateAll(items => items.map(item => item.dataset.sessionId));
   const original = await order();
@@ -282,6 +289,7 @@ for (const width of [1440, 390, 320]) test(`cards resize, scroll independently a
   });
   await control(request, "events", { id: PAYMENTS, prefix: Array.from({ length: 120 }, (_, i) => `Reply line ${i}: readable board content`).join("\n") });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const card = panel(page), preview = card.getByRole("log");
   await card.scrollIntoViewIfNeeded();
   await expect(preview).toContainText("Reply line 0");
@@ -342,6 +350,7 @@ for (const width of [1440, 390, 320]) test(`board canvas has independent panels 
   await page.setViewportSize({ width, height: 900 });
   await login(page, request, { manySessions: 3 });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const canvas = page.locator("#boards-page");
   const chrome = await canvas.evaluate(element => {
     const style = getComputedStyle(element);
@@ -371,6 +380,7 @@ test("card width follows pointer independently, cancels and persists; list and c
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, request, { manySessions: 3 });
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
   const card = panel(page);
   await card.scrollIntoViewIfNeeded();
   const neighbor = page.locator(".board-section").filter({ has: card }).locator(".board-panel").nth(1);

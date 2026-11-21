@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, DOCS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, DOCS, MACHINE, expandBoardProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -11,6 +11,7 @@ async function openBoard(page) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await page.locator("#boards-tab").click();
+  await expandBoardProjects(page);
 }
 const panel = page => page.locator(`.board-panel[data-session-id="${DOCS}"]`);
 const log = page => panel(page).getByRole("log");
