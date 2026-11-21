@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects } from "./fixtures.mjs";
 
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
@@ -145,12 +147,14 @@ test("unconfirmed panel delivery is never resent; rejected input is restored onl
   });
   await input(page).fill("Do not replay");
   await input(page).press("Enter");
-  await expect(card(page)).toContainText("Delivery unconfirmed");
+  await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
   await expect(input(page)).toHaveValue("");
   await card(page).getByRole("button", { name: "Refresh history" }).click();
   await page.locator("#machines-tab").click();
   await page.locator("#boards-tab").click();
-  await expect(card(page)).toContainText("Delivery unconfirmed");
+  await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
   expect(posts).toBe(1);
   await page.unroute("**/api/commands");
   await page.route("**/api/commands", route => route.fulfill({ status: 409, json: { error: "Generation changed" } }));
@@ -159,6 +163,70 @@ test("unconfirmed panel delivery is never resent; rejected input is restored onl
   await expect(input(page, DOCS)).toHaveValue("Restore docs only");
   await expect(card(page, DOCS)).toContainText("Not delivered");
   await expect(input(page)).toHaveValue("");
+});
+
+for (const width of [1440, 320]) test.describe(`panel message status and sender alignment at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, isMobile: width === 320, hasTouch: width === 320, serviceWorkers: "block" });
+  test("uses shared inline receipt states and keeps long sender names beside the timestamp", async ({ page, request }, info) => {
+    await login(page, request, { deferCommands: true, userProfile: {
+      login: "fixture-user", displayName: "A deliberately long sender name for a narrow panel",
+    } });
+    await expect(history(page)).toContainText("Retry strategy");
+    await page.evaluate(() => document.fonts.ready);
+    let release, entered = false;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/commands", async route => {
+      if (route.request().method() === "POST") { entered = true; await gate; }
+      await route.continue();
+    });
+    const text = "Keep the panel message state identical to session chat.";
+    const message = history(page).locator(".event.user").filter({ hasText: text });
+    const status = message.locator(".local-message-status");
+    const geometry = () => message.evaluate(element => {
+      const row = element.querySelector(".sender-line"), label = row.querySelector(".event-label"), time = row.querySelector("time");
+      const baseline = node => {
+        const marker = document.createElement("span");
+        marker.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+        node.append(marker);
+        const y = marker.getBoundingClientRect().top;
+        marker.remove();
+        return y;
+      };
+      return { headerHeight: row.getBoundingClientRect().height,
+        baselineDifference: Math.abs(baseline(label) - baseline(time)),
+        nameBeforeTime: label.getBoundingClientRect().right <= time.getBoundingClientRect().left,
+        fits: row.scrollWidth <= row.clientWidth };
+    });
+    try {
+      await input(page).fill(text);
+      await input(page).press("Enter");
+      await expect.poll(() => entered).toBe(true);
+      await expect(status).toHaveText("Sending");
+      const initial = await geometry();
+      expect(initial).toMatchObject({ baselineDifference: 0, nameBeforeTime: true, fits: true });
+      await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
+      release();
+      await expect(status).toHaveText("Pending");
+      expect(await geometry()).toEqual(initial);
+      await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("inline-panel-status.png"), animations: "disabled" });
+      const { commands } = await control(request, "commands");
+      expect(commands).toHaveLength(1);
+      await control(request, "command-result", { commandId: commands[0].id, status: "accepted", messageId: "panel-native-message" });
+      await expect(status).toHaveCount(0);
+      await expect(message).toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
+      await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
+      expect(await geometry()).toEqual(initial);
+      await control(request, "events", { id: PAYMENTS, type: "user.message", data: { content: text, messageId: "panel-native-message" } });
+      await expect(message).not.toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
+      await expect(message).toHaveCount(1);
+      await expect(status).toHaveCount(0);
+      await card(page).locator(".board-open").click();
+      await expect(page.locator("#events .event.user").filter({ hasText: text })).toHaveCount(1);
+      await expect(page.locator("#events .local-message-status, #events .local-message-error")).toHaveCount(0);
+      expect((await control(request, "commands")).commands).toHaveLength(1);
+    } finally { release(); await page.unrouteAll({ behavior: "wait" }); }
+  });
 });
 
 test("panel history retries RPC errors and reconnects across generation and source changes without dispatch", async ({ page, request }) => {
@@ -223,6 +291,66 @@ for (const width of [1440, 320]) test(`compact panel typography and header refre
   await expect(refresh).toBeEnabled();
   await page.screenshot({ path: info.outputPath("compact-panels.png"), animations: "disabled" });
   expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+for (const width of [1440, 320]) test.describe(`minimal panel scrollbars at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, isMobile: width === 320, hasTouch: width === 320 });
+  test("vertical history and horizontal content stay compact and scrollable in both themes", async ({ page, request }, info) => {
+    await login(page, request);
+    const columns = Array.from({ length: 16 }, (_, index) => `Column ${index}`);
+    await control(request, "events", { id: DOCS, prefix: [
+      `\`\`\`text\n${"horizontal-scroll-".repeat(30)}\n\`\`\``,
+      `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |\n| ${columns.join(" | ")} |`,
+      Array.from({ length: 40 }, (_, index) => `Scrollable reply paragraph ${index}.`).join("\n\n"),
+    ].join("\n\n") });
+    const panel = card(page, DOCS), log = history(page, DOCS);
+    const code = log.locator(".code-block pre"), table = log.locator(".markdown table");
+    await expect(log).toContainText("Scrollable reply paragraph 39.");
+    const appearance = scroller => scroller.evaluate(element => {
+      const bar = getComputedStyle(element, "::-webkit-scrollbar"), thumb = getComputedStyle(element, "::-webkit-scrollbar-thumb");
+      return { mode: getComputedStyle(element).scrollbarWidth, width: bar.width, height: bar.height,
+        border: thumb.borderTopWidth, color: thumb.backgroundColor, clientWidth: element.clientWidth,
+        buttons: getComputedStyle(element, "::-webkit-scrollbar-button").display,
+        track: getComputedStyle(element, "::-webkit-scrollbar-track").backgroundColor };
+    });
+    const colors = [];
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.locator("#boards-tab").focus();
+      await page.locator("#boards-tab").hover();
+      const idle = await appearance(log);
+      for (const scroller of [log, code, table]) expect(await appearance(scroller)).toMatchObject({
+        mode: "auto", width: "6px", height: "6px", border: "1px", buttons: "none", track: "rgba(0, 0, 0, 0)",
+      });
+      await log.focus();
+      const focused = await appearance(log);
+      expect(focused.color).not.toBe(idle.color);
+      expect(focused.clientWidth).toBe(idle.clientWidth);
+      colors.push(focused.color);
+      await code.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`scrollbars-${colorScheme}.png`), animations: "disabled" });
+    }
+    expect(colors[0]).not.toBe(colors[1]);
+    for (const scroller of [code, table]) expect(await scroller.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+    if (width === 1440) {
+      expect(await code.evaluate(element => element.offsetHeight - element.clientHeight)).toBe(6);
+      const box = await code.boundingBox();
+      await page.mouse.move(box.x + 10, box.y + box.height - 3);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 90, box.y + box.height - 3, { steps: 5 });
+      await page.mouse.up();
+      await expect.poll(() => code.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    }
+    await log.press("End");
+    const boardScroll = await page.locator("#boards-page").evaluate(element => element.scrollTop);
+    await log.hover();
+    await page.mouse.wheel(0, -120);
+    await expect.poll(() => log.evaluate(element => element.scrollTop)).toBeLessThan(0);
+    expect(await page.locator("#boards-page").evaluate(element => element.scrollTop)).toBe(boardScroll);
+    await panel.locator(".board-open").click();
+    await expect(page.locator("#events")).toHaveCSS("scrollbar-width", "none");
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+  });
 });
 
 test("one panel update does not reread other panels or a hidden main conversation", async ({ page, request }) => {

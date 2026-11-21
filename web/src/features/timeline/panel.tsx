@@ -27,7 +27,7 @@ export function SessionConversation(props: {
   const [draft, setDraft] = createSignal("");
   const [error, setError] = createSignal("");
   const [subscriptionError, setSubscriptionError] = createSignal("");
-  const [feedback, setFeedback] = createSignal("");
+  const [commandError, setCommandError] = createSignal("");
   const [sending, setSending] = createSignal(false);
   const [connected, setConnected] = createSignal(false);
   const [availability, setAvailability] = createSignal<"ready" | "offline" | "unavailable">("unavailable");
@@ -74,7 +74,7 @@ export function SessionConversation(props: {
     setConnected(props.services.connected(props.sessionId));
     setAvailability(props.services.historyAvailability(props.sessionId));
     setLive(props.services.live());
-    if (next) { setDraft(props.services.draft(next)); setFeedback(props.services.status(next)); }
+    if (next) { setDraft(props.services.draft(next)); setCommandError(props.services.error(next)); }
     if (!read && next && timeline) timeline.session = { ...next };
     timeline?.schedulePaint();
     updateHistoryState();
@@ -173,7 +173,7 @@ export function SessionConversation(props: {
     const current = session(), text = draft();
     if (!current || !ready() || !text.trim()) return;
     const target = { id: current.id, generation: current.generation };
-    setSending(true); setError(""); setFeedback("");
+    setSending(true); setError(""); setCommandError("");
     try { await props.services.context.submit(target, text, timeline); }
     catch (error) { if (!disposed) setError(error instanceof Error ? error.message : failureMessage(error)); }
     finally { if (!disposed) { setSending(false); invalidate(); } }
@@ -191,7 +191,7 @@ export function SessionConversation(props: {
         </div>
       </div></Show>
     </div>
-    <Show when={subscriptionError() || error() || feedback()}><p class="panel-feedback" role="status">{subscriptionError() || error() || feedback()}</p></Show>
+    <Show when={subscriptionError() || error() || commandError()}><p class="panel-feedback" role="status">{subscriptionError() || error() || commandError()}</p></Show>
     <form class="panel-composer" aria-label={`Message ${props.title}`} onSubmit={submit}>
       <input type="text" aria-label={`Message ${props.title}`} value={draft()} maxLength={65536} autocomplete="off"
         placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || sending()}

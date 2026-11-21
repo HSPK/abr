@@ -50,3 +50,23 @@ test("binding, machine reconnect and source availability changes reread only aff
   f.panels.invalidate();
   assert.deepEqual(f.calls, [{ id: "a", read: true }], "Explicit refresh still reads visible histories");
 });
+
+test("panel receipts leave message status to the shared outbox, retaining only rejection errors and drafts", () => {
+  const f = fixture(), target = { id: "a", generation: "one" };
+  f.state.drafts = new Map();
+  f.panels.context.draftChanged = () => {};
+  const command = { id: "command", sessionId: target.id, generation: target.generation, kind: "prompt", text: "Keep my input" };
+  for (const status of ["sending", "queued", "accepted", "completed", "delivery_unknown"]) {
+    f.panels.command({ command, origin: "panel", status }, {});
+    assert.equal(f.panels.error(target), "");
+  }
+  f.panels.command({ command, origin: "panel", status: "rejected" }, { error: "Generation changed" });
+  assert.match(f.panels.error(target), /Not delivered: Generation changed/);
+  assert.equal(f.panels.draft(target), command.text);
+  f.panels.writeDraft(target, "An edited draft");
+  f.panels.command({ command, origin: "panel", status: "rejected" }, { error: "Rejected again" });
+  assert.equal(f.panels.draft(target), "An edited draft");
+  f.panels.clearDraft(target, "An edited draft");
+  assert.equal(f.panels.error(target), "");
+  assert.equal(f.panels.draft(target), "");
+});

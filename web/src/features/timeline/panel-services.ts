@@ -19,7 +19,7 @@ export class PanelServices {
   private readonly versions = new Map<string, string>();
   private inventory: RuntimeState["sessions"] | undefined;
   private readonly targets = new Map<string, RuntimeState["sessions"][number]>();
-  private readonly feedback = new Map<string, string>();
+  private readonly errors = new Map<string, string>();
   private readonly reading = new Map<string, SavedReading>();
   readonly queue: RequestQueue;
   readonly images: MessageImageReader;
@@ -99,9 +99,10 @@ export class PanelServices {
     this.context.draftChanged(target, text);
   }
   clearDraft(target: SessionTarget, text: string) {
+    this.errors.delete(draftKey(target));
     if (this.context.state.drafts.get(draftKey(target))?.text === text) this.writeDraft(target, "");
   }
-  status(target: SessionTarget) { return this.feedback.get(draftKey(target)) ?? ""; }
+  error(target: SessionTarget) { return this.errors.get(draftKey(target)) ?? ""; }
   restore(id: string, timeline: TimelineController) {
     const saved = this.reading.get(id);
     if (saved) timeline.reading.restore(saved);
@@ -121,13 +122,11 @@ export class PanelServices {
       if (record.status === "rejected" && record.command.kind === "prompt" && !this.context.state.drafts.has(draftKey(target))) {
         this.writeDraft(target, record.command.text);
       }
-      const message = record.status === "delivery_unknown" ? "Delivery unconfirmed. Nothing was resent."
-        : record.status === "rejected" ? `Not delivered: ${result.error ?? "rejected"}. Draft kept; nothing was resent.`
-          : record.status === "queued" ? "Delivery pending." : record.status === "accepted" ? "Delivery accepted." : "";
-      this.feedback.delete(draftKey(target)); this.feedback.set(draftKey(target), message);
-      while (this.feedback.size > 100) this.feedback.delete(this.feedback.keys().next().value!);
+      this.errors.delete(draftKey(target));
+      if (record.status === "rejected") this.errors.set(draftKey(target), `Not delivered: ${result.error ?? "rejected"}. Draft kept; nothing was resent.`);
+      while (this.errors.size > 100) this.errors.delete(this.errors.keys().next().value!);
     }
     this.invalidate({ events: true, sessionIds: [record.command.sessionId] });
   }
-  clear() { this.queue.clear(); this.feedback.clear(); this.reading.clear(); this.images.clear(); this.targets.clear(); this.inventory = undefined; }
+  clear() { this.queue.clear(); this.errors.clear(); this.reading.clear(); this.images.clear(); this.targets.clear(); this.inventory = undefined; }
 }
