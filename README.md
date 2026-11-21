@@ -162,8 +162,13 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   removed. Each tab saves its own search, filters, order, sizes and collapsed
   groups; inactive tabs release their readers and subscriptions. Existing saved
   settings migrate to Projects, or a separate Saved view for non-project layouts.
+  The canvas uses an adaptive reading grid: small project groups share a row,
+  while larger groups and manually widened panels reserve more columns. Default
+  panels fill their column rather than leaving a narrow fixed-width chat in a
+  wide viewport. Messages and pending requests never resize or reorder panels.
   **Board options** controls grouping, filtering and display settings for the
-  current tab. It offers grid, list and horizontal status-column layouts, grouped by
+  current tab, including layout choices previously shown as toolbar shortcuts.
+  It offers grid, list and horizontal status-column layouts, grouped by
   project, machine or across all sessions. Optional status groups follow Running,
   Needs input, Unread, Waiting, Idle and Offline automatically; dragging never
   changes a session's runtime state. Filter by text, status or stars, and sort by
@@ -175,7 +180,7 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   history without resending messages. Project expansion choices survive refresh.
   Collapse projects, status groups or individual cards; **Restore all cards**
   expands them without starting or resuming any session. Expand a card for more
-  space from its corner menu, adjust the default card width/history height, or drag
+  space from its corner menu, adjust the preferred column width/panel height, or drag
   each panel's right/bottom edge independently (keyboard Left/Right or Up/Down;
   Enter resets, Escape cancels a drag). **Reset card size** restores its defaults.
   Resize grips and the corner menu appear on hover or keyboard focus; touch
@@ -185,13 +190,18 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   the live tail. Clicking an unread panel marks that reply read without leaving
   the board; new replies become unread again. Star and collapse sit directly
   beside the title; **Refresh history** is in the corner menu and only rereads
-  that conversation. Compact text and controls leave the header and message area
+  that conversation. Model, machine and update time are in that menu rather than
+  repeated beneath every title. Compact text and controls leave the header and message area
   free of refresh or Latest buttons.
   Full-message loading status sits beside the timestamp without adding a row.
   The single-line input sends to that exact session and generation on Enter;
   drafts stay separate. Native slash commands and attachments use the session page.
   Pending ask-user forms, questions and one-shot permission requests use the same
-  interaction component as session chat, directly inside each panel. Answers
+  interaction component as session chat in a bounded bottom region. They share
+  the panel's existing height with history instead of pushing other panels down.
+  **Expand pending input** gives a complex request the panel's content area;
+  **Restore conversation history** brings history back without clearing answers.
+  The ordinary message input stays single-line and retains its separate draft. Answers
   target the exact session, generation and request fingerprint. Queued and
   uncertain response locks survive panel/tab switches; hidden panels stop reads,
   and reconnecting revalidates pending requests before enabling responses.

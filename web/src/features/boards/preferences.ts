@@ -35,7 +35,7 @@ export type BoardCardPreferences = z.infer<typeof cardSchema>;
 
 export function defaultBoardPreferences(): BoardPreferences {
   return { layout: "grid", grouping: "project", statusGroups: false, showEmptyGroups: false, sort: "manual", direction: "desc",
-    query: "", status: "all", starredOnly: false, cardWidth: 300, cardHeight: 180, collapsed: false,
+    query: "", status: "all", starredOnly: false, cardWidth: 400, cardHeight: 360, collapsed: false,
     projectsCollapsed: true, expandedProjects: [], collapsedGroups: [], cards: [], order: [] };
 }
 

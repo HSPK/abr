@@ -9,6 +9,7 @@ import { boardGroupCollapsed, moveBoardCard, toggleBoardGroup, updateBoardCard, 
 import { activeBoardTab, addBoardTab, removeBoardTab, boardTabPreferences } from "./tabs.ts";
 import { BoardToolbar } from "./toolbar.tsx";
 import { BoardPanel } from "./card.tsx";
+import { BOARD_GAP, boardGrid, boardSectionColumns } from "./layout.ts";
 import "./style.css";
 
 export function BoardsPage(props: { actions: () => ApplicationActions }) {
@@ -51,11 +52,14 @@ function BoardWorkspace(props: { actions: () => ApplicationActions }) {
 }
 
 function BoardContents(props: { actions: () => ApplicationActions; preferences: () => BoardPreferences; change(patch: Partial<BoardPreferences>): void }) {
+  let canvas!: HTMLDivElement;
+  const [available, setAvailable] = createSignal(400);
   const [visible, setVisible] = createSignal(!document.hidden);
   const [announcement, setAnnouncement] = createSignal("");
   const [groups, setGroups] = createStore<ReturnType<typeof boardSections>>([]);
   const preferences = props.preferences;
   const cards = createMemo(() => new Map(preferences().cards));
+  const grid = createMemo(() => boardGrid(available(), preferences().cardWidth));
   const collapsed = createMemo(() => new Set(preferences().collapsedGroups));
   const manual = () => preferences().sort === "manual" && view.boards.sessions.length <= 2048;
   let dragging: string | null = null;
@@ -82,26 +86,33 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
     if (target) reorder(id, target.id, direction === 1);
   }
   onMount(() => {
+    const measure = () => { if (canvas.clientWidth) setAvailable(canvas.clientWidth); };
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas); measure();
     const visibility = () => setVisible(!document.hidden);
     document.addEventListener("visibilitychange", visibility);
-    onCleanup(() => document.removeEventListener("visibilitychange", visibility));
+    onCleanup(() => { observer.disconnect(); document.removeEventListener("visibilitychange", visibility); });
   });
-  return <div class="board-contents" style={{ "--board-card-width": `${preferences().cardWidth}px` }}>
+  return <div class="board-contents" style={{ "--board-card-width": `${grid().cardWidth}px`, "--board-gap": `${BOARD_GAP}px` }}>
     <p class="visually-hidden" aria-live="polite" aria-atomic="true">{announcement()}</p>
     <Show when={preferences().sort === "manual" && !manual()}><p role="status">Manual ordering is available for boards with up to 2,048 sessions. Use name, updated or starred sorting.</p></Show>
+    <div ref={canvas} class="board-sections" style={{ "--board-columns": grid().columns }}>
     <Show when={groups.length} fallback={<p class="empty-copy">{view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."}</p>}>
       <For each={groups}>{group =>
-        <section class="board-section" aria-label={group.machine ? `${group.machine} / ${group.label}` : group.label} data-project-id={group.id}>
+        <section class="board-section" aria-label={group.machine ? `${group.machine} / ${group.label}` : group.label} data-project-id={group.id}
+          data-collapsed={groupCollapsed(group.id)}
+          style={{ "grid-column": `span ${boardSectionColumns(group, grid(), cards(), preferences().layout, groupCollapsed(group.id))}` }}>
           <header class="board-section-heading">
             <h2><Button class="board-group-toggle" aria-label={`Toggle group ${group.label}`} aria-expanded={!groupCollapsed(group.id)}
-              onClick={() => toggleGroup(group.id)}><Icon name="chevron" /><span><Show when={group.machine}>{group.machine} / </Show>{group.label}</span>
+              title={group.path || group.label}
+              onClick={() => toggleGroup(group.id)}><Icon name="chevron" /><span class="board-project-name">{group.label}</span>
               <span class="field-help">{group.count}</span></Button></h2>
-            <Show when={group.path}><span class="field-help" title={group.path}>{group.path}</span></Show>
+            <Show when={group.machine}><span class="board-project-machine" title={group.machine}>{group.machine}</span></Show>
           </header>
           <Show when={!groupCollapsed(group.id)}><div class="board-lanes" data-layout={preferences().layout}>
             <For each={group.lanes}>{lane =>
               <section class="board-lane" aria-label={lane.label} data-state={lane.state ?? "all"}
-                style={{ "--board-lane-width": `${Math.max(preferences().cardWidth, ...lane.sessions.map(session => cards().get(session.id)?.width ?? 0))}px` }}
+                style={{ "--board-lane-width": `${Math.max(grid().cardWidth, ...lane.sessions.map(session => cards().get(session.id)?.width ?? 0))}px` }}
                 data-collapsed={collapsed().has(lane.id)}>
                 <Show when={lane.state}><h3><Button class="board-group-toggle" aria-label={`Toggle ${lane.label} group`}
                   aria-expanded={!collapsed().has(lane.id)} onClick={() => toggle(lane.id)}><Icon name="chevron" />
@@ -110,7 +121,7 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
                   <For each={lane.sessions}>{(session, index) =>
                     <BoardPanel session={session} actions={props.actions} active={visible()}
                       card={cards().get(session.id) ?? {}} collapsed={cards().get(session.id)?.collapsed ?? preferences().collapsed}
-                      height={preferences().cardHeight} width={preferences().cardWidth} manual={manual()} first={index() === 0} last={index() === lane.sessions.length - 1}
+                      height={preferences().cardHeight} width={grid().cardWidth} manual={manual()} first={index() === 0} last={index() === lane.sessions.length - 1}
                       change={patch => change({ cards: updateBoardCard(preferences().cards, session.id, patch) })}
                       move={direction => move(lane, session.id, direction)} beginDrag={event => {
                         if (!manual() || !event.dataTransfer) { event.preventDefault(); return; }
@@ -134,5 +145,6 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
         </section>
       }</For>
     </Show>
+    </div>
   </div>;
 }

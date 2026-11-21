@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { Button, Icon } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { boardStates, boardStateLabels, type BoardPreferences } from "./preferences.ts";
@@ -17,13 +17,6 @@ export function BoardToolbar(props: {
         <Icon name="search" /><input type="search" placeholder="Search…" value={p().query} maxLength={512}
           onInput={event => props.change({ query: event.currentTarget.value })} /></label>
     <BoardTabBar workspace={props.workspace} add={props.addTab} rename={props.renameTab} remove={props.removeTab} />
-    <div class="board-layout-switch" role="group" aria-label="Board layout shortcuts">
-      <For each={[{ value: "grid", label: "Grid view", icon: "grid" }, { value: "list", label: "List view", icon: "menu" },
-        { value: "columns", label: "Status columns view", icon: "sidebar" }] as const}>{item =>
-        <Button class="button icon-button" aria-label={item.label} title={item.label} aria-pressed={p().layout === item.value}
-          onClick={() => props.change({ layout: item.value })}><Icon name={item.icon} /></Button>
-      }</For>
-    </div>
     <BoardPopover label="Board options" icon="settings" active={p().status !== "all" || p().starredOnly}>
     <div class="board-option-fields">
       <span>Layout</span>
@@ -63,9 +56,9 @@ export function BoardToolbar(props: {
       </Show>
     </div>
     <div class="board-display-controls" role="group" aria-label="Board display">
-      <label>Default width <input type="range" min="260" max="600" step="20" value={p().cardWidth}
+      <label>Column width <input type="range" min="360" max="600" step="20" value={Math.max(360, p().cardWidth)}
         aria-label="Card width" onInput={event => props.change({ cardWidth: event.currentTarget.valueAsNumber })} /><output>{p().cardWidth}px</output></label>
-      <label>History height <input type="range" min="100" max="640" step="20" value={p().cardHeight}
+      <label>Panel height <input type="range" min="100" max="640" step="20" value={p().cardHeight}
         aria-label="Default conversation height" onInput={event => props.change({ cardHeight: event.currentTarget.valueAsNumber })} /><output>{p().cardHeight}px</output></label>
     </div>
     <div class="board-option-actions">

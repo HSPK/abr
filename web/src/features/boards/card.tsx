@@ -64,7 +64,13 @@ export function BoardPanel(props: {
       <Button class="button icon-button board-collapse" aria-label={props.collapsed ? "Restore card" : "Collapse card"}
         title={props.collapsed ? "Restore card" : "Collapse card"} aria-expanded={!props.collapsed} aria-controls={previewId}
         onClick={() => props.change({ collapsed: !props.collapsed })}><Icon name="chevron" /></Button>
+      <span class="board-panel-meta" title={props.session.status}>{props.session.status}</span>
       <BoardPopover label="Card actions" icon="more" dismissOnAction>
+        <dl class="board-session-details">
+          <dt>Machine</dt><dd>{props.session.machineName}</dd>
+          <Show when={props.session.model}><dt>Model</dt><dd>{props.session.model}</dd></Show>
+          <dt>Updated</dt><dd><time dateTime={props.session.updatedAt}>{new Date(props.session.updatedAt).toLocaleString()}</time></dd>
+        </dl>
         <div class="board-option-actions">
           <Button class="button" onClick={() => props.actions().selectSession(props.session.id)}>Open session</Button>
           <Button class="button" disabled={!historyControls()?.available || historyControls()?.reading}
@@ -78,8 +84,6 @@ export function BoardPanel(props: {
         </div>
       </BoardPopover>
     </header>
-    <div class="board-panel-meta"><span>{props.session.status}</span><span title={props.session.model}>{props.session.model}</span>
-      <time dateTime={props.session.updatedAt} title={new Date(props.session.updatedAt).toLocaleString()}>{new Date(props.session.updatedAt).toLocaleDateString()}</time></div>
     <div id={previewId} hidden={props.collapsed}>
       <Show when={visible() && !props.collapsed && props.active}
         fallback={<div class="board-conversation-placeholder" style={{ height: `${height() + 38}px` }} />}>

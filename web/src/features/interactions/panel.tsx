@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js";
 import type { InteractionField, InteractionResponse, PendingInteraction } from "../../../../src/interaction-protocol.ts";
 import { Button } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
@@ -12,6 +12,8 @@ function own<T>(record: Record<string, T>, key: string): T | undefined {
 }
 export interface InteractionPanelProps {
   view?: InteractionView;
+  headingActions?: JSX.Element;
+  onVisibilityChange?: (visible: boolean) => void;
   respond: (request: PendingInteraction, response: InteractionResponse) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -112,6 +114,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
   }));
   const visible = () => Boolean(interactionView.sessionId &&
     (requests().length || interactionView.waiting && (!interactionView.supported || interactionView.error || refreshError())));
+  createEffect(() => props.onVisibilityChange?.(visible()));
   const disabled = (request: PendingInteraction) => !interactionView.enabled || !interactionView.authoritative ||
     !request.canRespond || interactionLocked(request, interactionView) || unsupported(request);
   const feedback = () => {
@@ -168,6 +171,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
       aria-busy={feedback()?.status === "sending" || feedback()?.status === "queued"}>
       <header class="interaction-heading">
         <h2 id={`${id}-heading`}>{selected()?.title || "Information requested"}</h2>
+        {props.headingActions}
         <Show when={interactionView.error || refreshError()}>
             <Button type="button" class="button compact" disabled={!interactionView.enabled || interactionView.loading}
               aria-label="Retry pending requests" onClick={() => void refresh()}>Retry</Button>

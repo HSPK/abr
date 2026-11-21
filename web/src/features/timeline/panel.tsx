@@ -39,6 +39,8 @@ export function SessionConversation(props: {
   const [reading, setReading] = createSignal(false);
   const [sourceIssue, setSourceIssue] = createSignal("");
   const [readError, setReadError] = createSignal("");
+  const [pendingInput, setPendingInput] = createSignal(false);
+  const [inputExpanded, setInputExpanded] = createSignal(false);
   const interactions = new InteractionController({
     state: createInteractionState(),
     request: (path, options) => options?.method === "POST" ? props.services.context.request(path, options) : props.services.queue.read(path, options),
@@ -59,6 +61,7 @@ export function SessionConversation(props: {
       : issue() || "";
   const notice = () => availability() === "offline" ? "Machine offline"
     : availability() === "unavailable" || issue() ? "History unavailable" : "";
+  createEffect(on(() => [pendingInput(), generation()] as const, () => setInputExpanded(false)));
   function updateHistoryState() {
     if (!timeline || disposed) return;
     setHasHistory(timeline.list.items.length > 0);
@@ -193,8 +196,9 @@ export function SessionConversation(props: {
     catch (error) { if (!disposed) setError(error instanceof Error ? error.message : failureMessage(error)); }
     finally { if (!disposed) { setSending(false); invalidate(); } }
   }
-  return <div ref={root} class="session-conversation">
-    <div class="panel-history" style={{ height: `${props.height}px` }}>
+  return <div ref={root} class="session-conversation" style={{ height: `${props.height + 38}px` }}
+    data-pending-input={pendingInput()} data-input-expanded={inputExpanded()}>
+    <div class="panel-history" inert={inputExpanded()}>
       <Show when={hasHistory() && notice()}><span class="panel-history-notice" role="status" title={issue() || notice()}>{notice()}</span></Show>
       <div data-timeline="events" class="events" role="log" aria-live="off" aria-label={`Conversation for ${props.title}`} tabIndex={0}>
         <div data-timeline="history-empty" class="panel-native-empty" />
@@ -206,8 +210,14 @@ export function SessionConversation(props: {
         </div>
       </div></Show>
     </div>
+    <div class="panel-interaction-region">
     <Show when={subscriptionError() || error() || commandError()}><p class="panel-feedback" role="status">{subscriptionError() || error() || commandError()}</p></Show>
-    <InteractionPanel view={interactions.view} respond={(request, response) => interactions.respond(request, response)} refresh={() => interactions.refresh()} />
+    <InteractionPanel view={interactions.view} respond={(request, response) => interactions.respond(request, response)} refresh={() => interactions.refresh()}
+      onVisibilityChange={setPendingInput} headingActions={
+        <Button type="button" class="button icon-button panel-input-expand" aria-label={inputExpanded() ? "Restore conversation history" : "Expand pending input"}
+          title={inputExpanded() ? "Restore conversation history" : "Expand pending input"} aria-expanded={inputExpanded()}
+          onClick={() => setInputExpanded(value => !value)}><Icon name={inputExpanded() ? "chevron" : "sidebar"} /></Button>
+      } />
     <form class="panel-composer" aria-label={`Message ${props.title}`} onSubmit={submit}>
       <input type="text" aria-label={`Message ${props.title}`} value={draft()} maxLength={65536} autocomplete="off"
         placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || sending()}
@@ -221,6 +231,7 @@ export function SessionConversation(props: {
         }} />
       <Button type="submit" class="button icon-button" aria-label="Send message" title="Send message" disabled={!ready() || !draft().trim()}><Icon name="arrow" /></Button>
     </form>
+    </div>
     <div hidden>
       <span data-timeline="history-loading" hidden><span /></span>
       <span data-timeline="history-syncing" hidden />
