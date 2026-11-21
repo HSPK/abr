@@ -6,6 +6,8 @@ import type { TimelineController } from "../features/timeline/controller.ts";
 import { view, setView } from "./state.ts";
 import { PageStateStorage, type SavedPageState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
+import { defaultBoardPreferences } from "../features/boards/preferences.ts";
+import { reconcile } from "solid-js/store";
 
 interface PageStateOptions {
   state: RuntimeState;
@@ -59,6 +61,7 @@ export class PageState {
     this.scope = scope;
     this.ready = false;
     this.saved = this.storage.read(scope);
+    setView("boards", "preferences", reconcile(this.saved?.boardPreferences ?? defaultBoardPreferences()));
     this.options.state.readResponses = new Map(this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.saved?.manualUnread ?? []);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
@@ -185,6 +188,7 @@ export class PageState {
       completionNotices: state.completionNotices,
       sessionPanel: view.sessionPanel, sessionPanelWidth: view.sessionPanelWidth,
       page: state.page, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
+      boardPreferences: view.boards.preferences,
       machinePinned: view.machinePinned,
       machinePanelWidth: view.machinePanelWidth,
       filtersOpen: layout.filtersOpen, collapsedProjects: [...view.collapsedProjects],

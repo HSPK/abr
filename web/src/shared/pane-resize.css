@@ -3,3 +3,4 @@
 .pane-resize:hover::after, .pane-resize:focus-visible::after, .pane-resizing .pane-resize::after { background: var(--muted); }
 .pane-resizing, .pane-resizing * { cursor: col-resize !important; user-select: none !important; }
 .pane-resizing iframe { pointer-events: none; }
+.pane-resizing-y, .pane-resizing-y * { cursor: row-resize !important; }

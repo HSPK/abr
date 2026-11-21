@@ -11,7 +11,7 @@ export interface GlobalCommandResult { name: string; description: string; usage:
 
 export interface ApplicationActions {
   messageControls: import("../features/messages/controller.ts").MessageControls;
-  boardPreviews: import("../features/boards/previews.ts").BoardPreviews;
+  panels: import("../features/timeline/panel-services.ts").PanelServices;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
   refreshModels(): Promise<void>;

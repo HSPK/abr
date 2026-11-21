@@ -1,0 +1,27 @@
+.session-conversation { min-width: 0; border-top: 1px solid var(--line); }
+.panel-feedback { padding: 6px 12px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.panel-history { display: flex; position: relative; min-width: 0; min-height: 100px; }
+.panel-native-empty { display: none; }
+.panel-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px 32px; text-align: center; color: var(--muted); font-size: 12px; overflow: auto; }
+.panel-empty > div { max-width: 360px; min-width: 0; overflow-wrap: anywhere; }
+.panel-empty-title { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.panel-empty p { margin: 6px 0 0; font-size: 11px; line-height: 1.5; }
+.panel-empty .button { margin-top: 8px; }
+.panel-history-notice { position: absolute; left: 8px; top: 4px; max-width: calc(100% - 52px); z-index: 1; padding: 3px 6px; border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.panel-history .events { --message-edge: 10px; --message-inset-start: 34px; --message-inset-end: 10px; --message-avatar-size: 16px; font-size: 12px; scrollbar-width: thin; background: var(--panel); }
+.panel-history .events::-webkit-scrollbar { display: block; width: 5px; }
+.panel-history .event, .panel-history .speaker-row { column-gap: 8px; row-gap: 4px; padding-block: 10px 6px; }
+.panel-history .speaker-row { padding-bottom: 0; }
+.panel-history .event.continuation { padding-top: 0; }
+.panel-history .sender-line { flex-wrap: wrap; }
+.panel-history .event-label, .panel-history .markdown { font-size: 12px; }
+.panel-history .markdown, .panel-history .event-content { line-height: 1.55; }
+.panel-history .copilot-avatar-icon { width: 16px; height: 16px; }
+.panel-history .event time, .panel-history .speaker-row time { font-size: 10px; }
+.panel-history .markdown :is(h1, h2, h3, h4, h5, h6) { margin-top: 10px; font-size: 1em; }
+.panel-history .markdown h1 { font-size: 1.33em; }
+.panel-history .markdown h2 { font-size: 1.17em; }
+.panel-history .markdown code, .panel-history .markdown table, .panel-history .code-block pre { font-size: 11px; }
+.panel-composer { display: flex; align-items: center; gap: 4px; margin: 0; padding: 4px 8px; border-top: 1px solid var(--line); }
+.panel-composer input { flex: 1; min-width: 0; min-height: 28px; padding: 4px; border: 0; font-size: 12px; }
+.panel-composer input:focus-visible { background: transparent; }

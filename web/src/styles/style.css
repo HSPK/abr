@@ -520,9 +520,9 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
   .tool-dialog-find { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px); }
   .tool-dialog-find .tool-find-input { grid-column: 1 / -1; }
   .tool-dialog-find .tool-find-count { grid-column: 1; grid-row: 2; text-align: left; }
-  .tool-dialog-find #tool-find-previous { grid-column: 2; grid-row: 2; }
-  .tool-dialog-find #tool-find-next { grid-column: 3; grid-row: 2; }
-  .tool-dialog-find #tool-find-close { grid-column: 4; grid-row: 2; }
+  .tool-dialog-find .tool-find-previous { grid-column: 2; grid-row: 2; }
+  .tool-dialog-find .tool-find-next { grid-column: 3; grid-row: 2; }
+  .tool-dialog-find .tool-find-close { grid-column: 4; grid-row: 2; }
 }
 @media (max-height: 640px) {
   .auth-screen { justify-content: flex-start; }

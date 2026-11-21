@@ -1,0 +1,221 @@
+import { Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
+import { Button, Icon } from "../../components/index.tsx";
+import { view } from "../../app/state.ts";
+import { failureMessage, RequestFailure } from "../../shared/request.ts";
+import { cancelled } from "./history-validation.ts";
+import { createRenderer } from "./renderer.tsx";
+import { TimelineController } from "./controller.ts";
+import type { PanelServices } from "./panel-services.ts";
+import type { TimelineUI } from "./types.ts";
+import type { Session } from "../../domain/model.ts";
+import "./panel.css";
+
+export interface PanelHistoryControls {
+  refresh(): void;
+  reading: boolean;
+  available: boolean;
+}
+
+export function SessionConversation(props: {
+  sessionId: string; title: string; height: number; active: boolean; services: PanelServices;
+  onControls?(controls: PanelHistoryControls | undefined): void;
+}) {
+  let root!: HTMLDivElement, timeline: TimelineController | undefined;
+  const id = createUniqueId();
+  const [session, setSession] = createSignal<Session>();
+  const generation = createMemo(() => session()?.generation);
+  const [draft, setDraft] = createSignal("");
+  const [error, setError] = createSignal("");
+  const [subscriptionError, setSubscriptionError] = createSignal("");
+  const [feedback, setFeedback] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  const [connected, setConnected] = createSignal(false);
+  const [availability, setAvailability] = createSignal<"ready" | "offline" | "unavailable">("unavailable");
+  const [live, setLive] = createSignal(false);
+  const [hasHistory, setHasHistory] = createSignal(false);
+  const [booted, setBooted] = createSignal(false);
+  const [reading, setReading] = createSignal(false);
+  const [sourceIssue, setSourceIssue] = createSignal("");
+  const [readError, setReadError] = createSignal("");
+  let composing = false, disposed = false, queued = false, running = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let subscribe: (() => void) | undefined;
+  const ready = () => props.active && connected() && session()?.connected && session()?.capabilities.prompt && !sending();
+  const issue = () => readError() || sourceIssue();
+  const busy = () => availability() === "ready" && reading() && !issue();
+  const emptyTitle = () => availability() === "offline" ? "Machine offline"
+    : availability() === "unavailable" || issue() ? "History unavailable"
+      : !booted() ? "Loading history…" : "No messages yet";
+  const emptyDetail = () => availability() === "offline" ? "History will load after reconnecting."
+    : availability() === "unavailable" ? "This session does not provide readable history."
+      : issue() || "";
+  const notice = () => availability() === "offline" ? "Machine offline"
+    : availability() === "unavailable" || issue() ? "History unavailable" : "";
+  function updateHistoryState() {
+    if (!timeline || disposed) return;
+    setHasHistory(timeline.list.items.length > 0);
+    setBooted(timeline.booted);
+    setReading(timeline.busy || timeline.filling || timeline.pendingDetails.size > 0);
+    setSourceIssue(timeline.sourceUnavailable ? timeline.ui["history-source-message"].textContent ?? "" : "");
+    timeline.ui.events.setAttribute("aria-busy", String(busy()));
+    props.onControls?.({ refresh: retry, reading: reading(), available: availability() === "ready" });
+  }
+  function schedule(delay = 40) {
+    if (disposed || running || timer || !props.active || availability() !== "ready") return;
+    timer = setTimeout(() => { timer = undefined; void sync(); }, delay);
+  }
+  function invalidate(read = true) {
+    if (disposed) return;
+    const wasAvailable = availability() === "ready", wasLive = live();
+    const next = props.services.session(props.sessionId);
+    if (next && timeline && timeline.session?.generation !== next.generation) timeline.select(next);
+    setSession(next);
+    setConnected(props.services.connected(props.sessionId));
+    setAvailability(props.services.historyAvailability(props.sessionId));
+    setLive(props.services.live());
+    if (next) { setDraft(props.services.draft(next)); setFeedback(props.services.status(next)); }
+    if (!read && next && timeline) timeline.session = { ...next };
+    timeline?.schedulePaint();
+    updateHistoryState();
+    if (!read) return;
+    queued = true;
+    if (!wasAvailable && availability() === "ready" || !wasLive && live()) { clearTimeout(timer); timer = undefined; }
+    if (availability() !== "ready") { clearTimeout(timer); timer = undefined; return; }
+    schedule();
+  }
+  async function sync() {
+    const current = session();
+    if (!timeline || disposed || running || !props.active || availability() !== "ready" || !current?.capabilities.read) return;
+    running = true; queued = false;
+    try {
+      await timeline.sync(current);
+      if (disposed) return;
+      failures = 0; setReadError("");
+      queued ||= Boolean(timeline.moreSync);
+    } catch (error) {
+      if (disposed || cancelled(error)) return;
+      if (error instanceof RequestFailure && error.kind === "auth") props.services.context.disconnect(failureMessage(error));
+      else if (!timeline.handleSourceError(error)) {
+        console.warn("[abr panel history]", error);
+        setReadError("History could not be read. Retrying automatically; nothing was resent.");
+        failures++;
+        queued = true;
+      }
+    } finally {
+      running = false;
+      updateHistoryState();
+      if (queued) schedule(failures ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : 40);
+      else if (!live() || subscriptionError()) schedule(5000);
+    }
+  }
+  function retry() {
+    clearTimeout(timer); timer = undefined;
+    subscribe?.(); timeline?.retrySource(); setReadError(""); failures = 0; invalidate();
+  }
+  onMount(() => {
+    const ui = new Proxy({} as TimelineUI, { get: (_target, key) => {
+      const element = root.querySelector(`[data-timeline="${String(key)}"]`);
+      if (!element) throw new Error(`Missing panel timeline element: ${String(key)}`);
+      return element;
+    } });
+    const services = props.services;
+    const renderer = createRenderer(() => "", services.context.notify, {
+      idPrefix: id, root, running: () => connected() && session()?.connected === true && session()?.activity === "running",
+      localLink: (sessionId, href) => {
+        const current = generation();
+        return current && props.sessionId === sessionId ? `/local-report?${new URLSearchParams({ session: sessionId, generation: current, href, origin: location.origin })}` : null;
+      },
+      readImage: (entry, image, signal) => services.images.read(entry, image, timeline?.historyEpoch ?? null, signal),
+      onToolOpen: (item, force) => timeline?.openTool(item, force),
+      onToolRead: (item, force) => timeline?.openTool(item, force, true),
+      onToolClose: () => timeline?.closeTool(), onMessageRetry: item => timeline?.loadMessage(item),
+    });
+    timeline = new TimelineController({
+      ui, request: services.queue.read, render: renderer, navigation: false, outbox: services.context.outbox,
+      notify: services.context.notify, onHistoryReset: invalidate,
+      onChange: updateHistoryState, onLoadingChange: updateHistoryState,
+      onError: (error, options) => {
+        if (disposed || cancelled(error)) return;
+        if (error instanceof RequestFailure && error.kind === "auth") services.context.disconnect(failureMessage(error));
+        else if (!timeline?.handleSourceError(error) && !options?.handledLocally) {
+          setReadError("History could not be read. Retry; nothing was resent.");
+          updateHistoryState();
+        }
+      },
+    });
+    const current = services.session(props.sessionId);
+    if (current) { timeline.select(current, false); services.restore(props.sessionId, timeline); }
+    let unwatch: (() => void) | undefined;
+    subscribe = () => {
+      if (unwatch) return;
+      try { unwatch = services.watch(props.sessionId, invalidate); setSubscriptionError(""); }
+      catch (error) { setSubscriptionError(error instanceof Error ? error.message : "Live history subscription failed."); }
+    };
+    subscribe();
+    invalidate();
+    onCleanup(() => {
+      disposed = true; clearTimeout(timer); unwatch?.();
+      props.onControls?.(undefined);
+      if (timeline) { services.remember(props.sessionId, timeline); timeline.dispose(); }
+      renderer.dispose();
+    });
+  });
+  createEffect(on(() => [props.active, view.connection.connected] as const, ([active]) => {
+    if (!timeline) return;
+    timeline.setVisible(active);
+    if (active) invalidate();
+    else { clearTimeout(timer); timer = undefined; timeline.contextController.abort(); timeline.contextController = new AbortController(); }
+  }));
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (composing || sending() || !timeline) return;
+    const current = session(), text = draft();
+    if (!current || !ready() || !text.trim()) return;
+    const target = { id: current.id, generation: current.generation };
+    setSending(true); setError(""); setFeedback("");
+    try { await props.services.context.submit(target, text, timeline); }
+    catch (error) { if (!disposed) setError(error instanceof Error ? error.message : failureMessage(error)); }
+    finally { if (!disposed) { setSending(false); invalidate(); } }
+  }
+  return <div ref={root} class="session-conversation">
+    <div class="panel-history" style={{ height: `${props.height}px` }}>
+      <Show when={hasHistory() && notice()}><span class="panel-history-notice" role="status" title={issue() || notice()}>{notice()}</span></Show>
+      <div data-timeline="events" class="events" role="log" aria-live="off" aria-label={`Conversation for ${props.title}`} tabIndex={0}>
+        <div data-timeline="history-empty" class="panel-native-empty" />
+      </div>
+      <Show when={!hasHistory()}><div class="panel-empty" role="status">
+        <div><span class="panel-empty-title"><Show when={busy()}><span class="history-syncing" aria-hidden="true" /></Show>{emptyTitle()}</span>
+          <Show when={emptyDetail()}><p>{emptyDetail()}</p></Show>
+          <Show when={availability() === "ready" && issue()}><Button class="button compact" onClick={retry} disabled={reading()}>Retry history</Button></Show>
+        </div>
+      </div></Show>
+    </div>
+    <Show when={subscriptionError() || error() || feedback()}><p class="panel-feedback" role="status">{subscriptionError() || error() || feedback()}</p></Show>
+    <form class="panel-composer" aria-label={`Message ${props.title}`} onSubmit={submit}>
+      <input type="text" aria-label={`Message ${props.title}`} value={draft()} maxLength={65536} autocomplete="off"
+        placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || sending()}
+        onInput={event => {
+          const current = session(); if (!current) return;
+          setDraft(event.currentTarget.value); props.services.writeDraft(current, draft()); setError("");
+        }}
+        onCompositionStart={() => { composing = true; }} onCompositionEnd={() => { composing = false; }}
+        onKeyDown={event => {
+          if (event.key === "Enter" && (composing || event.isComposing || event.keyCode === 229 || event.repeat)) event.preventDefault();
+        }} />
+      <Button type="submit" class="button icon-button" aria-label="Send message" title="Send message" disabled={!ready() || !draft().trim()}><Icon name="arrow" /></Button>
+    </form>
+    <div hidden>
+      <span data-timeline="history-loading" hidden><span /></span>
+      <span data-timeline="history-syncing" hidden />
+      <button data-timeline="history-status-retry" hidden />
+      <div data-timeline="history-source-notice" hidden><span data-timeline="history-source-message" /><button data-timeline="history-source-retry" /></div>
+      <span data-timeline="history-footer"><span data-timeline="history-progress" /></span>
+      <div data-timeline="user-message-rail"><div data-timeline="user-overview" />
+        <div data-timeline="user-index-panel"><input data-timeline="user-index-search" /><button data-timeline="user-index-close" />
+          <div data-timeline="user-message-markers"><span data-timeline="user-index-empty" /></div></div></div>
+      <div data-timeline="user-message-preview"><time data-timeline="user-preview-time" /><span data-timeline="user-preview-text" /></div>
+      <button data-timeline="workspace-menu-toggle" />
+    </div>
+  </div>;
+}

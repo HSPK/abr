@@ -372,6 +372,30 @@ test("history timeouts and concurrency limits release waiters without caching re
   releases.forEach((release) => release());
 });
 
+test("one panel generation change preserves in-flight coalescing for other native histories", async context => {
+  const home = await directory();
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home, historyTimeoutMs: 2000 });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const a = target("machine", "a"), b = target("machine", "b"), base = origin(service.server);
+  const owner = await peer(context, base, [a, b]);
+  await until(() => Boolean(service.store.getSession(b.id)));
+  const first = get(base, a), other = get(base, b);
+  await until(() => requests(owner.messages).length === 2);
+  owner.socket.send(JSON.stringify({ type: "session", session: { ...a, generation: "next" } }));
+  const stale = await first;
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json() as { code: string }).code, "history_changed");
+  const duplicate = get(base, b);
+  await delay(50);
+  assert.equal(requests(owner.messages).filter(request => request.sessionId === b.id).length, 1);
+  const request = requests(owner.messages).find(request => request.sessionId === b.id)!;
+  reply(owner.socket, request);
+  for (const response of await Promise.all([other, duplicate])) {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { historyEpoch: string }).historyEpoch, "native-epoch");
+  }
+});
+
 test("history trust boundary rejects oversized, malformed, wrong-target and mismatched-epoch replies", () => {
   const session = target(), query: HistoryQuery = { operation: "history", options: {} };
   const event = { sequence: 1, event: {

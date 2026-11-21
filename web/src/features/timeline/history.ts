@@ -36,6 +36,7 @@ export function updateLoading(this: TimelineController) {
   text.textContent = this.cached ? "" : status.dataset.edge === "older" ? "Loading earlier messages…" : "Loading conversation…";
   status.hidden = this.cached || !this.visible || !waiting || !this.list.items.length;
   this.ui["history-syncing"].hidden = !syncing || !status.hidden;
+  this.onLoadingChange?.();
 }
 
 export async function sync(this: TimelineController, session: Session, externalSignal?: AbortSignal) {

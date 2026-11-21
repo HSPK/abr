@@ -1,6 +1,7 @@
-import { createStore, reconcile } from "solid-js/store";
+import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { BoardSession } from "../features/boards/model.ts";
+import { defaultBoardPreferences, type BoardPreferences } from "../features/boards/preferences.ts";
 
 export type WorkspacePage = "notifications" | "sessions" | "boards" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
@@ -123,7 +124,7 @@ export interface UIState {
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
-  boards: { sessions: BoardSession[]; refresh: number };
+  boards: { sessions: BoardSession[]; refresh: number; preferences: BoardPreferences };
   machine: { rows: MachineRow[]; all: MachineRow[];
     total: number; online: number; matches: number; filtered: boolean; status: "all" | "online" | "offline" };
   dialogs: Record<string, boolean>;
@@ -164,14 +165,21 @@ function initialView(): UIState { return {
   controls: { models: [] },
   usage: null,
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all" },
-  boards: { sessions: [], refresh: 0 },
+  boards: { sessions: [], refresh: 0, preferences: defaultBoardPreferences() },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
   dialogs: {},
   toast: "",
 }; }
 export const [view, setView] = createStore<UIState>(initialView());
 const closeHandlers = new Map<string, () => void>();
-export function onDialogClose(id: string, handler: () => void) { closeHandlers.set(id, handler); }
+export function onDialogClose(id: string, handler: () => void) {
+  closeHandlers.set(id, handler);
+  return () => {
+    if (closeHandlers.get(id) !== handler) return;
+    closeHandlers.delete(id);
+    setView("dialogs", produce(dialogs => { delete dialogs[id]; }));
+  };
+}
 export function resetView() {
   setView(reconcile({ ...initialView(), theme: view.theme, compact: view.compact }));
 }

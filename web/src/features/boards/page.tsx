@@ -1,12 +1,12 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { view } from "../../app/state.ts";
+import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.tsx";
-import { sessionIndicator } from "../../domain/model.ts";
-import { cancelled } from "../timeline/history-validation.ts";
-import { boardGroups, previewKey, type BoardSession } from "./model.ts";
-import type { BoardPreview } from "./previews.ts";
+import { boardSections, type BoardLane } from "./model.ts";
+import { defaultBoardPreferences, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
+import { BoardToolbar } from "./toolbar.tsx";
+import { BoardPanel } from "./card.tsx";
 import "./style.css";
 
 export function BoardsPage(props: { actions: () => ApplicationActions }) {
@@ -17,98 +17,88 @@ export function BoardsPage(props: { actions: () => ApplicationActions }) {
 
 function BoardContents(props: { actions: () => ApplicationActions }) {
   const [visible, setVisible] = createSignal(!document.hidden);
-  const [tick, setTick] = createSignal(0);
-  const [groups, setGroups] = createStore<ReturnType<typeof boardGroups>>([]);
-  createEffect(() => setGroups(reconcile(boardGroups(view.boards.sessions), { key: "id" })));
+  const [announcement, setAnnouncement] = createSignal("");
+  const [groups, setGroups] = createStore<ReturnType<typeof boardSections>>([]);
+  const preferences = () => view.boards.preferences;
+  const cards = createMemo(() => new Map(preferences().cards));
+  const collapsed = createMemo(() => new Set(preferences().collapsedGroups));
+  const manual = () => preferences().sort === "manual" && view.boards.sessions.length <= 2048;
+  let dragging: string | null = null;
+  const change = (patch: Partial<BoardPreferences>) => {
+    setView("boards", "preferences", patch);
+    document.dispatchEvent(new Event("abr:page-state"));
+  };
+  const toggle = (id: string) => change({ collapsedGroups: toggleBoardGroup(preferences().collapsedGroups, id) });
+  createEffect(() => setGroups(reconcile(boardSections(view.boards.sessions, preferences()), { key: "id" })));
+  const laneFor = (id: string) => groups.flatMap(group => group.lanes).find(lane => lane.sessions.some(session => session.id === id));
+  const canDrop = (target: string) => dragging && dragging !== target && manual() &&
+    Boolean(laneFor(dragging)) && laneFor(dragging)?.id === laneFor(target)?.id;
+  function reorder(source: string, target: string, after = false) {
+    if (!manual() || !laneFor(source) || laneFor(source)?.id !== laneFor(target)?.id) return;
+    change({ order: moveBoardCard(preferences().order, view.boards.sessions.map(session => session.id), source, target, after) });
+    setAnnouncement(`Moved ${view.boards.sessions.find(session => session.id === source)?.title ?? "session"} ${after ? "after" : "before"} ${view.boards.sessions.find(session => session.id === target)?.title ?? "session"}.`);
+  }
+  function move(lane: BoardLane, id: string, direction: -1 | 1) {
+    const index = lane.sessions.findIndex(session => session.id === id);
+    const target = lane.sessions[index + direction];
+    if (target) reorder(id, target.id, direction === 1);
+  }
   onMount(() => {
     const visibility = () => setVisible(!document.hidden);
     document.addEventListener("visibilitychange", visibility);
-    const timer = setInterval(() => { if (!document.hidden) setTick(value => value + 1); }, 30_000);
-    onCleanup(() => { clearInterval(timer); document.removeEventListener("visibilitychange", visibility); });
+    onCleanup(() => document.removeEventListener("visibilitychange", visibility));
   });
-  return <>
-    <header class="boards-heading"><h1>Boards</h1><span class="field-help">{view.boards.sessions.length} sessions</span></header>
-    <Show when={groups.length} fallback={<p class="empty-copy">No sessions registered. Connect a machine and load the abr extension.</p>}>
+  return <div class="board-contents" style={{ "--board-card-width": `${preferences().cardWidth}px` }}>
+    <BoardToolbar preferences={preferences()} count={groups.reduce((sum, group) => sum + group.count, 0)} total={view.boards.sessions.length}
+      change={change} reset={() => { setView("boards", "preferences", reconcile(defaultBoardPreferences())); document.dispatchEvent(new Event("abr:page-state")); }}
+      collapse={value => change({ collapsed: value, cards: preferences().cards.map(([id, card]) => [id, { ...card, collapsed: value }]),
+        ...(!value ? { collapsedGroups: [] } : {}) })} />
+    <p class="visually-hidden" aria-live="polite" aria-atomic="true">{announcement()}</p>
+    <Show when={preferences().sort === "manual" && !manual()}><p role="status">Manual ordering is available for boards with up to 2,048 sessions. Use name, updated or starred sorting.</p></Show>
+    <Show when={groups.length} fallback={<p class="empty-copy">{view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."}</p>}>
       <For each={groups}>{group =>
-        <section class="board-section" aria-label={`${group.machine} / ${group.label}`} data-project-id={group.id}>
-          <header class="board-section-heading"><h2><span>{group.machine}</span><span aria-hidden="true"> / </span>{group.label}</h2>
-            <span class="field-help" title={group.path}>{group.path}</span></header>
-          <div class="board-grid"><For each={group.sessions}>{session =>
-            <BoardPanel session={session} actions={props.actions} active={visible() && view.connection.connected} tick={tick()} />
-          }</For></div>
+        <section class="board-section" aria-label={group.machine ? `${group.machine} / ${group.label}` : group.label} data-project-id={group.id}>
+          <header class="board-section-heading">
+            <h2><Button class="board-group-toggle" aria-label={`Toggle group ${group.label}`} aria-expanded={!collapsed().has(group.id)}
+              onClick={() => toggle(group.id)}><Icon name="chevron" /><span><Show when={group.machine}>{group.machine} / </Show>{group.label}</span>
+              <span class="field-help">{group.count}</span></Button></h2>
+            <Show when={group.path}><span class="field-help" title={group.path}>{group.path}</span></Show>
+          </header>
+          <div class="board-lanes" hidden={collapsed().has(group.id)} data-layout={preferences().layout}>
+            <For each={group.lanes}>{lane =>
+              <section class="board-lane" aria-label={lane.label} data-state={lane.state ?? "all"}
+                style={{ "--board-lane-width": `${Math.max(preferences().cardWidth, ...lane.sessions.map(session => cards().get(session.id)?.width ?? 0))}px` }}
+                data-collapsed={collapsed().has(lane.id)}>
+                <Show when={lane.state}><h3><Button class="board-group-toggle" aria-label={`Toggle ${lane.label} group`}
+                  aria-expanded={!collapsed().has(lane.id)} onClick={() => toggle(lane.id)}><Icon name="chevron" />
+                  <span>{lane.label}</span><span class="field-help">{lane.sessions.length}</span></Button></h3></Show>
+                <div class="board-grid" hidden={collapsed().has(lane.id)}>
+                  <For each={lane.sessions}>{(session, index) =>
+                    <BoardPanel session={session} actions={props.actions} active={visible() && !collapsed().has(group.id) && !collapsed().has(lane.id)}
+                      card={cards().get(session.id) ?? {}} collapsed={cards().get(session.id)?.collapsed ?? preferences().collapsed}
+                      height={preferences().cardHeight} width={preferences().cardWidth} manual={manual()} first={index() === 0} last={index() === lane.sessions.length - 1}
+                      change={patch => change({ cards: updateBoardCard(preferences().cards, session.id, patch) })}
+                      move={direction => move(lane, session.id, direction)} beginDrag={event => {
+                        if (!manual() || !event.dataTransfer) { event.preventDefault(); return; }
+                        dragging = session.id; event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", session.id);
+                      }} endDrag={() => { dragging = null; }} dragOver={event => {
+                        if (canDrop(session.id)) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; }
+                      }} drop={event => {
+                        if (!canDrop(session.id)) return;
+                        event.preventDefault();
+                        const rect = event.currentTarget instanceof HTMLElement ? event.currentTarget.getBoundingClientRect() : null;
+                        reorder(dragging!, session.id, Boolean(rect && event.clientY > rect.top + rect.height / 2));
+                        dragging = null;
+                      }} />
+                  }</For>
+                  <Show when={!lane.sessions.length}><p class="empty-copy">No sessions</p></Show>
+                </div>
+              </section>
+            }</For>
+          </div>
         </section>
       }</For>
     </Show>
-  </>;
-}
-
-function BoardPanel(props: { session: BoardSession; actions: () => ApplicationActions; active: boolean; tick: number }) {
-  let panel!: HTMLElement;
-  const [visible, setVisible] = createSignal(false);
-  const [retry, setRetry] = createSignal(0);
-  const [preview, setPreview] = createSignal<BoardPreview>();
-  const [error, setError] = createSignal("");
-  const [loading, setLoading] = createSignal(false);
-  const indicator = createMemo(() => sessionIndicator(props.session));
-  let binding = "";
-  let lastRetry = 0;
-  let lastRefresh = view.boards.refresh;
-  let wasActive = props.active;
-  let wasConnected = props.session.connected;
-  let wasMachineConnected = props.session.machineConnected;
-  let forceRead = false;
-  onMount(() => {
-    const observer = new IntersectionObserver(entries => setVisible(entries.some(entry => entry.isIntersecting)),
-      { root: document.getElementById("boards-page") });
-    observer.observe(panel);
-    onCleanup(() => observer.disconnect());
-  });
-  createEffect(() => {
-    previewKey(props.session);
-    const key = JSON.stringify([props.session.id, props.session.generation]);
-    forceRead ||= retry() !== lastRetry || view.boards.refresh !== lastRefresh ||
-      !wasActive && props.active || !wasConnected && props.session.connected || !wasMachineConnected && props.session.machineConnected;
-    lastRetry = retry();
-    lastRefresh = view.boards.refresh;
-    wasActive = props.active;
-    wasConnected = props.session.connected;
-    wasMachineConnected = props.session.machineConnected;
-    props.tick;
-    if (binding !== key) { binding = key; setPreview(undefined); setError(""); }
-    if (!props.active || !visible() || !props.session.readable || !props.session.machineConnected) { setLoading(false); return; }
-    const controller = new AbortController();
-    const session = { ...props.session };
-    setLoading(true);
-    setError("");
-    void props.actions().boardPreviews.read(session, controller.signal, forceRead).then(result => {
-      if (!controller.signal.aborted) { forceRead = false; setPreview(result); }
-    }).catch(error => {
-      if (!controller.signal.aborted && !cancelled(error)) setError("History preview unavailable. Retry or open the session.");
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    onCleanup(() => controller.abort());
-  });
-  return <article ref={panel} class="board-panel" data-session-id={props.session.id} aria-label={props.session.title}>
-    <header>
-      <Button class="board-open" onClick={() => props.actions().selectSession(props.session.id)} title={props.session.title}>
-        <span class="session-indicator" data-state={indicator().state} role="img" aria-label={indicator().label} />
-        <span>{props.session.title}</span>
-      </Button>
-      <Button class="button icon-button" aria-label={props.session.starred ? "Unstar session" : "Star session"}
-        aria-pressed={props.session.starred} onClick={() => void props.actions().toggleFavorite({ kind: "session", sessionId: props.session.id })}>
-        <Icon name="star" />
-      </Button>
-    </header>
-    <div class="board-panel-meta"><span>{props.session.status}</span><span title={props.session.model}>{props.session.model}</span></div>
-    <Button class="board-preview" aria-label={`Open ${props.session.title}`} onClick={() => props.actions().selectSession(props.session.id)}>
-      {preview()?.text || (!props.session.readable ? "History is not available for this session."
-        : error() || (!props.active || !props.session.machineConnected ? "Waiting for connection."
-          : loading() || !preview() ? "Loading latest reply…"
-            : preview()?.earlier ? "Open the session to read earlier replies." : "No assistant reply yet."))}
-    </Button>
-    <footer><span class="field-help" role="status">{!props.session.machineConnected ? "Machine offline" : error() && preview()?.text ? "Preview update failed" : loading() ? "Updating…" : "Latest reply"}</span>
-      <Button class="button icon-button" aria-label="Refresh preview" title="Refresh preview"
-        disabled={!props.active || !props.session.machineConnected || !props.session.readable || loading()} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" /></Button>
-      <Button class="button icon-button" aria-label="Open session" title="Open session" onClick={() => props.actions().selectSession(props.session.id)}><Icon name="arrow" /></Button>
-    </footer>
-  </article>;
+  </div>;
 }

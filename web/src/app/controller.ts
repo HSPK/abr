@@ -39,7 +39,7 @@ import { BrowserPwa } from "../features/pwa/platform.ts";
 import { CompletionNotifications } from "../features/notifications/controller.ts";
 import { ModelCatalog } from "../features/composer/model-catalog.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
-import { BoardPreviews } from "../features/boards/previews.ts";
+import { createApplicationPanels } from "./panels.ts";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
@@ -50,7 +50,6 @@ export function startApplication(): ApplicationActions {
   const state = createRuntimeState();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
-  const boardPreviews = new BoardPreviews(request, () => disconnect("Your sign-in expired. Sign in again."));
   const modelCatalog = new ModelCatalog(request, disconnect);
   const pwa: BrowserPwa = new BrowserPwa(target => completions.open(target), notify);
   const completions: CompletionNotifications = new CompletionNotifications({ state, request, pwa, notify, disconnect, select: selectSession,
@@ -103,6 +102,9 @@ export function startApplication(): ApplicationActions {
       else if (!handledLocally) notice("action-error", error instanceof RequestFailure ? failureMessage(error) : "Conversation data could not be loaded. Retry the operation.");
     },
   });
+  const panels = createApplicationPanels({ state, request, timeline, ui, input, notify, disconnect, persist: () => pageState?.schedule(),
+    subscribe: ids => browserConnection.watch(ids), refresh: () => requestSync({ sessions: true, events: true, commands: true }, 0),
+    update: (record, status, result) => updateCommand(record, status, result) });
   layout.setViewportCoordinator((change) => timeline.preserveLayout(change));
   const browserConnection = new BrowserConnection({
     onStatus: (status) => {
@@ -116,8 +118,8 @@ export function startApplication(): ApplicationActions {
       renderConnection();
       controls();
     },
-    onReady: () => requestSync({ sessions: true, events: true, commands: true }),
-    onChange: (change) => requestSync(change),
+    onReady: () => { panels.invalidate(); requestSync({ sessions: true, events: true, commands: true }); },
+    onChange: change => { if (panels.receive(change)) requestSync(change); },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
   const lifecycle = new WorkspaceLifecycle({
@@ -132,6 +134,7 @@ export function startApplication(): ApplicationActions {
   const { updateCommand, refreshCommands, sendCommand, submitModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, currentSession, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding, connection, draftKey,
+    onCommand: (record, result) => panels.command(record, result),
   });
   const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
@@ -187,10 +190,7 @@ export function startApplication(): ApplicationActions {
   function manualRefresh(change: SyncChange) {
     if (!state.authenticated || state.manualRefresh) return;
     state.manualRefresh = "queued";
-    if (state.page === "boards") {
-      boardPreviews.clear();
-      setView("boards", "refresh", value => value + 1);
-    }
+    if (state.page === "boards") panels.invalidate();
     if (state.page === "machines") setView("machineRefresh", value => value + 1);
     if (state.page === "connections") void teamsConnection.panel.refresh();
     renderRefresh();
@@ -317,7 +317,7 @@ export function startApplication(): ApplicationActions {
       controls();
       if (page === "machines") renderMachines();
     });
-    if (page === "sessions") { layout.resizeComposer(); updateReaders(); markCurrentResponseRead(); }
+    if (page === "sessions") { layout.resizeComposer(); updateReaders(); markCurrentResponseRead(); requestSync({ events: true }); }
     if (focus) ui[page === "settings" ? "workspace-menu-toggle" : `${page}-tab`].focus({ preventScroll: true });
   }
 
@@ -644,14 +644,14 @@ export function startApplication(): ApplicationActions {
       const reconcileDelivery = timeline.outbox.awaitingNative(selected ?? null);
       const release = reconcileDelivery ? timeline.publication.hold() : () => {};
       try {
-        if (selected && refreshEvents) {
+        if (selected && refreshEvents && (timeline.visible || reconcileDelivery)) {
           try { await timeline.sync(selected, signal); }
           catch (error) { if (!timeline.handleSourceError(error)) throw error; }
         }
         if (epoch !== state.epoch || signal.aborted) return;
         if (refreshPending || reconcileDelivery) await refreshCommands(epoch, signal);
       } finally { release(); }
-      if (timeline.moreSync) { state.syncQueued = true; state.syncEvents = true; }
+      if (timeline.moreSync && timeline.visible) { state.syncQueued = true; state.syncEvents = true; }
       if (refreshEvents && !state.syncEvents && !state.forceSessions && !timeline.busy && !timeline.sourcePending &&
           (!selected || timeline.session?.id === selected.id && timeline.session.generation === selected.generation)) {
         timeline.setSyncPending(false);
@@ -663,6 +663,7 @@ export function startApplication(): ApplicationActions {
       if (epoch !== state.epoch || signal.aborted) return;
       connection("Connected", "good");
       controls();
+      if (refreshInventory) panels.invalidate({ sessions: true });
     } catch (error) {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
@@ -700,7 +701,7 @@ export function startApplication(): ApplicationActions {
   }
 
   function disconnect(message = "", preservePage = false) {
-    boardPreviews.clear();
+    panels.clear();
     modelCatalog.clear();
     pageState?.deactivate(preservePage);
     pwa.deactivate(preservePage); completions.clear();
@@ -787,7 +788,7 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { boardPreviews, images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+  return { panels, images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
     aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),

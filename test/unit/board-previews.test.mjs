@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BoardPreviews } from "../../web/src/features/boards/previews.ts";
-import { boardSession, boardGroups } from "../../web/src/features/boards/model.ts";
+import { boardSession, boardGroups, boardSections, boardState, filterBoardSessions, sortBoardSessions } from "../../web/src/features/boards/model.ts";
+import { boardPreferencesSchema, defaultBoardPreferences, moveBoardCard, updateBoardCard } from "../../web/src/features/boards/preferences.ts";
 import { sessions } from "../browser/fixtures.mjs";
 
 const session = (patch = {}) => ({ ...boardSession(sessions()[0], "Machine A", true), ...patch });
@@ -36,9 +37,9 @@ test("previews use bounded compact GET pages, carry epochs and exclude child rep
     calls.push({ url: new URL(path, "http://fixture"), options });
     return calls.length === 1
       ? page([event(9, "user.message"), event(10, "assistant.message", "Child answer", { agentId: "child" })], { hasEarlier: true })
-      : page([event(8, "assistant.message", "x".repeat(2000))]);
+      : page([event(8, "assistant.message", "x".repeat(12000))]);
   }, assert.fail);
-  assert.deepEqual(await reader.read(session(), signal()), { text: "x".repeat(600), earlier: false });
+  assert.deepEqual(await reader.read(session(), signal()), { text: "x".repeat(8192), earlier: false, truncated: true });
   assert.equal(calls.length, 2);
   for (const { url, options } of calls) {
     assert.equal(url.pathname, `/api/sessions/${encodeURIComponent(session().id)}/events`);
@@ -125,4 +126,66 @@ test("at most three reads run; cancelling queued and in-flight panels cannot pub
   for (const release of releases) release();
   assert.deepEqual(await Promise.all(results), Array(5).fill("AbortError"));
   assert.equal(maximum, 3);
+});
+
+test("board lanes follow authoritative status with offline and pending-input precedence", () => {
+  const rows = [
+    session({ id: "running" }),
+    session({ id: "unread", activity: "idle", statusTone: "unread" }),
+    session({ id: "waiting", activity: "waiting" }),
+    session({ id: "input", statusTone: "warn" }),
+    session({ id: "idle", activity: "unknown", statusTone: "idle" }),
+    session({ id: "offline", connected: false, statusTone: "unread" }),
+    session({ id: "machine-offline", machineConnected: false, statusTone: "warn" }),
+  ];
+  assert.deepEqual(rows.map(boardState), ["running", "unread", "waiting", "attention", "idle", "offline", "offline"]);
+  const preferences = { ...defaultBoardPreferences(), statusGroups: true };
+  const result = boardSections(rows, preferences);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].count, 7);
+  assert.deepEqual(result[0].lanes.find(lane => lane.state === "offline").sessions.map(row => row.id), ["machine-offline", "offline"]);
+  const changed = boardSections(rows.map(row => row.id === "running" ? { ...row, activity: "idle", statusTone: "unread" } : row), preferences);
+  assert.equal(changed[0].lanes.find(lane => lane.state === "running"), undefined);
+  assert.deepEqual(changed[0].lanes.find(lane => lane.state === "unread").sessions.map(row => row.id), ["running", "unread"]);
+  assert.equal(rows[0].activity, "running");
+});
+
+test("board layouts combine machine/project grouping, filtering and deterministic sorts without mutating inventory", () => {
+  const rows = [
+    session({ id: "a", title: "Work 10", updatedAt: "2026-01-03T00:00:00Z", tags: ["ship"], starred: false }),
+    session({ id: "b", title: "Work 2", updatedAt: "2026-01-02T00:00:00Z", starred: true }),
+    session({ id: "c", title: "Other", updatedAt: "2026-01-01T00:00:00Z", machineId: "other", machineName: "Machine B" }),
+  ];
+  const defaults = defaultBoardPreferences();
+  assert.deepEqual(sortBoardSessions(rows, { ...defaults, sort: "name", direction: "asc" }).map(row => row.id), ["c", "b", "a"]);
+  assert.deepEqual(sortBoardSessions(rows, { ...defaults, sort: "updated" }).map(row => row.id), ["a", "b", "c"]);
+  assert.deepEqual(sortBoardSessions(rows, { ...defaults, sort: "starred" }).map(row => row.id), ["b", "a", "c"]);
+  assert.deepEqual(filterBoardSessions(rows, { ...defaults, query: "work ship" }).map(row => row.id), ["a"]);
+  assert.deepEqual(filterBoardSessions(rows, { ...defaults, starredOnly: true, status: "running" }).map(row => row.id), ["b"]);
+  assert.equal(boardSections(rows, { ...defaults, grouping: "machine" }).length, 2);
+  assert.equal(boardSections(rows, { ...defaults, grouping: "none", layout: "columns" })[0].lanes.length, 1);
+  assert.equal(boardSections(rows, { ...defaults, grouping: "none", layout: "columns", showEmptyGroups: true })[0].lanes.length, 6);
+  assert.deepEqual(rows.map(row => row.id), ["a", "b", "c"]);
+});
+
+test("manual order preserves filtered-out sessions and card settings remain bounded across restores", () => {
+  const next = moveBoardCard(["a", "hidden", "b", "gone"], ["a", "hidden", "b", "new"], "b", "a");
+  assert.deepEqual(next, ["b", "a", "hidden", "new"]);
+  assert.deepEqual(moveBoardCard(next, ["a", "hidden", "b", "new"], "b", "hidden", true), ["a", "hidden", "b", "new"]);
+  assert.deepEqual(moveBoardCard(next, ["a", "hidden", "b", "new"], "missing", "a"), next);
+  let cards = [];
+  for (let i = 0; i < 300; i++) cards = updateBoardCard(cards, `card-${i}`, { height: 320, collapsed: true });
+  assert.equal(cards.length, 256);
+  cards = updateBoardCard(cards, "card-299", { collapsed: false, expanded: true, width: 480 });
+  assert.deepEqual(cards.at(-1), ["card-299", { height: 320, collapsed: false, expanded: true, width: 480 }]);
+  assert.equal(boardPreferencesSchema.safeParse({ ...defaultBoardPreferences(), cards }).success, true);
+  for (const patch of [{ cardWidth: 0 }, { cardHeight: Infinity }, { layout: "invalid" }, { cards: [["a", { height: 10000 }]] },
+    { cards: [["a", { width: 901 }]] }, { cards: [["a", { width: 259 }]] }]) {
+    assert.equal(boardPreferencesSchema.safeParse({ ...defaultBoardPreferences(), ...patch }).success, false);
+  }
+});
+
+test("shortened native content stays explicitly partial even below the preview character bound", async () => {
+  const reader = new BoardPreviews(async () => page([event(10, "assistant.message", "Native excerpt", { contentTruncated: true })]), assert.fail);
+  assert.deepEqual(await reader.read(session(), signal()), { text: "Native excerpt", earlier: false, truncated: true });
 });

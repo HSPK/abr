@@ -3,7 +3,7 @@ import { RequestFailure, type Request } from "../../shared/request.ts";
 import { historyEpoch, timelinePage } from "../timeline/history-validation.ts";
 import { previewKey, type BoardSession } from "./model.ts";
 
-export interface BoardPreview { text: string; earlier: boolean }
+export interface BoardPreview { text: string; earlier: boolean; truncated?: boolean }
 interface Job { start(): void; cancel(): void }
 
 export class BoardPreviews {
@@ -84,7 +84,8 @@ export class BoardPreviews {
       for (const { event } of [...page.events].reverse()) {
         if (event.type !== "assistant.message" || event.data.agentId || event.data.parentToolCallId) continue;
         const text = messageText(event.data).trim();
-        if (text) return { text: text.slice(0, 600), earlier: false };
+        if (text) return { text: text.slice(0, 8192), earlier: false,
+          ...(text.length > 8192 || event.data.contentTruncated === true ? { truncated: true } : {}) };
       }
       if (!page.hasEarlier) return { text: "", earlier: false };
       const next = page.scanBefore ?? page.oldestCursor;

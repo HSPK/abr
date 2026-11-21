@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PAGE_STATE_KEY, PageStateStorage } from "../../web/src/app/page-state-storage.ts";
+import { defaultBoardPreferences } from "../../web/src/features/boards/preferences.ts";
 
 const snapshot = () => ({
   version: 1, scope: "a".repeat(64), selection: { id: "session", generation: "old", needsConfirmation: true },
@@ -62,4 +63,15 @@ test("boards page restores without changing the saved session or draft", () => {
   const f = fixture(), value = { ...snapshot(), page: "boards" };
   f.state.write(value);
   assert.deepEqual(f.state.read(value.scope), value);
+});
+test("board preferences round-trip within login scope and legacy snapshots remain valid", () => {
+  const f = fixture();
+  const boardPreferences = { ...defaultBoardPreferences(), layout: "columns", grouping: "machine", sort: "name", query: "api",
+    cards: [["session", { collapsed: true, expanded: true, height: 400, width: 480 }]], collapsedGroups: ["project"], order: ["session"] };
+  const value = { ...snapshot(), page: "boards", boardPreferences };
+  f.state.write(value);
+  assert.deepEqual(f.state.read(value.scope), value);
+  assert.equal(f.state.read("b".repeat(64)), null);
+  f.state.write(snapshot());
+  assert.equal(f.state.read(value.scope).boardPreferences, undefined);
 });

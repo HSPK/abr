@@ -16,10 +16,13 @@ interface BrowserClient {
   request: IncomingMessage;
   sessionId: string | null;
   pending: Changes;
+  sessionIds?: Set<string>;
+  changedIds?: Set<string>;
 }
 type BrowserMessage =
   | { type: "ping"; id: string }
-  | { type: "subscribe"; sessionId: string | null };
+  | { type: "subscribe"; sessionId: string | null }
+  | { type: "subscribe-many"; sessionIds: string[] };
 
 function emptyChanges(): Changes {
   return { sessions: false, events: false, commands: false };
@@ -41,12 +44,19 @@ function parseBrowserMessage(data: string): BrowserMessage {
       (typeof message.sessionId === "string" && message.sessionId.length > 0 && message.sessionId.length <= 512))) {
     return { type: "subscribe", sessionId: message.sessionId };
   }
+  if (message.type === "subscribe-many" && Array.isArray(message.sessionIds) && message.sessionIds.length <= 64 &&
+      message.sessionIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) &&
+      new Set(message.sessionIds).size === message.sessionIds.length) {
+    return { type: "subscribe-many", sessionIds: message.sessionIds };
+  }
   throw new Error("Invalid browser message");
 }
 
 export class BrowserSync {
   invalidateInventory(): void { this.changed({ type: "sessions" }); }
   private readonly clients = new Map<WebSocket, BrowserClient>();
+  private readonly subscribers = new Map<string, Set<WebSocket>>();
+  private readonly dirty = new Set<WebSocket>();
   private readonly closing = new Map<WebSocket, NodeJS.Timeout>();
   private readonly unsubscribe: () => void;
   private timer: NodeJS.Timeout | undefined;
@@ -88,11 +98,22 @@ export class BrowserSync {
       }
       if (message.type === "ping") {
         this.send(socket, { type: "pong", id: message.id });
-      } else {
+      } else if (message.type === "subscribe") {
+        this.setSubscription(socket, client, message.sessionId ? [message.sessionId] : []);
         client.sessionId = message.sessionId;
+        delete client.sessionIds;
+        delete client.changedIds;
         // The acknowledgement triggers cursor catchup for the new selection, including pre-subscription writes.
         client.pending.events = false;
         this.send(socket, { type: "subscribed", sessionId: message.sessionId });
+      } else {
+        const changedIds = client.changedIds ?? new Set(client.pending.events && client.sessionId ? [client.sessionId] : []);
+        this.setSubscription(socket, client, message.sessionIds);
+        client.sessionId = null;
+        client.sessionIds = new Set(message.sessionIds);
+        client.changedIds = new Set([...changedIds].filter(id => client.sessionIds!.has(id)));
+        client.pending.events = client.changedIds.size > 0;
+        this.send(socket, { type: "subscribed-many", sessionIds: message.sessionIds });
       }
     });
     socket.on("error", () => {
@@ -100,24 +121,51 @@ export class BrowserSync {
       this.closeClient(socket, 1011, "Browser socket failed");
     });
     socket.on("close", () => {
-      this.clients.delete(socket);
+      this.removeClient(socket);
       clearTimeout(this.closing.get(socket));
       this.closing.delete(socket);
     });
     this.send(socket, { type: "ready" });
   };
 
+  private setSubscription(socket: WebSocket, client: BrowserClient, ids: string[]): void {
+    const previous = client.sessionIds ?? new Set(client.sessionId ? [client.sessionId] : []);
+    const next = new Set(ids);
+    for (const id of previous) {
+      if (next.has(id)) continue;
+      const sockets = this.subscribers.get(id);
+      sockets?.delete(socket);
+      if (!sockets?.size) this.subscribers.delete(id);
+    }
+    for (const id of next) {
+      if (previous.has(id)) continue;
+      const sockets = this.subscribers.get(id) ?? new Set<WebSocket>();
+      sockets.add(socket);
+      this.subscribers.set(id, sockets);
+    }
+  }
+
+  private removeClient(socket: WebSocket): void {
+    const client = this.clients.get(socket);
+    if (client) this.setSubscription(socket, client, []);
+    this.clients.delete(socket);
+    this.dirty.delete(socket);
+  }
+
   private changed(change: StoreChange): void {
-    let pending = false;
-    for (const client of this.clients.values()) {
+    const sockets = change.type === "events" ? this.subscribers.get(change.sessionId) ?? [] : this.clients.keys();
+    for (const socket of sockets) {
+      const client = this.clients.get(socket);
+      if (!client) continue;
       if (change.type === "events") {
-        if (client.sessionId === change.sessionId) client.pending.events = true;
+        client.pending.events = true;
+        client.changedIds?.add(change.sessionId);
       } else {
         client.pending[change.type] = true;
       }
-      pending ||= hasChanges(client.pending);
+      this.dirty.add(socket);
     }
-    if (pending && !this.timer) {
+    if (this.dirty.size && !this.timer) {
       this.timer = setTimeout(() => this.flush(), COALESCE_MS);
       this.timer.unref();
     }
@@ -125,11 +173,14 @@ export class BrowserSync {
 
   private flush(): void {
     this.timer = undefined;
-    for (const [socket, client] of this.clients) {
-      if (!hasChanges(client.pending)) continue;
+    for (const socket of this.dirty) {
+      this.dirty.delete(socket);
+      const client = this.clients.get(socket);
+      if (!client || !hasChanges(client.pending)) continue;
       const changes = client.pending;
       client.pending = emptyChanges();
-      this.send(socket, { type: "changed", ...changes });
+      this.send(socket, { type: "changed", ...changes, ...(client.changedIds ? { sessionIds: [...client.changedIds] } : {}) });
+      client.changedIds?.clear();
     }
   }
 
@@ -148,7 +199,7 @@ export class BrowserSync {
   }
 
   private closeClient(socket: WebSocket, code: number, reason: string): void {
-    this.clients.delete(socket);
+    this.removeClient(socket);
     if (socket.readyState === WebSocket.CLOSED || this.closing.has(socket)) return;
     socket.close(code, reason);
     const timer = setTimeout(() => {
@@ -167,5 +218,7 @@ export class BrowserSync {
     for (const timer of this.closing.values()) clearTimeout(timer);
     this.closing.clear();
     this.clients.clear();
+    this.subscribers.clear();
+    this.dirty.clear();
   }
 }

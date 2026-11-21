@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type Setter } from "solid-js";
 import { render as mount } from "solid-js/web";
 import { marked, Marked } from "marked";
-import DOMPurify from "dompurify";
+import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
 import { cleanText, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
 import type { AgentRecord, Session, TimelineItem, UserMessageItem } from "../../domain/model.ts";
 import { BoundedCache } from "./state.ts";
@@ -21,13 +21,14 @@ import { formatDuration, formatTimestamp } from "../../shared/format.ts";
 import { copyText } from "../../shared/clipboard.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { renderCitations } from "./citations.ts";
-import { localFileReference } from "../../../../src/local-report-protocol.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { MessageAvatar } from "./message-avatar.tsx";
 import { mathExtension, plainMathParts, FORMULAS_PER_MESSAGE, type Formula, type FormulaFormat } from "./math-syntax.ts";
 import { MathFormula, formulaFor, exportFormula } from "./math.tsx";
 
 export interface RendererOptions {
+  idPrefix?: string;
+  root?: HTMLElement;
   localLink?: (sessionId: string, href: string) => string | null;
   readImage?: ReadMessageImage;
   running?: () => boolean;
@@ -49,7 +50,9 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
-export function createRenderer(getSecret: () => string, notify: (message: string) => void, { onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false }: RendererOptions = {}) {
+export function createRenderer(getSecret: () => string, notify: (message: string) => void, { idPrefix, root, onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false }: RendererOptions = {}) {
+  const domId = (id: string) => idPrefix ? `${idPrefix}-${id}` : id;
+  const dialogId = domId("tool-dialog");
   const safe = (value: unknown) => cleanText(value, getSecret());
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
@@ -62,7 +65,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   const [detail, setDetail] = createSignal<TimelineItem | null>(null);
   const [searchField, setSearchField] = createSignal<ToolField | null>(null);
   const [detailTab, setDetailTab] = createSignal("details");
-  const toolDataVisible = () => dialogOpen("tool-dialog") && detailTab() === "content";
+  const toolDataVisible = () => dialogOpen(dialogId) && detailTab() === "content";
   const [query, setQuery] = createSignal("");
   const [matchIndex, setMatchIndex] = createSignal(0);
   let detailOpener: HTMLElement | null = null;
@@ -109,12 +112,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       tableSources.set(id, token.raw.trim());
       return marked.Renderer.prototype.table.call(this, token).replace("<table>", `<table data-abr-table="${id}">`);
     };
-    const fragment = DOMPurify.sanitize(parser.parse(safe(value), { async: false, gfm: true, renderer }), {
-      RETURN_DOM_FRAGMENT: true,
-      ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td", "span"],
-      ALLOWED_ATTR: ["href", "title", "start", "data-abr-table", "data-abr-math"],
-      ALLOWED_URI_REGEXP: /^(?:(?:https?|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
-    });
+    const fragment = sanitizeMarkdownFragment(parser.parse(safe(value), { async: false, gfm: true, renderer }));
     for (const placeholder of fragment.querySelectorAll("[data-abr-math]")) {
       const formula = mathSources.get(placeholder.getAttribute("data-abr-math") ?? "");
       placeholder.removeAttribute("data-abr-math");
@@ -124,22 +122,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       }
     }
     renderCitations(fragment, citations, safe(value).length, safe);
-    for (const anchor of fragment.querySelectorAll("a")) {
-      try {
-        const href = anchor.getAttribute("href");
-        const local = href && localFileReference(href);
-        const destination = local ? sessionId && localLink?.(sessionId, href!) : href;
-        const url = destination && new URL(destination, location.origin);
-        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-          anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue;
-        }
-        anchor.href = url.href;
-        if (local) { anchor.classList.add("local-report-link"); anchor.title = `Open local file: ${local.path}`; }
-        anchor.target = "_blank";
-        anchor.rel = "noopener noreferrer";
-        anchor.referrerPolicy = "no-referrer";
-      } catch { anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); }
-    }
+    secureMarkdownLinks(fragment, href => sessionId ? localLink?.(sessionId, href) : undefined);
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
       pre.replaceWith(wrapper);
@@ -201,9 +184,11 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   }
   function Message(props: EntryProps) {
     let touch: { id: number; x: number; y: number } | null = null;
-    const assistant = () => props.entry.event.type === "assistant.message";
+    const assistant = createMemo(() => props.entry.event.type === "assistant.message");
+    const citations = createMemo(() => props.entry.event.data.citations);
+    const sessionId = createMemo(() => props.entry.event.sessionId);
     const content = createMemo(() => safe(props.entry.messageText ?? messageText(props.entry.event.data)));
-    const rendered = createMemo(() => assistant() ? markdown(content(), props.entry.event.data.citations, props.entry.event.sessionId) :
+    const rendered = createMemo(() => assistant() ? markdown(content(), citations(), sessionId()) :
       plainMessage(content()));
     const automatic = createMemo(() => props.entry.isUserMessage ? automaticInput(content()) : undefined);
     const notification = () => automatic()?.kind === "notification";
@@ -252,9 +237,9 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       data-agent-id={props.entry.agentTask?.id} data-agent-status={props.entry.agentTask?.state}
       data-tool-call-id={props.entry.agentTask ? undefined : props.entry.tool?.toolCallId}
       data-tool-status={props.entry.agentTask ? undefined : props.entry.tool?.status} data-tool-color="neutral">
-      <button class="tool-badge" type="button" aria-haspopup="dialog" aria-controls="tool-dialog" data-detail-trigger="true"
+      <button class="tool-badge" type="button" aria-haspopup="dialog" aria-controls={dialogId} data-detail-trigger="true"
         aria-label={`${safe(name())}, ${safe(status())}${props.entry.agentTask ? ". Task details" : props.entry.ownerAgent ? `, ${safe(props.entry.ownerAgent.label)}` : ""}`}
-        aria-expanded={dialogOpen("tool-dialog") && detailOriginKey === props.entry.key}
+        aria-expanded={dialogOpen(dialogId) && detailOriginKey === props.entry.key}
         onClick={event => {
           const item = props.entry.agentTask && props.entry.launchTool
             ? { ...props.entry.launchTool, agentTask: props.entry.agentTask, revision: `${props.entry.launchTool.revision}:task-${props.entry.agentTask.version}` }
@@ -264,9 +249,9 @@ export function createRenderer(getSecret: () => string, notify: (message: string
           detailOriginKey = props.entry.key;
           setSearchField(null); setDetailTab("details"); setQuery(""); setMatchIndex(0);
           setDetail(item);
-          openDialog("tool-dialog");
-          toolDialog = document.getElementById("tool-dialog");
-          document.getElementById("tool-dialog-close")?.focus();
+          openDialog(dialogId);
+          toolDialog = document.getElementById(dialogId);
+          document.getElementById(domId("tool-dialog-close"))?.focus();
           onToolOpen?.(item);
         }}><strong class="tool-name">{safe(name())}</strong></button>
       <Show when={isRunningEntry(props.entry.key)}><RunningMark /></Show>
@@ -359,7 +344,7 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     const pre = findMark.parentElement;
     const bounds = findMark.getBoundingClientRect();
     if (pre) pre.scrollTop += bounds.top - pre.getBoundingClientRect().top - (pre.clientHeight - bounds.height) / 2;
-    const body = document.getElementById("tool-dialog-body");
+    const body = document.getElementById(domId("tool-dialog-body"));
     if (body) {
       const visible = body.getBoundingClientRect(), selected = findMark.getBoundingClientRect();
       if (selected.top < visible.top || selected.bottom > visible.bottom) body.scrollTop += selected.top - visible.top - (visible.height - selected.height) / 2;
@@ -476,30 +461,30 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   }
   const host = document.createElement("div");
   document.body.append(host);
-  mount(() => <Tabs class="tool-tabs" value={detailTab()} onChange={value => {
+  const disposeDialog = mount(() => <Tabs class="tool-tabs" value={detailTab()} onChange={value => {
     setDetailTab(value); setSearchField(null); setQuery(""); setMatchIndex(0);
     const entry = detail();
     if (value === "content" && entry) onToolRead?.(entry);
   }}>
-    <Modal id="tool-dialog" title={safe(detail()?.agentTask?.label ?? detail()?.tool?.toolName ?? "Task details")}
-      titleId="tool-dialog-title" closeId="tool-dialog-close" closeLabel="Close task details" initialFocus="tool-dialog-close"
+    <Modal id={dialogId} title={safe(detail()?.agentTask?.label ?? detail()?.tool?.toolName ?? "Task details")}
+      titleId={domId("tool-dialog-title")} closeId={domId("tool-dialog-close")} closeLabel="Close task details" initialFocus={domId("tool-dialog-close")}
       class="tool-detail-dialog"
       toolCallId={detail()?.tool?.toolCallId} agentId={detail()?.agentTask?.id}
       header={<Tabs.List class="tool-tab-list" aria-label="Tool call sections">
         <Tabs.Trigger class="button" value="details">Details</Tabs.Trigger>
         <Tabs.Trigger class="button" value="content" disabled={!detail()?.tool}>Arguments &amp; Output</Tabs.Trigger>
       </Tabs.List>}>
-      <div id="tool-dialog-find" class="tool-dialog-find" hidden={!searchField()}>
-        <input ref={findInput} id="tool-find-input" class="tool-find-input" type="search" maxLength="256" autocomplete="off" spellcheck={false}
+      <div id={domId("tool-dialog-find")} class="tool-dialog-find" hidden={!searchField()}>
+        <input ref={findInput} id={domId("tool-find-input")} class="tool-find-input" type="search" maxLength="256" autocomplete="off" spellcheck={false}
           value={query()} placeholder={`Find in ${searchField()}`} aria-label={`Find in ${searchField()}`}
           onInput={event => { setQuery(event.currentTarget.value); setMatchIndex(0); revealMatch(); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!event.repeat) moveMatch(event.shiftKey ? -1 : 1); } }} />
-        <span id="tool-find-count" class="tool-find-count" role="status" hidden={!query() || !searchField() || searchedValue() === undefined}>{matches().length ? `${Math.min(matchIndex() + 1, matches().length)} / ${matches().length}` : "No matches"}</span>
-        <Button id="tool-find-previous" class="button icon-button tool-find-nav" aria-label={`Previous match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(-1)}>↑</Button>
-        <Button id="tool-find-next" class="button icon-button tool-find-nav" aria-label={`Next match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(1)}>↓</Button>
-        <Button id="tool-find-close" class="button icon-button" aria-label="Close tool search" onClick={closeFind}><Icon name="close" /></Button>
+        <span id={domId("tool-find-count")} class="tool-find-count" role="status" hidden={!query() || !searchField() || searchedValue() === undefined}>{matches().length ? `${Math.min(matchIndex() + 1, matches().length)} / ${matches().length}` : "No matches"}</span>
+        <Button id={domId("tool-find-previous")} class="button icon-button tool-find-nav tool-find-previous" aria-label={`Previous match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(-1)}>↑</Button>
+        <Button id={domId("tool-find-next")} class="button icon-button tool-find-nav tool-find-next" aria-label={`Next match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(1)}>↓</Button>
+        <Button id={domId("tool-find-close")} class="button icon-button tool-find-close" aria-label="Close tool search" onClick={closeFind}><Icon name="close" /></Button>
       </div>
-      <div id="tool-dialog-body" class="tool-dialog-content">
+      <div id={domId("tool-dialog-body")} class="tool-dialog-content">
         <Show when={detail()}>
           <Tabs.Content value="details" class="tool-tab-panel">
           <Show when={detail()?.tool}><ToolOverview /></Show>
@@ -518,16 +503,16 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       </div>
     </Modal>
   </Tabs>, host);
-  onDialogClose("tool-dialog", () => {
+  const removeCloseHandler = onDialogClose(dialogId, () => {
     const key = detailOriginKey;
-    const target = key ? document.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] [data-detail-trigger]`) : null;
+    const target = key ? (root ?? document).querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] [data-detail-trigger]`) : null;
     setDetail(null); setSearchField(null); setQuery(""); setMatchIndex(0);
     detailOriginKey = null;
     onToolClose?.();
     if (restoreToolFocus) {
       if (target?.getClientRects().length) target.focus({ preventScroll: true });
       else if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
-      else document.getElementById("events")?.focus({ preventScroll: true });
+      else (root?.querySelector<HTMLElement>(".events") ?? document.getElementById("events"))?.focus({ preventScroll: true });
     }
     detailOpener = null;
   });
@@ -538,8 +523,9 @@ export function createRenderer(getSecret: () => string, notify: (message: string
   }
   function closeToolDialog(restoreFocus = true) {
     restoreToolFocus = restoreFocus;
-    closeDialog("tool-dialog");
+    closeDialog(dialogId);
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  return { node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
+  function dispose() { closeToolDialog(false); removeCloseHandler(); disposeDialog(); host.remove(); avatars.clear(); }
+  return { dispose, node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
 }

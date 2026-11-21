@@ -147,6 +147,7 @@ function parseQuery(input: HistoryQuery): HistoryQuery {
 }
 
 interface PendingRead {
+  key: string;
   socket: WebSocket;
   session: Session;
   binding: string;
@@ -190,7 +191,7 @@ export class HistoryProxy {
             if (error) reject(error);
             else if (reply) resolve(reply);
           };
-          this.pending.set(requestId, { socket, session, binding, query, finish });
+          this.pending.set(requestId, { key, socket, session, binding, query, finish });
           if (!sendWire(socket, { type: "history-read-request", requestId, sessionId: session.id, generation: session.generation, query })) {
             finish(new HistorySourceError("Machine disconnected during history read", 409));
           }
@@ -228,11 +229,11 @@ export class HistoryProxy {
   invalidate(socket: WebSocket, sessionId?: string, changed = false): void {
     for (const waiter of this.pending.values()) {
       if (waiter.socket === socket && (sessionId === undefined || sessionId === waiter.session.id)) {
+        this.coalesced.delete(waiter.key);
         waiter.finish(new HistorySourceError(changed ? "History binding changed" : "Machine disconnected or was replaced", 409,
           changed ? "history_changed" : "history_unavailable"));
       }
     }
-    this.coalesced.clear();
   }
 
   close(): void {

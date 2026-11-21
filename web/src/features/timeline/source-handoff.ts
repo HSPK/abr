@@ -53,7 +53,7 @@ function resetSourceData(t: TimelineController, epoch: string | null) {
   t.cancelHistory();
   t.historyBefore = t.historyAfter = null;
   if (epoch !== t.historyEpoch) {
-    t.navigation.clear(true, { preserveView: true });
+    if (t.navigationEnabled) t.navigation.clear(true, { preserveView: true });
     t.historyPages.clear();
     t.lifecycle.clear();
     t.fullEvents.clear();

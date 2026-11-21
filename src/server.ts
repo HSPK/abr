@@ -87,7 +87,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
   const browserAuth = new WebAuth(options.token, store);
   const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
-  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024 });
   const browserSync = new BrowserSync(browserWss, store, browserAuth);
   const historyRead: HistoryRead = injectedHistory?.read ?? (async (session, query) => {
       const socket = daemons.get(session.machineId);

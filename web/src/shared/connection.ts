@@ -5,7 +5,7 @@ export interface ConnectionStatus {
   latencyMs: number | null;
   measuredAt?: number;
 }
-export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean }
+export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean; sessionIds?: string[] }
 interface ConnectionOptions {
   onStatus: (status: ConnectionStatus) => void;
   onExpired: () => void;
@@ -15,6 +15,10 @@ interface ConnectionOptions {
 }
 
 export class BrowserConnection {
+  private watched: string[] = [];
+  private subscriptionTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastSubscription: string | undefined;
+  private acknowledged = new Set<string>();
   declare onStatus: ConnectionOptions["onStatus"];
   declare onExpired: ConnectionOptions["onExpired"];
   declare onReady: () => void;
@@ -46,7 +50,28 @@ export class BrowserConnection {
 
   subscribe(sessionId: string | null) {
     this.sessionId = sessionId;
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "subscribe", sessionId }));
+    this.sendSubscription();
+  }
+  watch(sessionIds: string[]) {
+    const watched = [...new Set(sessionIds)];
+    if (watched.length > 63) throw new RangeError("At most 63 additional session histories can be subscribed at once.");
+    if (watched.length === this.watched.length && watched.every(id => this.watched.includes(id))) return;
+    this.watched = watched;
+    if (!this.subscriptionTimer) this.subscriptionTimer = setTimeout(() => this.sendSubscription(), 20);
+  }
+  private subscriptionIds() {
+    return [...new Set([...this.watched, ...(this.sessionId ? [this.sessionId] : [])])];
+  }
+  private sendSubscription() {
+    clearTimeout(this.subscriptionTimer);
+    this.subscriptionTimer = undefined;
+    if (this.socket?.readyState !== WebSocket.OPEN) return;
+    const frame = JSON.stringify(this.watched.length
+      ? { type: "subscribe-many", sessionIds: this.subscriptionIds() }
+      : { type: "subscribe", sessionId: this.sessionId });
+    if (frame === this.lastSubscription) return;
+    this.socket.send(frame);
+    this.lastSubscription = frame;
   }
 
   start() {
@@ -90,6 +115,10 @@ export class BrowserConnection {
     this.stopped = true;
     clearTimeout(this.retry);
     clearInterval(this.interval);
+    clearTimeout(this.subscriptionTimer);
+    this.subscriptionTimer = undefined;
+    this.lastSubscription = undefined;
+    this.acknowledged.clear();
     const socket = this.socket;
     this.socket = null;
     this.pending = null;
@@ -103,6 +132,8 @@ export class BrowserConnection {
     clearTimeout(this.retry);
     this.pending = null;
     this.lastPongAt = undefined;
+    this.lastSubscription = undefined;
+    this.acknowledged.clear();
     const url = new URL("/bridge/browser", this.origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
@@ -130,13 +161,24 @@ export class BrowserConnection {
         this.onReady();
         return;
       }
-      if (message?.type === "subscribed" && message.sessionId === this.sessionId) {
+      if (message?.type === "subscribed" && message.sessionId === this.sessionId && !this.watched.length) {
+        this.acknowledged = new Set(this.sessionId ? [this.sessionId] : []);
         this.onChange({ events: true, sessions: false, commands: false });
         return;
       }
       if (message?.type === "subscribed" && (message.sessionId === null || typeof message.sessionId === "string")) return;
+      if (message.type === "subscribed-many" && Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string")) {
+        const ids = this.subscriptionIds();
+        if (!this.watched.length || message.sessionIds.length !== ids.length ||
+            new Set(message.sessionIds).size !== ids.length || !message.sessionIds.every(id => ids.includes(id))) return;
+        const added = message.sessionIds.filter(id => !this.acknowledged.has(id));
+        this.acknowledged = new Set(ids);
+        if (added.length) this.onChange({ events: true, sessionIds: added });
+        return;
+      }
       if (message.type === "changed" && typeof message.sessions === "boolean" && typeof message.events === "boolean" && typeof message.commands === "boolean") {
-        this.onChange({ sessions: message.sessions, events: message.events, commands: message.commands });
+        this.onChange({ sessions: message.sessions, events: message.events, commands: message.commands,
+          ...(Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string") ? { sessionIds: message.sessionIds } : {}) });
         return;
       }
       const pingId = Number(message?.id);

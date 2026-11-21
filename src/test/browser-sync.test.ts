@@ -251,6 +251,7 @@ test("zero-session daemon registration, hostname and disconnect changes refresh 
   const socket = new WebSocket(`${base.replace("http:", "ws:")}/bridge/daemon`, {
     headers: { authorization: `Bearer ${TOKEN}` },
   });
+
   context.after(() => socket.terminate());
   await once(socket, "open");
   const machineId = randomUUID();
@@ -277,6 +278,41 @@ test("zero-session daemon registration, hostname and disconnect changes refresh 
   assert.equal(service.store.machines()[0]?.connected, false);
   assert.equal(service.store.machines()[0]?.hostname, "renamed-empty-host");
   await quiet(inbox);
+});
+
+test("panel subscriptions coalesce only watched session IDs and revert to selected-session notifications", async context => {
+  const { service, base, cookie } = await fixture(context);
+  const inbox = await browser(context, base, cookie);
+  const subscribe = async (sessionIds: string[]) => {
+    inbox.socket.send(JSON.stringify({ type: "subscribe-many", sessionIds }));
+    assert.deepEqual(await inbox.next("subscribed-many"), { type: "subscribed-many", sessionIds });
+  };
+  await subscribe(["session-a", "session-b"]);
+  service.store.addEvents([event(), event(), event("session-b"), event("unwatched")]);
+  assert.deepEqual(await inbox.next("changed"), { ...EVENTS, sessionIds: ["session-a", "session-b"] });
+  await quiet(inbox);
+  service.store.addEvent(event());
+  await subscribe(["session-b"]);
+  await quiet(inbox);
+  service.store.addEvents([event(), event("session-b")]);
+  assert.deepEqual(await inbox.next("changed"), { ...EVENTS, sessionIds: ["session-b"] });
+  await inbox.subscribe("session-a");
+  service.store.addEvents([event(), event("session-b")]);
+  assert.deepEqual(await inbox.next("changed"), EVENTS);
+  await subscribe([]);
+  service.store.addEvents([event(), event("session-b")]);
+  await quiet(inbox);
+});
+
+test("oversized or duplicate panel subscriptions fail explicitly", async context => {
+  const { base, cookie } = await fixture(context);
+  for (const sessionIds of [Array.from({ length: 65 }, (_, i) => String(i)), ["a", "a"]]) {
+    const inbox = await browser(context, base, cookie);
+    const closed = once(inbox.socket, "close");
+    inbox.socket.send(JSON.stringify({ type: "subscribe-many", sessionIds }));
+    const [code] = await closed;
+    assert.equal(code, 1008);
+  }
 });
 
 test("ready and subscription acknowledgements recover writes missed before subscribing or reconnecting through HTTP cursors", async (context) => {
@@ -370,6 +406,46 @@ class ControlledSocket extends EventEmitter {
     this.emit("close");
   }
 }
+
+test("multi-panel event bursts visit only indexed subscribers and preserve retained pending changes", context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = new BridgeStore(":memory:");
+  const wss = new WebSocketServer({ noServer: true });
+  const sync = new BrowserSync(wss, store, new WebAuth(TOKEN, store));
+  const secret = "a".repeat(64);
+  store.saveBrowserSession(hashWebSessionSecret(secret), credentialFingerprint(TOKEN), "2099-01-01T00:00:00.000Z");
+  const request = { headers: { host: "localhost", origin: "https://localhost", cookie: `${WEB_SESSION_COOKIE}=${secret}` } } as IncomingMessage;
+  const sockets = Array.from({ length: 64 }, () => new ControlledSocket());
+  const subscribe = (socket: ControlledSocket, sessionIds: string[]) =>
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "subscribe-many", sessionIds })), false);
+  try {
+    sockets.forEach((socket, i) => { wss.emit("connection", socket, request); subscribe(socket, [`session-${i}`]); socket.frames.length = 0; });
+    const clients: unknown = Reflect.get(sync, "clients");
+    assert.ok(clients instanceof Map);
+    const scans = [context.mock.method(clients, "values"), context.mock.method(clients, "keys"), context.mock.method(clients, Symbol.iterator)];
+    for (let i = 0; i < 100; i++) store.addEvent(event("session-0"));
+    store.addEvent(event("unwatched"));
+    context.mock.timers.tick(50);
+    assert.deepEqual(sockets[0]!.frames.splice(0), [{ ...EVENTS, sessionIds: ["session-0"] }]);
+    assert.ok(sockets.slice(1).every(socket => socket.frames.length === 0));
+    assert.ok(scans.every(scan => scan.mock.callCount() === 0), "Event delivery must not scan the full connection map");
+    store.addEvent(event("session-0"));
+    subscribe(sockets[0]!, ["session-0", "new-panel"]);
+    sockets[0]!.frames.length = 0;
+    context.mock.timers.tick(50);
+    assert.deepEqual(sockets[0]!.frames.splice(0), [{ ...EVENTS, sessionIds: ["session-0"] }],
+      "Retained changes must survive adding a panel: only newly added panels perform acknowledgement catchup");
+    subscribe(sockets[0]!, []);
+    sockets[0]!.frames.length = 0;
+    store.addEvent(event("session-0"));
+    context.mock.timers.tick(50);
+    assert.deepEqual(sockets[0]!.frames, []);
+    sockets[1]!.terminate();
+    store.addEvent(event("session-1"));
+    context.mock.timers.tick(50);
+    assert.deepEqual(sockets[1]!.frames, []);
+  } finally { sync.close(); wss.close(); store.close(); }
+});
 
 test("bounded coalescing sends at most every 50ms, disconnects slow sockets, and detaches on shutdown", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });

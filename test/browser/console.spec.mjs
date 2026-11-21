@@ -288,15 +288,15 @@ test("a tool completion updates its open dialog without duplicating or expanding
 test("drafts stay bound to sessions and restore automatically on a new generation", async ({ page, request }) => {
   await login(page);
   await select(page);
-  await page.getByLabel("Instruction", { exact: true }).fill("Review this exact session only.");
+  await page.locator("#message").fill("Review this exact session only.");
   await select(page, "Documentation build");
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("");
+  await expect(page.locator("#message")).toHaveValue("");
   await select(page);
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Review this exact session only.");
+  await expect(page.locator("#message")).toHaveValue("Review this exact session only.");
   await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", "generation-2");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Review this exact session only.");
+  await expect(page.locator("#message")).toHaveValue("Review this exact session only.");
   await expect(page.locator("#generation-notice,#confirm-generation")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Retry strategy" })).toBeVisible();
   const state = await control(request, "commands");
@@ -307,14 +307,15 @@ test("multiline keyboard submission produces one scoped command without a sent-m
   await login(page);
   await select(page);
   const text = "Check the migration.\nPreserve the rollback path.";
-  await page.getByLabel("Instruction", { exact: true }).fill(text);
-  await page.getByLabel("Instruction", { exact: true }).press("Enter");
+  await page.locator("#message").fill(text);
+  await page.locator("#message").press("Enter");
   await expect(page.locator("#composer-feedback")).toBeHidden();
   await expect(page.locator("#message")).toHaveValue("");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const state = await control(request, "commands");
   expect(state.commands).toHaveLength(1);
   expect(state.commands[0]).toMatchObject({ sessionId: PAYMENTS, generation: "generation-1", kind: "prompt", text });
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("");
+  await expect(page.locator("#message")).toHaveValue("");
 });
 
 test("interrupt requires confirmation and a changing target invalidates the dialog", async ({ page, request }) => {

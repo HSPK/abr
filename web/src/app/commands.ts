@@ -14,6 +14,7 @@ import { validResult } from "./api.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import type { ImageDrafts } from "../features/composer/images.ts";
 import { MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
+import { postCommand, rejectedCommand } from "./command-response.ts";
 interface CommandContext {
   timeline: TimelineController;
   state: RuntimeState;
@@ -35,6 +36,7 @@ interface CommandContext {
   refreshBinding: () => void;
   connection: (message: string, tone?: string) => void;
   draftKey: (target: SessionTarget) => string;
+  onCommand?: (record: PendingCommand, result: Partial<Result>) => void;
 }
 
 export function createCommands(context: CommandContext) {
@@ -48,6 +50,7 @@ export function createCommands(context: CommandContext) {
     const previousStatus = record.status;
     record.status = status;
     timeline.outbox.update(record.command.id, status, result);
+    context.onCommand?.(record, result);
     const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
     if (selected && state.feedbackCommandId === record.command.id) {
       const message = status === "delivery_unknown" ? ""
@@ -57,7 +60,7 @@ export function createCommands(context: CommandContext) {
       notice("command-feedback", message);
       if (status === "delivery_unknown" && previousStatus !== status && record.command.kind !== "prompt") notify("Delivery unconfirmed");
     }
-    if (status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
+    if (status === "rejected" && record.origin !== "panel" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
         selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation })) {
       ui.message.value = record.command.text;
       if (record.command.kind === "prompt") images.restore({ id: record.command.sessionId, generation: record.command.generation }, record.command.attachments);
@@ -138,7 +141,7 @@ export function createCommands(context: CommandContext) {
         input.update(); storeDraft(); layout.resizeComposer();
         timeline.showOutgoing();
       }
-      const data = await request("/api/commands", { method: "POST", body: command });
+      const data = { result: await postCommand(request, command) };
       if (epoch !== state.epoch) return;
       if (!object(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
       updateCommand(record, data.result.status, data.result);
@@ -154,7 +157,7 @@ export function createCommands(context: CommandContext) {
     } catch (error) {
       if (epoch !== state.epoch) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
-      const rejected = error instanceof RequestFailure && error.kind === "http" && error.status >= 400 && error.status < 500 && error.status !== 408;
+      const rejected = rejectedCommand(error);
       if (record) updateCommand(record, rejected ? "rejected" : "delivery_unknown", { error: failureMessage(error) });
       if (error instanceof RequestFailure && (error.kind === "network" || error.status === 408 || error.status === 502 || error.status === 503 || error.status === 504)) {
         notice("action-error"); notice("command-feedback");

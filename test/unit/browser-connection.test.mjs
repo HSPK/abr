@@ -96,6 +96,59 @@ test("activation probes keep healthy sockets and ignore pongs from suspended mea
   assert.equal(socket.readyState, 3);
 });
 
+test("panel subscriptions preserve the selection, deduplicate targets and resume after reconnect", async t => {
+  const f = fixture(t);
+  f.connection.subscribe("selected");
+  f.connection.watch(["a", "b", "a", "selected"]);
+  f.connection.start();
+  const socket = Socket.instances.at(-1);
+  socket.open();
+  const subscription = { type: "subscribe-many", sessionIds: ["a", "b", "selected"] };
+  assert.deepEqual(socket.sent[0], subscription);
+  socket.message({ type: "subscribed-many", sessionIds: subscription.sessionIds });
+  assert.deepEqual(f.changes.pop(), { events: true, sessionIds: subscription.sessionIds });
+  socket.message({ type: "changed", sessions: false, events: true, commands: false, sessionIds: ["b"] });
+  assert.deepEqual(f.changes.pop(), { sessions: false, events: true, commands: false, sessionIds: ["b"] });
+  assert.throws(() => f.connection.watch(Array.from({ length: 64 }, (_, i) => String(i))), RangeError);
+  socket.close(1006);
+  f.connection.start();
+  const next = Socket.instances.at(-1);
+  next.open();
+  assert.deepEqual(next.sent[0], subscription);
+  f.connection.watch([]);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.deepEqual(next.sent.at(-1), { type: "subscribe", sessionId: "selected" });
+});
+
+test("mounting many panels batches subscriptions and only newly acknowledged targets catch up", async t => {
+  const f = fixture(t);
+  f.connection.start();
+  const socket = Socket.instances.at(-1);
+  socket.open();
+  socket.sent.length = 0;
+  for (let count = 1; count <= 63; count++) f.connection.watch(Array.from({ length: count }, (_, i) => `panel-${i}`));
+  assert.equal(socket.sent.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(socket.sent.length, 1);
+  const ids = socket.sent[0].sessionIds;
+  socket.message({ type: "subscribed-many", sessionIds: ids });
+  assert.deepEqual(f.changes.splice(0), [{ events: true, sessionIds: ids }]);
+  f.connection.watch(ids.slice(1));
+  await new Promise(resolve => setTimeout(resolve, 25));
+  socket.message({ type: "subscribed-many", sessionIds: ids.slice(1) });
+  assert.deepEqual(f.changes, [], "Removing a panel does not reread retained histories");
+  f.connection.watch([...ids.slice(1), "new-panel"]);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  socket.message({ type: "subscribed-many", sessionIds: ids });
+  assert.deepEqual(f.changes, [], "A stale acknowledgement cannot retarget reads");
+  socket.message({ type: "subscribed-many", sessionIds: [...ids.slice(1), "new-panel"] });
+  assert.deepEqual(f.changes.splice(0), [{ events: true, sessionIds: ["new-panel"] }]);
+  const count = socket.sent.length;
+  f.connection.watch([...ids.slice(1), "new-panel"].reverse());
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(socket.sent.length, count, "Reordering unchanged targets sends no subscription");
+});
+
 test("active liveness timeouts still disconnect an unresponsive transport", (t) => {
   const f = fixture(t);
   f.connection.start();

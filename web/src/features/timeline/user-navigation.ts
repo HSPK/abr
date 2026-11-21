@@ -56,6 +56,7 @@ export class UserNavigation implements UserNavigationActions {
 
   constructor(timeline: TimelineController) {
     this.timeline = timeline;
+    if (!timeline.navigationEnabled) return;
     const list = timeline.userList;
     list.viewport.addEventListener("touchmove", () => {
       this.scrollDirection = list.scrollDirection; this.scheduleFill();

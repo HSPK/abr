@@ -1,0 +1,255 @@
+import { test, expect } from "@playwright/test";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+
+async function control(request, action, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+async function login(page, request, options = {}) {
+  await control(request, "reset", options);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator("#boards-tab").click();
+}
+const card = (page, id = PAYMENTS) => page.locator(`.board-panel[data-session-id="${id}"]`);
+const history = (page, id = PAYMENTS) => card(page, id).getByRole("log");
+const input = (page, id = PAYMENTS) => card(page, id).getByRole("textbox");
+
+test("panels render the session timeline and receive independent live replies without selecting or sending", async ({ page, request }) => {
+  const failures = [];
+  page.on("pageerror", error => failures.push(error.message));
+  await login(page, request);
+  await expect(history(page)).toContainText("Retry strategy");
+  await expect(history(page, DOCS)).toContainText("Documentation build is complete");
+  await control(request, "events", { id: DOCS, prefix: "Live docs reply" });
+  await expect(history(page, DOCS)).toContainText("Live docs reply");
+  await expect(history(page)).not.toContainText("Live docs reply");
+  await control(request, "events", { id: PAYMENTS, type: "user.message", prefix: "Native user input" });
+  await control(request, "events", { id: PAYMENTS, prefix: "Live payments reply" });
+  await expect(history(page)).toContainText("Live payments reply");
+  await expect(history(page, DOCS)).not.toContainText("Live payments reply");
+  await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "true");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  expect(failures).toEqual([]);
+});
+
+test("panel scroll reads all older pages, keeps its anchor on live updates and returns to the tail", async ({ page, request }) => {
+  await login(page, request, { smoothHistory: 130 });
+  await card(page).scrollIntoViewIfNeeded();
+  const log = history(page);
+  await expect(log).toContainText("User request 0129");
+  const earlier = [];
+  page.on("request", item => {
+    const url = new URL(item.url());
+    if (url.pathname.endsWith("/events") && url.searchParams.has("before")) earlier.push(url);
+  });
+  for (let attempt = 0; attempt < 20 && !await log.locator(".event.user").filter({ hasText: "User request 0000" }).count(); attempt++) {
+    await log.hover();
+    await page.mouse.wheel(0, -1000000);
+    await page.waitForTimeout(100);
+  }
+  await expect(log).toContainText("User request 0000");
+  expect(earlier.length).toBeGreaterThan(1);
+  expect(earlier.every(url => url.searchParams.get("compact") === "true" && url.searchParams.has("historyEpoch"))).toBe(true);
+  await control(request, "events", { prefix: "Newest while reading history" });
+  await expect(log).toContainText("User request 0000");
+  await expect(log).not.toContainText("Newest while reading history");
+  await page.locator("#machines-tab").click();
+  await page.locator("#boards-tab").click();
+  await expect(log).toContainText("User request 0000");
+  await expect(card(page).getByRole("button", { name: "Latest", exact: true })).toHaveCount(0);
+  await log.press("End");
+  await expect(log).toContainText("Newest while reading history");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("panel composer rejects slash commands and does not send while IME composition is active", async ({ page, request }) => {
+  await login(page, request);
+  await expect(history(page)).toContainText("Retry strategy");
+  await input(page).fill("/exit");
+  await input(page).press("Enter");
+  await expect(card(page)).toContainText("Open this session to run native slash commands.");
+  await expect(input(page)).toHaveValue("/exit");
+  await input(page).fill("Composed text");
+  await input(page).dispatchEvent("compositionstart");
+  await input(page).press("Enter");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await input(page).dispatchEvent("compositionend");
+  await input(page).press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+});
+
+for (const width of [1440, 320]) test(`panel tool dialogs stay scoped and restore focus at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const reads = [];
+  page.on("request", item => { if (item.url().includes("/tool-calls/")) reads.push(item.url()); });
+  await login(page, request, { toolBadges: ["bash"] });
+  await control(request, "events", { id: DOCS, type: "tool.execution_start", data: {
+    toolCallId: "badge-0", toolName: "view", arguments: { path: "docs.md" },
+  } });
+  await control(request, "events", { id: DOCS, type: "tool.execution_complete", data: {
+    toolCallId: "badge-0", success: true, output: "Docs output only",
+  } });
+  for (const [id, output] of [[PAYMENTS, "Completed output for bash"], [DOCS, "Docs output only"]]) {
+    const badge = card(page, id).locator(".tool-badge");
+    await card(page, id).scrollIntoViewIfNeeded();
+    await expect(badge).toBeVisible();
+    const before = reads.length;
+    await badge.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveCount(1);
+    expect(reads.length).toBe(before);
+    await dialog.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
+    await expect(dialog.locator('[data-tool-field="output"] pre')).toHaveText(output);
+    expect(reads.slice(before).every(url => url.includes(encodeURIComponent(id)))).toBe(true);
+    await dialog.getByRole("button", { name: "Find in output", exact: true }).click();
+    await dialog.getByRole("searchbox", { name: "Find in output", exact: true }).fill("output");
+    await expect(dialog.getByRole("button", { name: "Close tool search", exact: true })).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath(`tool-${id === DOCS ? "docs" : "payments"}.png`), animations: "disabled" });
+    await dialog.getByRole("button", { name: "Close task details", exact: true }).click();
+    await expect(badge).toBeFocused();
+  }
+  const ids = await page.locator("[id]").evaluateAll(elements => elements.map(element => element.id));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("single-line composers keep independent drafts and send exactly one command to the bound generation", async ({ page, request }) => {
+  await login(page, request);
+  await expect(history(page)).toContainText("Retry strategy");
+  await input(page).fill("Payments only");
+  await input(page, DOCS).fill("Keep docs draft");
+  await input(page).press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const [command] = (await control(request, "commands")).commands;
+  expect(command).toMatchObject({ sessionId: PAYMENTS, generation: "generation-1", kind: "prompt", mode: "immediate", text: "Payments only" });
+  await expect(input(page)).toHaveValue("");
+  await expect(input(page, DOCS)).toHaveValue("Keep docs draft");
+  await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(input(page, DOCS)).toHaveValue("Keep docs draft");
+  expect((await control(request, "commands")).commands).toHaveLength(1);
+});
+
+test("unconfirmed panel delivery is never resent; rejected input is restored only to its panel", async ({ page, request }) => {
+  await login(page, request);
+  await expect(history(page)).toContainText("Retry strategy");
+  let posts = 0;
+  await page.route("**/api/commands", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    await route.abort("failed");
+  });
+  await input(page).fill("Do not replay");
+  await input(page).press("Enter");
+  await expect(card(page)).toContainText("Delivery unconfirmed");
+  await expect(input(page)).toHaveValue("");
+  await card(page).getByRole("button", { name: "Refresh history" }).click();
+  await page.locator("#machines-tab").click();
+  await page.locator("#boards-tab").click();
+  await expect(card(page)).toContainText("Delivery unconfirmed");
+  expect(posts).toBe(1);
+  await page.unroute("**/api/commands");
+  await page.route("**/api/commands", route => route.fulfill({ status: 409, json: { error: "Generation changed" } }));
+  await input(page, DOCS).fill("Restore docs only");
+  await input(page, DOCS).press("Enter");
+  await expect(input(page, DOCS)).toHaveValue("Restore docs only");
+  await expect(card(page, DOCS)).toContainText("Not delivered");
+  await expect(input(page)).toHaveValue("");
+});
+
+test("panel history retries RPC errors and reconnects across generation and source changes without dispatch", async ({ page, request }) => {
+  await login(page, request);
+  await expect(history(page, DOCS)).toContainText("Documentation build is complete");
+  await control(request, "native-history", { id: DOCS, unavailable: true });
+  await expect(card(page, DOCS)).toContainText("History unavailable");
+  await control(request, "native-history", { id: DOCS, unavailable: false });
+  await control(request, "events", { id: DOCS, prefix: "History recovered" });
+  await expect(history(page, DOCS)).toContainText("History recovered");
+  await control(request, "machine", { id: MACHINE, connected: false });
+  await expect(card(page, DOCS)).toContainText("offline");
+  await expect(card(page, DOCS).getByRole("button", { name: "Send message" })).toBeDisabled();
+  await control(request, "machine", { id: MACHINE, connected: true });
+  await control(request, "native-history", { id: DOCS, replace: true });
+  await control(request, "session", { id: DOCS, patch: { generation: "generation-2" } });
+  await expect(history(page, DOCS)).toContainText("Reply from rewritten native history");
+  await expect(history(page, DOCS)).not.toContainText("Documentation build is complete");
+  await page.reload();
+  await expect(history(page, DOCS)).toContainText("Reply from rewritten native history");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("resize grips and card menu are quiet until hover or keyboard focus", async ({ page, request }) => {
+  await login(page, request);
+  await expect(history(page, DOCS)).toContainText("Documentation build is complete");
+  const panel = card(page, DOCS), menu = panel.getByRole("button", { name: "Card actions", exact: true });
+  const grip = panel.getByRole("separator", { name: "Resize card width", exact: true });
+  const drag = panel.getByRole("button", { name: "Reorder card", exact: true });
+  await page.locator("#boards-tab").hover();
+  await expect(menu).toHaveCSS("opacity", "0");
+  await expect(drag).toHaveCSS("opacity", "0");
+  expect(await grip.evaluate(element => getComputedStyle(element, "::after").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await panel.hover();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await expect(drag).toHaveCSS("opacity", "1");
+  await menu.click();
+  await expect(page.locator(".board-card-menu .board-options-heading")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await grip.focus();
+  expect(await grip.evaluate(element => getComputedStyle(element, "::after").backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+});
+
+for (const width of [1440, 320]) test(`compact panel typography and header refresh leave the message area clear at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request);
+  const docs = card(page, DOCS), log = history(page, DOCS);
+  await expect(log).toContainText("Documentation build is complete");
+  await expect(log.locator(".markdown").first()).toHaveCSS("font-size", "12px");
+  await expect(log.locator(".event-label").first()).toHaveCSS("font-size", "12px");
+  await expect(input(page, DOCS)).toHaveCSS("font-size", "12px");
+  await expect(docs.locator(".panel-history button[aria-label='Refresh history'], .panel-latest, .panel-history-tools")).toHaveCount(0);
+  await expect(docs).not.toContainText("Live updates reconnecting");
+  const refresh = docs.locator("header").getByRole("button", { name: "Refresh history" });
+  await expect(refresh).toBeEnabled();
+  expect(await refresh.evaluate(element => element.nextElementSibling?.classList.contains("board-star"))).toBe(true);
+  const reads = [];
+  page.on("request", item => { if (/\/(?:bootstrap|sync)\?/.test(item.url())) reads.push(item); });
+  await refresh.click();
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  expect(reads.every(item => item.method() === "GET" && item.url().includes(encodeURIComponent(DOCS)))).toBe(true);
+  await expect(refresh).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("compact-panels.png"), animations: "disabled" });
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("one panel update does not reread other panels or a hidden main conversation", async ({ page, request }) => {
+  await login(page, request);
+  await card(page).locator(".board-open").click();
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await page.locator("#boards-tab").click();
+  await expect(history(page, DOCS)).toContainText("Documentation build is complete");
+  await expect(history(page)).toContainText("Retry strategy");
+  await expect(card(page).getByRole("button", { name: "Refresh history" })).toBeEnabled();
+  await page.waitForTimeout(150);
+  const reads = [];
+  page.on("request", item => { if (/\/(?:bootstrap|sync)\?/.test(item.url())) reads.push(item.url()); });
+  await control(request, "events", { id: DOCS, prefix: "Targeted docs update" });
+  await expect(history(page, DOCS)).toContainText("Targeted docs update");
+  await page.waitForTimeout(150);
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every(url => url.includes(encodeURIComponent(DOCS)))).toBe(true);
+  reads.length = 0;
+  await control(request, "session", { id: DOCS, patch: { title: "Renamed docs" } });
+  await expect(card(page, DOCS)).toContainText("Renamed docs");
+  await page.waitForTimeout(150);
+  expect(reads).toEqual([]);
+  await page.locator("#machines-tab").click();
+  await control(request, "events", { id: PAYMENTS, prefix: "Hidden main catchup" });
+  await page.waitForTimeout(150);
+  expect(reads).toEqual([]);
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#events")).toContainText("Hidden main catchup");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});

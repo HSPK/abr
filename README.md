@@ -154,10 +154,44 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   and later turns, without rolling back project files. Editing restores a draft;
   it never resends automatically. Rewind requires an idle session with no queued
   work. Update/reload the session's extension to enable these native controls.
-- **Boards** groups sessions by machine and project into vertically stacked sections
-  with responsive session panels. Each panel shows status, model and a recent
-  reply, with shortcuts to star or open the session. Only visible panels read
-  bounded history previews; opening the board never sends a prompt.
+- **Boards** places independent session panels on the background canvas, with a
+  compact search/layout bar and **Board options** for grouping, filtering and
+  display settings. It offers grid, list and horizontal status-column layouts, grouped by
+  project, machine or across all sessions. Optional status groups follow Running,
+  Needs input, Unread, Waiting, Idle and Offline automatically; dragging never
+  changes a session's runtime state. Filter by text, status or stars, and sort by
+  stars, update time, name or manual order. Drag a card's handle within its group,
+  use Up/Down on the handle, or use Move earlier/later for manual ordering.
+  Collapse projects, status groups or individual cards; **Restore all cards**
+  expands them without starting or resuming any session. Expand a card for more
+  space from its corner menu, adjust the default card width/history height, or drag
+  each panel's right/bottom edge independently (keyboard Left/Right or Up/Down;
+  Enter resets, Escape cancels a drag). **Reset card size** restores its defaults.
+  Resize grips and the corner menu appear on hover or keyboard focus; touch
+  devices keep the menu accessible. Each panel uses the same live conversation
+  renderer as its session, with independent scrolling and paged native history.
+  Scroll up for earlier messages; press End in the history area to return to
+  the live tail. The refresh icon sits immediately left of the star in the
+  panel header; it only rereads that conversation. Compact text and controls
+  leave the message area free of floating refresh or Latest buttons.
+  The single-line input sends to that exact session and generation on Enter;
+  drafts stay separate. Native slash commands and attachments use the session page.
+  Unconfirmed delivery is never resent automatically.
+  Layout, filters, order and recent card settings survive refresh in the current
+  browser tab and login scope; **Reset board view** restores defaults. Only visible,
+  expanded cards read history, with at most three concurrent reads and 63 live
+  panel subscriptions. Offscreen panels release their readers and restore their
+  reading position when shown again. History loads over HTTP without waiting for
+  the live-update connection; while that connection is unavailable, visible
+  panels catch up through bounded read-only requests every five seconds.
+  Offline machines show a static reconnect state, not a perpetual loader.
+  Unavailable history retries read-only; it never creates another command.
+  Panel subscriptions are batched; only newly subscribed histories catch up.
+  Session-scoped notifications go directly to their subscribers, and inventory
+  or receipt updates do not reread unrelated panels. Hidden main conversations
+  pause history sync and catch up when reopened. Changing one session's binding
+  preserves in-flight read deduplication for the others.
+  Opening or rearranging the board never sends a prompt or launches a session.
 - Settings provides PWA installation and notification permissions (HTTPS or localhost).
   Enable **Notify when finish** in a session's menu for continuous Working → Idle
   alerts while abr is open. Click a notification to open its session.

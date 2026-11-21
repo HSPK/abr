@@ -27,6 +27,7 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
 }
 export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
 export interface PendingCommand {
+  origin?: "panel";
   command: ComposerCommand;
   status: Result["status"] | "sending";
   clearedVersion?: number;

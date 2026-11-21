@@ -57,7 +57,10 @@ export interface TimelineOptions {
   notify: (message: string) => void;
   onError: (error: unknown, options?: { handledLocally?: boolean }) => void;
   onChange?: () => void;
+  onLoadingChange?: () => void;
   onHistoryReset?: () => void;
+  navigation?: boolean;
+  outbox?: import("./outbox.ts").Outbox;
 }
 export interface HistorySource { historyEpoch?: unknown }
 export interface TimelinePage extends HistorySource, Record<string, unknown> {

@@ -280,6 +280,14 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     });
   }
 
+  dispose() {
+    this.setVisible(false);
+    this.clear();
+    this.observer.disconnect();
+    clearTimeout(this.elasticTimer);
+    cancelAnimationFrame(this.measureFrame);
+    cancelAnimationFrame(this.scrollFrame);
+  }
   private scrollMaximum() { return Math.max(0, this.viewport.scrollHeight - this.viewport.clientHeight); }
   get scrollTop() { return this.viewport.scrollTop + (this.origin === "end" ? this.scrollMaximum() : 0); }
   get distanceFromEnd() { return this.origin === "end" ? -this.viewport.scrollTop : this.totalHeight - this.scrollTop - this.viewport.clientHeight; }
