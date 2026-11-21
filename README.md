@@ -285,6 +285,21 @@ use `abr session launch settings <machine> --revision <revision> --default-launc
 See the [API/CLI capability matrix](docs/cli-api-coverage.md) for all exposed
 operations and intentionally internal/browser-only endpoints.
 
+### Command receipt storage recovery
+
+The extension durably claims each command before entering Copilot. If receipt
+storage fails, that command remains rejected or unconfirmed; abr never retries
+it automatically. A failure no longer disables unrelated new commands: after
+storage access and space recover, each new command must pass its own durable
+claim. Existing unreadable receipts are not deleted or treated as undelivered.
+
+An older extension already reporting **Command receipt storage is unavailable or
+full** needs a one-time native `/extensions reload` in the affected Copilot CLI
+after `abr ext install` on that machine. Restarting abr's server or daemon does
+not reload a session's extension. Check the loaded version in session Info.
+For a rejected command, the browser restores the draft; sending it again is an
+explicit new command. For an unconfirmed delivery, inspect native history first.
+
 ### Teams connection recovery
 
 Each account's connection intent, exact session ID, verified identity, mailbox

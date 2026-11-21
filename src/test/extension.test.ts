@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
@@ -556,7 +556,7 @@ for (const scenario of [
   } else {
     const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
     assert.equal(sessions[0]?.nativeSessionId, `host-bootstrap-fixture-${scenario.namespaces[0]!.slice(1)}`, diagnostics);
-    assert.equal(sessions[0]?.extensionVersion, "0.1.21");
+    assert.equal(sessions[0]?.extensionVersion, "0.1.26");
   }
 });
 
@@ -1138,6 +1138,89 @@ test("a persisted in-flight claim survives a lost SDK response and prevents rest
   assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
   assert.equal(nextSession.prompts.length, 0);
   assert.ok(f.logs.some((message) => /Corrupt abr command receipt/.test(message)));
+});
+
+test("receipt claim storage recovers for new commands without retrying rejected commands", async context => {
+  const f = await fixture(context);
+  const directory = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"));
+  const unavailable = `${directory}-unavailable`;
+  await rename(directory, unavailable);
+  const rejected = f.command("never resend this rejected input");
+  f.send(rejected);
+  await until(() => f.results(rejected.id).length, count => count === 1);
+  assert.equal(f.results(rejected.id)[0]?.status, "rejected");
+  assert.match(f.results(rejected.id)[0]?.error ?? "", /persist.*no task was sent/i);
+  assert.equal(f.session.prompts.length, 0);
+
+  await rename(unavailable, directory);
+  f.send(rejected);
+  await until(() => f.results(rejected.id).length, count => count === 2);
+  assert.equal(f.results(rejected.id).at(-1)?.status, "rejected");
+  assert.equal(f.session.prompts.length, 0);
+  const freshText = "new explicit input after recovery";
+  const fresh = f.command(freshText);
+  f.send(fresh);
+  await until(() => f.results(fresh.id).length, count => count === 1);
+  assert.equal(f.results(fresh.id)[0]?.status, "accepted");
+  f.send({ ...rejected, text: "different input with a failed ID" });
+  await until(() => f.results(rejected.id).length, count => count === 3);
+  assert.match(f.results(rejected.id).at(-1)?.error ?? "", /different input/);
+  f.connections.at(-1)!.terminate();
+  await until(() => f.results(fresh.id).length, count => count === 2);
+  assert.deepEqual(f.session.prompts.map(prompt => prompt.prompt), [freshText]);
+});
+
+test("receipt completion storage recovers without resending uncertain work across reload", async context => {
+  const f = await fixture(context);
+  const directory = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"));
+  const unavailable = `${directory}-unavailable`;
+  f.session.sendImpl = async () => {
+    await rename(directory, unavailable);
+    return "native-message-already-accepted";
+  };
+  const uncertain = f.command("already entered native SDK");
+  f.send(uncertain);
+  await until(() => f.results(uncertain.id).length, count => count === 1);
+  assert.equal(f.results(uncertain.id)[0]?.status, "delivery_unknown");
+  assert.equal(f.session.prompts.length, 1);
+  await rename(unavailable, directory);
+  f.session.sendImpl = undefined;
+  f.send(uncertain);
+  await until(() => f.results(uncertain.id).length, count => count === 2);
+  assert.equal(f.results(uncertain.id).at(-1)?.status, "delivery_unknown");
+  const fresh = f.command("separate explicit command");
+  f.send(fresh);
+  await until(() => f.results(fresh.id).length, count => count === 1);
+  assert.equal(f.results(fresh.id)[0]?.status, "accepted");
+  assert.equal(f.session.prompts.length, 2);
+  await f.bridge.stop();
+  const nextSession = new FakeSession();
+  const next = await f.start(nextSession);
+  f.send({ ...uncertain, generation: next.generation });
+  await until(() => f.results(uncertain.id).length, count => count === 3);
+  assert.equal(f.results(uncertain.id).at(-1)?.status, "delivery_unknown");
+  assert.equal(nextSession.prompts.length, 0);
+});
+
+test("a corrupt receipt isolates its command instead of disabling fresh commands", async context => {
+  const f = await fixture(context);
+  const command = f.command("command with an unreadable receipt");
+  const directory = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"));
+  const path = join(directory, `${command.id}.json`);
+  await writeFile(path, "corrupt", { mode: 0o600 });
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  const freshText = "independent new command";
+  const fresh = f.command(freshText);
+  f.send(fresh);
+  await until(() => f.results(fresh.id).length, count => count === 1);
+  assert.equal(f.results(fresh.id)[0]?.status, "accepted");
+  await rm(path);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
+  assert.deepEqual(f.session.prompts.map(prompt => prompt.prompt), [freshText]);
 });
 
 test("ordinary input uses CLI-style immediate delivery even with background work; only explicit Queue enqueues", async (context) => {
@@ -1902,7 +1985,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.21");
+  assert.equal(registered.extensionVersion, "0.1.26");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1915,7 +1998,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.21");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.26");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

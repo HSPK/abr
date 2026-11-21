@@ -84,6 +84,7 @@ export async function readExtensionConfig(home = process.env.ABR_HOME ?? join(ho
 }
 
 async function writeReceipt(directory, path, record, exclusive) {
+  await privatePath(directory, true);
   const temporary = join(directory, `.receipt-${randomUUID()}.tmp`);
   const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try {
@@ -288,6 +289,7 @@ export async function startBridge({
   const results = new Map();
   const commandIds = new Set();
   const activeCommands = new Map();
+  const storageFailures = new Map();
   let pendingBytes = 0;
   let droppedEvents = 0;
   let sessionId;
@@ -305,7 +307,6 @@ export async function startBridge({
   let queuedInputBytes = 0;
   let retainedImageBytes = 0;
   let controlCommands = 0;
-  let persistenceFailed = false;
   let modelRevision = 0;
   let modelRead;
   let modelRefreshRequested = false;
@@ -492,7 +493,13 @@ export async function startBridge({
     if (ready) send({ type: "result", result });
   }
 
-  async function handleCommand(command) {
+  function failStorage(command, signature, status, error) {
+    const result = resultFor(command, status, error);
+    storageFailures.set(command.id.toLowerCase(), { signature, result });
+    deliverResult(result);
+  }
+
+  async function handleCommand(command, signature) {
     if (command.sessionId !== sessionId || command.generation !== generation || stopped) {
       deliverResult(resultFor(command, "rejected", stopped ? "Extension is stopping" : "Invalid command input or stale session/generation"), false);
       return;
@@ -502,6 +509,13 @@ export async function startBridge({
     catch (error) {
       if (!(error instanceof InputRejected)) throw error;
       deliverResult(resultFor(command, "rejected", describe(error)), false);
+      return;
+    }
+    // A failed ID stays final in this bridge; unrelated IDs must still claim durably.
+    const failed = storageFailures.get(command.id.toLowerCase());
+    if (failed) {
+      deliverResult(failed.signature === signature ? { ...failed.result, commandId: command.id }
+        : resultFor(command, "rejected", "Command ID was already used with different input"), false);
       return;
     }
     const path = join(directory, `${command.id.toLowerCase()}.json`);
@@ -525,10 +539,6 @@ export async function startBridge({
       }
       return;
     }
-    if (persistenceFailed) {
-      deliverResult(resultFor(command, "rejected", "Command receipt storage is unavailable or full; no task was sent"), false);
-      return;
-    }
     // Claim the ID durably before entering Copilot. A crash here must never cause a resend.
     const uncertain = resultFor(command, "delivery_unknown", parsedSlash?.name === "extensions"
       ? "Extension reload outcome is unconfirmed. Check the loaded version and generation after reconnect; no automatic retry."
@@ -547,9 +557,8 @@ export async function startBridge({
         }
         return;
       }
-      persistenceFailed = true;
       log(`Cannot persist command claim: ${describe(error)}`);
-      deliverResult(resultFor(command, "rejected", "Could not persist command ID; no task was sent"));
+      failStorage(command, signature, "rejected", "Could not persist command ID; no task was sent. Check receipt storage access and available space.");
       return;
     }
     let result;
@@ -619,21 +628,21 @@ export async function startBridge({
     try {
       await writeReceipt(directory, path, { version: 1, fingerprint, result }, false);
     } catch (error) {
-      persistenceFailed = true;
       log(`Cannot persist command receipt: ${describe(error)}`);
-      result = resultFor(command, "delivery_unknown", "Delivery receipt could not be persisted; not automatically retried");
+      failStorage(command, signature, "delivery_unknown", "Delivery receipt could not be persisted; not automatically retried");
+      return;
     }
     deliverResult(result);
-    if (slashExecution && result.status === "delivery_unknown" && !persistenceFailed) {
+    if (slashExecution && result.status === "delivery_unknown") {
       // Compaction can outlast the delivery deadline. Settle its original claim, never invoke it again.
       void slashExecution.then(async outcome => {
-        if (stopped || persistenceFailed) return;
+        if (stopped || storageFailures.has(command.id.toLowerCase())) return;
         try {
           await writeReceipt(directory, path, { version: 1, fingerprint, result: outcome }, false);
           deliverResult(outcome);
         } catch {
-          persistenceFailed = true;
           log("Cannot persist late slash-command receipt; delivery remains unconfirmed");
+          failStorage(command, signature, "delivery_unknown", "Delivery receipt could not be persisted; not automatically retried");
         }
       }, () => {});
     }
@@ -709,10 +718,9 @@ export async function startBridge({
       else queuedCommands++;
       activeCommands.set(id, signature);
       queuedInputBytes += inputBytes;
-      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command)).catch((error) => {
-        persistenceFailed = true;
+      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command, signature)).catch((error) => {
         log(`Command failed closed: ${describe(error)}`);
-        deliverResult(resultFor(command, "delivery_unknown", "Command receipt could not be read; refusing to retry"));
+        failStorage(command, signature, "delivery_unknown", "Command receipt could not be read; refusing to retry");
       }).finally(() => {
         if (control) controlCommands--;
         else queuedCommands--;
