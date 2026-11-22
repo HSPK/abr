@@ -5,6 +5,7 @@ import type { SyncPage, TimelinePage } from "./types.ts";
 import { pageCursor } from "./state.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
+import { retainReadingWindow } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
 
@@ -155,6 +156,20 @@ export async function loadHistory(this: TimelineController, direction: Direction
     if (recoverReply && (!this.visible || !this.mainTail || !this.list.following || this.session.lastResponse?.id !== replyId ||
         sequence! < this.latestUserSequence || this.outbox.blocksReply(sequence!, this.historyEpoch, this.session) ||
         this.window.entries.some(item => item.sequence === sequence))) return;
+    if (recoverReply) {
+      const retained = retainReadingWindow(this, page, this.historyEpoch, follow);
+      if (retained) page = retained;
+      else if (page.hasEarlier && page.oldestCursor !== null) {
+        const response = await this.request(this.path(
+          `events?before=${page.oldestCursor}&compact=true&visible=true&limit=${HISTORY_PAGE}${this.scope()}`),
+        { signal: this.signal(controller.signal) });
+        if (!this.active(version) || revision !== this.historyRevision || intent !== this.reading.revision) return;
+        const before = this.validatePage(response);
+        page = { ...page, events: [...before.events, ...page.events], hasEarlier: before.hasEarlier,
+          oldestCursor: before.oldestCursor ?? page.oldestCursor, scanBefore: before.scanBefore };
+        page = retainReadingWindow(this, page, this.historyEpoch, follow) ?? page;
+      }
+    }
     const oldest = this.window.oldest;
     const keepFollowing = follow && this.mainTail && this.list.following;
     // Fetch ahead of fast scrolling, but defer merging until the nearby page is needed.
@@ -177,7 +192,8 @@ export async function loadHistory(this: TimelineController, direction: Direction
         if (!this.active(version) || revision !== this.historyRevision || intent !== this.reading.revision) return;
         if (recoverReply && (this.session?.lastResponse?.id !== replyId || !this.mainTail || !this.list.following ||
             sequence < this.latestUserSequence || this.outbox.blocksReply(sequence, this.historyEpoch, this.session))) return;
-        this.reading.commit(next, { follow: recoverReply || keepFollowing, tail: keepFollowing,
+        const ready = recoverReply ? retainReadingWindow(this, next, this.historyEpoch, keepFollowing) ?? next : next;
+        this.reading.commit(ready, { follow: recoverReply || keepFollowing, tail: keepFollowing,
           activeSequence: selected, anchorSequence: sequence,
           anchor: recoverReply ? undefined : readingAnchor ?? { key: `event:${target.event.id}`, offset: 0 } });
         this.stateChanged();

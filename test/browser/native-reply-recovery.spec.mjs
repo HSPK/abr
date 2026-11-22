@@ -23,6 +23,71 @@ test.beforeEach(async ({ request, page }) => {
 });
 test.afterEach(async ({ page }) => { expect(mutationRequests.get(page)).toEqual([]); });
 
+for (const width of [1440, 390]) test(`recovering a short reply never drops the preceding messages at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "reset", { smoothHistory: 30 });
+  await open(page);
+  await expect(page.locator("#events")).toContainText("Response 0029");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  await page.evaluate(() => {
+    const viewport = document.getElementById("events");
+    window.missingPreviousReply = false;
+    new MutationObserver(() => {
+      if (!viewport.textContent.includes("Response 0029")) window.missingPreviousReply = true;
+    }).observe(viewport, { childList: true, subtree: true, characterData: true });
+  });
+  await page.route("**/api/sessions/**/sync?*", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.events.events = data.events.events.filter(entry => !entry.event.data.content?.startsWith("Short recovered reply"));
+    await route.fulfill({ response, json: data });
+  });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/events?*", async route => {
+    if (new URL(route.request().url()).searchParams.has("before")) await gate;
+    await route.continue();
+  });
+  try {
+    await control(request, "reply-recovery", { content: "Short recovered reply." });
+    await expect(page.locator("#events")).toContainText("Short recovered reply.");
+    await expect(page.locator("#events")).toContainText("Response 0029");
+    expect(await page.evaluate(() => window.missingPreviousReply)).toBe(false);
+    release();
+    await expect(page.locator("#history-syncing")).toBeHidden();
+    expect(await page.evaluate(() => window.missingPreviousReply)).toBe(false);
+    expect((await control(request, "commands")).commands).toEqual([]);
+  } finally { release(); }
+});
+
+test("a reply beyond a lagging sync prepares adjacent history before replacing the visible messages", async ({ page, request }) => {
+  await control(request, "reset", { smoothHistory: 30 });
+  await open(page);
+  await expect(page.locator("#events")).toContainText("Response 0029");
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  await page.route("**/api/sessions/**/sync?*", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.events.events = [];
+    await route.fulfill({ response, json: data });
+  });
+  let release, entered = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/events?*", async route => {
+    if (new URL(route.request().url()).searchParams.has("before")) { entered = true; await gate; }
+    await route.continue();
+  });
+  try {
+    await control(request, "reply-recovery", { content: "Short recovered reply." });
+    await expect.poll(() => entered).toBe(true);
+    await expect(page.locator("#events")).toContainText("Response 0029");
+    await expect(page.locator("#events")).not.toContainText("Short recovered reply.");
+    release();
+    await expect(page.locator("#events")).toContainText("Short recovered reply.");
+    await expect(page.locator("#events")).toContainText("Response 0029");
+    await expect(page.locator("#events")).toContainText("Create the worktree once");
+    expect((await control(request, "commands")).commands).toEqual([]);
+  } finally { release(); }
+});
+
 for (const width of [1440, 390]) test(`receipt-only startup, refresh and reopen recover an out-of-tail reply at ${width}px without commands`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await control(request, "reply-recovery", { trailing: 3000 });

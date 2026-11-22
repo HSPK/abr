@@ -1,5 +1,5 @@
 .rich-message { width: 100%; min-height: 44px; margin: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
-.rich-image { display: inline-flex; vertical-align: -4px; width: 22px; height: 22px; margin: 0 3px; border-radius: var(--radius); background: var(--surface); color: var(--muted); align-items: center; justify-content: center; line-height: 0; user-select: all; cursor: default; }
+.rich-image { display: inline-flex; vertical-align: -2px; width: 22px; height: 22px; margin: 0 6px; border-radius: var(--radius); background: var(--surface); color: var(--muted); align-items: center; justify-content: center; line-height: 0; user-select: all; cursor: default; }
 .rich-image:hover, .rich-image:focus-visible { background: var(--hover); color: var(--text); outline: none; }
 .rich-image[data-preparing] { opacity: .45; }
 .rich-image .ui-icon { width: 16px; height: 16px; pointer-events: none; }

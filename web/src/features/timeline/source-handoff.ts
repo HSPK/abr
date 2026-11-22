@@ -3,6 +3,7 @@ import type { Session } from "../../domain/model.ts";
 import type { MessageDetail, SyncPage, TimelinePage, UserPage } from "./types.ts";
 import type { ReadingPosition } from "./reading-view.ts";
 import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
+import { retainReadingWindow } from "./reading-window.ts";
 import { historyEpoch, timelinePage, userPage, messageDetail, validObject } from "./history-validation.ts";
 import { pageCursor } from "./state.ts";
 
@@ -81,7 +82,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
   const session = t.session!;
   const position = t.reading.capture();
   const fallback = () => ({ page: tail, position: { ...position, follow: true, anchor: null }, activeSequence: null, missing: true });
-  if (position.follow) return { page: tail, position, activeSequence: null };
+  if (position.follow) return { page: retainReadingWindow(t, tail, epoch, true) ?? tail, position, activeSequence: null };
   let sequence = position.epoch === epoch ? position.sequence : undefined;
   let detail: MessageDetail | undefined;
   const present = position.eventId ? tail.events.find(entry => entry.event.id === position.eventId)

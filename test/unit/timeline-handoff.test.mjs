@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TimelineController } from "../../web/src/features/timeline/controller.ts";
+import { cachedHistory, historyPath, loadHistory } from "../../web/src/features/timeline/history.ts";
 import { ReadingView } from "../../web/src/features/timeline/reading-view.ts";
+import { retainReadingWindow } from "../../web/src/features/timeline/reading-window.ts";
 import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
 import { bootstrap, rebind, reloadSource } from "../../web/src/features/timeline/source-handoff.ts";
 import { OrderedWindow, BoundedCache } from "../../web/src/features/timeline/state.ts";
@@ -193,6 +195,89 @@ test("revalidating the same native epoch preserves already hydrated message bodi
   assert.equal(t.fullEvents.peek("tail"), body);
   assert.equal(t.list.invalidations, 0);
   assert.equal(t.userList.invalidations, 0);
+});
+
+test("revalidating a narrow tail preserves the wider continuous reading window without extra reads", async context => {
+  const { t, paints, run } = fixture(context);
+  t.mainTail = t.list.following = true;
+  t.window.replace([event(20, "previous"), event(40, "anchor")]);
+  t.historyBefore = { oldest: 20, cursor: 15 };
+  t.hasEarlier = true;
+  let requests = 0;
+  t.request = async path => {
+    requests++;
+    assert.match(path, /\/bootstrap\?/);
+    return { ...initial, historyEpoch: "old",
+      events: page([event(40, "anchor"), event(41, "reply")], { historyEpoch: "old" }) };
+  };
+  await run();
+  assert.equal(requests, 1);
+  assert.deepEqual(t.window.entries.map(entry => entry.event.id), ["previous", "anchor", "reply"]);
+  assert.deepEqual(t.historyBefore, { oldest: 20, cursor: 15 });
+  assert.equal(paints.length, 1);
+});
+
+test("retained windows require a matching source and proven continuity, never an unscanned gap", context => {
+  const { t } = fixture(context);
+  t.window.replace([event(20, "previous"), event(40, "anchor")]);
+  t.hasEarlier = true;
+  const adjacent = page([event(41, "reply")], { historyEpoch: "old", hasMore: true, highWatermark: 100 });
+  assert.equal(retainReadingWindow(t, adjacent, "new"), null);
+  assert.equal(retainReadingWindow(t, { ...adjacent, historyEpoch: "new" }, "old"), null);
+  assert.equal(retainReadingWindow(t, page([event(60, "unrelated")], { historyEpoch: "old" }), "old"), null);
+  assert.equal(retainReadingWindow(t, page([event(40, "different-identity")], { historyEpoch: "old" }), "old"), null);
+  const retained = retainReadingWindow(t, adjacent, "old");
+  assert.deepEqual(retained.events.map(entry => entry.sequence), [20, 40, 41]);
+  t.window.limit = 2;
+  t.reading.commit(retained, { follow: true });
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [40, 41], "Existing cache bounds still apply");
+  assert.equal(t.hasEarlier, true);
+  assert.deepEqual(t.historyAfter, { newest: 41, cursor: 41 }, "A partial page cannot advance to the high watermark");
+  const scanned = retainReadingWindow(t, page([event(60, "later")], { historyEpoch: "old", scanBefore: 41 }), "old");
+  assert.deepEqual(scanned.events.map(entry => entry.sequence), [40, 41, 60], "A scanned invisible gap is continuous");
+});
+
+test("a lagging contiguous tail keeps newer displayed messages but an older reply recovery stays at its target", context => {
+  const { t } = fixture(context);
+  t.window.replace([event(20, "previous"), event(40, "anchor"), event(60, "newer")]);
+  const incoming = page([event(40, "anchor"), event(50, "reply")], { historyEpoch: "old", hasMore: true });
+  const retained = retainReadingWindow(t, incoming, "old", true);
+  assert.deepEqual(retained.events.map(entry => entry.sequence), [20, 40, 50, 60]);
+  assert.equal(retained.cursor, 60);
+  assert.equal(retained.hasMore, true);
+  assert.deepEqual(retainReadingWindow(t, incoming, "old").events.map(entry => entry.sequence), [20, 40, 50]);
+});
+
+for (const interruption of ["timeout", "epoch", "generation", "reading"]) test(`reply backfill preserves the committed window after ${interruption} changes`, async context => {
+  const { t, paints } = fixture(context);
+  const errors = [];
+  Object.assign(t, { sourcePending: false, mainTail: true, historyRevision: 0, latestUserSequence: 40,
+    outbox: { blocksReply: () => false }, onError: error => errors.push(error) });
+  t.historyPath = historyPath.bind(t);
+  t.cachedHistory = cachedHistory.bind(t);
+  t.session.lastResponse = { id: "reply" };
+  t.list.following = true;
+  const reply = event(60, "reply");
+  reply.event.type = "assistant.message";
+  t.request = async (path, options) => {
+    assert.equal(options?.method, undefined, "Recovery must only read history");
+    const url = new URL(path, "http://fixture");
+    if (url.searchParams.has("after")) return page([reply], { historyEpoch: "old" });
+    assert.equal(url.searchParams.get("before"), "60");
+    assert.deepEqual(t.window.entries.map(entry => entry.event.id), ["anchor"]);
+    assert.equal(paints.length, 0);
+    if (interruption === "timeout") throw { code: "history_unavailable", status: 504, kind: "http" };
+    if (interruption === "generation") rebind(t, { ...t.session, generation: "binding-2" });
+    if (interruption === "reading") t.reading.read();
+    return page([event(40, "anchor"), event(50, "context")], {
+      historyEpoch: interruption === "epoch" ? "new" : "old",
+    });
+  };
+  await loadHistory.call(t, "newer", 60, { follow: true, recoverReply: true });
+  assert.equal(paints.length, 0);
+  assert.deepEqual(t.window.entries.map(entry => entry.event.id), ["anchor"]);
+  if (interruption === "timeout") assert.equal(errors[0]?.code, "history_unavailable");
+  if (interruption === "epoch") assert.equal(errors[0]?.code, "history_changed");
 });
 
 test("automatic source commits wait for touch momentum and recheck reading intent when it settles", async context => {

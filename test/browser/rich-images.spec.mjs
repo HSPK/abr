@@ -128,9 +128,10 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
     const box = range.getBoundingClientRect(), chip = editor.querySelector(".rich-image").getBoundingClientRect();
     const selection = getSelection().getRangeAt(0), caret = selection.getBoundingClientRect();
     return { center: Math.abs(chip.top + chip.height / 2 - box.top - box.height / 2),
-      height: caret.height, textHeight: box.height, caret: caret.left, end: box.right };
+      height: caret.height, textHeight: box.height, caret: caret.left, end: box.right, gap: box.left - chip.right };
   });
-  expect(geometry.center).toBeLessThanOrEqual(2);
+  expect(geometry.center).toBeLessThanOrEqual(1);
+  expect(geometry.gap).toBeGreaterThanOrEqual(6);
   expect(Math.abs(geometry.height - geometry.textHeight)).toBeLessThanOrEqual(1);
   expect(Math.abs(geometry.caret - geometry.end)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath("chinese-image-caret.png"), animations: "disabled" });

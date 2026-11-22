@@ -127,7 +127,7 @@ export class MessageRecovery {
           if (t.window.entries.some(entry => entry.event.id === id)) { this.resolvedReply = id; return; }
           if (!t.visible || this.obsolete(result.sequence!) || !t.mainTail || !t.list.following || t.activeSequence !== null ||
               t.pendingJump !== null || t.busy || t.publication.active) return;
-          // Replace the reading window with one contiguous page; never splice an older reply into the live tail.
+          // Prepare contiguous history before publication; never splice an older reply into an unrelated tail.
           const follow = result.sequence! > t.window.newest;
           t.cancelHistory();
           await t.loadHistory("newer", result.sequence, { follow, recoverReply: true });

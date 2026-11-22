@@ -636,7 +636,7 @@ const control = createServer((request, response) => {
         type, timestamp: new Date().toISOString(), data });
       journal.addEvents([
         entry("user.message", { content: "Create the worktree once", messageId }),
-        entry("assistant.message", { content: `${"Native recorded answer. ".repeat(400)}Recovered worktree reply end.`, phase: "final_answer" }, replyId),
+        entry("assistant.message", { content: body.content ?? `${"Native recorded answer. ".repeat(400)}Recovered worktree reply end.`, phase: "final_answer" }, replyId),
         ...Array.from({ length: body.trailing ?? 0 }, (_, index) => entry("tool.execution_start",
           { toolName: "view", toolCallId: `recovery-tool-${index}` })),
       ]);
