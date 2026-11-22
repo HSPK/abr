@@ -51,6 +51,18 @@ export function createCommands(context: CommandContext) {
     record.status = status;
     timeline.outbox.update(record.command.id, status, result);
     context.onCommand?.(record, result);
+    const lifecycle = record.preserveDraft && record.command.kind === "slash" ? slashName(record.command.text) : null;
+    if ((lifecycle === "exit" || lifecycle === "restart") && previousStatus !== status) {
+      const label = lifecycle === "exit" ? "Close" : "Restart";
+      const title = state.sessions.find(session => session.id === record.command.sessionId)?.title ?? record.command.sessionId;
+      const message = status === "rejected" ? `${label} rejected: ${safe(result.error ?? "Copilot rejected the command.")}`
+        : status === "delivery_unknown" ? `${label} unconfirmed; nothing was resent`
+        : status === "accepted" ? label === "Close" ? "Close requested; CLI exit is not yet confirmed"
+          : "Restart queued in Copilot; execution not yet confirmed"
+        : status === "completed" ? `${label} command handled`
+        : `${label} requested`;
+      notify(`${message} — ${title}`);
+    }
     const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
     if (selected && state.feedbackCommandId === record.command.id) {
       const message = status === "delivery_unknown" ? ""

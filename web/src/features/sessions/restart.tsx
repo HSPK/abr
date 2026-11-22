@@ -1,6 +1,6 @@
 import { createStore } from "solid-js/store";
 import { createEffect } from "solid-js";
-import type { Command } from "../../../../src/protocol.ts";
+import type { Command, CommandResult } from "../../../../src/protocol.ts";
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "../../app/runtime-state.ts";
 import { MAX_PENDING_COMMANDS } from "../../app/runtime-state.ts";
 import { validResult } from "../../app/api.ts";
@@ -16,12 +16,13 @@ interface RestartContext {
   notify: (message: string) => void;
   disconnect: (message?: string) => void;
   refresh: () => void;
+  updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
 }
 
 export class SessionRestart {
   private readonly context: RestartContext;
-  private readonly store = createStore<{ target: SessionTarget | null; title: string; epoch: number; busy: boolean }>({
-    target: null, title: "", epoch: 0, busy: false,
+  private readonly store = createStore<{ target: SessionTarget | null; title: string; epoch: number; busy: boolean; action: "restart" | "exit" }>({
+    target: null, title: "", epoch: 0, busy: false, action: "restart",
   });
   private readonly attempts = new Map<string, { epoch: number; record: PendingCommand }>();
   get view() { return this.store[0]; }
@@ -44,27 +45,27 @@ export class SessionRestart {
       !this.attempts.has(session.id) && this.attempts.size < MAX_PENDING_COMMANDS && state.pendingCommands.size < MAX_PENDING_COMMANDS;
   }
 
-  open(target: SessionTarget) {
+  open(target: SessionTarget, action: "restart" | "exit" = "restart") {
     const session = this.context.state.sessions.find(item => item.id === target.id && item.generation === target.generation);
-    if (!session || !this.available(session)) { this.context.notify("Restart is unavailable for this session."); return; }
-    this.store[1]({ target: { ...target }, title: session.nativeTitle, epoch: this.context.state.epoch, busy: false });
+    if (!session || !this.available(session, action)) { this.context.notify("The session or connection changed. Reopen the session menu."); return; }
+    this.store[1]({ target: { ...target }, title: session.nativeTitle, epoch: this.context.state.epoch, busy: false, action });
     openDialog("restart-dialog");
   }
 
   async confirm() {
-    const { target, epoch, busy } = this.view;
+    const { target, epoch, busy, action } = this.view;
     if (!target || busy || epoch !== this.context.state.epoch) return;
     this.store[1]("busy", true);
-    try { await this.submit(target, epoch, "restart"); }
+    try { await this.submit(target, epoch, action); }
     finally {
       if (epoch === this.context.state.epoch && this.view.target === target) closeDialog("restart-dialog");
     }
   }
 
-  close(target: SessionTarget) { return this.submit({ ...target }, this.context.state.epoch, "exit"); }
+  close(target: SessionTarget) { this.open(target, "exit"); }
 
   private async submit(target: SessionTarget, epoch: number, name: "restart" | "exit") {
-    const { state, request, notify, disconnect, refresh } = this.context;
+    const { state, request, notify, disconnect, refresh, updateCommand } = this.context;
     const label = name === "exit" ? "Close" : "Restart";
     if (epoch !== state.epoch) return;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
@@ -72,7 +73,8 @@ export class SessionRestart {
       notify(`The session or connection changed. Reopen ${label}.`);
       return;
     }
-    const command: Command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "slash", text: `/${name}` };
+    const command: Command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "slash",
+      text: name === "exit" ? "/exit --all-sessions" : "/restart" };
     const record: PendingCommand = { command, status: "sending", preserveDraft: true };
     this.attempts.set(target.id, { epoch, record });
     state.pendingCommands.set(command.id, record);
@@ -80,9 +82,7 @@ export class SessionRestart {
       const data = await request("/api/commands", { method: "POST", body: command });
       if (epoch !== state.epoch) return;
       if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
-      record.status = data.result.status;
-      if (["accepted", "completed", "rejected"].includes(record.status)) state.pendingCommands.delete(command.id);
-      notify(record.status === "rejected" ? String(data.result.error ?? `${label} was rejected.`) : `${label} requested`);
+      updateCommand(record, data.result.status, data.result);
     } catch (error) {
       if (epoch !== state.epoch) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
@@ -98,12 +98,13 @@ export class SessionRestart {
 }
 
 export function SessionRestartDialog(props: { controller: SessionRestart }) {
-  return <Modal id="restart-dialog" class="confirmation-dialog" title="Restart session" initialFocus="restart-cancel">
-    <p>Restart Copilot and restore <strong>{props.controller.view.title}</strong> with its conversation history.</p>
-    <p class="field-help">Other sessions in the same CLI process also restart. Running work may be interrupted.</p>
+  const label = () => props.controller.view.action === "exit" ? "Close" : "Restart";
+  return <Modal id="restart-dialog" class="confirmation-dialog" title={`${label()} session`} initialFocus="restart-cancel">
+    <p>{props.controller.view.title}</p>
+    {props.controller.view.action === "exit" && <p>All sessions in the same CLI process will close. Saved history is kept.</p>}
     <div class="dialog-actions">
       <Button id="restart-cancel" class="button" onClick={() => closeDialog("restart-dialog")}>Cancel</Button>
-      <Button class="button primary" disabled={props.controller.view.busy} onClick={() => void props.controller.confirm()}>Restart</Button>
+      <Button class="button primary" disabled={props.controller.view.busy} onClick={() => void props.controller.confirm()}>{label()}</Button>
     </div>
   </Modal>;
 }

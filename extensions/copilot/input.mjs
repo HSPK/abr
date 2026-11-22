@@ -18,9 +18,14 @@ function nativeCatalog(result) {
     typeof command.allowDuringAgentExecution === "boolean");
 }
 
-async function localCommandExecutionAvailable(session) {
-  if (typeof session.rpc?.commands?.execute !== "function" || typeof session.rpc?.metadata?.snapshot !== "function") return false;
-  return (await session.rpc.metadata.snapshot())?.isRemote === false;
+async function localCommandQueueAvailable(session) {
+  return typeof session.rpc?.commands?.enqueue === "function" && await localSessionAvailable(session);
+}
+
+async function localSessionAvailable(session) {
+  if (typeof session.rpc?.metadata?.snapshot !== "function") return false;
+  const metadata = await session.rpc.metadata.snapshot();
+  return metadata?.sessionId === session.sessionId && metadata.isRemote === false;
 }
 
 export function modelReasoningOptions(model) {
@@ -93,11 +98,23 @@ async function discoverMessageControls(session, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
-export async function inputCapabilities(session, timeoutMs = 3000) {
+export async function inputCapabilities(session, timeoutMs = 3000, closeHost) {
   const slashCommands = [
     { name: "help", description: "Show commands supported by abr web input", usage: "/help" },
     { name: "status", description: "Show session activity and input delivery state", usage: "/status" },
   ];
+  if (typeof closeHost === "function") {
+    let timer;
+    try {
+      const local = await Promise.race([
+        localSessionAvailable(session),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Native close discovery timed out")), timeoutMs); }),
+      ]);
+      if (local) slashCommands.push({ name: "exit", description: "Exit this Copilot CLI process and all its sessions, preserving saved history", usage: "/exit --all-sessions" });
+    } catch {
+      // Do not advertise closing without a confirmed local binding.
+    } finally { clearTimeout(timer); }
+  }
   if (typeof session.rpc?.extensions?.reload === "function" && typeof session.rpc.extensions.list === "function" &&
       typeof session.rpc?.metadata?.isProcessing === "function") {
     let timer;
@@ -130,14 +147,13 @@ export async function inputCapabilities(session, timeoutMs = 3000) {
   if (typeof commands?.list === "function" && typeof commands.invoke === "function") {
     let timer;
     try {
-      const [catalog, localExecution] = await Promise.race([
-        Promise.all([commands.list(commandSources), localCommandExecutionAvailable(session).catch(() => false)]),
+      const [catalog, localQueue] = await Promise.race([
+        Promise.all([commands.list(commandSources), localCommandQueueAvailable(session).catch(() => false)]),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Command discovery timed out")), timeoutMs); }),
       ]);
       // CLI-owned commands are absent from the runtime command catalog.
-      if (localExecution) {
+      if (localQueue) {
         slashCommands.push({ name: "restart", description: "Restart Copilot CLI and restore its sessions", usage: "/restart" });
-        slashCommands.push({ name: "exit", description: "Close the Copilot session and keep its saved history", usage: "/exit" });
       }
       for (const command of nativeCatalog(catalog)) {
         const names = [command.name, ...[...nativeAliases].filter(([alias, name]) =>
@@ -295,7 +311,7 @@ async function dispatchNative(session, { name, input }, activity, signal) {
   throw new Error(`/${name} returned a result that needs the local Copilot terminal`);
 }
 
-export async function dispatchSlash(session, parsed, capabilities, activity, signal, reloadReady) {
+export async function dispatchSlash(session, parsed, capabilities, activity, signal, reloadReady, closeHost) {
   const { name, input } = parsed;
   if (name === "extensions") {
     if (input !== "reload") throw new InputRejected("Use /extensions reload");
@@ -315,17 +331,27 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     await session.rpc.extensions.reload();
     return { status: "completed", output: "Native extension reload returned. Check the session's loaded version after reconnect; no prompt was sent." };
   }
-  if (name === "restart" || name === "exit") {
+  if (name === "exit") {
+    if (input !== "--all-sessions") throw new InputRejected("Close ends all sessions in this CLI process. Refresh abr to confirm, or use /exit --all-sessions. Nothing was closed.");
+    if (typeof closeHost !== "function" || !await localSessionAvailable(session)) {
+      throw new InputRejected("Direct session close is unavailable; nothing was queued");
+    }
+    signal?.throwIfAborted();
+    await closeHost();
+    return { status: "accepted", output: "Close requested for the Copilot CLI process and all its sessions; exit is not yet confirmed. No automatic retry was sent." };
+  }
+  if (name === "restart") {
     noArguments(input, name);
     const commands = session.rpc?.commands;
-    if (!await localCommandExecutionAvailable(session)) {
+    if (!await localCommandQueueAvailable(session)) {
       throw new InputRejected(`/${name} is unavailable in this Copilot session`);
     }
     signal?.throwIfAborted();
-    const result = await commands.execute({ commandName: name, args: "" });
-    if (!object(result)) throw new Error(`Copilot did not confirm /${name}`);
-    if (result.error) throw new InputRejected(bounded(result.error));
-    return { status: "completed", output: name === "exit" ? "Session closed." : "Restart executed in Copilot." };
+    // CLI-owned commands use command.queued, not client-registered command.execute.
+    const result = await commands.enqueue({ command: `/${name}` });
+    if (result?.queued === false) throw new InputRejected(`Copilot did not queue /${name}; no automatic retry was sent`);
+    if (result?.queued !== true) throw new Error(`Copilot did not confirm /${name} admission`);
+    return { status: "accepted", output: "Restart queued in Copilot; execution is not yet confirmed. Pending native work may delay it. No automatic retry was sent." };
   }
   if (name === "help") {
     noArguments(input, name);

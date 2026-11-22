@@ -60,7 +60,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (["fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (["restart", "close", "fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };

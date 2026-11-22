@@ -1,4 +1,5 @@
 import { readExtensionConfig, startBridge } from "./runtime.mjs";
+import { hostClose } from "./host-lifecycle.mjs";
 
 async function hostSdk() {
   try {
@@ -14,7 +15,7 @@ try {
   await readExtensionConfig();
   const { joinSession } = await hostSdk();
   const session = await joinSession();
-  const bridge = await startBridge({ session });
+  const bridge = await startBridge({ session, closeHost: hostClose() });
   const shutdown = () => {
     void bridge.stop().then(() => process.exit(0)).catch((error) => {
       process.stderr.write(`[abr] Shutdown failed: ${String(error)}\n`);

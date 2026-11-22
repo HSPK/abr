@@ -152,6 +152,19 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   prompt. Old abr extensions need a one-time native reload to gain this control.
   Update extension files on each machine first; the reload command does not copy
   files between machines.
+- **Close session** confirms the target and warns that all sessions in its CLI
+  process will close. The extension sends SIGTERM to its still-bound parent CLI
+  process for normal shutdown, preserving saved history. It does not enqueue
+  `/exit`, send a prompt, or use SIGKILL. CLI `session send <id> "/exit --all-sessions"` has the same
+  process-wide scope. **Restart session** uses the native
+  CLI command queue; admission alone does not confirm execution. Errors name the
+  target even when another conversation is selected. Uncertain requests are never
+  resent. Update/reload the extension to pick up lifecycle-control fixes.
+  Close is disabled without a verified local session and supported parent-process
+  binding (Windows is unsupported). Receipt acceptance confirms the exit request,
+  not process termination.
+  Bare `/exit` from an older browser is rejected; refresh abr for the process-wide
+  confirmation instead of silently expanding the operation's scope.
 - **Manage queued messages** beside Queue lets you edit or withdraw native queued
   messages. For a sent user message, use its menu's **Edit message** or
   **Withdraw from here**: after confirmation, native rewind removes that message

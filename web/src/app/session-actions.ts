@@ -1,10 +1,10 @@
-import type { SessionAnnotations } from "../../../src/protocol.ts";
+import type { CommandResult, SessionAnnotations } from "../../../src/protocol.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord } from "../shared/guards.ts";
 import type { SyncChange } from "../shared/connection.ts";
-import type { RuntimeState, SessionTarget, NamedSession, Page } from "./runtime-state.ts";
+import type { RuntimeState, SessionTarget, NamedSession, Page, PendingCommand } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { createRenderer } from "../features/timeline/renderer.tsx";
 import type { ContextTarget, ContextAction } from "./context-types.ts";
@@ -50,6 +50,7 @@ interface SessionActionsContext {
   setPage: (page: Page, focus?: boolean) => void;
   manualRefresh: (change: SyncChange) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
+  updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
   toggleFinishNotification(id: string): Promise<void>;
 }
 
@@ -57,7 +58,7 @@ export function createSessionActions(context: SessionActionsContext) {
   const toggleFinishNotification = context.toggleFinishNotification;
   const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
   let modelTarget: SessionTarget | null = null;
-  const sessionRestart = new SessionRestart({ state, request, notify, disconnect,
+  const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
   const messageControls = new MessageControls(context);

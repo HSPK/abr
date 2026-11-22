@@ -20,6 +20,8 @@ import {
 import { promptSyntaxError } from "../../extensions/copilot/input.mjs";
 import { projectInspection } from "../../extensions/copilot/session-inspection.mjs";
 
+import { hostClose } from "../../extensions/copilot/host-lifecycle.mjs";
+
 class FakeSession implements JoinedSession {
   readonly listeners = new Set<(event: CopilotEvent) => void>();
   readonly prompts: { prompt: string; mode: "enqueue" | "immediate" }[] = [];
@@ -1682,46 +1684,56 @@ test("older runtimes do not advertise extension reload and reject it without sen
   assert.equal(f.session.prompts.length, 0);
 });
 
-for (const name of ["restart", "exit"]) for (const disconnected of [false, true]) test(`native ${name} is executed without queueing, durably claimed and not replayed after ${disconnected ? "disconnect" : "execution"}`, async context => {
+for (const name of ["restart"]) for (const disconnected of [false, true]) test(`native ${name} uses the CLI queue, is durably claimed and not replayed after ${disconnected ? "disconnect" : "admission"}`, async context => {
   let calls = 0;
+  let receiptPath = "";
   const f = await fixture(context, {}, session => {
     session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
       list: async () => ({ commands: [] }),
-      invoke: async () => { throw new Error("Lifecycle commands must use native execution"); },
-      enqueue: async () => assert.fail("Lifecycle commands must never enter Copilot's input queue"),
-      execute: async request => {
-        assert.deepEqual(request, { commandName: name, args: "" }); calls++;
+      invoke: async () => assert.fail("Lifecycle commands are not runtime builtins"),
+      execute: async () => ({ error: `No client found for command: ${name}` }),
+      enqueue: async request => {
+        assert.deepEqual(request, { command: `/${name}` });
+        assert.equal(JSON.parse(await readFile(receiptPath, "utf8")).result.status, "delivery_unknown");
+        calls++;
         if (disconnected) throw new Error("Host disconnected");
-        return {};
+        return { queued: true, queueId: "native-lifecycle" };
       },
     } };
   });
   const command = { ...f.command(`/${name}`), kind: "slash" };
+  receiptPath = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"), `${command.id}.json`);
   f.send(command);
   await until(() => f.results(command.id).length, count => count === 1);
-  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "completed");
+  assert.equal(f.results(command.id)[0]?.status, disconnected ? "delivery_unknown" : "accepted");
+  if (!disconnected) assert.match(f.results(command.id)[0]?.output ?? "", /queued.*not.*confirm/i);
   f.send(command);
   await until(() => f.results(command.id).length, count => count === 2);
+  await f.bridge.stop();
+  const restarted = await f.start(), previous = f.results(command.id).length;
+  f.send({ ...command, generation: restarted.generation });
+  await until(() => f.results(command.id).length, count => count > previous);
   assert.equal(calls, 1);
   assert.equal(f.session.prompts.length, 0);
   assert.equal(f.session.aborts, 0);
 });
 
-test("native close shutdown before the RPC reply keeps a durable uncertain receipt without resending after reload", async context => {
+test("host shutdown before close acknowledgement keeps a durable uncertain receipt without resending after reload", async context => {
   let calls = 0;
+  let boundSession: FakeSession;
   const configure = (session: FakeSession) => {
+    boundSession = session;
     session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
-      list: async () => ({ commands: [] }), invoke: async () => assert.fail("Close must use native execution"),
-      enqueue: async () => assert.fail("Close must not be queued"),
-      execute: async () => {
-        calls++;
-        session.emit("session.shutdown", { shutdownType: "routine" });
-        return new Promise<never>(() => {});
-      },
+      list: async () => ({ commands: [] }), invoke: async () => assert.fail("Close must use native lifecycle"),
+      enqueue: async () => assert.fail("Close must not queue /exit"),
     } };
   };
-  const f = await fixture(context, {}, configure);
-  const command = { ...f.command("/exit"), kind: "slash" };
+  const f = await fixture(context, { closeHost: async () => {
+    calls++;
+    boundSession.emit("session.shutdown", { shutdownType: "routine" });
+    return new Promise<never>(() => {});
+  } }, configure);
+  const command = { ...f.command("/exit --all-sessions"), kind: "slash" };
   f.send(command);
   await until(() => f.session.listeners.size, count => count === 0);
   await f.bridge.stop();
@@ -1734,6 +1746,135 @@ test("native close shutdown before the RPC reply keeps a durable uncertain recei
   assert.equal(calls, 1);
   assert.equal(nextSession.prompts.length, 0);
   assert.equal(nextSession.aborts, 0);
+});
+
+for (const failure of [undefined, "disconnect", "permission denied"]) test(`host close ${failure ?? "admission"} is durably claimed without queueing or replay`, async context => {
+  let calls = 0;
+  let receiptPath = "";
+  const f = await fixture(context, { closeHost: async () => {
+    assert.equal(JSON.parse(await readFile(receiptPath, "utf8")).result.status, "delivery_unknown");
+    calls++;
+    if (failure) throw new Error(failure);
+  } }, session => {
+    session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) }, commands: {
+      list: async () => ({ commands: [] }),
+      invoke: async () => assert.fail("Close must not invoke a runtime builtin"),
+      execute: async () => assert.fail("Close must not invoke a client-registered command"),
+      enqueue: async () => assert.fail("An idle command queue cannot execute close"),
+    } };
+  });
+  const command = { ...f.command("/exit --all-sessions"), kind: "slash" };
+  receiptPath = join(f.home, "copilot-commands", createHash("sha256").update(f.session.sessionId).digest("hex"), `${command.id}.json`);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, failure ? "delivery_unknown" : "accepted");
+  if (failure) assert.ok(f.results(command.id)[0]?.error);
+  else assert.match(f.results(command.id)[0]?.output ?? "", /all its sessions; exit is not yet confirmed/);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  await f.bridge.stop();
+  const restarted = await f.start(), previous = f.results(command.id).length;
+  f.send({ ...command, generation: restarted.generation });
+  await until(() => f.results(command.id).length, count => count > previous);
+  assert.equal(calls, 1);
+  assert.equal(f.session.prompts.length, 0);
+  assert.equal(f.session.aborts, 0);
+});
+
+for (const unavailable of ["transport", "remote", "binding"]) test(`native lifecycle controls are not advertised without a matching local ${unavailable}`, async context => {
+  const f = await fixture(context, {
+    ...(unavailable === "transport" ? {} : { closeHost: async () => assert.fail("Unavailable close must not be sent") }),
+  }, session => {
+    session.rpc = {
+      metadata: { snapshot: async () => ({
+      sessionId: unavailable === "binding" ? "another-session" : session.sessionId,
+      workingDirectory: "/workspace", isRemote: unavailable === "remote",
+    }) }, commands: {
+      list: async () => ({ commands: [] }),
+      invoke: async () => assert.fail("Unavailable commands must not be invoked"),
+      execute: async () => assert.fail("execute alone cannot support lifecycle controls"),
+      ...(unavailable === "transport" ? {} : { enqueue: async () => assert.fail("Unavailable commands must not be queued") }),
+    } };
+  });
+  assert.equal(f.bridge.registration.capabilities.input?.slashCommands.some(item => ["exit", "restart"].includes(item.name)), false);
+  const command = { ...f.command("/exit --all-sessions"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("native close never dispatches after a timed-out binding preflight", async context => {
+  let blocked = false, release!: () => void, calls = 0;
+  const f = await fixture(context, { commandTimeoutMs: 30, closeHost: async () => { calls++; } }, session => {
+    session.rpc = { metadata: { snapshot: async () => {
+      if (blocked) await new Promise<void>(resolve => { release = resolve; });
+      return { sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false };
+    } }, commands: {
+      list: async () => ({ commands: [] }), invoke: async () => assert.fail("Close must use native lifecycle"),
+      enqueue: async () => assert.fail("Close must never queue input"),
+    } };
+  });
+  blocked = true;
+  const command = { ...f.command("/exit --all-sessions"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "delivery_unknown");
+  release();
+  await delay(20);
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(calls, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("native close revalidates the session binding after capability discovery", async context => {
+  let changed = false;
+  const f = await fixture(context, { closeHost: async () => assert.fail("A changed binding must not close") }, session => {
+    session.rpc = {
+      metadata: { snapshot: async () => ({ sessionId: changed ? "another-session" : session.sessionId, workingDirectory: "/workspace", isRemote: false }) },
+    };
+  });
+  assert.ok(f.bridge.registration.capabilities.input?.slashCommands.some(item => item.name === "exit"));
+  changed = true;
+  const command = { ...f.command("/exit --all-sessions"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("host close signals only its original live parent and rejects reparenting or unsupported hosts", async () => {
+  const signals: [number, NodeJS.Signals | number | undefined][] = [];
+  let parent = 1234;
+  const host: Pick<NodeJS.Process, "ppid" | "platform" | "kill"> = { get ppid() { return parent; }, platform: "linux",
+    kill: (pid: number, signal?: NodeJS.Signals | number) => { signals.push([pid, signal]); return true; } };
+  const close = hostClose(host)!;
+  parent = 5678;
+  await assert.rejects(close(), /host changed/);
+  assert.deepEqual(signals, []);
+  parent = 1234;
+  await close();
+  assert.deepEqual(signals, [[1234, "SIGTERM"]]);
+  assert.equal(hostClose({ ...host, ppid: 1 }), undefined);
+  assert.equal(hostClose({ ...host, ppid: -1 }), undefined);
+  assert.equal(hostClose({ ...host, platform: "win32" }), undefined);
+  const denied = hostClose({ ...host, kill: () => { throw new Error("Permission denied"); } })!;
+  await assert.rejects(denied(), /Permission denied/);
+});
+
+test("close rejects old browser requests without explicit process-wide confirmation", async context => {
+  const f = await fixture(context, { closeHost: async () => assert.fail("Unconfirmed close must not signal the host") }, session => {
+    session.rpc = { metadata: { snapshot: async () => ({ sessionId: session.sessionId, workingDirectory: "/workspace", isRemote: false }) } };
+  });
+  for (const text of ["/exit", "/exit print", "/exit --all-sessions extra"]) {
+    const command = { ...f.command(text), kind: "slash" };
+    f.send(command);
+    await until(() => f.results(command.id).length, count => count === 1);
+    assert.equal(f.results(command.id)[0]?.status, "rejected");
+    assert.match(f.results(command.id)[0]?.error ?? "", /all sessions in this CLI process/);
+  }
+  assert.equal(f.session.prompts.length, 0);
 });
 
 test("native command RPC failure stays uncertain and does not fall back or recreate a schedule", async context => {

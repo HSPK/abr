@@ -75,6 +75,7 @@ export interface JoinedSession {
 
 export interface BridgeOptions {
   session: JoinedSession;
+  closeHost?: () => Promise<void>;
   home?: string;
   cwd?: string;
   title?: string;

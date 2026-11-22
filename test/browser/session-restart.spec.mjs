@@ -37,7 +37,7 @@ for (const width of [1440, 390]) test(`restart targets the menu session, keeps d
   await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
   const dialog = page.locator("#restart-dialog");
   await expect(dialog).toContainText("Documentation build");
-  await expect(dialog).toContainText("same CLI process");
+  await expect(dialog.locator("p")).toHaveText(["Documentation build"]);
   await page.screenshot({ path: info.outputPath("restart-dialog.png"), animations: "disabled" });
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect((await control(request, "commands")).commands).toHaveLength(0);
@@ -61,6 +61,7 @@ test("restart rejects a generation changed while confirmation was open", async (
   await login(page, request);
   await menu(page);
   await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
+  await expect(page.locator("#restart-dialog")).toBeVisible();
   await control(request, "session", { id: DOCS, patch: { generation: "replacement", title: "Replaced session" } });
   await expect(page.locator(`.session-card[data-session-id="${DOCS}"] .card-title`)).toHaveText("Replaced session");
   await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
@@ -105,7 +106,7 @@ test("a late restart receipt cannot close a newer confirmation", async ({ page, 
   await menu(page, PAYMENTS);
   await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
   release();
-  await expect(page.locator("#toast")).toHaveText("Restart requested");
+  await expect(page.locator("#toast")).toContainText("Restart command handled");
   await expect(page.locator("#restart-dialog")).toBeVisible();
   await expect(page.locator("#restart-dialog")).toContainText("Payments API");
 });

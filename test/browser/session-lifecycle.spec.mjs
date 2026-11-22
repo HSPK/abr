@@ -11,7 +11,7 @@ async function setup(page, request) {
   await control(request, "session", { id: DOCS, patch: { capabilities: {
     read: true, prompt: true, interrupt: true, terminal: false,
     input: { ...INPUT_CAPABILITIES, slashCommands: [...INPUT_CAPABILITIES.slashCommands,
-      { name: "exit", description: "Close Copilot", usage: "/exit" }] },
+      { name: "exit", description: "Close Copilot and all sessions in its process", usage: "/exit --all-sessions" }] },
   } } });
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
@@ -42,9 +42,20 @@ for (const width of [1440, 390, 320]) {
     })).toBe(true);
     await page.screenshot({ path: info.outputPath("close-session-menu.png"), animations: "disabled" });
     await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Close session", exact: true });
+    await expect(dialog.locator("p")).toHaveText(["Documentation build", "All sessions in the same CLI process will close. Saved history is kept."]);
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+    await page.screenshot({ path: info.outputPath("close-session-dialog.png"), animations: "disabled" });
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+    await menu(page);
+    await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
     await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
     expect((await control(request, "commands")).commands[0]).toMatchObject({
-      sessionId: DOCS, generation: "generation-1", kind: "slash", text: "/exit",
+      sessionId: DOCS, generation: "generation-1", kind: "slash", text: "/exit --all-sessions",
     });
     await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
     await menu(page);
@@ -101,10 +112,53 @@ test("close rejects a stale menu generation and never resends an uncertain exit"
   });
   await menu(page);
   await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+  await page.getByRole("dialog", { name: "Close session", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.locator("#toast")).toHaveText("Server unreachable");
   await menu(page);
   await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeDisabled();
   expect(submissions).toBe(1);
+});
+for (const status of ["rejected", "delivery_unknown", "accepted"]) test(`close reports a later ${status} receipt for an unselected session`, async ({ page, request }) => {
+  await setup(page, request);
+  let submissions = 0;
+  await page.route("**/api/commands", async route => {
+    submissions++;
+    const response = await route.fetch(), data = await response.json();
+    data.result.status = "queued";
+    delete data.result.output;
+    await route.fulfill({ json: data });
+  });
+  await page.route("**/api/commands/*", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.result.status = status;
+    delete data.result.output;
+    if (status === "rejected") data.result.error = "No client found for command: exit";
+    await route.fulfill({ json: data });
+  });
+  await menu(page);
+  await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+  await page.getByRole("dialog", { name: "Close session", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator("#toast")).toContainText(status === "rejected" ? "No client found for command: exit"
+    : status === "accepted" ? "Close requested; CLI exit is not yet confirmed" : "Close unconfirmed");
+  await expect(page.locator("#toast")).toContainText("Documentation build");
+  await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
+  await menu(page);
+  if (status === "rejected") await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeEnabled();
+  else await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeDisabled();
+  expect(submissions).toBe(1);
+});
+test("close revalidates the target after confirmation opens", async ({ page, request }) => {
+  await setup(page, request);
+  await menu(page);
+  await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Close session", exact: true });
+  await expect(dialog).toBeVisible();
+  await control(request, "session", { id: DOCS, patch: { generation: "replacement", title: "Replaced session" } });
+  await expect(page.locator(`.session-card[data-session-id="${DOCS}"] .card-title`)).toHaveText("Replaced session");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator("#toast")).toContainText("changed");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
 });
 test("recent session machine changes discard stale responses", async ({ page, request }) => {
   await setup(page, request);

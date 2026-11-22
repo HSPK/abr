@@ -142,6 +142,7 @@ function publicUser(status) {
 
 export async function startBridge({
   session,
+  closeHost,
   home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr"),
   cwd,
   title,
@@ -272,7 +273,7 @@ export async function startBridge({
       deadlines.delete(controller);
     }
   }
-  const inputs = await inputCapabilities(session, metadataTimeoutMs);
+  const inputs = await inputCapabilities(session, metadataTimeoutMs, closeHost);
   const registration = {
     extensionVersion: extensionManifest.version,
     nativeSessionId: session.sessionId, generation, cwd, pid: process.ppid, title: String(title).slice(0, 512),
@@ -604,7 +605,7 @@ export async function startBridge({
         }
         if (command.kind === "slash") {
           slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal,
-            () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1).then(outcome => {
+            () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1, closeHost).then(outcome => {
             if (parsedSlash.name === "model" && outcome.status === "completed") void refreshRootModel();
             return { ...resultFor(command, outcome.status), output: detailSnapshot(stripVTControlCharacters(outcome.output), secrets).text.slice(0, 8192) };
           });

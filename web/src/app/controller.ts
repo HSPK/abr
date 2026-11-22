@@ -138,7 +138,7 @@ export function startApplication(): ApplicationActions {
   });
   const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
-    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, openInspector,
+    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, updateCommand, openInspector,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     toggleFinishNotification: id => completions.toggle(id),
     persist: () => pageState?.schedule(),
