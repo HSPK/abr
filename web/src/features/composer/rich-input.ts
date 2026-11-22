@@ -163,7 +163,10 @@ export class RichInput {
     svg.classList.add("ui-icon");
     path.setAttribute("d", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 6-6 4 4 3-3 5 5M8 7h.01");
     svg.append(path);
-    span.append(svg);
+    const frame = document.createElement("span");
+    frame.className = "rich-image-frame";
+    frame.append(svg);
+    span.append(frame);
     const show = () => this.preview.show(image.id, span, image.name);
     span.addEventListener("pointerenter", event => { if (event.pointerType !== "touch") show(); });
     span.addEventListener("pointerleave", () => this.preview.hide());
@@ -248,8 +251,18 @@ export class RichInput {
     const selection = getSelection();
     selection?.removeAllRanges(); selection?.addRange(range);
   }
+  private normalizeBreaks() {
+    for (const tail of this.editor.querySelectorAll("br[data-editor-tail]")) tail.removeAttribute("data-editor-tail");
+    // Native editing adds a trailing br for the caret, not another authored newline.
+    for (const block of [this.editor, ...this.editor.querySelectorAll("div, p")]) {
+      let tail = block.lastChild;
+      while (tail instanceof Text && !tail.length) tail = tail.previousSibling;
+      if (tail instanceof HTMLBRElement) tail.dataset.editorTail = "";
+    }
+  }
   private changed() {
     this.preview.hide();
+    this.normalizeBreaks();
     const value = this.text(this.editor);
     if (value.length > 65536) { this.render(this.lastValue); this.notify("Message is too long."); return; }
     this.writing = true;

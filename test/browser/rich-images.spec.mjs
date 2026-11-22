@@ -28,6 +28,106 @@ async function choose(page, count = 1) {
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(count);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
 }
+async function paintedCaret(page) {
+  const png = await page.locator("#message-rich").screenshot({ caret: "initial", scale: "css" });
+  return page.locator("#message-rich").evaluate(async (editor, data) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), character => character.charCodeAt(0))],
+      { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    image.close();
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let left = Infinity, top = Infinity, bottom = -1;
+    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+      const offset = (y * canvas.width + x) * 4;
+      if (pixels[offset] > 200 && pixels[offset + 1] < 80 && pixels[offset + 2] > 200) {
+        left = Math.min(left, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+    }
+    const icon = editor.querySelector(".rich-image:last-of-type .ui-icon").getBoundingClientRect();
+    return { gap: left - (icon.right - editor.getBoundingClientRect().left), top, height: bottom - top + 1 };
+  }, png.toString("base64"));
+}
+
+for (const width of [1440, 390, 320]) test(`native caret keeps its image boundary after deleting and retyping text at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request);
+  await page.locator("#message-rich").evaluate(editor => {
+    editor.style.caretColor = "#ff00ff";
+    editor.style.setProperty("caret-animation", "manual");
+  });
+  await page.locator("#message").focus();
+  await choose(page);
+  const editor = page.locator("#message-rich");
+  await expect(editor).toHaveCSS("caret-animation", "manual");
+  const name = await editor.locator(".rich-image").getAttribute("data-image-name");
+  for (const text of ["abc", "中文", "x"]) {
+    await page.keyboard.insertText(text);
+    for (const character of text) await editor.press("ArrowLeft");
+    const before = await paintedCaret(page);
+    await editor.press("End");
+    for (const character of text) await editor.press("Backspace");
+    const after = await paintedCaret(page);
+    expect(after.height).toBeGreaterThan(0);
+    expect(Number.isFinite(after.gap)).toBe(true);
+    expect(after.gap).toBeGreaterThanOrEqual(6);
+    expect(Math.abs(after.gap - before.gap)).toBeLessThanOrEqual(1);
+    await expect(page.locator("#message")).toHaveValue(imageToken(name));
+    await expect(editor.locator(".rich-image")).toHaveCount(1);
+  }
+  await editor.screenshot({ path: info.outputPath("caret-after-backspace.png"), caret: "initial" });
+  await editor.press("Backspace");
+  await expect(page.locator("#message")).toBeFocused();
+  await expect(page.locator("#message")).toHaveValue("");
+  expect((await control(request, "commands")).commands).toEqual([]);
+});
+
+test("native filler breaks stay out of drafts while authored line breaks and pasted whitespace survive editing", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").focus();
+  await choose(page);
+  const editor = page.locator("#message-rich");
+  const name = await editor.locator(".rich-image").getAttribute("data-image-name"), token = imageToken(name);
+  await editor.press("Shift+Enter");
+  await page.keyboard.insertText("line");
+  await expect(page.locator("#message")).toHaveValue(`${token}\nline`);
+  for (let index = 0; index < 4; index++) await editor.press("Backspace");
+  await expect(page.locator("#message")).toHaveValue(`${token}\n`);
+  await editor.press("Backspace");
+  await expect(page.locator("#message")).toHaveValue(token);
+  const pasted = "  text\n\n\u200b";
+  await editor.evaluate((editor, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, pasted);
+  await expect(page.locator("#message")).toHaveValue(token + pasted);
+  await editor.press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const command = (await control(request, "commands")).commands[0];
+  expect(command.text).toBe(token + pasted);
+  expect(command.attachments).toHaveLength(1);
+});
+
+test("native undo and redo preserve text next to an image", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").focus();
+  await choose(page);
+  const editor = page.locator("#message-rich");
+  const token = imageToken(await editor.locator(".rich-image").getAttribute("data-image-name"));
+  await page.keyboard.insertText("text");
+  await expect(page.locator("#message")).toHaveValue(`${token}text`);
+  await editor.press("Control+z");
+  await expect(page.locator("#message")).toHaveValue(token);
+  await editor.press("Control+Shift+z");
+  await expect(page.locator("#message")).toHaveValue(`${token}text`);
+  await page.keyboard.insertText(" after redo");
+  await expect(page.locator("#message")).toHaveValue(`${token}text after redo`);
+  expect((await control(request, "commands")).commands).toEqual([]);
+});
+
 for (const width of [1440, 390]) test(`text and images retain their order through send and native reload at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
@@ -48,7 +148,7 @@ for (const width of [1440, 390]) test(`text and images retain their order throug
   });
   expect(alignment).toBeLessThanOrEqual(2);
   await expect(page.locator("#message-rich .rich-image img, #message-rich .rich-image button")).toHaveCount(0);
-  await expect(page.locator("#message-rich .rich-image > svg")).toHaveCSS("fill", "none");
+  await expect(page.locator("#message-rich .rich-image svg")).toHaveCSS("fill", "none");
   const caret = await page.locator("#message").evaluate(input => [input.selectionStart, input.selectionEnd]);
   const height = (await page.locator("#message-rich").boundingBox()).height;
   if (width > 500) await page.locator(".rich-image").hover();
@@ -125,7 +225,7 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
   const geometry = await page.locator("#message-rich").evaluate(editor => {
     const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent);
     const range = document.createRange(); range.selectNodeContents(text);
-    const box = range.getBoundingClientRect(), chip = editor.querySelector(".rich-image").getBoundingClientRect();
+    const box = range.getBoundingClientRect(), chip = editor.querySelector(".rich-image-frame").getBoundingClientRect();
     const selection = getSelection().getRangeAt(0), caret = selection.getBoundingClientRect();
     return { center: Math.abs(chip.top + chip.height / 2 - box.top - box.height / 2),
       height: caret.height, textHeight: box.height, caret: caret.left, end: box.right, gap: box.left - chip.right };
