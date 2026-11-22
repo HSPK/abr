@@ -37,17 +37,22 @@ export function modelContextOptions(model) {
   if (!object(model)) return {};
   const positive = value => Number.isSafeInteger(value) && value > 0;
   const limits = model.capabilities?.limits;
-  const prices = model.billing?.tokenPrices;
+  const prices = model.billing?.tokenPrices ?? model.billing?.token_prices;
+  const longContext = prices?.longContext ?? prices?.long_context;
   const advertised = Array.isArray(model.supportedContextTiers) ? model.supportedContextTiers
-    : object(prices?.longContext) ? ["default", "long_context"] : [];
+    : object(longContext) ? ["default", "long_context"] : [];
   const tiers = ["default", "long_context"].filter(id => advertised.includes(id));
+  const maximum = limits?.max_context_window_tokens;
   return {
-    ...(positive(limits?.max_context_window_tokens) ? { contextWindowTokens: limits.max_context_window_tokens } : {}),
+    ...(positive(maximum) ? { contextWindowTokens: maximum } : {}),
     ...(tiers.length ? { contextTiers: tiers.map(id => {
-      const limit = id === "long_context" ? prices?.longContext?.maxPromptTokens : prices?.maxPromptTokens;
+      const price = id === "long_context" ? longContext : prices?.default ?? prices;
+      const limit = price?.maxPromptTokens ?? price?.max_prompt_tokens ?? price?.contextMax ?? price?.context_max;
       const output = limits?.max_output_tokens;
+      const window = positive(limit) && positive(output) && positive(limit + output)
+        ? Math.min(limit + output, positive(maximum) ? maximum : limit + output) : undefined;
       return { id, ...(positive(limit) ? { maxPromptTokens: limit } : {}),
-        ...(positive(limit) && positive(output) && positive(limit + output) ? { contextWindowTokens: limit + output } : {}) };
+        ...(window ? { contextWindowTokens: window } : {}) };
     }) } : {}),
   };
 }

@@ -556,7 +556,7 @@ for (const scenario of [
   } else {
     const sessions = await until(() => daemon.store.sessions(), (items) => items.some((item) => item.connected));
     assert.equal(sessions[0]?.nativeSessionId, `host-bootstrap-fixture-${scenario.namespaces[0]!.slice(1)}`, diagnostics);
-    assert.equal(sessions[0]?.extensionVersion, "0.1.26");
+    assert.equal(sessions[0]?.extensionVersion, "0.1.27");
   }
 });
 
@@ -1399,7 +1399,7 @@ test("an unconfirmed model switch remains uncertain rather than claiming a safe 
   assert.equal(f.session.prompts.length, 0);
 });
 
-test("context tier changes are validated, confirmed and published without sending prompts or repeating a switch", async context => {
+for (const format of ["sdk", "native"]) test(`${format} context tiers are validated, confirmed and published without sending prompts or repeating a switch`, async context => {
   const switches: unknown[] = [];
   let contextTier = "default";
   const f = await fixture(context, {}, session => {
@@ -1407,7 +1407,10 @@ test("context tier changes are validated, confirmed and published without sendin
       model: {
         getCurrent: async () => ({ modelId: "tiered", contextTier }),
         list: async () => ({ list: [
-          { id: "tiered", supportedContextTiers: ["default", "long_context"], supportedReasoningEfforts: ["high"] },
+          { id: "tiered", supportedReasoningEfforts: ["high"], ...(format === "sdk"
+            ? { supportedContextTiers: ["default", "long_context"] }
+            : { capabilities: { limits: { max_context_window_tokens: 1000000, max_output_tokens: 128000 } },
+              billing: { token_prices: { default: { max_prompt_tokens: 72000 }, long_context: { max_prompt_tokens: 872000 } } } }) },
           { id: "legacy" },
         ] }),
         switchTo: async options => {
@@ -1985,7 +1988,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(registered.nativeSessionId, session.sessionId);
   assert.equal(registered.activity, "unknown");
   assert.equal(registered.extensionVersion, bridge.registration.extensionVersion);
-  assert.equal(registered.extensionVersion, "0.1.26");
+  assert.equal(registered.extensionVersion, "0.1.27");
   const receipt = await client.send(registered, "fixture, not a real Copilot prompt");
   const delivered = await waitFor(() => client.command(receipt.commandId), (saved) => saved.result.status === "accepted");
   assert.equal(delivered.result.status, "accepted");
@@ -1998,7 +2001,7 @@ test("official runtime interoperates with the actual daemon and client using a f
   assert.equal(history.events[0]?.event.generation, `native:${history.historyEpoch}`);
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "idle");
   assert.deepEqual((await client.sessions())[0]?.lastResponse, { id: history.events[0]!.event.id, completed: true });
-  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.26");
+  assert.equal((await client.sessions())[0]?.extensionVersion, "0.1.27");
   await nativeEmit("user.message", { content: "Root work continues" });
   await waitFor(() => client.sessions(), (items) => items[0]?.activity === "running");
   assert.equal((await client.sessions())[0]?.lastResponse, undefined);

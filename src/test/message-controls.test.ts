@@ -108,4 +108,15 @@ test("numeric context capacities come from prompt budgets plus the advertised ou
     { id: "long_context", maxPromptTokens: 936000, contextWindowTokens: 1000000 },
   ]);
   assert.equal(modelContextOptions({ id: "model-1m" }).contextTiers, undefined);
+  for (const tokenPrices of [
+    { contextMax: 192000, longContext: { contextMax: 936000 } },
+    { default: { max_prompt_tokens: 192000 }, long_context: { max_prompt_tokens: 936000 } },
+  ]) {
+    assert.deepEqual(modelContextOptions({ capabilities: { limits: { max_output_tokens: 64000 } },
+      billing: { token_prices: tokenPrices },
+    }).contextTiers, [
+      { id: "default", maxPromptTokens: 192000, contextWindowTokens: 256000 },
+      { id: "long_context", maxPromptTokens: 936000, contextWindowTokens: 1000000 },
+    ]);
+  }
 });

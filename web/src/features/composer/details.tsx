@@ -8,9 +8,8 @@ import { formatClock, formatDuration, outputRate } from "../../shared/format.ts"
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
-import { SelectControl } from "../../components/select-control.tsx";
 
-const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(tokens);
+const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(tokens);
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
@@ -60,7 +59,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
   const [selected, setSelected] = createSignal(view.controls.modelId ?? "");
   const [effort, setEffort] = createSignal<string | null>(view.controls.reasoningEffort ?? null);
   const effortGroup = createUniqueId();
-  const contextId = createUniqueId();
+  const contextGroup = createUniqueId();
   const [contextTier, setContextTier] = createSignal<"default" | "long_context" | undefined>(view.controls.contextTier);
   const model = createMemo(() => catalog.rows.find(item => item.id === selected()));
   const efforts = () => model()?.supportedReasoningEfforts ?? [];
@@ -117,16 +116,28 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
         </div>
         <Show when={model()}>{selectedModel => <section class="model-context-options">
           <h3>Context length</h3>
-          <Show when={selectedModel().contextTiers?.length} fallback={<p class="field-help">
-            {selectedModel().contextWindowTokens ? `Model maximum: ${tokenCount(selectedModel().contextWindowTokens)} tokens. This runtime does not advertise selectable capacities.` : "This runtime has not reported selectable context capacities."}
-          </p>}>
-            <SelectControl id={contextId} label="Context length" value={contextTier() ?? "inherit"} disabled={!view.controls.modelEnabled || catalog.loading}
-              options={[{ value: "inherit", label: "Runtime default" }, ...(selectedModel().contextTiers ?? []).map(tier => ({
-                value: tier.id, label: tier.contextWindowTokens
-                  ? `${contextSize(tier.contextWindowTokens)} tokens · ${tier.id === "default" ? "Default" : "Long context"}`
-                  : `${tier.id === "default" ? "Default" : "Long context"}${tier.maxPromptTokens ? ` · ${contextSize(tier.maxPromptTokens)} input tokens` : " · capacity not reported"}`,
-              }))]} onChange={value => setContextTier(value === "default" || value === "long_context" ? value : undefined)} />
-            <p class="field-help">Only runtime-supported capacities are selectable. Pricing may vary; reducing context may need local confirmation.</p>
+          <Show when={selectedModel().contextTiers?.length} fallback={<>
+            <Show when={selectedModel().contextWindowTokens}>{maximum =>
+              <span class="context-capacity-label" title={`${tokenCount(maximum())} tokens maximum`}>{contextSize(maximum())} max</span>
+            }</Show>
+            <p class="field-help">No selectable sizes reported. Refresh models after reloading the updated extension.</p>
+          </>}>
+            <div class="context-choices" role="radiogroup" aria-label="Context length">
+              <label class="context-option" data-selected={contextTier() === undefined} title="Use the runtime's default context size">
+                <input type="radio" name={contextGroup} checked={contextTier() === undefined}
+                  disabled={!view.controls.modelEnabled || catalog.loading} onChange={() => setContextTier(undefined)} />
+                <span>Auto</span>
+              </label>
+              <For each={selectedModel().contextTiers}>{tier => <label class="context-option" data-selected={contextTier() === tier.id}
+                title={`${tier.id === "default" ? "Default" : "Long context"}${tier.contextWindowTokens
+                  ? ` · ${tokenCount(tier.contextWindowTokens)} tokens`
+                  : tier.maxPromptTokens ? ` · ${tokenCount(tier.maxPromptTokens)} input tokens; total size not reported` : " · size not reported"}`}>
+                <input type="radio" name={contextGroup} checked={contextTier() === tier.id}
+                  disabled={!view.controls.modelEnabled || catalog.loading} onChange={() => setContextTier(tier.id)} />
+                <span>{tier.contextWindowTokens ? contextSize(tier.contextWindowTokens) : tier.id === "default" ? "Default" : "Long"}</span>
+              </label>}</For>
+            </div>
+            <p class="field-help">Apply to change context. Pricing may vary; a smaller window may need local confirmation.</p>
           </Show>
         </section>}</Show>
         <Notice id="model-error" class="notice danger" alert />

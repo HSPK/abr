@@ -131,12 +131,16 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   When using HTTPS, also put the file port behind a TLS reverse proxy.
   Model selection loads the session's current catalog; use **Refresh models** to
   retry or fetch changes. Existing sessions need the updated abr extension loaded.
-  **Context length** offers Default / Long context only when advertised by that
-  model, with input-token limits when available. Choose a tier and **Apply**;
+  **Context length** uses compact option buttons such as **Auto**, **256K** and
+  **1M**, populated from the model's advertised default and long-context tiers.
+  Both native snake-case catalogs and SDK-normalized catalogs are supported.
+  Select a capacity and **Apply**;
   the composer and Usage show the runtime-reported active window, not a guessed
-  model maximum. When the runtime reports complete tier limits, the picker shows
-  numeric capacities such as **200K tokens** or **1M tokens**; arbitrary capacities
-  outside the model's advertised tiers are not offered.
+  model maximum. Capacities include the output budget without exceeding the
+  reported model maximum. Hover a button for the exact token count; when complete
+  tier limits are missing, buttons use **Default / Long** rather than invented
+  numbers. **Auto** leaves the tier to the runtime; arbitrary capacities outside
+  the model's advertised tiers are not offered.
   Reducing context may require confirmation in the local Copilot
   terminal; abr never approves compaction or retries the change automatically.
   CLI users can use `abr session send <session> "/model <model-id> --context long_context"`

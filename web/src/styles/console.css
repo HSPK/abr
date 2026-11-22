@@ -204,7 +204,14 @@
 .model-option[aria-pressed="true"] { background: var(--surface); }
 .model-context-options { flex: 0 0 auto; min-width: 0; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .model-context-options h3 { margin: 0 0 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
-.model-context-options .select-control-trigger { min-height: 30px; padding: 5px 7px; font-size: 11px; }
+.context-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.context-option, .context-capacity-label { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.context-option { cursor: pointer; }
+.context-option input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: inherit; }
+.context-option:hover:not(:has(:disabled)) { background: var(--hover); color: var(--text); }
+.context-option[data-selected="true"] { border-color: var(--muted); background: var(--surface); color: var(--text); }
+.context-option:has(:focus-visible) { outline: 2px solid var(--muted); outline-offset: 2px; }
+.context-option:has(:disabled) { opacity: .5; cursor: not-allowed; }
 .model-context-options .field-help { margin: 6px 0 0; }
 .reasoning-options { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-left: 7px; border-left: 1px solid var(--line); }
 .reasoning-choices { display: flex; flex-direction: column; min-height: 0; overflow: auto; gap: 2px; }

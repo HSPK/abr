@@ -12,10 +12,10 @@ async function setup(page, request, deferred = false, context = false) {
     { id: "gpt-fixture", name: "Fixture model" },
     { id: "other-model", name: "Other model", supportedReasoningEfforts: ["low", "medium", "high"],
       ...(context ? { contextWindowTokens: 1100000, contextTiers: [
-        { id: "default", maxPromptTokens: 136000, contextWindowTokens: 200000 },
+        { id: "default", maxPromptTokens: 192000, contextWindowTokens: 256000 },
         { id: "long_context", maxPromptTokens: 936000, contextWindowTokens: 1000000 },
       ] } : {}) },
-  ], ...(context ? { usage: { context: { currentTokens: 30000, tokenLimit: 200000, reportedAt: new Date().toISOString() } } } : {}) } });
+  ], ...(context ? { usage: { context: { currentTokens: 30000, tokenLimit: 256000, reportedAt: new Date().toISOString() } } } : {}) } });
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
@@ -111,16 +111,20 @@ test("refresh during model Apply retains even a draft identical to the model com
   } finally { release?.(); }
 });
 
-for (const width of [1440, 390]) test(`context selection preserves draft and shows only confirmed active capacity at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390, 320]) test(`context selection preserves draft and shows only confirmed active capacity at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await setup(page, request, true, true);
   await page.locator("#message").fill("Keep my unsent draft");
-  await expect(page.getByLabel("Current context length: 200,000 tokens", { exact: true })).toHaveText("200K");
+  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toHaveText("256K");
   await choose(page);
-  const selector = page.getByRole("button", { name: /^Context length / });
-  await selector.click();
-  await page.getByRole("option", { name: "1M tokens · Long context", exact: true }).click();
-  await expect(selector).toHaveAttribute("data-value", "long_context");
+  const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
+  await expect(choices.getByRole("radio", { name: "Auto", exact: true })).toBeChecked();
+  await expect(choices.getByRole("radio", { name: "256K", exact: true })).toBeVisible();
+  const selector = choices.getByRole("radio", { name: "1M", exact: true });
+  await selector.check();
+  await expect(selector).toBeChecked();
+  const chipRows = await choices.locator("label").evaluateAll(items => items.map(item => item.getBoundingClientRect().y));
+  expect(new Set(chipRows).size).toBe(1);
   const box = await page.locator(".model-popover").boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -131,7 +135,7 @@ for (const width of [1440, 390]) test(`context selection preserves draft and sho
   expect(commands[0]).toMatchObject({
     kind: "slash", text: "/model other-model --reasoning high --context long_context", sessionId: PAYMENTS, generation: "generation-1",
   });
-  await expect(page.getByLabel("Current context length: 200,000 tokens", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
   await control(request, "command-result", { commandId: commands[0].id, status: "completed", output: "Current model: other-model\nContext tier: long_context" });
   await control(request, "session", { id: PAYMENTS, patch: { model: "other-model", modelName: "Other model", contextTier: "long_context",
     usage: { context: { currentTokens: 30000, tokenLimit: 1000000, reportedAt: new Date().toISOString() } } } });
@@ -139,7 +143,7 @@ for (const width of [1440, 390]) test(`context selection preserves draft and sho
   await page.reload();
   await expect(page.locator("#message")).toHaveValue("Keep my unsent draft");
   await page.locator("#model-settings").click();
-  await expect(selector).toHaveAttribute("data-value", "long_context");
+  await expect(selector).toBeChecked();
   await page.getByRole("button", { name: "Fixture model", exact: true }).click();
   await expect(selector).toBeHidden();
   expect((await control(request, "commands")).commands).toHaveLength(1);
@@ -148,8 +152,7 @@ for (const width of [1440, 390]) test(`context selection preserves draft and sho
 test("context confirmation rejection retains the old capacity and never resends after refresh", async ({ page, request }) => {
   await setup(page, request, true, true);
   await choose(page);
-  await page.getByRole("button", { name: /^Context length / }).click();
-  await page.getByRole("option", { name: "200K tokens · Default", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Context length", exact: true }).getByRole("radio", { name: "256K", exact: true }).check();
   await page.getByRole("button", { name: "Use model", exact: true }).click();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
@@ -157,7 +160,49 @@ test("context confirmation rejection retains the old capacity and never resends 
   await control(request, "command-result", { commandId: commands[0].id, status: "rejected",
     error: "Model switch needs confirmation in the local Copilot terminal. No approval was supplied by abr." });
   await expect(page.locator("#command-feedback")).toContainText("No approval was supplied by abr.");
-  await expect(page.getByLabel("Current context length: 200,000 tokens", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
   await page.reload();
   expect((await control(request, "commands")).commands).toHaveLength(1);
+});
+
+test("context buttons support keyboard selection and Auto does not send an explicit tier", async ({ page, request }) => {
+  await setup(page, request, true, true);
+  await page.locator("#message").fill("Keep my draft");
+  await choose(page);
+  const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
+  const automatic = choices.getByRole("radio", { name: "Auto", exact: true });
+  await automatic.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(choices.getByRole("radio", { name: "256K", exact: true })).toBeChecked();
+  await page.keyboard.press("ArrowRight");
+  await expect(choices.getByRole("radio", { name: "1M", exact: true })).toBeChecked();
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await automatic.check();
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  expect(commands[0].text).toBe("/model other-model --reasoning high");
+  await expect(page.locator("#message")).toHaveValue("Keep my draft");
+});
+
+test("missing tier capacities never become invented numeric choices", async ({ page, request }) => {
+  await setup(page, request);
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", total: 3, truncated: false, rows: [
+    { id: "gpt-fixture", name: "Fixture model" },
+    { id: "maximum-only", name: "Maximum only", contextWindowTokens: 1050000 },
+    { id: "unnumbered", name: "Unnamed capacities", contextTiers: [
+      { id: "default", maxPromptTokens: 192000 }, { id: "long_context", maxPromptTokens: 936000 },
+    ] },
+  ] } });
+  await page.locator("#model-settings").click();
+  await page.getByRole("button", { name: "Maximum only", exact: true }).click();
+  await expect(page.locator(".context-capacity-label")).toHaveText("1.05M max");
+  await expect(page.getByRole("radiogroup", { name: "Context length", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Unnamed capacities", exact: true }).click();
+  const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
+  await expect(choices.getByRole("radio")).toHaveCount(3);
+  await expect(choices.getByRole("radio", { name: "Default", exact: true })).toBeVisible();
+  await expect(choices.getByRole("radio", { name: "Long", exact: true })).toBeVisible();
+  await expect(choices).not.toContainText(/\d+[KM]/);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
 });

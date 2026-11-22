@@ -174,6 +174,12 @@ test("model context projection exposes only advertised tiers and valid public to
     { id: "explicit", supportedContextTiers: ["default"], billing: { tokenPrices: { longContext: {} } } },
     { id: "malformed", supportedContextTiers: ["long_context"], capabilities: { limits: { max_context_window_tokens: -1 } },
       billing: { tokenPrices: { longContext: { maxPromptTokens: Infinity } } } },
+    { id: "native", capabilities: { limits: { max_context_window_tokens: 1050000, max_output_tokens: 128000 } },
+      billing: { token_prices: {
+        default: { max_prompt_tokens: 272000, input_price: 1000 },
+        long_context: { max_prompt_tokens: 1050000, input_price: 2000, privateKey: "never-expose" },
+      } } },
+    { id: "native-explicit", supportedContextTiers: ["default"], billing: { token_prices: { long_context: {} } } },
   ] }, []);
   assert.ok(result.kind === "models");
   assert.deepEqual(result.rows, [
@@ -183,6 +189,11 @@ test("model context projection exposes only advertised tiers and valid public to
     { id: "legacy", name: "legacy", contextWindowTokens: 128000 },
     { id: "explicit", name: "explicit", contextTiers: [{ id: "default" }] },
     { id: "malformed", name: "malformed", contextTiers: [{ id: "long_context" }] },
+    { id: "native", name: "native", contextWindowTokens: 1050000, contextTiers: [
+      { id: "default", maxPromptTokens: 272000, contextWindowTokens: 400000 },
+      { id: "long_context", maxPromptTokens: 1050000, contextWindowTokens: 1050000 },
+    ] },
+    { id: "native-explicit", name: "native-explicit", contextTiers: [{ id: "default" }] },
   ]);
   assert.equal(inspectionSnapshotSchema.safeParse(result).success, true);
 });
