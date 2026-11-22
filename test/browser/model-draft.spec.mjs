@@ -197,6 +197,7 @@ test("missing tier capacities never become invented numeric choices", async ({ p
   await page.locator("#model-settings").click();
   await page.getByRole("button", { name: "Maximum only", exact: true }).click();
   await expect(page.locator(".context-capacity-label")).toHaveText("1.05M max");
+  await expect(page.locator(".model-context-options")).not.toContainText("No selectable sizes reported.");
   await expect(page.getByRole("radiogroup", { name: "Context length", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Unnamed capacities", exact: true }).click();
   const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });

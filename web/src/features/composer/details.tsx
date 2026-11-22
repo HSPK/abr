@@ -120,7 +120,6 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             <Show when={selectedModel().contextWindowTokens}>{maximum =>
               <span class="context-capacity-label" title={`${tokenCount(maximum())} tokens maximum`}>{contextSize(maximum())} max</span>
             }</Show>
-            <p class="field-help">No selectable sizes reported. Refresh models after reloading the updated extension.</p>
           </>}>
             <div class="context-choices" role="radiogroup" aria-label="Context length">
               <label class="context-option" data-selected={contextTier() === undefined} title="Use the runtime's default context size">
