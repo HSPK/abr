@@ -48,7 +48,8 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
       const animation = window.__arrivals[0].animation, wrapper = animation.effect.target;
       const viewport = document.getElementById("events"), composer = document.getElementById("message-form");
       const samples = [];
-      for (const time of [0, 140, 280]) {
+      const duration = animation.effect.getComputedTiming().duration;
+      for (const time of [0, duration / 2, duration]) {
         animation.currentTime = time;
         await new Promise(requestAnimationFrame);
         const style = getComputedStyle(wrapper);
@@ -57,7 +58,7 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
           top: viewport.scrollHeight - viewport.clientHeight + viewport.scrollTop, height: viewport.scrollHeight, rowHeight: wrapper.offsetHeight,
           composer: composer.getBoundingClientRect().top });
       }
-      animation.currentTime = 120;
+      animation.currentTime = duration / 2;
       return samples;
     });
     expect(samples[0].opacity).toBeCloseTo(.16, 2);
@@ -147,4 +148,15 @@ test("reduced motion shows new messages immediately with no entrance effect", as
   await expect(message).toBeInViewport();
   expect(await arrivals(page)).toEqual([]);
   expect(await message.evaluate(element => getComputedStyle(element.parentElement).opacity)).toBe("1");
+});
+
+test("entrance motion skips invalid shared tokens without losing messages", async ({ page, request }) => {
+  await open(page);
+  const warnings = [];
+  page.on("console", message => { if (message.type() === "warning") warnings.push(message.text()); });
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-panel", "invalid"));
+  await control(request, "events", { data: { content: "Motion is optional; this reply still arrives" } });
+  await expect(page.locator("#events")).toContainText("Motion is optional; this reply still arrives");
+  expect(await arrivals(page)).toEqual([]);
+  expect(warnings).toContain("Message entrance skipped: shared motion tokens are unavailable.");
 });

@@ -1,6 +1,7 @@
 import createDOMPurify from "dompurify";
 import type { WindowLike } from "dompurify";
 import { marked } from "marked";
+import { binaryBytes } from "../../../../extensions/copilot/image-input.mjs";
 import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
 import type { MachineActions } from "./types.ts";
 import type { OpenFile } from "./file-workspace.ts";
@@ -37,11 +38,11 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
     const pending = options.actions.machineRequest(options.machineId, { operation: "asset", root: options.root, base, url }, signal).then(reply => {
       if (reply.operation !== "asset" || (bytes += reply.size) > 2 * 1024 * 1024) { omitted++; return undefined; }
       return reply;
-    }).catch(error => { signal.throwIfAborted(); omitted++; return undefined; });
+    }).catch(() => { signal.throwIfAborted(); omitted++; return undefined; });
     cache.set(key, pending); return pending;
   }
   const uri = (item: Asset) => `data:${item.mime};base64,${item.data}`;
-  const text = (item: Asset) => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(item.data), char => char.charCodeAt(0)));
+  const text = (item: Asset) => new TextDecoder("utf-8", { fatal: true }).decode(binaryBytes(atob(item.data)));
   async function css(value: string, base: string, depth = 0): Promise<string> {
     let result = "", start = 0;
     const imports = /@import\s+(?:url\(\s*["']?([^"')]+)["']?\s*\)|["']([^"']+)["'])\s*([^;]*);/gi;

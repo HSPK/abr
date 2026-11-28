@@ -1,70 +1,45 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
 import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./runtime-store.js";
-import { closeServer, createHttpService, HttpError, listen } from "./http.js";
+import { createHttpService } from "./http.js";
+import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./service.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./commands.js";
 import { authorized, parseWire, sendWire } from "./transport.js";
-import { errorMessage, sessionKey, type Command, type CommandResult, type Session, type TerminalContent } from "./protocol.js";
-import { HistorySourceError, type HistoryRead } from "./history-source.js";
-import { BoundedHistoryReader, HistoryProxy, historyBinding } from "./history-rpc.js";
+import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
+import { HistorySourceError, historyBinding, type HistoryRead } from "./history-source.js";
+import { BoundedHistoryReader, HistoryProxy } from "./history-rpc.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { BrowserSync } from "./browser-sync.js";
-import { plainTerminalText, terminalBinding, validateTerminalSession } from "./terminal-read.js";
-import { InteractionProxy, type InteractionRead } from "./interaction-rpc.js";
+import { InteractionProxy, InspectionProxy, type InteractionRead, type InspectionRead } from "./session-read-rpc.js";
 import { MachineWorkspaceProxy } from "./machine-workspace-rpc.js";
 import { MachineTerminalRelay } from "./machine-terminal-relay.js";
 import type { WorkspaceCall } from "./machine-workspace-protocol.js";
 import { TeamsConnections } from "./teams-connections.js";
 import type { TeamsTransport } from "./teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams-accounts.js";
-import { PersistenceError, type PersistenceOptions } from "./store-persistence.js";
+import { PersistenceError } from "./store-persistence.js";
 import { LocalFileServer } from "./local-file-server.js";
+import { readLoginTokenFile, requirePrivate } from "./config.js";
 
-export interface ServiceOptions {
-  persistence?: PersistenceOptions;
+export interface ServerOptions extends ServiceOptions {
+  loginTokenFile?: string;
   teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
   teamsIntervalMs?: number;
   teamsAccountRead?: TeamsAccountRead;
-  host: string;
-  port: number;
   filePort?: number;
-  token: string;
-  home: string;
-  allowRemote?: boolean;
-  historyRead?: HistoryRead;
-  historyTimeoutMs?: number;
   interactionRead?: InteractionRead;
   inspectionRead?: InspectionRead;
   workspaceCall?: WorkspaceCall;
 }
-export interface RunningService<TStore = RuntimeStore> {
-  server: Server;
-  fileServer?: Server;
-  store: TStore;
-  close(): Promise<void>;
-}
-interface TerminalWaiter {
-  socket: WebSocket;
-  sessionId: string;
-  generation: string;
-  binding: string;
-  finish(error?: HttpError, content?: TerminalContent): void;
-}
-
-export function validateListen(options: ServiceOptions): void {
-  if (!["127.0.0.1", "::1", "localhost"].includes(options.host) && !options.allowRemote) {
-    throw new Error("Non-loopback listening requires --allow-remote and a trusted TLS reverse proxy");
-  }
-  if (options.token.length < 32) throw new Error("A strong authentication token is required");
-}
-
-export async function startServer(options: ServiceOptions): Promise<RunningService> {
+export async function startServer(options: ServerOptions): Promise<RunningService> {
   validateListen(options);
+  const loginToken = options.loginTokenFile === undefined ? undefined : await readLoginTokenFile(options.loginTokenFile);
   await mkdir(options.home, { recursive: true, mode: 0o700 });
-  const store = await RuntimeStore.open(join(options.home, "server.sqlite"), options.persistence);
+  const directory = options.storageHome ?? options.home;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await requirePrivate(directory, true);
+  const store = await RuntimeStore.open(join(directory, "server.sqlite"), options.persistence);
   const daemons = new Map<string, WebSocket>();
   const navigationDaemons = new WeakSet<WebSocket>();
   const imageDaemons = new WeakSet<WebSocket>();
@@ -72,6 +47,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const fileToolDaemons = new WeakSet<WebSocket>();
   const backgroundSessionDaemons = new WeakSet<WebSocket>();
   const forkSessionDaemons = new WeakSet<WebSocket>();
+  const launchInfoDaemons = new WeakSet<WebSocket>();
   const terminalDaemons = new WeakSet<WebSocket>();
   const receiptDaemons = new WeakSet<WebSocket>();
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
@@ -81,11 +57,8 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
   const injectedHistory = options.historyRead ? new BoundedHistoryReader(options.historyRead, options.historyTimeoutMs) : undefined;
-  const terminalWaiters = new Map<string, TerminalWaiter>();
-  const coalescedTerminals = new Map<string, Promise<TerminalContent>>();
-  let terminalCallers = 0;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
-  const browserAuth = new WebAuth(options.token, store);
+  const browserAuth = new WebAuth(options.token, store, loginToken);
   const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024 });
   const browserSync = new BrowserSync(browserWss, store, browserAuth);
@@ -102,13 +75,16 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
-  const files = options.filePort === undefined ? undefined : new LocalFileServer(options.token, store, options.workspaceCall ?? machineWorkspace.call);
+  const files = options.filePort === undefined ? undefined : new LocalFileServer(options.token, store, options.workspaceCall ?? machineWorkspace.call, browserAuth);
   const server = createHttpService({
     ...(files ? { openLocalFile: files.open.bind(files) } : {}),
-    token: options.token, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
-    terminal, interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
+    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
+    interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
+      if (query.operation === "session-launch-info" && daemon?.readyState === WebSocket.OPEN && !launchInfoDaemons.has(daemon)) {
+        throw new HttpError(409, "Update the owning daemon to view session launch details.");
+      }
       if (query.operation === "session-fork" && (!daemon || !forkSessionDaemons.has(daemon))) {
         throw new HttpError(409, "Update the owning daemon for independent session forks.");
       }
@@ -125,52 +101,6 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       return machineWorkspace.call(machineId, query);
     }), name: "abr-server", web: true,
   });
-
-  async function terminal(sessionId: string, generation: string): Promise<TerminalContent> {
-    if (terminalCallers >= 128) throw new HttpError(429, "Too many terminal read requests");
-    terminalCallers++;
-    try {
-      const session = validateTerminalSession(store.getSession(sessionId), sessionId, generation);
-      const socket = daemons.get(session.machineId);
-      if (!socket || socket.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine is offline");
-      const binding = terminalBinding(session);
-      const key = JSON.stringify([sessionId, generation]);
-      let pending = coalescedTerminals.get(key);
-      if (!pending) {
-        if (terminalWaiters.size >= 32) throw new HttpError(429, "Too many concurrent terminal read requests");
-        const requestId = randomUUID();
-        pending = new Promise<TerminalContent>((resolve, reject) => {
-          const timer = setTimeout(() => finish(new HttpError(504, "Timed out waiting for terminal content")), 12000);
-          function finish(error?: HttpError, content?: TerminalContent): void {
-            clearTimeout(timer);
-            terminalWaiters.delete(requestId);
-            if (error) reject(error);
-            else if (content) resolve(content);
-          }
-          terminalWaiters.set(requestId, { socket, sessionId, generation, binding, finish });
-          if (!sendWire(socket, { type: "terminal-read-request", requestId, sessionId, generation })) {
-            finish(new HttpError(409, "Machine disconnected during terminal read"));
-          }
-        }).finally(() => { coalescedTerminals.delete(key); });
-        coalescedTerminals.set(key, pending);
-      }
-      const content = await pending;
-      const current = validateTerminalSession(store.getSession(sessionId), sessionId, generation);
-      if (daemons.get(current.machineId) !== socket || socket.readyState !== WebSocket.OPEN ||
-          terminalBinding(current) !== binding) {
-        throw new HttpError(409, "Terminal binding changed during the read");
-      }
-      return content;
-    } finally { terminalCallers--; }
-  }
-
-  function invalidateTerminalReads(socket: WebSocket, reason: string, sessionId?: string): void {
-    for (const waiter of terminalWaiters.values()) {
-      if (waiter.socket === socket && (sessionId === undefined || waiter.sessionId === sessionId)) {
-        waiter.finish(new HttpError(409, reason));
-      }
-    }
-  }
 
   async function submit(command: Command): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
@@ -191,7 +121,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
     const timer = setTimeout(() => {
       deliveryTimers.delete(timer);
       void (async () => {
-        if ((await store.command(command.id))?.result.status === "queued") {
+        if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           await store.setResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried"));
         }
       })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
@@ -244,7 +174,6 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           for (const session of message.sessions) checkSession(session, machineId);
           const previous = daemons.get(machineId);
           if (previous) {
-            invalidateTerminalReads(previous, "Machine inventory or connection changed during terminal read");
             historyProxy.invalidate(previous);
             interactionProxy.invalidate(previous);
             inspectionProxy.invalidate(previous);
@@ -264,6 +193,8 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           else backgroundSessionDaemons.delete(socket);
           if (message.forkSessions) forkSessionDaemons.add(socket);
           else forkSessionDaemons.delete(socket);
+          if (message.sessionLaunchInfo) launchInfoDaemons.add(socket);
+          else launchInfoDaemons.delete(socket);
           if (message.terminalStream) terminalDaemons.add(socket);
           else terminalDaemons.delete(socket);
           sessionsBySocket.set(socket, machineId);
@@ -285,22 +216,8 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
         } else if (message.type === "machine-workspace-result") {
           machineWorkspace.receive(socket, message);
         } else if (message.type === "terminal-read-result") {
-          const waiter = terminalWaiters.get(message.requestId);
-          if (!waiter) return;
-          if (waiter.socket !== socket || waiter.sessionId !== message.sessionId || waiter.generation !== message.generation) {
-            throw new Error("Terminal read result target mismatch");
-          }
-          const current = store.getSession(waiter.sessionId);
-          if (!current?.connected || current.machineId !== machineId || terminalBinding(current) !== waiter.binding) {
-            waiter.finish(new HttpError(409, "Terminal binding changed during the read"));
-          } else if (message.status === "error") {
-            waiter.finish(new HttpError(message.httpStatus, message.error));
-          } else {
-            waiter.finish(undefined, {
-              sessionId: message.sessionId, generation: message.generation,
-              content: plainTerminalText(message.content), capturedAt: message.capturedAt, truncated: message.truncated,
-            });
-          }
+          // Ignore legacy capture replies; no session terminal reads are issued.
+          return;
         } else if (message.type === "history-read-result") {
           historyProxy.receive(socket, message);
         } else if (message.type === "interaction-read-result") {
@@ -310,13 +227,11 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
         } else if (message.type === "session") {
           checkSession(message.session, machineId);
           const previous = store.getSession(message.session.id);
-          if (!previous || terminalBinding(previous) !== terminalBinding(message.session)) {
-            invalidateTerminalReads(socket, "Terminal binding changed during the read", message.session.id);
-          }
-          if (!previous || historyBinding(previous) !== historyBinding(message.session)) {
+          const historyChanged = !previous || historyBinding(previous) !== historyBinding(message.session);
+          if (historyChanged) {
             historyProxy.invalidate(socket, message.session.id, true);
           }
-          if (!previous || !message.session.connected || historyBinding(previous) !== historyBinding(message.session)) {
+          if (historyChanged || !message.session.connected) {
             interactionProxy.invalidate(socket, message.session.id);
             inspectionProxy.invalidate(socket, message.session.id);
           }
@@ -337,7 +252,7 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
           store.notifyHistoryChanged(session.id);
           sendWire(socket, { type: "ack", eventId: message.event.id });
         } else if (message.type === "result") {
-          const saved = await store.command(message.result.commandId);
+          const saved = await store.commandReceipt(message.result.commandId);
           if (daemons.get(machineId) !== socket) return;
           if (!saved) {
             if (receiptDaemons.has(socket)) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
@@ -370,7 +285,6 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
     socket.on("error", (error) => console.error(`[abr-server] socket: ${error.message}`));
     socket.on("close", () => {
       clearTimeout(registrationTimeout);
-      invalidateTerminalReads(socket, "Machine disconnected during terminal read");
       historyProxy.invalidate(socket);
       interactionProxy.invalidate(socket);
       inspectionProxy.invalidate(socket);
@@ -434,8 +348,6 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
       interactionProxy.close();
       inspectionProxy.close();
       injectedHistory?.close();
-      for (const waiter of terminalWaiters.values()) waiter.finish(new HttpError(409, "Server is shutting down"));
-      coalescedTerminals.clear();
       for (const timer of deliveryTimers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();
       for (const socket of browserWss.clients) socket.terminate();
@@ -447,20 +359,4 @@ export async function startServer(options: ServiceOptions): Promise<RunningServi
   };
 }
 
-export function heartbeatSockets(wss: WebSocketServer, active: (socket: WebSocket) => boolean = () => true): NodeJS.Timeout {
-  const awaitingPong = new Set<WebSocket>();
-  wss.on("connection", (socket) => {
-    socket.on("pong", () => awaitingPong.delete(socket));
-    socket.on("close", () => awaitingPong.delete(socket));
-  });
-  return setInterval(() => {
-    for (const socket of wss.clients) {
-      if (!active(socket)) continue;
-      if (awaitingPong.has(socket)) { socket.terminate(); continue; }
-      awaitingPong.add(socket);
-      socket.ping();
-    }
-  }, 20000);
-}
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
-import { InspectionProxy, type InspectionRead } from "./session-inspection-rpc.js";

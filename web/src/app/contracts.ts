@@ -14,7 +14,6 @@ export interface ApplicationActions {
   panels: import("../features/timeline/panel-services.ts").PanelServices;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
-  refreshModels(): Promise<void>;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
   closeSettings(): void;
   openCompletion(notice: import("../domain/completion-notifications.ts").CompletionNotice): void;
@@ -43,7 +42,7 @@ export interface ApplicationActions {
   toggleUsage(): void;
   closeComposerPanel(): void;
   applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context"): void;
-  copyInspectorField(field: "workspace" | "session"): void;
+  copyInspectorField(field: "workspace" | "session" | "launch", attach?: string): void;
   cancelInterrupt(): void;
   confirmInterrupt(): void;
   respondToInteraction(request: PendingInteraction, response: InteractionResponse): Promise<void>;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { projectInspection, createInspectionReads } from "../../extensions/copilot/session-inspection.mjs";
+import { detailSnapshot } from "../../extensions/copilot/tool-details.mjs";
 import { inspectionSnapshotSchema, type InspectionResult } from "../session-inspection-protocol.js";
 
 function contextAttribution() {
@@ -15,6 +16,47 @@ function contextAttribution() {
     ],
   };
 }
+
+test("inspection strings avoid object traversal state and absent-secret splits without sharing cycle state", context => {
+  const weakSets = context.mock.method(globalThis, "WeakSet");
+  const splits = context.mock.method(String.prototype, "split");
+  const snapshot = projectInspection("tasks", { tasks: Array.from({ length: 64 }, (_, id) => ({
+    id: `live-${id}`, type: "agent", status: "running", description: "Public metadata",
+  })) }, ["not-present-credential"]);
+  const allocations = weakSets.mock.callCount(), splitCalls = splits.mock.callCount();
+  context.mock.restoreAll();
+  assert.ok(snapshot.kind === "tasks");
+  assert.equal(snapshot.rows.length, 64);
+  assert.equal(snapshot.rows[63]?.description, "Public metadata");
+  assert.equal(allocations, 0);
+  assert.equal(splitCalls, 0);
+
+  const source: Record<string, unknown> = {
+    content: "Bearer fixture-auth token=value\n-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-key\n-----END OPENSSH PRIVATE KEY-----",
+    password: "hidden", reasoningText: "private reasoning",
+    messages: [{ role: "developer", content: "private instructions" }, { role: "user", content: "Visible" }],
+  };
+  source.loop = source;
+  const first = detailSnapshot(source);
+  assert.deepEqual(detailSnapshot(source), first);
+  assert.equal(first.truncated, true);
+  assert.equal(first.redacted, true);
+  assert.deepEqual(JSON.parse(first.text), {
+    content: "Bearer [redacted] token=[redacted]\n[redacted private key]",
+    password: "[redacted]", messages: [{ role: "user", content: "Visible" }], loop: "[circular]",
+  });
+});
+
+test("detail text boundaries redact complete known and quoted credentials without splitting surrogate pairs", () => {
+  const secret = "CREDENTIAL-" + "s".repeat(2048);
+  for (const [value, secrets, limit, expected] of [
+    [`prefix:${secret}:suffix`, [secret], 32, { text: "prefix:[redacted]:suffix", truncated: false, redacted: true }],
+    ['password="private words', [], 64, { text: "password=[redacted]", truncated: false, redacted: true }],
+    ["ab\u{1f600}", [], 3, { text: "ab", truncated: true, redacted: false }],
+  ] as const) {
+    assert.deepEqual(detailSnapshot(value, secrets, { limit }), expected);
+  }
+});
 
 test("context attribution preserves native rollups and parent identity without copying prompt bodies", () => {
   const source = contextAttribution();
@@ -116,6 +158,30 @@ test("SDK inspection reads coalesce and timed-out work is not duplicated", async
   resolve({ tasks: [] });
   await delay(0);
   reads.close();
+});
+
+test("inspection byte limits preserve the exact boundary and remove a row before marking truncation", () => {
+  for (const size of [96 * 1024 - 1, 96 * 1024, 96 * 1024 + 1]) {
+    const rows = Array.from({ length: 64 }, (_, id) => ({ id: String(id), description: id === 63 ? "" : "a".repeat(1490), status: "pending" }));
+    const envelope = { kind: "todos", total: rows.length, truncated: false, rows };
+    const padding = size - Buffer.byteLength(JSON.stringify(envelope));
+    assert.ok(padding >= 0 && padding <= 2048, "Boundary fixture must fit an unshortened description");
+    rows[63]!.description = "a".repeat(padding);
+    assert.equal(Buffer.byteLength(JSON.stringify(envelope)), size);
+    const snapshot = projectInspection("todos", { rows });
+    assert.equal(snapshot.rows.length, size > 96 * 1024 ? 63 : 64);
+    assert.equal(snapshot.truncated, size > 96 * 1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(snapshot)) <= 96 * 1024);
+  }
+});
+
+test("inspection truncation charges UTF-8 and JSON escapes while keeping the original prefix", () => {
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id: String(id), description: '界\n"\\'.repeat(300), status: "pending" }));
+  const expected = { kind: "todos", total: rows.length, truncated: false, rows: [...rows] };
+  while (Buffer.byteLength(JSON.stringify(expected)) > 96 * 1024 && expected.rows.length) {
+    expected.rows.pop(); expected.truncated = true;
+  }
+  assert.deepEqual(projectInspection("todos", { rows }), expected);
 });
 
 test("model catalog reads recover after SDK errors and return fresh reasoning options without prompts", async () => {

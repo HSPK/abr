@@ -1,10 +1,9 @@
-import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { afterRecord, backwardRange, type RecordRange } from "./native-ranges.js";
 import type { NativeBinaryRead, ParsedNativeRecord } from "./native-json.js";
 import { HistorySourceError, type HistoryImageResult } from "./history-source.js";
-import { historyImageTypes, MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES } from "../extensions/copilot/message-images.mjs";
-import { imageInfo } from "../extensions/copilot/image-input.mjs";
+import { historyImageTypes, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
+import { NativeImageBytes } from "./native-image-bytes.js";
 
 type Decode = (file: FileHandle, range: RecordRange, binary?: NativeBinaryRead) =>
   Promise<{ parsed: ParsedNativeRecord | undefined; digest: string }>;
@@ -19,7 +18,12 @@ export class NativeImageReader {
   constructor(private readonly decode: Decode,
     private readonly verify: (sessionId: string, epoch: string, eventId: string, range: RecordRange, digest: string) => void = () => {}) {}
   async read(file: FileHandle, sessionId: string, epoch: string, end: number,
-    query: { eventId: string; sequence: number; index: number; before?: number }): Promise<HistoryImageResult> {
+    query: { eventId: string; sequence: number; index: number; before?: number; offset?: number }): Promise<HistoryImageResult> {
+    const imageOffset = query.offset ?? 0;
+    if (!Number.isSafeInteger(imageOffset) || imageOffset < 0 || imageOffset >= MAX_HISTORY_IMAGE_TOTAL_BYTES) {
+      throw new HistorySourceError("Invalid image offset", 409, "history_changed");
+    }
+    const bytes = new NativeImageBytes(imageOffset);
     const offset = query.sequence - 1;
     if (offset >= end) throw new HistorySourceError("Image message changed", 409, "history_changed");
     if (offset) {
@@ -30,7 +34,7 @@ export class NativeImageReader {
     const messageEnd = await afterRecord(file, query.sequence, end);
     const messageRange = { offset, length: messageEnd - offset - 1 };
     const { parsed, digest } = await this.decode(file, messageRange,
-      { maxChars: MAX_HISTORY_IMAGE_BASE64, attachmentIndex: query.index });
+      { maxChars: 0, attachmentIndex: query.index, consume: bytes.consume });
     this.verify(sessionId, epoch, query.eventId, messageRange, digest);
     const event = parsed?.event;
     if (!object(event) || event.id !== query.eventId || event.type !== "user.message" || event.agentId || !object(event.data)) throw unavailable();
@@ -40,10 +44,10 @@ export class NativeImageReader {
     const attachment = Array.isArray(data.attachments) ? data.attachments[query.index] : undefined;
     if (!object(attachment) || !["blob", "file"].includes(String(attachment.type)) ||
         !historyImageTypes.includes(String(attachment.mimeType)) || attachment.omittedReason) throw unavailable();
-    if (typeof attachment.data === "string") return this.image(attachment.data, String(attachment.mimeType));
+    if (bytes.present) return bytes.finish(String(attachment.mimeType), attachment.byteLength);
     const assetId = attachment.assetId;
     if (typeof assetId !== "string" || !assetIdentifier.test(assetId) ||
-        typeof attachment.byteLength === "number" && attachment.byteLength > MAX_HISTORY_IMAGE_BYTES) throw unavailable();
+        typeof attachment.byteLength === "number" && attachment.byteLength > MAX_HISTORY_IMAGE_TOTAL_BYTES) throw unavailable();
     const key = JSON.stringify([sessionId, epoch, assetId]);
     let position = this.positions.get(key);
     if (!position) {
@@ -67,18 +71,17 @@ export class NativeImageReader {
         return { status: "pending", before: next };
       }
     }
-    const result = await this.decode(file, position, { maxChars: MAX_HISTORY_IMAGE_BASE64 });
+    const assetBytes = new NativeImageBytes(imageOffset, assetId);
+    const result = await this.decode(file, position, { maxChars: 0, consume: assetBytes.consume });
     const asset = result.parsed?.event;
     if (result.digest !== position.digest || !object(asset) || asset.type !== "session.binary_asset" ||
         !object(asset.data) || asset.data.assetId !== assetId) {
       this.positions.delete(key);
       throw new HistorySourceError("Native image changed", 409, "history_changed");
     }
-    if (typeof asset.data.data !== "string" || typeof asset.data.mimeType !== "string" ||
+    if (typeof asset.data.mimeType !== "string" ||
         asset.data.mimeType !== attachment.mimeType) throw unavailable();
-    if (typeof asset.data.byteLength === "number" &&
-        Buffer.byteLength(asset.data.data, "base64") !== asset.data.byteLength) throw unavailable();
-    return this.image(asset.data.data, asset.data.mimeType, assetId);
+    return assetBytes.finish(asset.data.mimeType, asset.data.byteLength);
   }
   private async scan(file: FileHandle, sessionId: string, epoch: string, before: number) {
     const range = await backwardRange(file, before, undefined, 8 * 1024 * 1024);
@@ -93,18 +96,6 @@ export class NativeImageReader {
       while (this.positions.size > 512) this.positions.delete(this.positions.keys().next().value!);
     }
     return range.from;
-  }
-  private image(data: string, mimeType: string, assetId?: string): HistoryImageResult {
-    if (!historyImageTypes.includes(mimeType) || data.length > MAX_HISTORY_IMAGE_BASE64 || data.length % 4 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw unavailable();
-    const bytes = Buffer.from(data, "base64");
-    // Edited assets retain the source identifier, not the digest of the edited bytes.
-    if (bytes.length > MAX_HISTORY_IMAGE_BYTES || bytes.toString("base64") !== data ||
-        assetId?.startsWith("sha256:") && `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== assetId) throw unavailable();
-    const info = imageInfo(bytes);
-    if (!info || info.mimeType !== mimeType || !info.width || !info.height ||
-        info.width > 16384 || info.height > 16384 || info.width * info.height > 24_000_000) throw unavailable();
-    return { status: "ready", data, mimeType, width: info.width, height: info.height };
   }
   clear() { this.positions.clear(); this.scans.clear(); }
 }

@@ -9,6 +9,7 @@ export interface RequestOptions {
   allowMissing?: boolean;
   json?: boolean;
   timeoutMs?: number;
+  headers?: Record<string, string>;
 }
 export interface Request {
   <T = unknown>(path: string, options?: RequestOptions): Promise<T>;
@@ -27,6 +28,8 @@ export class RequestFailure extends Error {
 export function failureMessage(error: unknown) {
     if (error instanceof RequestFailure) {
       if (error.kind === "auth") return "Your sign-in was rejected or expired. Sign in with a valid server token.";
+      if (error.code === "storage_unavailable") return "Server storage is busy or unavailable.";
+      if (error.code === "request_timeout") return "The request timed out before its response was received.";
       if (error.kind === "protocol") return "The server returned an incompatible response. Restart the updated abr server and reload this page.";
       if (error.kind === "network") return "Server unreachable";
       if (error.status === 403) return "This session does not permit that operation.";
@@ -42,7 +45,7 @@ export function failureMessage(error: unknown) {
 export function createRequest(state: RequestContext): Request {
   const REQUEST_TIMEOUT_MS = 12000;
   function request<T = unknown>(path: string, options?: RequestOptions): Promise<T>;
-  async function request(path: string, { method = "GET", body, signal, authorized = true, loginToken, allowMissing = false, json = true, timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions = {}): Promise<unknown> {
+  async function request(path: string, { method = "GET", body, signal, authorized = true, loginToken, allowMissing = false, json = true, timeoutMs = REQUEST_TIMEOUT_MS, headers: extraHeaders }: RequestOptions = {}): Promise<unknown> {
     const epoch = state.epoch;
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -51,8 +54,13 @@ export function createRequest(state: RequestContext): Request {
     state.controllers.add(controller);
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const aborted = () => {
+      const failure = new RequestFailure(timedOut ? "network" : "cancelled");
+      if (timedOut) failure.code = "request_timeout";
+      return failure;
+    };
     try {
-      const headers: Record<string, string> = { Accept: "application/json" };
+      const headers: Record<string, string> = { ...extraHeaders, Accept: "application/json" };
       if (authorized && !state.authenticated) throw new RequestFailure("cancelled");
       if (loginToken) headers.Authorization = "Bearer " + loginToken;
       if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -65,7 +73,7 @@ export function createRequest(state: RequestContext): Request {
           mode: "same-origin", redirect: "error", referrerPolicy: "same-origin",
         });
       } catch (error) {
-        if (controller.signal.aborted) throw new RequestFailure(timedOut ? "network" : "cancelled");
+        if (controller.signal.aborted) throw aborted();
         if (error instanceof TypeError) throw new RequestFailure("network");
         throw error;
       }
@@ -77,12 +85,12 @@ export function createRequest(state: RequestContext): Request {
         if (response.headers.get("content-type")?.includes("application/json")) {
           try {
             const detail: unknown = await response.json();
-            if (object(detail) && typeof detail.code === "string" && ["history_changed", "history_unavailable", "history_busy", "history_missing", "machine_workspace"].includes(detail.code)) {
+            if (object(detail) && typeof detail.code === "string" && ["history_changed", "history_unavailable", "history_busy", "history_missing", "machine_workspace", "storage_unavailable"].includes(detail.code)) {
               failure.code = detail.code;
               if (typeof detail.error === "string") failure.sourceMessage = detail.error.slice(0, 1024);
             }
           } catch (error) {
-            if (controller.signal.aborted) throw new RequestFailure(timedOut ? "network" : "cancelled");
+            if (controller.signal.aborted) throw aborted();
             if (!(error instanceof SyntaxError)) throw error;
           }
         }
@@ -94,7 +102,7 @@ export function createRequest(state: RequestContext): Request {
         if (epoch !== state.epoch) throw new RequestFailure("cancelled");
         return result;
       } catch (error) {
-        if (controller.signal.aborted) throw new RequestFailure(timedOut ? "network" : "cancelled");
+        if (controller.signal.aborted) throw aborted();
         if (error instanceof SyntaxError) throw new RequestFailure("protocol");
         throw error;
       }

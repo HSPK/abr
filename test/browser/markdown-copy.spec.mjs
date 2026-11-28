@@ -97,11 +97,12 @@ test("fallback also copies within the focus-trapped session dialog", async ({ pa
   await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);
 });
 
-test("tables copy on an actual insecure HTTP origin without Clipboard API access", async ({ page, context }) => {
+test("tables copy on an actual insecure HTTP origin without Clipboard API access", async ({ page, context, baseURL }) => {
+  const fixtureOrigin = new URL(baseURL).origin;
   await page.route("http://clipboard.test/**", async route => {
     const request = route.request();
     const response = await route.fetch({
-      url: request.url().replace("http://clipboard.test", "http://127.0.0.1:18789"),
+      url: request.url().replace("http://clipboard.test", fixtureOrigin),
       headers: { ...request.headers(), host: "clipboard.test" },
     });
     await route.fulfill({ response });
@@ -116,9 +117,9 @@ test("tables copy on an actual insecure HTTP origin without Clipboard API access
   await page.locator(".markdown-table").hover();
   await page.getByRole("button", { name: "Copy table", exact: true }).click();
   await expect(page.locator("#toast")).toHaveText("Table copied");
-  await context.grantPermissions(["clipboard-read"], { origin: "http://127.0.0.1:18789" });
+  await context.grantPermissions(["clipboard-read"], { origin: fixtureOrigin });
   const reader = await context.newPage();
-  await reader.goto("http://127.0.0.1:18789/health");
+  await reader.goto(`${fixtureOrigin}/health`);
   expect(await reader.evaluate(() => navigator.clipboard.readText())).toBe(tableText);
   await reader.close();
 });
@@ -135,5 +136,55 @@ test.describe("touch tables", () => {
     await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("table-touch.png"), fullPage: true });
+  });
+});
+
+for (const width of [1440, 390, 320]) test.describe(`wide tables at ${width}px`, () => {
+  test.use({ viewport: { width, height: 844 }, isMobile: width < 820, hasTouch: width < 820 });
+  test("wide cells scroll horizontally without wrapping, widening the page or losing copy", async ({ page, context, request }, info) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const headings = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"].map(value => `Heading ${value} stays on one line`);
+    const values = headings.map(value => `${value} value`);
+    const source = `| ${headings.join(" | ")} |\n| ${headings.map(() => "---").join(" | ")} |\n| ${values.join(" | ")} |\n| ${["first<br>second", ...values.slice(1)].join(" | ")} |`;
+    const response = await request.post(`${CONTROL_URL}/events`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { prefix: `${source}\n\n` } });
+    expect(response.ok()).toBe(true);
+    await login(page);
+    const wrapper = page.locator(".markdown-table").filter({ has: page.getByRole("columnheader", { name: headings[0], exact: true }) });
+    const table = wrapper.locator("table");
+    await table.scrollIntoViewIfNeeded();
+    const geometry = await table.evaluate(element => {
+      const cell = element.tBodies[0].rows[0].cells[0], style = getComputedStyle(cell);
+      return { overflow: element.scrollWidth > element.clientWidth, cellHeight: cell.clientHeight,
+        lineHeight: parseFloat(style.lineHeight), padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+        explicitBreakHeight: element.tBodies[0].rows[1].cells[0].clientHeight };
+    });
+    expect(geometry.overflow).toBe(true);
+    expect(geometry.cellHeight).toBeLessThanOrEqual(geometry.lineHeight + geometry.padding + 1);
+    expect(geometry.explicitBreakHeight).toBeGreaterThanOrEqual(geometry.lineHeight * 2 + geometry.padding - 1);
+    if (width < 820) {
+      const box = await table.boundingBox(), touch = await context.newCDPSession(page);
+      const x = box.x + box.width * .8, y = box.y + box.height / 2;
+      try {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        for (let step = 1; step <= 8; step++) {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - box.width * .6 * step / 8, y }] });
+          await page.waitForTimeout(16);
+        }
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } finally { await touch.detach(); }
+    } else {
+      await table.hover();
+      await page.mouse.wheel(400, 0);
+    }
+    await expect.poll(() => table.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await table.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+    await expect(table.getByRole("columnheader").last()).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await wrapper.hover();
+    const copy = wrapper.getByRole("button", { name: "Copy table", exact: true });
+    if (width < 820) await copy.tap(); else await copy.click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+    await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
+    await page.screenshot({ path: info.outputPath("wide-table-scrolled.png"), fullPage: true });
   });
 });

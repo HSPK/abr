@@ -1,9 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.tsx";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
-import { view, setView } from "../../app/state.ts";
+import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
 import { bindInventoryPreview } from "../../app/sidebar-preview.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
@@ -27,6 +27,9 @@ export function MachinesPage(props: { actions: MachineActions }) {
   const [loading, setLoading] = createSignal(false);
   const [filters, setFilters] = createSignal(false);
   const [newTabOpen, setNewTabOpen] = createSignal(false);
+  const [closing, setClosing] = createSignal<{ machineId: string; id: string; label: string }>();
+  const [closingBusy, setClosingBusy] = createSignal(false);
+  const [closingError, setClosingError] = createSignal("");
   let version = 0, infoController: AbortController | undefined, sidebar!: HTMLElement, container!: HTMLElement;
   const size = paneWidth(() => container, () => view.machinePanelWidth, 268, 180, 480, 332);
   const machine = createMemo(() => view.machine.all.find(item => item.id === selected()));
@@ -62,9 +65,9 @@ export function MachinesPage(props: { actions: MachineActions }) {
     setTabs(previous => [...previous, tab]); selectTab(tab.id);
   }
   function closeTab(tab: MachineTab) {
+    if (tab.kind === "terminal") { requestTerminalClose(tab.machineId, tab.id); return; }
     if (activeTabs().get(tab.machineId) === tab.id) setActiveTabs(previous => new Map(previous).set(tab.machineId, "overview"));
     setTabs(previous => previous.filter(item => item.id !== tab.id));
-    if (tab.kind === "terminal") void stopTerminal(tab.id);
     queueMicrotask(() => document.getElementById("machine-overview-tab")?.focus({ preventScroll: true }));
   }
   function restoreTerminal(terminal: Info["terminals"][number]) {
@@ -76,14 +79,36 @@ export function MachinesPage(props: { actions: MachineActions }) {
     }
     selectTab(terminal.id);
   }
-  async function stopTerminal(id: string) {
-    const machineId = selected();
-    if (!machineId) return;
+  /** Keep the exact target through confirmation and exit; dismissing never dispatches. */
+  function requestTerminalClose(machineId: string, id: string) {
+    if (closingBusy()) return;
+    const owner = view.machine.all.find(item => item.id === machineId);
+    const cwd = (info()?.id === machineId ? info()?.data.terminals.find(terminal => terminal.id === id)?.cwd : undefined)
+      ?? tabs().find(tab => tab.machineId === machineId && tab.id === id)?.path;
+    setClosing({ machineId, id, label: `${owner?.alias || owner?.hostname || machineId} · ${id.slice(0, 8)}${cwd ? `\n${cwd}` : ""}` }); setClosingError("");
+    if (info()?.id === machineId && info()?.data.terminals.find(terminal => terminal.id === id)?.exited) void stopTerminal();
+    else openDialog("close-terminal-dialog");
+  }
+  async function stopTerminal() {
+    const target = closing();
+    if (!target || closingBusy() || !view.signedIn) return;
+    const { machineId, id } = target;
+    setClosingBusy(true); setClosingError("");
     try {
       await props.actions.machineRequest(machineId, { operation: "terminal-close", id });
+      if (closing() !== target) return;
+      const restoreFocus = view.dialogs["close-terminal-dialog"] && selected() === machineId && view.page === "machines";
+      if (activeTabs().get(machineId) === id) setActiveTabs(previous => new Map(previous).set(machineId, "overview"));
       setTabs(previous => previous.filter(tab => tab.id !== id));
+      closeDialog("close-terminal-dialog"); setClosingBusy(false);
+      if (restoreFocus) queueMicrotask(() => document.getElementById("machine-overview-tab")?.focus({ preventScroll: true }));
       if (selected() === machineId) await loadInfo(machineId);
-    } catch (failure) { if (selected() === machineId) setError(machineError(failure)); }
+    } catch (failure) {
+      if (closing() === target) {
+        setClosingError(machineError(failure));
+        if (!view.dialogs["close-terminal-dialog"] && selected() === machineId) setError(machineError(failure));
+      }
+    } finally { if (closing() === target || !closing()) setClosingBusy(false); }
   }
   createEffect(() => {
     const id = selected(), page = view.page, online = machine()?.connected;
@@ -92,7 +117,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
     else { version++; infoController?.abort(); setLoading(false); }
   });
   createEffect(() => {
-    if (!view.signedIn) { version++; infoController?.abort(); setSelected(null); setTabs([]); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError(""); setFilters(false); setView("machinePanelWidth", null); }
+    if (!view.signedIn) { version++; infoController?.abort(); setSelected(null); setTabs([]); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError(""); setFilters(false); setClosing(undefined); setClosingBusy(false); setClosingError(""); closeDialog("close-terminal-dialog"); setView("machinePanelWidth", null); }
   });
   createEffect(() => {
     if (view.page !== "machines" || !view.signedIn) { setView("machinePreview", false); setNewTabOpen(false); }
@@ -126,7 +151,8 @@ export function MachinesPage(props: { actions: MachineActions }) {
     hidden={view.page !== "machines"} data-compact={view.compact} data-detail={Boolean(selected())}
     data-pinned={view.machinePinned} data-preview={view.machinePreview}>
     <h1 class="visually-hidden">Machines</h1>
-    <div class="machine-sidebar-shell"><InventorySidebar id="machine-panel" ref={sidebar} class="machine-sidebar" aria-label="Machine browser">
+    <div class="machine-sidebar-shell"><InventorySidebar id="machine-panel" ref={sidebar} class="machine-sidebar" aria-label="Machine browser"
+      loading={view.page === "machines" && Boolean(view.refreshing)}>
       <InventoryToolbar searchId="machine-search" label="Search machines by name or ID" icon={<Icon name="search" />}>
         <Button class="button icon-button" aria-label="Filter machines" aria-expanded={filters()} onClick={() => setFilters(!filters())}><Icon name="filter" /></Button>
         <Button id="machine-pin" class="button icon-button pin-button" hidden={view.compact}
@@ -178,7 +204,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
         <Show when={error() && currentTab() !== "overview"}><p class="machine-error" role="alert">{error()}</p></Show>
         <section id="machine-overview" class="machine-overview" role="tabpanel" aria-labelledby="machine-overview-tab" hidden={currentTab() !== "overview"}>
           <MachineOverview machine={machine()!} info={details()} loading={loading()} error={error()} actions={props.actions}
-            restore={restoreTerminal} stop={id => void stopTerminal(id)} />
+            restore={restoreTerminal} stop={id => { const machineId = selected(); if (machineId) requestTerminalClose(machineId, id); }} />
         </section>
         <section id="machine-settings" class="machine-settings" role="tabpanel" aria-labelledby="machine-settings-tab" hidden={currentTab() !== "settings"}>
           <dl class="machine-summary machine-overview-grid machine-settings-grid" aria-label="Machine settings">
@@ -217,5 +243,14 @@ export function MachinesPage(props: { actions: MachineActions }) {
         <span class="machine-target-status" data-online={item().connected}><span aria-hidden="true" />{item().connected ? "Online" : "Offline"}</span>
       </footer>}</Show>
     </section>
+    <Modal id="close-terminal-dialog" title="Close terminal?" class="confirmation-dialog" initialFocus="keep-terminal">
+      <p>Closing this terminal ends its shell and any running process. It does not close Copilot sessions.</p>
+      <div class="dialog-target">{closing()?.label}</div>
+      <Show when={closingError()}><p class="notice danger" role="alert">{closingError()}</p></Show>
+      <div class="dialog-actions">
+        <Button id="keep-terminal" class="button" disabled={closingBusy()} onClick={() => closeDialog("close-terminal-dialog")}>Keep open</Button>
+        <Button class="button destructive" disabled={closingBusy()} onClick={() => { if (view.dialogs["close-terminal-dialog"]) void stopTerminal(); }}>{closingBusy() ? "Closing…" : "Close terminal"}</Button>
+      </div>
+    </Modal>
   </section>;
 }

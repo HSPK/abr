@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createStore, reconcile, unwrap } from "solid-js/store";
 import { Button, Icon } from "../../components/index.tsx";
 import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -6,13 +7,12 @@ import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
 import { machineError } from "../machines/types.ts";
-import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { GitStatusEntry, WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
 import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
 import { sessionToolsView } from "./controller.ts";
 import { sessionFileState, updateSessionFileState } from "./file-state.ts";
 
 type GitStatus = Extract<WorkspaceReply, { operation: "git-status" }>;
-type GitEntry = GitStatus["entries"][number];
 const basename = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const parent = (root: string, path: string) => path.slice(root.length).replace(/^[/\\]/, "").split(/[\\/]/).slice(0, -1).join("/");
 const parentPath = (path: string) => path.replace(/[\\/][^\\/]+$/, "");
@@ -23,7 +23,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const sessionId = props.binding.split("\0", 1)[0]!;
   const saved = sessionFileState(sessionId);
   const [mode, setModeValue] = createSignal<"changes" | "repository">(saved?.mode ?? "changes");
-  const [status, setStatus] = createSignal<GitStatus>();
+  const [git, setGit] = createStore<{ status?: GitStatus }>({});
   const [loading, setLoading] = createSignal(false);
   const [showDocument, setShowDocument] = createSignal(false);
   const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
@@ -32,7 +32,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   let container!: HTMLDivElement;
   let footerHost!: HTMLDivElement;
   let version = 0, refreshTimer: ReturnType<typeof setInterval> | undefined;
-  let statusFingerprint = "", lastError = "";
+  let lastError = "";
   const model = createFileWorkspace(props.actions(), machineId(), initialRoot, () => true);
   const setMode = (value: "changes" | "repository") => {
     setModeValue(value);
@@ -41,7 +41,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const decorations = createMemo(() => {
     const values = new Map<string, string>();
     const root = model.root();
-    for (const entry of status()?.entries ?? []) {
+    for (const entry of git.status?.entries ?? []) {
       values.set(entry.path, entry.untracked ? "U" : entry.status);
       for (let folder = parentPath(entry.path); folder && folder !== parentPath(folder); folder = parentPath(folder)) {
         if (folder === root || folder.startsWith(`${root}/`) || folder.startsWith(`${root}\\`)) values.set(folder, values.get(folder) ?? "M");
@@ -59,17 +59,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     try {
       const reply = await props.actions().machineRequest(machineId(), { operation: "git-status", path: model.root() || cwd() });
       if (requestVersion !== version || reply.operation !== "git-status") return;
-      const fingerprint = `${reply.root}\0${reply.branch}\0${reply.entries.map(entry =>
-        `${entry.path}\0${entry.status}\0${entry.staged}\0${entry.unstaged}`).join("\0")}`;
-      const changed = fingerprint !== statusFingerprint;
-      statusFingerprint = fingerprint;
       lastError = "";
-      setStatus(reply);
-      if (changed && mode() === "repository") model.refresh();
+      if (JSON.stringify(reply) === JSON.stringify(unwrap(git.status))) return;
+      setGit("status", reconcile(reply, { key: "path" }));
+      if (mode() === "repository") model.refresh();
     } catch (failure) {
       if (requestVersion === version) {
         const message = machineError(failure);
-        setStatus(undefined);
+        setGit("status", undefined);
         setMode("repository");
         if (!/git|repository/i.test(message) && message !== lastError) {
           lastError = message;
@@ -107,7 +104,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   });
   onCleanup(() => { clearInterval(refreshTimer); version++; model.dispose(); });
   async function open(path: string) {
-    const entry = status()?.entries.find(candidate => candidate.path === path);
+    const entry = git.status?.entries.find(candidate => candidate.path === path);
     if (entry?.status === "D") {
       setShowDocument(false);
       props.actions().notify("This file was deleted and is no longer available to preview.");
@@ -115,7 +112,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     }
     setShowDocument(true);
     await model.open(path);
-    const repository = status()?.root;
+    const repository = git.status?.root;
     if (!repository || !entry || entry.untracked) return;
     try {
       const reply = await props.actions().machineRequest(machineId(), { operation: "git-lines", cwd: repository, path });
@@ -142,13 +139,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         <Show when={mode() === "changes"} fallback={<FileTree model={model} openFile={path => void open(path)} setRoot={path => void changeFolder(path)}
           status={path => decorations().get(path)} />}>
           <div class="session-change-list">
-            <For each={status()?.entries ?? []}>{entry => <button class="session-change-row" data-git-status={entry.status}
-              aria-pressed={model.activePath() === entry.path} title={entry.path} onClick={() => void open(entry.path)}>
+            <For each={git.status?.entries ?? []}>{entry => <button class="session-change-row" data-git-status={entry.status}
+              aria-pressed={model.activePath() === entry.path} disabled={entry.status === "D"}
+              title={entry.status === "D" ? `${entry.path} · Deleted file; preview unavailable` : entry.path} onClick={() => void open(entry.path)}>
               <Icon name="file" />
-              <span><strong>{basename(entry.path)}</strong><small>{parent(status()!.root, entry.path)}</small></span>
+              <span><strong>{basename(entry.path)}</strong><small>{parent(git.status!.root, entry.path)}</small></span>
               <abbr title={gitLabel(entry)}>{entry.untracked ? "U" : entry.status}</abbr>
             </button>}</For>
-            <Show when={status() && !status()!.entries.length}><p class="empty-copy">No repository changes</p></Show>
+            <Show when={git.status && !git.status.entries.length}><p class="empty-copy">No repository changes</p></Show>
           </div>
         </Show>
         <PaneResize label="Resize session file list" controls="session-file-list session-file-preview" width={size.width()}
@@ -157,13 +155,13 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       <div id="session-file-preview" class="session-files-preview"><FilePreview model={model} machineId={machineId()} actions={props.actions()}
         active={view.sessionPanel === "files"} back={() => setShowDocument(false)} footerHost={footerHost} footerLeading={<>
           <div class="session-file-scope" role="group" aria-label="File scope">
-            <Show when={status()}><Button class="button text-button" aria-pressed={mode() === "changes"}
+            <Show when={git.status}><Button class="button text-button" aria-pressed={mode() === "changes"}
               onClick={() => { setMode("changes"); setShowDocument(false); }}>Changes</Button></Show>
             <Button class="button text-button" aria-pressed={mode() === "repository"}
               onClick={() => { setMode("repository"); setShowDocument(false); }}>Repository</Button>
           </div>
-          <Show when={status()}><span class="session-files-branch" title={status()?.root}>{status()?.branch}</span></Show>
-          <Button class="button icon-button file-refresh-button session-files-refresh" aria-label="Refresh files" disabled={loading()}
+          <Show when={git.status}><span class="session-files-branch" title={git.status?.root}>{git.status?.branch}</span></Show>
+          <Button class="button icon-button file-refresh-button session-files-refresh" aria-label="Refresh files" disabled={loading()} aria-busy={loading()}
             onClick={() => void refresh()}><Icon name="refresh" /></Button>
           <span class="session-file-divider" aria-hidden="true" />
         </>} /></div>
@@ -171,7 +169,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   </section>;
 }
 
-function gitLabel(entry: GitEntry) {
+function gitLabel(entry: GitStatusEntry) {
   if (entry.conflicted) return "Conflict";
   if (entry.untracked) return "Untracked";
   if (entry.status === "A") return "Added";

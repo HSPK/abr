@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+const fixtureOrigin = `http://127.0.0.1:${process.env.ABR_BROWSER_PORT ?? 18789}`;
+
 export default defineConfig({
   testDir: "./test/browser",
   testMatch: "**/*.spec.mjs",
@@ -10,7 +12,7 @@ export default defineConfig({
   reporter: "list",
   outputDir: "test-results",
   use: {
-    baseURL: "http://127.0.0.1:18789",
+    baseURL: fixtureOrigin,
     viewport: { width: 1440, height: 1000 },
     colorScheme: "light",
     trace: "retain-on-failure",
@@ -18,9 +20,9 @@ export default defineConfig({
   },
   webServer: {
     command: "npm run build && node test/browser/server.mjs",
-    url: "http://127.0.0.1:18789/health",
+    url: `${fixtureOrigin}/health`,
     reuseExistingServer: false,
-    timeout: 30000,
+    timeout: 120000,
     gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
   },
 });

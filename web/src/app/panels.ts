@@ -1,5 +1,5 @@
 import { PanelServices } from "../features/timeline/panel-services.ts";
-import { createPanelSubmit } from "./panel-commands.ts";
+import { createTargetedSubmit } from "./targeted-commands.ts";
 import { draftKey, type RuntimeState, type PendingCommand } from "./runtime-state.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import type { Request } from "../shared/request.ts";
@@ -14,7 +14,7 @@ export function createApplicationPanels(context: {
   update(record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>): void;
 }) {
   const panels = new PanelServices({
-    ...context, outbox: context.timeline.outbox, submit: (target, text, timeline) => submit(target, text, timeline),
+    ...context, outbox: context.timeline.outbox, submit: async (target, text, timeline) => { await submit(target, text, timeline); },
     draftChanged: (target, text) => {
       if (context.state.selection && draftKey(context.state.selection) === draftKey(target)) {
         context.ui.message.value = text;
@@ -24,6 +24,6 @@ export function createApplicationPanels(context: {
       context.persist();
     },
   });
-  const submit = createPanelSubmit({ ...context, clearDraft: (target, text) => panels.clearDraft(target, text) });
+  const { submit } = createTargetedSubmit({ ...context, origin: "panel", clearDraft: (target, text) => panels.clearDraft(target, text) });
   return panels;
 }

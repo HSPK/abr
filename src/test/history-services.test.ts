@@ -15,6 +15,8 @@ import { HistorySourceError, HISTORY_REPLY_BUDGET, type HistoryQuery, type Histo
 import { startDaemon } from "../daemon.js";
 import { startServer } from "../server.js";
 import { wireSchema, type Command, type HistoryReadRequest, type Session, type WireMessage } from "../protocol.js";
+import { AbrClient } from "../client.js";
+import { MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
 
 const token = "native-history-service-fixture-".repeat(3);
 function target(machineId = "machine", nativeSessionId = "synthetic-native"): Session {
@@ -85,6 +87,39 @@ test("missing journal failures retain their classification through history RPC a
   assert.equal(owner.socket.readyState, WebSocket.OPEN);
 });
 
+test("native image chunk offsets survive client, HTTP and RPC validation without exceeding the reply budget", async context => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=", "base64");
+  const bytes = Buffer.concat([png, Buffer.alloc(480078 - png.length)]);
+  const home = await directory(), session = target(), queries: HistoryQuery[] = [];
+  const chunk = (offset: number) => ({ status: "chunk" as const, offset, byteLength: bytes.length,
+    mimeType: "image/png", width: 1, height: 1, data: bytes.subarray(offset, offset + MAX_HISTORY_IMAGE_BYTES).toString("base64") });
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home, historyRead: async (_session, query) => {
+    queries.push(query);
+    assert.equal(query.operation, "image");
+    if (query.operation !== "image") assert.fail("Only image reads are allowed");
+    return { historyEpoch: "native-epoch", data: chunk(query.offset ?? 0) };
+  } });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  service.store.putSession(session);
+  const client = new AbrClient(origin(service.server), token);
+  const query = { operation: "image" as const, eventId: "two-images", index: 1, sequence: 10, historyEpoch: "native-epoch" };
+  for (const offset of [0, MAX_HISTORY_IMAGE_BYTES]) {
+    const result = await client.readHistory(session, { ...query, offset });
+    assert.deepEqual(result, { historyEpoch: "native-epoch", ...chunk(offset) });
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < HISTORY_REPLY_BUDGET);
+  }
+  assert.deepEqual(queries, [0, MAX_HISTORY_IMAGE_BYTES].map(offset => ({ ...query, offset })));
+  for (const offset of ["-1", "1.5", String(MAX_HISTORY_IMAGE_TOTAL_BYTES)]) {
+    const response = await get(origin(service.server), session, `images/two-images/1?sequence=10&offset=${offset}`);
+    assert.equal(response.status, 400);
+  }
+  assert.equal(queries.length, 2, "Invalid offsets must not reach the history reader");
+  for (const patch of [{ offset: 0 }, { byteLength: MAX_HISTORY_IMAGE_TOTAL_BYTES + 1 }, { data: "AAAA" }]) {
+    assert.throws(() => validateHistoryReply(session, { ...query, offset: MAX_HISTORY_IMAGE_BYTES },
+      { historyEpoch: "native-epoch", data: { ...chunk(MAX_HISTORY_IMAGE_BYTES), ...patch } }), /Invalid native history response/);
+  }
+});
+
 test("history JSON negotiates compression after redaction without changing epochs, bodies or read errors", async context => {
   const home = await directory(), session = target();
   const content = `Native public message. ${"Repeated recorded text. ".repeat(600)} ${token}`;
@@ -119,6 +154,114 @@ test("history JSON negotiates compression after redaction without changing epoch
   assert.equal((await stale.json() as { code: string }).code, "history_changed");
 });
 
+test("live command writes reuse validated inputs without JSON or image-validation round trips", context => {
+  const store = new BridgeStore(":memory:", { history: false });
+  const inputs = new Set<unknown>();
+  const image = { mimeType: "image/png" as const, name: "fixture.png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" };
+  const decode = context.mock.method(globalThis, "atob");
+  let serializations = 0;
+  context.mock.method(JSON, "stringify", new Proxy(JSON.stringify, {
+    apply(target, receiver, args) {
+      if (inputs.has(args[0])) serializations++;
+      return Reflect.apply(target, receiver, args);
+    },
+  }));
+  try {
+    for (const method of ["addCommand", "claimCommand"] as const) {
+      const command: Command = Object.freeze({ id: randomUUID(), sessionId: "fixture", generation: "one",
+        kind: "prompt", mode: "immediate", text: "Keep the exact pending input", attachments: [image] });
+      const result = Object.freeze(commandResult(command, "queued"));
+      inputs.add(command); inputs.add(result);
+      const decodes = decode.mock.callCount();
+      store[method](command, result);
+      assert.equal(decode.mock.callCount() - decodes, 1, "Validate each image once before computing its fingerprint");
+      const saved = store.command(command.id)!;
+      assert.deepEqual(saved.pendingCommand, command);
+      assert.deepEqual(saved.result, result);
+      assert.equal(saved.fingerprint, commandFingerprint(command));
+      assert.throws(() => commandFingerprint({ ...command, attachments: [{ ...image, data: "invalid" }] }), /Invalid image/);
+      const beforeSettlement = decode.mock.callCount();
+      store.setResult(commandResult(command, "accepted"));
+      assert.equal(decode.mock.callCount(), beforeSettlement, "Settling a receipt must not decode its already-validated images");
+      assert.equal(store.command(command.id)?.pendingCommand, undefined);
+      assert.equal(store.command(command.id)?.fingerprint, saved.fingerprint);
+    }
+    assert.equal(serializations, 0, "Structured inputs must not make an encode/decode round trip before validation");
+  } finally { store.close(); }
+});
+
+test("duplicate claims and queued receipt updates preserve payloads without repeating durable image validation", context => {
+  const store = new BridgeStore(":memory:", { history: false });
+  const command: Command = { id: randomUUID(), sessionId: "fixture", generation: "one", kind: "prompt", text: "",
+    attachments: [{ mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" }] };
+  const queued = commandResult(command, "queued");
+  try {
+    store.addCommand(command, queued);
+    const decode = context.mock.method(globalThis, "atob");
+    assert.deepEqual(store.claimCommand(command, queued), { created: false, result: queued });
+    assert.equal(decode.mock.callCount(), 1, "Validate the incoming claim, not its stored duplicate");
+    assert.equal(store.setResult({ ...queued, output: "Waiting for native confirmation" }), true);
+    assert.equal(decode.mock.callCount(), 1);
+    assert.deepEqual(store.command(command.id)?.pendingCommand, command);
+    assert.equal(decode.mock.callCount(), 2, "Explicit payload reads retain full validation");
+    assert.throws(() => store.setResult({ ...queued, generation: "other" }), /target mismatch/);
+    assert.equal(decode.mock.callCount(), 2);
+    assert.equal(store.setResult(commandResult(command, "accepted")), true);
+    assert.equal(store.setResult(queued), false);
+    assert.equal(store.setResult(commandResult(command, "delivery_unknown")), false);
+    assert.equal(decode.mock.callCount(), 2);
+    assert.equal(store.command(command.id)?.pendingCommand, undefined);
+    assert.equal(store.command(command.id)?.result.status, "accepted");
+    assert.throws(() => store.claimCommand({ ...command, text: "different" }, queued), /different content/);
+    assert.equal(store.setResult({ ...queued, commandId: randomUUID() }), false);
+  } finally { store.close(); }
+});
+
+test("duplicate receipt checks validate incoming images without revalidating stored pending input", context => {
+  const store = new BridgeStore(":memory:", { history: false });
+  const command: Command = { id: randomUUID(), sessionId: "fixture", generation: "one", kind: "prompt", mode: "auto", text: "",
+    attachments: [{ mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" }] };
+  const queued = { ...commandResult(command, "queued"), mode: "immediate" as const };
+  try {
+    store.addCommand(command, queued);
+    const decode = context.mock.method(globalThis, "atob");
+    const receipt = store.commandReceipt(command.id)!;
+    assert.deepEqual(receipt.command, { id: command.id, sessionId: command.sessionId, generation: command.generation, kind: command.kind, mode: "auto" });
+    assert.deepEqual(receipt.result, queued);
+    assert.equal("pendingCommand" in receipt, false);
+    assert.equal(decode.mock.callCount(), 0);
+    assert.deepEqual(existingCommand(store, command), queued);
+    assert.equal(decode.mock.callCount(), 1, "Validate incoming input, not an already-durable receipt");
+    assert.throws(() => existingCommand(store, { ...command, text: "different" }), /different content/);
+    assert.throws(() => existingCommand(store, { ...command, attachments: [{ ...command.attachments![0]!, data: "invalid" }] }), /Invalid image/);
+    const beforeRead = decode.mock.callCount();
+    assert.deepEqual(store.command(command.id)?.pendingCommand, command);
+    assert.equal(decode.mock.callCount(), beforeRead + 1, "Explicit queued payload reads still validate images");
+    assert.equal(store.command(command.id)?.result.status, "queued", "Receipt checks must not settle or resend input");
+  } finally { store.close(); }
+});
+
+test("HTTP receipt-only reads omit queued inputs without changing explicit command reads", async context => {
+  const home = await directory();
+  const service = await startServer({ home, host: "127.0.0.1", port: 0, token });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const command: Command = { id: randomUUID(), sessionId: "fixture", generation: "one", kind: "prompt", text: "Private queued input",
+    attachments: [{ mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" }] };
+  await service.store.addCommand(command, commandResult(command, "queued"));
+  const saved = (await service.store.command(command.id))!;
+  const { pendingCommand, ...expected } = saved;
+  assert.deepEqual(pendingCommand, command);
+  const url = `${origin(service.server)}/api/commands/${command.id}`, headers = { authorization: `Bearer ${token}` };
+  const full = await fetch(url, { headers });
+  assert.equal(full.status, 200);
+  assert.deepEqual(await full.json(), saved);
+  const receipt = await fetch(url, { headers: { ...headers, "x-abr-receipt-only": "1" } });
+  assert.equal(receipt.status, 200);
+  assert.deepEqual(await receipt.json(), expected);
+  assert.equal((await fetch(url, { headers: { "x-abr-receipt-only": "1" } })).status, 401);
+});
+
 test("lightweight stores create only retained tables and compact command bodies without losing UUID fingerprints", async (context) => {
   const home = await directory();
   context.after(() => rm(home, { recursive: true, force: true }));
@@ -144,7 +287,7 @@ test("lightweight stores create only retained tables and compact command bodies 
   }), /Persistent history is disabled/);
   const notifications: string[] = [];
   store.onChange((change) => { if (change.type === "events") notifications.push(change.sessionId); });
-  store.notifyHistory(command.sessionId);
+  store.notifyHistoryChanged(command.sessionId);
   assert.deepEqual(notifications, [command.sessionId]);
   store.close();
   store = new BridgeStore(path, { history: false });
@@ -476,12 +619,19 @@ test("daemon accepts large legacy SDK frames but only sends coalesced hints and 
     timestamp: new Date().toISOString(), data: { activity: "waiting_input" },
   } }));
   await until(() => daemon.store.getSession(session.id)?.activity === "waiting_input");
-  extension.send(JSON.stringify({ type: "event", event: {
-    id: "child-activity-hint", sessionId: session.id, generation: session.generation, type: "bridge.activity",
-    timestamp: new Date().toISOString(), data: { activity: "running", agentId: "child" },
-  } }));
-  await until(() => responses.some((message) => message.type === "ack" && message.eventId === "child-activity-hint"));
-  assert.equal(daemon.store.getSession(session.id)?.activity, "waiting_input");
+  const root = daemon.store.getSession(session.id);
+  const rootReads = context.mock.method(daemon.store, "getSession");
+  const historyChanges = context.mock.method(daemon.store, "notifyHistoryChanged");
+  for (const [index, binding] of [{ agentId: "child" }, { parentToolCallId: "child-tool" }].entries()) {
+    extension.send(JSON.stringify({ type: "event", event: {
+      id: `child-activity-hint-${index}`, sessionId: session.id, generation: session.generation, type: "bridge.activity",
+      timestamp: new Date().toISOString(), data: { activity: "running", ...binding },
+    } }));
+  }
+  await until(() => responses.filter(message => message.type === "ack" && message.eventId.startsWith("child-activity-hint-")).length === 2);
+  assert.equal(rootReads.mock.calls.length, historyChanges.mock.calls.length, "Child events only read the session when flushing history hints");
+  rootReads.mock.restore(); historyChanges.mock.restore();
+  assert.deepEqual(daemon.store.getSession(session.id), root);
   extension.close();
   await once(extension, "close");
   const missing = await get(origin(daemon.server), session);

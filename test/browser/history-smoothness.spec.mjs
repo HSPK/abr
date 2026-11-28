@@ -24,6 +24,45 @@ async function nearOlderEdge(page) {
   await viewport.evaluate((element) => { element.scrollTop = element.clientHeight * 1.5 - element.scrollHeight; });
 }
 
+for (const width of [1440, 390]) test(`sending keeps loaded history beyond the small live cache at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await seed(request, { smoothHistory: 120, longMessages: true });
+  await connect(page);
+  await nearOlderEdge(page);
+  await page.mouse.wheel(0, -3000);
+  await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-buffered-events"))).toBeGreaterThan(80);
+  await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
+  const before = await page.locator("#events").evaluate(element => ({
+    events: Number(element.dataset.bufferedEvents), oldest: element.dataset.oldestSequence,
+  }));
+  let release, submitted;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => {
+    submitted = route.request().postDataJSON();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.locator("#message").fill("Keep the history that was already loaded.");
+    await page.locator("#message").press("Enter");
+    await expect.poll(() => submitted?.sessionId).toBe(PAYMENTS);
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", String(before.events));
+    await expect(page.locator("#events")).toHaveAttribute("data-oldest-sequence", before.oldest);
+    await expect(page.locator("#events")).toContainText("Keep the history that was already loaded.");
+    await expect(page.locator("#events")).toContainText("Response 0119");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("sent-with-history.png"), animations: "disabled" });
+    release();
+    await openUserIndex(page);
+    await page.locator("#user-index-search").fill("User request 0099");
+    await page.getByRole("button", { name: /Jump to user message: User request 0099/ }).click();
+    await expect(page.locator("#events")).toContainText("Response 0099");
+    expect(await page.locator("#events").getAttribute("data-oldest-sequence")).toBe(before.oldest);
+    await page.screenshot({ path: info.outputPath("earlier-history-retained.png"), animations: "disabled" });
+  } finally { release(); }
+});
+
 test("slow history is prefetched before the edge without shifting the visible message or composer", async ({ page, request }, info) => {
   await seed(request, { smoothHistory: 2500, longMessages: true });
   let release, requestedTop;

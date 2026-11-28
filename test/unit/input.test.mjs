@@ -1,62 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slashName, inputOptions, validInputCapabilities } from "../../web/src/features/composer/controller.ts";
+import { slashName, inputOptions } from "../../web/src/features/composer/controller.ts";
 import { modelReasoningOptions, inputCapabilities, dispatchSlash, validateInput } from "../../extensions/copilot/input.mjs";
 
 const builtin = (name, extra = {}) => ({ name, description: `${name} command`, kind: "builtin",
   allowDuringAgentExecution: true, ...extra });
 
-for (const name of ["restart", "exit"]) test(`${name} executes directly in the native host without queueing or creating a prompt`, async () => {
+for (const name of ["restart", "exit"]) test(`${name} uses the native lifecycle route without creating a prompt or claiming completion`, async () => {
   const calls = [];
   let isRemote = false;
   let error;
-  const session = { rpc: { metadata: { snapshot: async () => ({ isRemote }) }, commands: {
+  const session = { sessionId: "local-session", rpc: { metadata: { snapshot: async () => ({ sessionId: "local-session", isRemote }) }, commands: {
     list: async options => {
       assert.equal(options.includeClientCommands, false);
       return { commands: [] };
     },
     invoke: () => assert.fail("Restart must be handled by the CLI host"),
-    enqueue: () => assert.fail("Lifecycle commands must not enter the ordinary input queue"),
-    execute: async command => { calls.push(command); return error ? { error } : {}; },
+    enqueue: async command => { assert.equal(name, "restart"); calls.push(command); return { queued: !error }; },
+    execute: () => assert.fail("Lifecycle commands must not use client command execution"),
   } }, send: () => assert.fail("Restart must never be an agent prompt") };
-  const caps = await inputCapabilities(session);
+  const closeHost = async () => { assert.equal(name, "exit"); calls.push("close"); if (error) throw new Error(error); };
+  const caps = await inputCapabilities(session, 100, closeHost);
   assert.ok(caps.slashCommands.some(command => command.name === name));
-  const restart = validateInput({ kind: "slash", text: `/${name}` }, caps);
-  assert.equal((await dispatchSlash(session, restart, caps, "running")).status, "completed");
-  assert.deepEqual(calls, [{ commandName: name, args: "" }]);
-  await assert.rejects(dispatchSlash(session, { ...restart, input: "--anything" }, caps, "idle"));
+  const parsed = validateInput({ kind: "slash", text: `/${name}${name === "exit" ? " --all-sessions" : ""}` }, caps);
+  const dispatch = (value = parsed) => dispatchSlash(session, value, caps, "running", undefined, undefined, closeHost);
+  assert.equal((await dispatch()).status, "accepted");
+  assert.deepEqual(calls, name === "exit" ? ["close"] : [{ command: "/restart" }]);
+  await assert.rejects(dispatch({ ...parsed, input: "--anything" }));
   error = "Native close rejected";
-  await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /Native close rejected/);
+  await assert.rejects(dispatch(), name === "exit" ? /Native close rejected/ : /did not queue/);
   isRemote = true;
-  await assert.rejects(dispatchSlash(session, restart, caps, "idle"), /unavailable/);
+  await assert.rejects(dispatch(), /unavailable/);
   assert.equal(calls.length, 2);
-  assert.ok(!(await inputCapabilities(session)).slashCommands.some(command => command.name === name));
+  assert.ok(!(await inputCapabilities(session, 100, closeHost)).slashCommands.some(command => command.name === name));
 });
 
-for (const name of ["restart", "exit"]) test(`${name} cannot execute after cancellation or fall back to queue-only hosts`, async () => {
+for (const name of ["restart", "exit"]) test(`${name} cannot execute after cancellation or without a local binding`, async () => {
   let resolveList;
   const abort = new AbortController();
-  const session = { rpc: { metadata: {
+  const session = { sessionId: "local-session", rpc: { metadata: {
     snapshot: () => new Promise(resolve => { resolveList = resolve; }),
   }, commands: {
-    execute: () => assert.fail("Cancelled restart reached the host"),
+    enqueue: () => assert.fail("Cancelled restart reached the host"),
   } } };
-  const result = dispatchSlash(session, { name, input: "" }, {}, "idle", abort.signal);
+  const closeHost = () => assert.fail("Cancelled close reached the host");
+  const result = dispatchSlash(session, { name, input: name === "exit" ? "--all-sessions" : "" }, {}, "idle", abort.signal, undefined, closeHost);
   abort.abort(new Error("delivery deadline"));
-  resolveList({ isRemote: false });
+  resolveList({ sessionId: "local-session", isRemote: false });
   await assert.rejects(result, /delivery deadline/);
-  const caps = await inputCapabilities({ rpc: { commands: {
+  const caps = await inputCapabilities({ sessionId: "local-session", rpc: { commands: {
     list: async () => ({ commands: [builtin("restart")] }), invoke: async () => ({ kind: "completed" }), enqueue: async () => ({ queued: true }),
-  }, metadata: { snapshot: async () => ({ isRemote: false }) } } });
+  }, metadata: { snapshot: async () => ({ sessionId: "another-session", isRemote: false }) } } }, 100, closeHost);
   assert.ok(!caps.slashCommands.some(command => command.name === name));
 });
 
-test("native close requires a confirmed execution result and never falls back to enqueue", async () => {
-  const session = { rpc: { metadata: { snapshot: async () => ({ isRemote: false }) }, commands: {
-    execute: async () => undefined,
+test("native close requires explicit process scope and a supported host binding without falling back to enqueue", async () => {
+  const session = { sessionId: "local-session", rpc: { metadata: { snapshot: async () => ({ sessionId: "local-session", isRemote: false }) }, commands: {
+    execute: () => assert.fail("Close must never execute a client command"),
     enqueue: () => assert.fail("Unconfirmed close must never be resubmitted"),
   } } };
-  await assert.rejects(dispatchSlash(session, { name: "exit", input: "" }, {}, "running"), /did not confirm/);
+  await assert.rejects(dispatchSlash(session, { name: "exit", input: "" }, {}, "running"), /all sessions/);
+  await assert.rejects(dispatchSlash(session, { name: "exit", input: "--all-sessions" }, {}, "running"), /unavailable/);
 });
 
 test("native command discovery is bounded, capability-driven and excludes local-only commands", async () => {
@@ -194,10 +198,6 @@ test("slash commands are classified only at the start of input without interpret
 
 test("input presentation follows advertised capabilities and keeps legacy sessions explicit", () => {
   const input = { modes: ["auto", "enqueue"], defaultMode: "auto", slashCommands: [{ name: "help", description: "Help", usage: "/help" }] };
-  assert.equal(validInputCapabilities(input), true);
-  assert.equal(validInputCapabilities({ ...input, modes: ["fabricated"] }), false);
-  assert.equal(validInputCapabilities({ ...input, slashCommands: [{ name: 1 }] }), false);
-  assert.equal(validInputCapabilities(undefined), true);
   assert.deepEqual(inputOptions({ capabilities: { input } }).modes.map((mode) => mode.value), ["auto", "enqueue"]);
   assert.deepEqual(inputOptions({ capabilities: {} }).commands, []);
 });

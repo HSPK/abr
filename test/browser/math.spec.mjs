@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 const formulas = [
   String.raw`p=\frac{#{i:r_i=1}}{n}, \qquad L_i=\sum_{\text{该 rollout 的所有轮次}}\text{输出 token 数}`,
@@ -90,6 +90,16 @@ for (const width of [1440, 390]) test(`renders the experiment formulas with loca
   expect(await page.evaluate(() => window.mathStyleViolations)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expectUnscrollableMath(page);
+  for (const id of [DOCS, PAYMENTS]) {
+    const card = page.locator(`.session-card[data-session-id="${id}"]`);
+    if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+    await card.click();
+  }
+  await expect(page.locator(".math-content .katex")).toHaveCount(3);
+  await expect(page.locator(".math-status")).toHaveCount(0);
+  await expectUnscrollableMath(page);
+  expect(await page.evaluate(() => window.mathStyleViolations)).toEqual([]);
+  expect(await page.locator(".math-content .frac-line").first().evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(5);
   const formula = page.locator(".math-formula").last();
   await formula.scrollIntoViewIfNeeded();
   await formula.focus();
@@ -155,6 +165,8 @@ test.describe("touch formulas", () => {
     expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(formulas[1]);
     await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);
     await page.locator(".math-formula").last().locator(".katex-html").tap();
+    await expect(page.getByRole("menu")).toBeHidden();
+    await page.locator(".math-formula").last().locator(".katex-html").dispatchEvent("contextmenu", { bubbles: true });
     await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
     expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe("r_i");
   });

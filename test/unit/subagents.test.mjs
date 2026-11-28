@@ -44,6 +44,19 @@ test("older metadata fills gaps without overwriting a newer lifecycle state", ()
   assert.equal(record.label, "Selected name");
 });
 
+test("a child named main stays distinct from the foreground across user turns", () => {
+  const items = projectTimeline([
+    entry(1, "user.message", { content: "First turn" }),
+    entry(2, "assistant.message", { content: "First foreground reply" }),
+    entry(3, "assistant.message", { agentId: "main", content: "Background update" }),
+    entry(4, "session.idle", {}),
+    entry(5, "user.message", { content: "Next turn" }),
+    entry(6, "assistant.message", { content: "Next foreground update" }),
+  ]);
+  const messages = items.filter(item => item.event.type === "assistant.message");
+  assert.deepEqual(messages.map(item => item.messagePhase), ["response", "progress", "progress"]);
+});
+
 test("parent agent disambiguates duplicate launch call IDs; missing ancestry is not guessed", () => {
   const calls = [
     entry(1, "tool.execution_start", { agentId: "parent-a", toolCallId: "same", toolName: "task" }),

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanText, filterSessions, filterMachines, summarize, primarySessions, groupMachines, SessionInventory, eventMatches, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
+import { cleanText, filterSessions, filterMachines, summarize, primarySessions, SessionInventory, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
 import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
@@ -114,8 +114,8 @@ test("manual unread can mark an idle session without inventing a completed reply
   assert.equal(sessionStatus({ ...manual, pendingInteractions: 1 }).tone, "warn");
 });
 
-test("missing-directory siblings leave list counts and search while canonical session objects remain available", () => {
-  const old = session("old", { connected: false, nativeDirectory: "missing" });
+test("offline missing-directory entries leave counts and search without hiding their machine or canonical identity", () => {
+  const old = session("old", { cwd: "/closed-workspace", connected: false, nativeDirectory: "missing", processState: "present" });
   const live = session("live", { nativeDirectory: "present" });
   const archived = session("archived", { connected: false, nativeDirectory: "present" });
   const sessions = [old, live, archived];
@@ -126,10 +126,32 @@ test("missing-directory siblings leave list counts and search while canonical se
   assert.deepEqual(inventory.filter({ query: "old" }), []);
   assert.equal(inventory.view(true).counts.total, 2);
   assert.equal(sessions[0], old);
-  assert.equal(new SessionInventory([old, { ...live, connected: false }]).view().counts.total, 2);
+  assert.equal(new SessionInventory([old, { ...live, connected: false }]).view().counts.total, 1);
+  const empty = new SessionInventory([old], [{ id: old.machineId, connected: true }]);
+  assert.equal(empty.view().counts.total, 0);
+  assert.equal(empty.machineGroups.length, 1);
+  assert.equal(empty.machineGroups[0].connected, true);
+  assert.equal(empty.machineGroups[0].sessions, 0);
   const gone = session("gone", { connected: false, pid: 999, processState: "missing" });
   assert.equal(new SessionInventory([gone, live]).view().counts.total, 1);
   assert.equal(new SessionInventory([{ ...gone, processState: "unknown" }, live]).view().counts.total, 2);
+});
+
+test("hidden sessions do not allocate search entries or read discarded search metadata", () => {
+  const missing = session("missing", { machineId: "hidden-machine", connected: false, nativeDirectory: "missing" });
+  const gone = session("gone", { connected: false, pid: 999, processState: "missing" });
+  let titleReads = 0;
+  for (const hidden of [missing, gone]) Object.defineProperty(hidden, "title", {
+    enumerable: true, get() { titleReads++; return "Retained offline title"; },
+  });
+  const live = session("live"), archive = session("archive", { connected: false, nativeDirectory: "present" });
+  const inventory = new SessionInventory([missing, live, gone, archive], [{ id: "hidden-machine", connected: true }]);
+  assert.equal(titleReads, 0);
+  assert.equal(inventory.searchText.size, 2);
+  assert.deepEqual(inventory.filter({ query: "Retained offline title" }), []);
+  assert.deepEqual(inventory.view(true).sessions, [archive, live]);
+  assert.equal(inventory.machineById.get("hidden-machine").connected, true);
+  assert.equal(inventory.machineById.get("hidden-machine").sessions, 0);
 });
 
 test("project group order is natural name order, independent of session activity and insertion order", () => {
@@ -150,7 +172,7 @@ test("machine inventory counts primary observations without inferring daemon con
     session("archive", { connected: false }),
     session("other", { machineId: "machine-b", connected: false }),
   ];
-  assert.deepEqual(groupMachines(inventory), [
+  assert.deepEqual(new SessionInventory(inventory).machineGroups, [
     { id: "machine-a", sessions: 2, connectedSessions: 1, connected: false },
     { id: "machine-b", sessions: 1, connectedSessions: 0, connected: false },
   ]);
@@ -159,6 +181,34 @@ test("machine inventory counts primary observations without inferring daemon con
 
 test("legacy terminal snapshots are not presented as conversation messages", () => {
   assert.deepEqual(projectTimeline([entry(1, "terminal.snapshot")]), []);
+});
+
+test("timeline messages normalize public text once and replace stale projections without reading hidden bodies", () => {
+  for (const [type, content, metadata, expected] of [
+    ["assistant.message", [{ type: "text", text: "Public " }, { type: "reasoning", text: "private" },
+      { type: "output_text", text: { value: "answer" } }], {}, "Public answer"],
+    ["user.message", "Before\n\u4e2d\u6587", {}, "Before\n\u4e2d\u6587"],
+    ["user.message", "", { attachments: [{ type: "file" }] }, "1 attachment"],
+    ["assistant.message", " \n", {}, undefined],
+    ["assistant.message", "private", { phase: "analysis" }, undefined],
+    ["user.message", "agent continuation", { isAutopilotContinuation: true }, undefined],
+  ]) {
+    let reads = 0;
+    const data = { ...metadata, get content() { reads++; return content; } };
+    const original = { ...entry(1, type), messageText: "stale partial text" };
+    original.event.data = data;
+    const projected = projectTimeline([original]);
+    const hidden = metadata.phase === "analysis" || metadata.isAutopilotContinuation === true;
+    assert.equal(reads, hidden ? 0 : 1, "Public text is normalized once, and hidden bodies are not read");
+    assert.equal(projected.length, expected === undefined ? 0 : 1);
+    if (expected !== undefined) {
+      assert.equal(projected[0].messageText, expected);
+      assert.equal(projected[0].event, original.event);
+      assert.equal(original.messageText, "stale partial text");
+      const hydrated = { ...projected[0], event: { ...original.event, data: { content: "Hydrated body" } } };
+      assert.equal(projectTimeline([hydrated])[0].messageText, "Hydrated body");
+    }
+  }
 });
 
 test("tool error previews imply failure even when old events omit success", () => {
@@ -205,6 +255,19 @@ test("operator filtering combines query, source, machine and observed status wit
   assert.deepEqual(filterSessions(sessions, { status: "offline" }).map((item) => item.id), ["offline"]);
   assert.equal(sessions[0].id, "offline");
   assert.deepEqual(summarize(sessions), { total: 4, connected: 3, working: 1, attention: 1, offline: 1, machines: 2, readonly: 0 });
+});
+
+test("summary counts only connected work, attention, read-only access and machines", () => {
+  const rows = [
+    session("offline", { connected: false, activity: "waiting_permission", pendingInteractions: 2,
+      machineId: "offline-machine", capabilities: { prompt: false } }),
+    session("waiting", { activity: "waiting", capabilities: { prompt: false } }),
+    session("permission", { activity: "waiting_permission", pendingInteractions: 1, capabilities: { prompt: false } }),
+    session("input", { activity: "waiting_input", machineId: "machine-b" }),
+    session("running", { activity: "running", machineId: "machine-b" }),
+  ];
+  assert.deepEqual(summarize(rows), { total: 5, connected: 4, working: 2, attention: 2, offline: 1, machines: 2, readonly: 2 });
+  assert.deepEqual(summarize([]), { total: 0, connected: 0, working: 0, attention: 0, offline: 0, machines: 0, readonly: 0 });
 });
 
 test("session IDs alone order each project despite changing names, activity, connectivity and timestamps", () => {
@@ -278,6 +341,38 @@ test("session inventory reuses projections and search text until its snapshot is
   assert.equal(cleared.view().counts.total, 0);
 });
 
+test("native inventories reuse the full projection without repeating legacy PID ranking", () => {
+  const live = session("live"), child = session("child");
+  let pidReads = 0;
+  for (const item of [live, child]) Object.defineProperty(item, "pid", {
+    enumerable: true, get() { pidReads++; return 100; },
+  });
+  const archived = session("archived", { connected: false, nativeDirectory: "present" });
+  const hidden = session("hidden", { connected: false, nativeDirectory: "missing" });
+  const inventory = new SessionInventory([live, archived, child, hidden], [{ id: "empty", connected: true }]);
+  assert.equal(pidReads, 2, "Read each visible native PID only when building its cached search text");
+  assert.equal(inventory.view(), inventory.view(true));
+  assert.deepEqual(inventory.view().sessions, [archived, child, live]);
+  assert.equal(inventory.view().counts.total, 3);
+  assert.equal(inventory.view().counts.offline, 1);
+  assert.equal(inventory.machineById.get("empty").sessions, 0);
+  assert.deepEqual(inventory.filter({ query: "100" }), [archived, child, live]);
+  assert.equal(pidReads, 2);
+});
+
+test("mixed-source inventories share complete views but retain independent projections when a source is suppressed", () => {
+  const native = session("native"), terminal = session("terminal", { adapter: "herdr", pid: 200 });
+  const complete = new SessionInventory([terminal, native]);
+  assert.equal(complete.view(), complete.view(true));
+  assert.deepEqual(complete.view().sessions, [native, terminal]);
+  const suppressed = new SessionInventory([{ ...terminal, pid: native.pid }, native]);
+  assert.notEqual(suppressed.view(), suppressed.view(true));
+  assert.deepEqual(suppressed.view().sessions, [native]);
+  assert.equal(suppressed.view().counts.total, 1);
+  assert.equal(suppressed.view(true).counts.total, 2);
+  assert.equal(complete.view().counts.total, 2);
+});
+
 test("the live event window remains bounded and deduplicated across forward and backward paging", () => {
   const EVENT_LIMIT = 500;
   const window = new OrderedWindow(EVENT_LIMIT);
@@ -295,10 +390,7 @@ test("the live event window remains bounded and deduplicated across forward and 
   assert.equal(window.oldest, null);
 });
 
-test("event filtering and text cleanup preserve safe text without terminal commands or credentials", () => {
-  assert.equal(eventMatches(entry(1), "event 1"), true);
-  assert.equal(eventMatches(entry(1, "tool.execution_start"), "tool.execution"), true);
-  assert.equal(eventMatches(entry(1, "terminal.snapshot"), "not present"), false);
+test("text cleanup preserves safe text without terminal commands or credentials", () => {
   assert.equal(cleanText("\x1b[31mhello\x1b[0m secret", "secret"), "hello [redacted]");
   assert.equal(cleanText("<script>literal text</script>"), "<script>literal text</script>");
 });
@@ -321,7 +413,7 @@ test("one timeline merges a tool lifecycle while retaining its details and disti
   assert.equal(rows[0].tool.toolName, "bash");
   assert.equal(rows[0].tool.durationMs, 2000);
   assert.equal(rows[0].tool.output, "Passed");
-  assert.equal(eventMatches(rows[0], "npm test"), true);
+  assert.match(rows[0].tool.arguments, /npm test/);
   assert.equal(projectTimeline([start, make(2, "tool.execution_complete", { toolCallId: "call-2", success: false })]).length, 2);
   assert.equal(projectTimeline([start, make(2, "tool.execution_complete", { toolCallId: "call-1", success: false }, "other-generation")]).length, 2);
   assert.equal(projectTimeline([complete])[0].tool.status, "Completed");
@@ -369,7 +461,7 @@ test("public progress and response phases never substitute private reasoning tex
   const messages = items.filter((item) => item.event.type === "assistant.message");
   assert.deepEqual(messages.map((item) => item.messagePhase), ["progress", "response"]);
   assert.equal(messages.some((item) => item.messageText.includes("private")), false);
-  assert.equal(eventMatches(messages[1], "not public"), false);
+  assert.doesNotMatch(messages[1].messageText, /not public/);
 });
 
 test("primary observations prefer the SDK without conflating machines or archived generations", () => {

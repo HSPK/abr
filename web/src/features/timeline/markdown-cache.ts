@@ -1,0 +1,44 @@
+import { marked, Marked } from "marked";
+import { sanitizeMarkdownFragment } from "../../shared/markdown-fragment.ts";
+import { commandId } from "../../shared/command-id.ts";
+import { BoundedCache } from "./state.ts";
+import { mathExtension, FORMULAS_PER_MESSAGE, type Formula } from "./math-syntax.ts";
+
+interface Template {
+  fragment: DocumentFragment;
+  tables: Map<string, string>;
+  formulas: Map<string, Formula>;
+  weight: number;
+}
+
+export class MarkdownCache {
+  readonly entries = new BoundedCache<string, Template>(512, { maxWeight: 16 * 1024 * 1024, weigh: template => template.weight });
+  clear() { this.entries.clear(); }
+  read(text: string) {
+    let template = this.entries.get(text);
+    if (!template) {
+      const tables = new Map<string, string>(), formulas = new Map<string, Formula>();
+      const parser = new Marked(mathExtension(formula => {
+        if (formulas.size >= FORMULAS_PER_MESSAGE) return `<code>${formula.latex.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`;
+        const id = commandId();
+        formulas.set(id, formula);
+        return `<span data-abr-math="${id}"></span>`;
+      }));
+      const renderer = new marked.Renderer();
+      renderer.table = function (token) {
+        const id = commandId();
+        tables.set(id, token.raw.trim());
+        return marked.Renderer.prototype.table.call(this, token).replace("<table>", `<table data-abr-table="${id}">`);
+      };
+      const html = parser.parse(text, { async: false, gfm: true, renderer });
+      const fragment = sanitizeMarkdownFragment(html);
+      const weight = 1024 + 2 * (text.length + html.length) + fragment.querySelectorAll("*").length * 256 +
+        [...tables.values()].reduce((sum, source) => sum + 128 + source.length * 2, 0) +
+        [...formulas.values()].reduce((sum, formula) => sum + 128 + formula.latex.length * 2, 0);
+      template = { fragment, tables, formulas, weight };
+      if (weight <= this.entries.maxWeight) this.entries.set(text, template);
+    }
+    // Keep only inert markup; citations, file links, controls and Solid owners belong to each clone.
+    return { fragment: document.importNode(template.fragment, true), tables: template.tables, formulas: template.formulas };
+  }
+}

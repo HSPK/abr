@@ -1,7 +1,7 @@
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 const endpointSchema = z.object({
@@ -13,7 +13,7 @@ export const configSchema = z.object({
   version: z.literal(1),
   machineId: z.string().uuid(),
   daemon: endpointSchema,
-  server: endpointSchema,
+  server: endpointSchema.extend({ loginTokenFile: z.string().refine(isAbsolute, "Login token file must be an absolute path").optional() }),
 });
 export type Config = z.infer<typeof configSchema>;
 const extensionSettingsSchema = z.object({ version: z.literal(1), captureToolDetails: z.boolean() });
@@ -21,6 +21,47 @@ export type ExtensionSettings = z.infer<typeof extensionSettingsSchema>;
 
 export function configHome(): string {
   return process.env.ABR_HOME ?? join(homedir(), ".config", "abr");
+}
+
+/** Resolve database placement without moving credentials or extension settings. */
+export async function storageHome(home = configHome()): Promise<string> {
+  const override = process.env.ABR_STORAGE_HOME;
+  if (override !== undefined) {
+    if (!isAbsolute(override)) throw new Error("ABR_STORAGE_HOME must be an absolute directory");
+    return override;
+  }
+  const path = join(home, "storage.json");
+  try {
+    await requirePrivate(home, true);
+    await requirePrivate(path, false);
+    const settings = z.object({ version: z.literal(1), directory: z.string().refine(isAbsolute) })
+      .parse(JSON.parse(await readFile(path, "utf8")));
+    return settings.directory;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return home;
+    throw error;
+  }
+}
+
+/** Atomically persist the verified database location, leaving credentials intact. */
+export async function setStorageHome(directory: string, home = configHome()): Promise<void> {
+  if (!isAbsolute(directory)) throw new Error("Storage directory must be absolute");
+  await requirePrivate(home, true);
+  const temporary = join(home, `.storage-${randomUUID()}.tmp`);
+  try {
+    const descriptor = await open(temporary, "wx", 0o600);
+    try {
+      await descriptor.writeFile(`${JSON.stringify({ version: 1, directory }, null, 2)}\n`);
+      await descriptor.sync();
+    } finally { await descriptor.close(); }
+    await rename(temporary, join(home, "storage.json"));
+    const parent = await open(home, "r");
+    try { await parent.sync(); } finally { await parent.close(); }
+  } finally {
+    await unlink(temporary).catch((error: unknown) => {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    });
+  }
 }
 
 export async function loadConfig(home = configHome()): Promise<Config> {
@@ -79,6 +120,26 @@ export async function readTokenFile(path: string): Promise<string> {
   const token = (await readFile(path, "utf8")).trim();
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Token file must contain a 64-character abr hexadecimal token");
   return token;
+}
+
+export async function readLoginTokenFile(path: string): Promise<string> {
+  await requirePrivate(path, false);
+  const file = await open(path, "r");
+  try {
+    const bytes = Buffer.alloc(4097);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length > 4096) throw new Error("Login token file must not exceed 4096 bytes");
+    const token = bytes.subarray(0, length).toString("utf8").trim();
+    if (token.length < 32 || token.length > 1024 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
+      throw new Error("Login token file must contain one 32-1024 character ASCII bearer token");
+    }
+    return token;
+  } finally { await file.close(); }
 }
 
 export async function loadExtensionSettings(home = configHome()): Promise<ExtensionSettings> {

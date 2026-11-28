@@ -48,7 +48,7 @@
 .board-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-group-toggle { display: flex; align-items: center; gap: 7px; min-width: 0; border: 0; padding: 4px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .board-group-toggle > span { overflow-wrap: anywhere; min-width: 0; }
-.board-group-toggle > .ui-icon { flex-shrink: 0; width: 12px; height: 12px; color: var(--muted); }
+.board-group-toggle > .ui-icon { flex-shrink: 0; width: 12px; height: 12px; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); }
 .board-group-toggle[aria-expanded="false"] > .ui-icon { transform: rotate(-90deg); }
 .board-lane { min-width: 0; }
 .board-lane + .board-lane { margin-top: 16px; }

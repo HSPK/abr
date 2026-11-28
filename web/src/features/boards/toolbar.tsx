@@ -8,7 +8,7 @@ import type { BoardWorkspace, BoardTabType } from "./tabs.ts";
 
 export function BoardToolbar(props: {
   preferences: BoardPreferences; workspace: BoardWorkspace;
-  addTab(id: string, type: BoardTabType, name: string): void; renameTab(name: string): void; removeTab(): void;
+  addTab(id: string, type: BoardTabType, name: string): void; renameTab(id: string, name: string): void; removeTab(id: string): void;
   change(patch: Partial<BoardPreferences>): void; reset(): void; collapse(value: boolean): void;
 }) {
   const p = () => props.preferences;

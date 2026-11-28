@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TimelineController } from "../../web/src/features/timeline/controller.ts";
-import { cachedHistory, historyPath, loadHistory } from "../../web/src/features/timeline/history.ts";
+import { cachedHistory, historyPath, loadHistory, sync } from "../../web/src/features/timeline/history.ts";
+import { applyLiveUpdate } from "../../web/src/features/timeline/live-update.ts";
+import { validateBootstrap } from "../../web/src/features/timeline/bootstrap-data.ts";
 import { ReadingView } from "../../web/src/features/timeline/reading-view.ts";
 import { retainReadingWindow } from "../../web/src/features/timeline/reading-window.ts";
 import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
@@ -61,6 +63,67 @@ function fixture(context) {
   t.publication = new TimelinePublication((follow, anchor) => t.paint(follow, anchor), () => {}, () => t.reading.capture());
   return { t, reads, paints, notices, run: () => bootstrap(t, t.version, t.signal()) };
 }
+
+test("sync validates the complete response before changing epochs, lifecycle entries or cursors", async context => {
+  const { t } = fixture(context);
+  t.sourcePending = false;
+  t.session.capabilities = { read: true };
+  t.updateLoading = () => {};
+  t.messageRecovery.refresh = () => {};
+  const entry = event(111, "new-start");
+  entry.event.type = "session.start";
+  t.request = async () => ({ historyEpoch: "old", highWatermark: 112,
+    events: page([entry], { historyEpoch: "old" }), users: { messages: "invalid" } });
+  await assert.rejects(sync.call(t, t.session), /Invalid user-message index/);
+  assert.equal(t.historyEpoch, "old");
+  assert.equal(t.liveCursor, 110);
+  assert.equal(t.userCursor, 110);
+  assert.equal(t.lifecycle.entries.length, 0);
+  assert.equal(t.live.entries[0].event.id, "old-tail");
+});
+
+test("a legacy reader cannot silently adopt a newly introduced native epoch", async context => {
+  const { t } = fixture(context);
+  t.sourcePending = false;
+  t.historyEpoch = null;
+  t.session.capabilities = { read: true };
+  t.updateLoading = () => {};
+  t.messageRecovery.refresh = () => {};
+  t.request = async () => initial;
+  await assert.rejects(sync.call(t, t.session), error => error.code === "history_changed");
+  assert.equal(t.historyEpoch, null);
+  assert.equal(t.liveCursor, 110);
+  assert.equal(t.window.entries[0].event.id, "anchor");
+});
+
+test("live updates extend a contiguous reading window without forcing the reader to the tail", context => {
+  const { t, paints } = fixture(context);
+  t.sourcePending = false;
+  t.historyAfter = { newest: 40, cursor: 110 };
+  t.live.replace([event(40, "anchor")]);
+  t.agents.observe = () => false;
+  t.ui.events = { dataset: {} };
+  t.ui["user-message-markers"] = { dataset: {} };
+  const source = validateBootstrap({ historyEpoch: "old", highWatermark: 140,
+    events: page([event(120, "next")], { historyEpoch: "old", cursor: 140 }),
+    users: { messages: [], cursor: 140, hasEarlier: false, hasMore: false } }, t.session, "old");
+  applyLiveUpdate(t, source, false);
+  assert.deepEqual(t.window.entries.map(item => item.event.id), ["anchor", "next"]);
+  assert.equal(t.mainTail, false);
+  assert.equal(paints.at(-1).follow, false);
+  assert.deepEqual(t.historyAfter, { newest: 120, cursor: 140 });
+  t.historyAfter = { newest: 120, cursor: 120 };
+  applyLiveUpdate(t, { ...source, events: page([event(150, "far-tail")], { historyEpoch: "old", cursor: 160 }) }, false);
+  assert.deepEqual(t.window.entries.map(item => item.event.id), ["anchor", "next"], "A historical gap must be paged, never spliced out");
+});
+
+test("nonadvancing partial pages fail before any state is committed", context => {
+  const { t } = fixture(context);
+  assert.throws(() => applyLiveUpdate(t, { ...initial, epoch: "old",
+    events: page([], { hasMore: true, cursor: 110 }) }, false), /did not advance/);
+  assert.equal(t.liveCursor, 110);
+  assert.equal(t.historyEpoch, "old");
+});
 
 test("a new source stages a contiguous identity-relocated window before publishing any epoch or cursor", async context => {
   const { t, reads, paints, run } = fixture(context);
@@ -235,6 +298,73 @@ test("retained windows require a matching source and proven continuity, never an
   assert.deepEqual(t.historyAfter, { newest: 41, cursor: 41 }, "A partial page cannot advance to the high watermark");
   const scanned = retainReadingWindow(t, page([event(60, "later")], { historyEpoch: "old", scanBefore: 41 }), "old");
   assert.deepEqual(scanned.events.map(entry => entry.sequence), [40, 41, 60], "A scanned invisible gap is continuous");
+});
+
+test("sending preserves the wider loaded history, scan boundaries and hydrated messages", context => {
+  const { t, paints, reads } = fixture(context);
+  t.sourcePending = false;
+  t.list.finishInteraction = () => {};
+  t.window.replace([event(20, "previous"), event(40, "anchor"), event(60, "reply")]);
+  t.live.replace([event(40, "anchor"), event(60, "reply")]);
+  t.liveCursor = 70;
+  t.liveEarlier = true;
+  t.hasEarlier = false;
+  t.historyBefore = { oldest: 20, cursor: 1 };
+  const detail = { event: event(20, "previous", "Full previously loaded message").event };
+  t.fullEvents.set("previous", detail);
+  t.showOutgoing();
+  assert.deepEqual(t.window.entries.map(entry => entry.event.id), ["previous", "anchor", "reply"]);
+  assert.deepEqual(t.historyBefore, { oldest: 20, cursor: 1 });
+  assert.deepEqual(t.historyAfter, { newest: 60, cursor: 70 });
+  assert.equal(t.hasEarlier, false, "Sending must not turn a fully loaded history into a partial tail");
+  assert.equal(t.fullEvents.peek("previous"), detail);
+  assert.equal(t.mainTail, true);
+  assert.equal(t.activeSequence, null);
+  assert.equal(paints.length, 1);
+  assert.equal(paints[0].follow, true);
+  assert.deepEqual(reads, []);
+});
+
+test("sending retains newer displayed messages and still enforces the history cache budget", context => {
+  const { t } = fixture(context);
+  t.sourcePending = false;
+  t.list.finishInteraction = () => {};
+  t.window.replace([event(20, "previous"), event(40, "anchor"), event(60, "reply")]);
+  t.live.replace([event(40, "anchor")]);
+  t.window.limit = 2;
+  t.liveCursor = 40;
+  t.showOutgoing();
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [40, 60]);
+  assert.equal(t.hasEarlier, true);
+  assert.equal(t.live.newest, 40, "The separate live cache must not be replaced by the reading window");
+});
+
+test("sending from a disconnected historical range returns to the tail without splicing a gap", context => {
+  const { t } = fixture(context);
+  t.sourcePending = false;
+  t.list.finishInteraction = () => {};
+  t.historyBefore = { oldest: 40, cursor: 35 };
+  t.liveEarlier = true;
+  t.showOutgoing();
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [110]);
+  assert.equal(t.hasEarlier, true);
+  assert.equal(t.historyBefore, null);
+});
+
+test("sending before bootstrap or during source replacement does not erase the pending window", context => {
+  const { t } = fixture(context);
+  t.list.finishInteraction = () => {};
+  t.showOutgoing();
+  assert.deepEqual(t.window.entries.map(entry => entry.sequence), [40]);
+  assert.equal(t.wakes, 1);
+  t.sourcePending = false;
+  t.booted = t.windowReady = false;
+  t.loading = true;
+  t.window.clear();
+  t.live.clear();
+  t.showOutgoing();
+  assert.equal(t.windowReady, false);
+  assert.equal(t.loading, true);
 });
 
 test("a lagging contiguous tail keeps newer displayed messages but an older reply recovery stays at its target", context => {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { requirePrivate } from "./config.js";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { sessionLaunchSettingsSchema, type SessionLaunchSettings } from "./machine-workspace-protocol.js";
 
 export class SessionLaunchSettingsFile {

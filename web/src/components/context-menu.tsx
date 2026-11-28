@@ -22,7 +22,8 @@ function MenuLifecycle(props: { onInteractOutside: () => void; opener: () => HTM
     const dismissOutside = (event: Event) => {
       if (event.target instanceof Node && menu.contentRef()?.contains(event.target)) return;
       const opener = props.opener();
-      if (event.target instanceof Node && opener?.hasAttribute("data-context-trigger") && opener.contains(event.target)) return;
+      if (event.target instanceof Node && opener?.contains(event.target) &&
+          (event.type === "focusin" || opener.hasAttribute("data-context-trigger"))) return;
       props.onInteractOutside();
       menu.close();
     };
@@ -60,12 +61,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (["restart", "close", "fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (["info", "restart", "close", "fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
-  const canRestart = () => { const current = context(); return current?.kind === "session" && current.restart; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
@@ -94,7 +94,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
             const pending = deferredAction;
             deferredAction = undefined;
             setContext(null);
-            // Open the dialog after the menu has released its focus scope.
+            // Transfer focus only after the menu has released its focus scope.
             queueMicrotask(() => props.actions.contextAction(pending.action, pending.target));
             return;
           }
@@ -111,7 +111,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Withdraw from here</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Rewind from here</ContextMenu.Item>
         </Show>
         <Show when={code()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-code")}><Icon name="copy" />Copy code</ContextMenu.Item></Show>
         <Show when={context()?.kind === "tool"}>
@@ -123,16 +123,12 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" disabled={!canRestart()} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!sessionContext()?.restart} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.close} onSelect={() => run("close")}><Icon name="logout" />Close session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.teams} onSelect={() => run("teams")}><Icon name="teams" />{sessionContext()?.teamsConnected ? "Disconnect Teams" : "Connect Teams"}</ContextMenu.Item>
-          <ContextMenu.CheckboxItem class="context-item" closeOnSelect checked={Boolean(sessionContext()?.notifyWhenFinish)}
-            onChange={() => run("notify-finish")}><Icon name="notifications" />Notify when finish
-            <ContextMenu.ItemIndicator><Icon name="check" /></ContextMenu.ItemIndicator>
-          </ContextMenu.CheckboxItem>
-          <ContextMenu.Item class="context-item" onSelect={() => run((context() as { unread?: boolean })?.unread ? "mark-read" : "mark-unread")}>
-            <Icon name={(context() as { unread?: boolean })?.unread ? "mail-open" : "mail"} />
-            {(context() as { unread?: boolean })?.unread ? "Mark as read" : "Mark as unread"}
+          <ContextMenu.Item class="context-item" onSelect={() => run(sessionContext()?.unread ? "mark-read" : "mark-unread")}>
+            <Icon name={sessionContext()?.unread ? "mail-open" : "mail"} />
+            {sessionContext()?.unread ? "Mark as read" : "Mark as unread"}
           </ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("rename")}><Icon name="edit" />Rename</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("tags")}><Icon name="tag" />Edit tags</ContextMenu.Item>
@@ -149,7 +145,6 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="edit" />Set machine alias</ContextMenu.Item>
         </Show>
         <Show when={context()?.kind === "workspace"}>
-          <ContextMenu.Item class="context-item" onSelect={() => run("notifications")}><Icon name="notifications" />Notifications</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("sessions")}><Icon name="messages" />Sessions</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("machines")}><Icon name="machines" />Machines</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("refresh")}><Icon name="refresh" />Refresh</ContextMenu.Item>

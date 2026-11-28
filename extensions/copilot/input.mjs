@@ -78,57 +78,61 @@ export function messageControlError(command, capabilities) {
     : command.text !== undefined) return "Invalid message edit";
 }
 
-async function discoverMessageControls(session, timeoutMs) {
+async function discoverMessageControls(session, timeoutMs, snapshot) {
   const rpc = session.rpc;
   if (typeof rpc?.queue?.pendingItems !== "function" || typeof rpc?.metadata?.snapshot !== "function") return undefined;
-  let timer;
-  try {
-    const [metadata, pending] = await Promise.race([
-      Promise.all([rpc.metadata.snapshot(), rpc.queue.pendingItems()]),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Message control discovery timed out")), timeoutMs); }),
-    ]);
+  return discoverCapability(async () => {
+    const [metadata, pending] = await Promise.all([snapshot, rpc.queue.pendingItems()]);
     if (metadata?.isRemote !== false || !Array.isArray(pending?.items)) return undefined;
     return {
       queue: typeof rpc.queue.updateText === "function" && typeof rpc.queue.removeAt === "function",
       rewind: typeof rpc.history?.rewind === "function" && typeof rpc.eventLog?.tail === "function" && typeof rpc.metadata.isProcessing === "function",
     };
-  } catch {
-    // Older hosts expose SDK stubs without implementing the native control RPCs.
-    return undefined;
+  }, timeoutMs);
+}
+
+/** A read timeout does not cancel the underlying SDK work. */
+export async function readWithTimeout(read, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(read),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("SDK read timed out")), timeoutMs); }),
+    ]);
   } finally { clearTimeout(timer); }
 }
 
-export async function inputCapabilities(session, timeoutMs = 3000, closeHost) {
+async function discoverCapability(read, timeoutMs) {
+  try {
+    return await readWithTimeout(read, timeoutMs);
+  } catch {
+    // Older hosts expose SDK stubs without implementing the native control RPCs.
+    return undefined;
+  }
+}
+
+export async function inputCapabilities(session, timeoutMs = 3000, closeHost, metadataSnapshot) {
+  const snapshot = discoverCapability(() => metadataSnapshot ?? session.rpc?.metadata?.snapshot?.(), timeoutMs);
+  const local = snapshot.then(metadata => metadata?.sessionId === session.sessionId && metadata?.isRemote === false);
+  const extensionRead = typeof session.rpc?.extensions?.reload === "function" && typeof session.rpc.extensions.list === "function" &&
+    typeof session.rpc?.metadata?.isProcessing === "function"
+    ? discoverCapability(() => session.rpc.extensions.list(), timeoutMs) : undefined;
+  const commands = session.rpc?.commands;
+  const commandRead = typeof commands?.list === "function" && typeof commands.invoke === "function"
+    ? discoverCapability(() => Promise.all([commands.list(commandSources),
+      typeof commands.enqueue === "function" ? local : false]), timeoutMs) : undefined;
+  const [isLocal, extensions, native, messageControls] = await Promise.all([
+    local, extensionRead, commandRead, discoverMessageControls(session, timeoutMs, snapshot),
+  ]);
   const slashCommands = [
     { name: "help", description: "Show commands supported by abr web input", usage: "/help" },
     { name: "status", description: "Show session activity and input delivery state", usage: "/status" },
   ];
-  if (typeof closeHost === "function") {
-    let timer;
-    try {
-      const local = await Promise.race([
-        localSessionAvailable(session),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Native close discovery timed out")), timeoutMs); }),
-      ]);
-      if (local) slashCommands.push({ name: "exit", description: "Exit this Copilot CLI process and all its sessions, preserving saved history", usage: "/exit --all-sessions" });
-    } catch {
-      // Do not advertise closing without a confirmed local binding.
-    } finally { clearTimeout(timer); }
+  if (typeof closeHost === "function" && isLocal) {
+    slashCommands.push({ name: "exit", description: "Exit this Copilot CLI process and all its sessions, preserving saved history", usage: "/exit --all-sessions" });
   }
-  if (typeof session.rpc?.extensions?.reload === "function" && typeof session.rpc.extensions.list === "function" &&
-      typeof session.rpc?.metadata?.isProcessing === "function") {
-    let timer;
-    try {
-      const catalog = await Promise.race([
-        session.rpc.extensions.list(),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Extension discovery timed out")), timeoutMs); }),
-      ]);
-      if (Array.isArray(catalog?.extensions) && catalog.extensions.length) {
-        slashCommands.push({ name: "extensions", description: "Reload all session extensions while idle", usage: "/extensions reload" });
-      }
-    } catch {
-      // Older hosts may expose SDK methods without implementing extension controls.
-    } finally { clearTimeout(timer); }
+  if (Array.isArray(extensions?.extensions) && extensions.extensions.length) {
+    slashCommands.push({ name: "extensions", description: "Reload all session extensions while idle", usage: "/extensions reload" });
   }
   if (typeof session.rpc?.model?.getCurrent === "function") {
     const alternatives = [
@@ -143,34 +147,24 @@ export async function inputCapabilities(session, timeoutMs = 3000, closeHost) {
       slashCommands.push({ name: "models", description: "List available model IDs", usage: "/models" });
     }
   }
-  const commands = session.rpc?.commands;
-  if (typeof commands?.list === "function" && typeof commands.invoke === "function") {
-    let timer;
-    try {
-      const [catalog, localQueue] = await Promise.race([
-        Promise.all([commands.list(commandSources), localCommandQueueAvailable(session).catch(() => false)]),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Command discovery timed out")), timeoutMs); }),
-      ]);
-      // CLI-owned commands are absent from the runtime command catalog.
-      if (localQueue) {
-        slashCommands.push({ name: "restart", description: "Restart Copilot CLI and restore its sessions", usage: "/restart" });
+  if (native) {
+    const [catalog, localQueue] = native;
+    // CLI-owned commands are absent from the runtime command catalog.
+    if (localQueue) {
+      slashCommands.push({ name: "restart", description: "Restart Copilot CLI and restore its sessions", usage: "/restart" });
+    }
+    for (const command of nativeCatalog(catalog)) {
+      const names = [command.name, ...[...nativeAliases].filter(([alias, name]) =>
+        name === command.name && command.aliases?.includes(alias)).map(([alias]) => alias)];
+      for (const name of names) {
+        if (slashCommands.some(item => item.name === name)) continue;
+        const hint = typeof command.input?.hint === "string" ? command.input.hint.trim() : "";
+        const scheduling = ["every", "after"].includes(command.name);
+        slashCommands.push({ name, description: bounded(command.description || name, 512),
+          usage: bounded(`/${name}${scheduling ? " [interval/time prompt | stop <id>]" : hint ? ` ${hint}` : ""}`, 256) });
       }
-      for (const command of nativeCatalog(catalog)) {
-        const names = [command.name, ...[...nativeAliases].filter(([alias, name]) =>
-          name === command.name && command.aliases?.includes(alias)).map(([alias]) => alias)];
-        for (const name of names) {
-          if (slashCommands.some(item => item.name === name)) continue;
-          const hint = typeof command.input?.hint === "string" ? command.input.hint.trim() : "";
-          const scheduling = ["every", "after"].includes(command.name);
-          slashCommands.push({ name, description: bounded(command.description || name, 512),
-            usage: bounded(`/${name}${scheduling ? " [interval/time prompt | stop <id>]" : hint ? ` ${hint}` : ""}`, 256) });
-        }
-      }
-    } catch {
-      // Older hosts may expose the SDK methods without implementing the RPC.
-    } finally { clearTimeout(timer); }
+    }
   }
-  const messageControls = await discoverMessageControls(session, timeoutMs);
   return { modes: [...modes], defaultMode: "immediate", slashCommands, ...(messageControls ? { messageControls } : {}),
     ...(typeof session.send === "function" ? { images: true } : {}) };
 }
@@ -238,11 +232,6 @@ export function validateInput(command, capabilities) {
     throw new InputRejected("Unsupported web slash command; use /help for supported commands, or run it in the local Copilot terminal");
   }
   return { name: match[1].toLowerCase(), input: (match[2] ?? "").trim() };
-}
-
-export async function promptMode(_session, requested, _activity) {
-  if (requested && requested !== "auto") return requested;
-  return "immediate";
 }
 
 function noArguments(input, name) {

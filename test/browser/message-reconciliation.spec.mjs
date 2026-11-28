@@ -48,7 +48,7 @@ async function assertUnmatched(page, command, unconfirmed = false) {
   await expect(message.locator(".event-content")).toHaveText(command.text);
   await expect(message.locator(".local-message-status")).toHaveCount(0);
   await expect(message.locator(".local-message-error")).toHaveCount(unconfirmed ? 1 : 0);
-  if (unconfirmed) await expect(message.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  if (unconfirmed) await expect(message.locator(".local-message-error")).toHaveText("Confirming delivery");
   await expect(message.locator("details,summary,.agent-label")).toHaveCount(0);
   await expect(page.locator(".local-receipt")).toHaveCount(0);
   await expect(page.locator("#events")).not.toContainText("Native message identity unavailable");
@@ -100,13 +100,28 @@ for (const width of [1440, 390, 320]) test(`delivery labels stay beside the time
     await page.screenshot({ path: info.outputPath("inline-pending-status.png"), animations: "disabled" });
     const { commands } = await control(request, "commands");
     expect(commands).toHaveLength(1);
+    await control(request, "command-result", { commandId: commands[0].id, status: "delivery_unknown", error: "Receipt pending" });
+    const unconfirmed = message.locator(".sender-line time + .local-message-error");
+    await expect(unconfirmed).toHaveText("Confirming delivery");
+    await expect(unconfirmed.locator(".visually-hidden, .ui-icon")).toHaveCount(0);
+    const position = await unconfirmed.evaluate(element => {
+      const bounds = element.getBoundingClientRect(), time = element.previousElementSibling.getBoundingClientRect();
+      return { top: bounds.top - time.top, right: bounds.right, width: bounds.width };
+    });
+    expect(position.top).toBe(0);
+    expect(position.right).toBeLessThan(width);
+    expect(position.width).toBeGreaterThan(60);
+    expect(await geometry()).toEqual(initial);
+    await page.screenshot({ path: info.outputPath("inline-unconfirmed-status.png"), animations: "disabled" });
     await control(request, "command-result", { commandId: commands[0].id, status: "accepted", messageId: "inline-native" });
+    await expect(message.locator(".local-message-error")).toHaveCount(0);
     await expect(message.locator(".local-message-status")).toHaveCount(0);
     await expect(message).toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
     expect(await geometry()).toEqual(initial);
     await control(request, "events", { type: "user.message", data: { content: text, messageId: "inline-native" } });
-    await expect(message).not.toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
+    await expect(page.locator(`.event.user[data-entry-key="outgoing:${commands[0].id}"]`)).toHaveCount(0);
     await expect(message).toHaveCount(1);
+    await expect(message).not.toHaveAttribute("data-entry-key", `outgoing:${commands[0].id}`);
     await expect(message.locator(".local-message-status")).toHaveCount(0);
     expect(await geometry()).toEqual(initial);
   } finally { release(); }

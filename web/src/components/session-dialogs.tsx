@@ -1,13 +1,39 @@
 import { Button, Modal, Notice } from "./index.tsx";
-import { view } from "../app/state.ts";
+import { view, setView } from "../app/state.ts";
 import type { ApplicationActions } from "../app/contracts.ts";
 import { SessionRestartDialog } from "../features/sessions/restart.tsx";
 import { TeamsDialog } from "../features/sessions/teams.tsx";
 import { InventoryAliasDialog } from "../features/sessions/inventory-aliases.tsx";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { sessionLaunchSchema, type WorkspaceReply } from "../../../src/machine-workspace-protocol.ts";
+import { RequestFailure } from "../shared/request.ts";
+import { machineError } from "../features/machines/types.ts";
 
 export interface SessionDialogsProps { actions: () => ApplicationActions }
 
+/** Load launch metadata only while Info owns this exact session and cancel stale reads. */
 function InspectorDialog(props: SessionDialogsProps) {
+  const [launch, setLaunch] = createSignal<Extract<WorkspaceReply, { operation: "session-launch-info" }>["launch"]>();
+  const [loading, setLoading] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const [revision, setRevision] = createSignal(0);
+  createEffect(() => {
+    const opened = view.signedIn && view.dialogs["inspector-dialog"], machineId = view.inspector.machineId, nativeSessionId = view.inspector.nativeSessionId;
+    view.inspector.generation; revision();
+    if (!opened && view.signedIn) return;
+    setLaunch(undefined); setError(""); setLoading(false);
+    setView("notices", "launch-copy-feedback", "");
+    if (!opened || !machineId || !sessionLaunchSchema.shape.nativeSessionId.safeParse(nativeSessionId).success || !nativeSessionId) return;
+    const controller = new AbortController();
+    setLoading(true);
+    void props.actions().machineRequest(machineId, { operation: "session-launch-info", nativeSessionId }, controller.signal).then(reply => {
+      if (controller.signal.aborted) return;
+      if (reply.operation !== "session-launch-info" || reply.nativeSessionId !== nativeSessionId) throw new RequestFailure("protocol");
+      setLaunch(reply.launch);
+    }).catch(failure => { if (!controller.signal.aborted) setError(machineError(failure)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    onCleanup(() => controller.abort());
+  });
   return <Modal id="inspector-dialog" class="inspector-dialog" title="Session info" titleId="inspector-heading" closeId="inspector-close" closeLabel="Close session info">
     <section id="session-inspector" class="session-inspector" aria-label="Session information">
       <dl class="session-info-fields">
@@ -18,13 +44,29 @@ function InspectorDialog(props: SessionDialogsProps) {
         <div><dt>Machine</dt><dd id="target-machine">{view.inspector.machine}</dd></div>
         <div><dt>Workspace</dt><dd><div class="info-workspace"><span id="target-path">{view.inspector.path}</span>
           <Button id="copy-workspace" class="button text-button compact" aria-label="Copy workspace path" hidden={!view.inspector.hasPath} onClick={() => props.actions().copyInspectorField("workspace")}>Copy</Button>
-        </div><Notice id="workspace-copy-feedback" /></dd></div>
+        </div><Notice id="workspace-copy-feedback" class="field-help inspector-copy-feedback" /></dd></div>
         <div><dt>Process</dt><dd id="target-pid">{view.inspector.pid}</dd></div>
         <div><dt>Access</dt><dd id="target-capability">{view.inspector.capability}</dd></div>
         <div><dt>Session ID</dt><dd><div class="info-workspace"><span id="inspector-session-id">{view.inspector.id}</span>
           <Button id="copy-session" class="button text-button compact" aria-label="Copy session ID" onClick={() => props.actions().copyInspectorField("session")}>Copy</Button>
-        </div><Notice id="session-copy-feedback" /></dd></div>
+        </div><Notice id="session-copy-feedback" class="field-help inspector-copy-feedback" /></dd></div>
         <div><dt>Generation</dt><dd id="target-generation">{view.inspector.generation}</dd></div>
+        <div><dt>Launch method</dt><dd class="info-launch-record"><div id="inspector-launch-method">
+          <Show when={!loading()} fallback={<span role="status">Loading…</span>}>
+            <Show when={!error()} fallback={<span role="alert">{error()} <Button class="button text-button compact" onClick={() => setRevision(value => value + 1)}>Retry</Button></span>}>
+              {launch()?.launcher === "herdr" ? "Herdr" : launch()?.launcher ?? "Not recorded"}
+            </Show>
+          </Show>
+        </div>
+        <Show when={launch()}>{details => <>
+          <div class="info-workspace"><span class="field-help">Attach command</span>
+            <Button class="button text-button compact" aria-label="Copy attach command"
+              onClick={() => props.actions().copyInspectorField("launch", details().attach)}>Copy</Button>
+          </div>
+          <pre class="session-attach-command"><code>{details().attach}</code></pre>
+          <Notice id="launch-copy-feedback" class="field-help inspector-copy-feedback" />
+        </>}</Show>
+        </dd></div>
       </dl>
     </section>
   </Modal>;

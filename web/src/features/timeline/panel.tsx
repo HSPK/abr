@@ -119,7 +119,7 @@ export function SessionConversation(props: {
     } finally {
       running = false;
       updateHistoryState();
-      if (queued) schedule(failures ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : 40);
+      if (queued) schedule(failures ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : timeline.syncDelay);
       else if (!live() || subscriptionError()) schedule(5000);
     }
   }
@@ -134,7 +134,7 @@ export function SessionConversation(props: {
       return element;
     } });
     const services = props.services;
-    const renderer = createRenderer(() => "", services.context.notify, {
+    const renderer = createRenderer(services.context.notify, {
       idPrefix: id, root, running: () => connected() && session()?.connected === true && session()?.activity === "running",
       localLink: (sessionId, href) => {
         const current = generation();
@@ -143,7 +143,7 @@ export function SessionConversation(props: {
       readImage: (entry, image, signal) => services.images.read(entry, image, timeline?.historyEpoch ?? null, signal),
       onToolOpen: (item, force) => timeline?.openTool(item, force),
       onToolRead: (item, force) => timeline?.openTool(item, force, true),
-      onToolClose: () => timeline?.closeTool(), onMessageRetry: item => timeline?.loadMessage(item),
+      onToolClose: () => timeline?.closeTool(), onMessageRetry: item => timeline?.messageRecovery.load(item),
     });
     timeline = new TimelineController({
       ui, request: services.queue.read, render: renderer, navigation: false, outbox: services.context.outbox,

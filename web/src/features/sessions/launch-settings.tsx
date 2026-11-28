@@ -3,6 +3,7 @@ import { Button } from "../../components/index.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
+import { RequestFailure } from "../../shared/request.ts";
 import "./launch-settings.css";
 
 export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxTarget): void; disabled?: boolean }) {
@@ -67,7 +68,10 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
       }, controller?.signal);
       if (token !== version || reply.operation !== "session-launch-settings") return;
       setSettings(reply.settings); setTarget(reply.settings.tmux); setLauncher(reply.settings.defaultLauncher ?? "tmux");
-    } catch (failure) { if (token === version) { setSettings(undefined); setError(machineError(failure)); } }
+    } catch (failure) {
+      if (token === version) setError(`${machineError(failure)}${failure instanceof RequestFailure && failure.kind === "http" && failure.status === 409
+        ? " Reload the latest settings before saving again." : ""}`);
+    }
     finally { if (token === version) setSaving(false); }
   }
   return <div class="session-launch-settings">
@@ -79,6 +83,7 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
       <Show when={settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
       <TmuxTargetFields value={target()} change={setTarget} disabled={saving() || !props.online} />
       <Show when={error()}><p class="field-help" role="alert">{error()}</p></Show>
+      <Show when={error()}><Button class="button text-button" disabled={saving() || !props.online} onClick={() => void load()}>Reload launch settings</Button></Show>
       <Button class="button secondary" disabled={saving() || !props.online ||
         (settings()?.defaultLauncher ?? "tmux") === launcher() && JSON.stringify(settings()?.tmux) === JSON.stringify(target())}
         onClick={() => void save()}>{saving() ? "Saving…" : "Save launch settings"}</Button>

@@ -21,6 +21,34 @@ async function select(page, id) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 390]) test(`mobile rubber-band offsets preserve a small page and draft at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await page.locator("#message").fill("Small draft survives mobile overscroll");
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Small draft survives");
+  const warnings = [];
+  page.on("console", message => { if (message.text().startsWith("[abr page state]")) warnings.push(message.text()); });
+  await page.evaluate(() => {
+    // Chromium does not rubber-band these lists, so reproduce Safari's transient DOM readings.
+    for (const selector of [".registry-scroll", "#machine-tree-scroll"]) {
+      Object.defineProperty(document.querySelector(selector), "scrollTop", { configurable: true, get: () => -24.5 });
+    }
+    document.dispatchEvent(new Event("abr:page-state"));
+  });
+  await expect.poll(() => page.evaluate(key => {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    return saved && { machineScroll: saved.machineScroll, sidebarScroll: saved.sidebarScroll };
+  }, key)).toEqual({ machineScroll: 0, sidebarScroll: 0 });
+  await page.locator("#message").fill("Newest small draft after overscroll");
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Newest small draft after overscroll");
+  expect(warnings).toEqual([]);
+  await page.reload();
+  await expect(page.locator("#message")).toHaveValue("Newest small draft after overscroll");
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await page.screenshot({ path: info.outputPath("mobile-page-state-restored.png"), animations: "disabled" });
+});
+
 test("authenticated new tabs initialize both inventory searches empty and preserve real queries on refresh", async ({ page, context }) => {
   await login(page);
   const other = await context.newPage();
@@ -125,11 +153,16 @@ test("sign-out removes saved private state and another login cannot restore it",
   await page.locator("#message").fill("Private saved draft");
   await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Private saved draft");
   const old = await page.evaluate(key => sessionStorage.getItem(key), key);
+  const progress = await page.evaluate(() => localStorage.getItem("abr.reading-state.v1"));
   await page.locator("#workspace-menu-toggle").click();
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   expect(await page.evaluate(key => sessionStorage.getItem(key), key)).toBeNull();
-  await page.evaluate(({ key, old }) => sessionStorage.setItem(key, old), { key, old });
+  expect(await page.evaluate(() => localStorage.getItem("abr.reading-state.v1"))).toBeNull();
+  await page.evaluate(({ key, old, progress }) => {
+    sessionStorage.setItem(key, old);
+    localStorage.setItem("abr.reading-state.v1", progress);
+  }, { key, old, progress });
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await select(page, PAYMENTS);
@@ -160,7 +193,8 @@ test("the stop ring shrinks without shrinking its pointer target", async ({ page
   await page.screenshot({ path: info.outputPath("smaller-stop-ring.png"), animations: "disabled" });
 });
 
-test("refresh restores an older reading anchor without saving conversation bodies", async ({ page, request }) => {
+for (const width of [1440, 390]) for (const reopen of ["refresh", "cold"]) test(`${reopen} restores an older reading anchor without saving conversation bodies at ${width}px`, async ({ page, context, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
   await control(request, "reset", { smoothHistory: 250 });
   await login(page, "Response 0249");
   const events = page.locator("#events");
@@ -175,12 +209,57 @@ test("refresh restores an older reading anchor without saving conversation bodie
     const node = [...element.querySelectorAll(".event[data-sequence]")].find(item => item.getBoundingClientRect().bottom > top + 2);
     return { sequence: node.dataset.sequence, offset: node.querySelector(":scope > .event-content, :scope > .markdown").getBoundingClientRect().top - top };
   });
-  await page.reload();
-  const restored = page.locator(`.event[data-sequence="${anchor.sequence}"]`);
+  await page.locator("#message").fill("This draft belongs only to the original tab");
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.reading?.sequence)).toBe(Number(anchor.sequence));
+  let resumed = page;
+  if (reopen === "cold") {
+    await page.close();
+    resumed = await context.newPage();
+    await resumed.setViewportSize({ width, height: 900 });
+    await resumed.addInitScript(key => { window.__initialPageState = sessionStorage.getItem(key); }, key);
+    await resumed.goto("/");
+    expect(await resumed.evaluate(() => window.__initialPageState)).toBeNull();
+  } else await page.reload();
+  const restored = resumed.locator(`.event[data-sequence="${anchor.sequence}"]`);
   await expect(restored).toBeVisible();
   await expect.poll(() => restored.evaluate((element, offset) =>
     Math.abs(element.querySelector(":scope > .event-content, :scope > .markdown").getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top - offset), anchor.offset)).toBeLessThan(2);
-  expect(await page.evaluate(key => sessionStorage.getItem(key), key)).not.toContain("Public explanation.");
+  await expect.poll(() => resumed.evaluate(key => sessionStorage.getItem(key), key)).not.toBeNull();
+  expect(await resumed.evaluate(key => sessionStorage.getItem(key), key)).not.toContain("Public explanation.");
+  const durable = await resumed.evaluate(() => localStorage.getItem("abr.reading-state.v1"));
+  expect(durable).not.toContain("Public explanation.");
+  expect(durable).not.toContain("This draft belongs only");
+  expect(durable).not.toContain(TEST_TOKEN);
+  await expect(resumed.locator("#message")).toHaveValue(reopen === "cold" ? "" : "This draft belongs only to the original tab");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await resumed.screenshot({ path: info.outputPath("reading-position-restored.png"), animations: "disabled" });
+});
+
+for (const width of [1440, 390]) for (const marker of ["read", "unread"]) test(`cold reopen preserves another session's ${marker} marker without sharing tab drafts at ${width}px`, async ({ page, context, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "session", { id: DOCS, patch: { lastResponse: { id: "docs-cold-read", completed: true } } });
+  await login(page);
+  await select(page, DOCS);
+  if (marker === "unread") {
+    if (width < 600) await page.locator("#sessions-tab").click();
+    await page.locator(`.session-card[data-session-id="${DOCS}"]`).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+  }
+  await select(page, PAYMENTS);
+  await page.locator("#message").fill("Original tab private draft");
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.readResponses)).toContainEqual([DOCS, "docs-cold-read"]);
+  if (marker === "unread") await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.manualUnread)).toContain(DOCS);
+  await page.close();
+  const resumed = await context.newPage();
+  await resumed.setViewportSize({ width, height: 900 });
+  await resumed.goto("/");
+  await expect(resumed.locator(".conversation-heading h1")).toHaveText("Payments API");
+  await expect(resumed.locator("#message")).toHaveValue("");
+  await expect(resumed.locator(`.session-card[data-session-id="${DOCS}"] .session-indicator`)).toHaveAttribute("data-state", marker === "unread" ? "unread" : "idle");
+  await expect.poll(() => resumed.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.readResponses)).toContainEqual([DOCS, "docs-cold-read"]);
+  if (marker === "unread") await expect.poll(() => resumed.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.manualUnread)).toContain(DOCS);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await resumed.screenshot({ path: info.outputPath("cold-read-marker-restored.png"), animations: "disabled" });
 });
 
 test("old table state is ignored while drafts and the mobile drawer still restore", async ({ page }) => {

@@ -262,6 +262,9 @@ export function InteractionPanel(props: InteractionPanelProps) {
           <Show when={feedback()?.status === "rejected" || feedback()?.status === "delivery_unknown"}>
             <p class="interaction-feedback interaction-warning" role="alert">{feedback()?.message}</p>
           </Show>
+          <Show when={feedback()?.status === "sending" || feedback()?.status === "queued"}>
+            <p class="interaction-feedback" role="status">{feedback()?.status === "sending" ? "Sending response…" : "Checking response delivery…"}</p>
+          </Show>
         </article>}</Show>
       </div>
     </section>

@@ -93,6 +93,49 @@ test("queue previews are bounded and redacted; receipts retain fingerprints rath
   assert.equal("text" in commandMetadata(command), false);
   assert.equal(commandSchema.safeParse({ ...command, action: "rewind" }).success, false);
 });
+
+test("queue previews never expose a known credential crossing the visible text boundary", () => {
+  const secret = "CREDENTIAL-" + "s".repeat(2048);
+  const snapshot = projectInspection("messages", { items: [
+    { id: "long-credential", kind: "message", displayText: "x".repeat(8188) + secret + "tail" },
+  ] }, [secret]);
+  assert.ok(snapshot.kind === "messages");
+  assert.equal(snapshot.rows.length, 1);
+  assert.equal(snapshot.rows[0]?.editable, false);
+  assert.equal(snapshot.rows[0]?.text.slice(8188), "[red");
+});
+
+test("queue preview row limits preserve the exact encoded byte boundary", () => {
+  for (const size of [80 * 1024 - 1, 80 * 1024, 80 * 1024 + 1]) {
+    const items = Array.from({ length: 32 }, (_, id) => ({ id: String(id), kind: "message", displayText: id === 31 ? "" : "a".repeat(2300) }));
+    const original = projectInspection("messages", { items });
+    assert.equal(original.rows.length, 32);
+    const padding = size - Buffer.byteLength(JSON.stringify(original.rows));
+    assert.ok(padding >= 0 && padding <= 8192);
+    items[31]!.displayText = "a".repeat(padding);
+    const snapshot = projectInspection("messages", { items });
+    assert.equal(snapshot.rows.length, size > 80 * 1024 ? 31 : 32);
+    assert.equal(snapshot.truncated, size > 80 * 1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(snapshot.rows)) <= 80 * 1024);
+  }
+});
+
+test("queue truncation preserves UTF-8, escaping, fingerprints and invalid-entry errors", () => {
+  const items = Array.from({ length: 32 }, (_, id) => ({ id: String(id), kind: "message", displayText: '界\n"\\'.repeat(1500) }));
+  const rows = items.flatMap(item => {
+    const snapshot = projectInspection("messages", { items: [item] });
+    if (snapshot.kind !== "messages") assert.fail("Expected message preview");
+    return snapshot.rows;
+  });
+  while (Buffer.byteLength(JSON.stringify(rows)) > 80 * 1024) rows.pop();
+  const snapshot = projectInspection("messages", { items });
+  assert.deepEqual(snapshot.rows, rows);
+  assert.equal(snapshot.total, items.length);
+  assert.equal(snapshot.truncated, true);
+  items[31]!.id = "";
+  assert.throws(() => projectInspection("messages", { items }), /Invalid native queue entry/);
+});
+
 test("native rewind clears a removed lastResponse without manufacturing completion", () => {
   assert.equal(responseAfterEvent({ id: "removed", completed: true }, {
     id: "rewind", sessionId: "session", generation: "g1", timestamp: new Date().toISOString(),

@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PanelServices } from "../../web/src/features/timeline/panel-services.ts";
+import { SessionInventory } from "../../web/src/domain/model.ts";
 
 function fixture() {
   const session = id => ({ id, machineId: "machine", generation: "one", nativeSessionId: id, adapter: "extension",
     capabilities: { read: true }, activity: "idle", connected: true, lastResponse: { id: `reply-${id}`, completed: true } });
   const state = { authenticated: true, sessions: [session("a"), session("b")], machineRegistry: [{ id: "machine", connected: true }] };
+  state.inventory = new SessionInventory(state.sessions, state.machineRegistry);
   const calls = [], subscriptions = [];
   const panels = new PanelServices({ state, request: () => { throw new Error("Unexpected request"); }, subscribe: ids => subscriptions.push(ids) });
   const stop = ["a", "b"].map(id => panels.watch(id, read => calls.push({ id, read })));
@@ -39,16 +41,35 @@ test("binding, machine reconnect and source availability changes reread only aff
   f.panels.invalidate({ sessions: true });
   assert.deepEqual(f.calls.splice(0), [{ id: "a", read: true }, { id: "b", read: false }]);
   f.state.machineRegistry = [{ id: "machine", connected: false }];
+  f.state.inventory = new SessionInventory(f.state.sessions, f.state.machineRegistry);
   f.panels.invalidate({ sessions: true });
   assert.deepEqual(f.calls.splice(0), [{ id: "a", read: true }, { id: "b", read: true }]);
   f.stop[1]();
   f.state.machineRegistry = [{ id: "machine", connected: true }];
+  f.state.inventory = new SessionInventory(f.state.sessions, f.state.machineRegistry);
   f.panels.invalidate({ sessions: true });
   assert.deepEqual(f.calls.splice(0), [{ id: "a", read: true }]);
   f.panels.invalidate({ events: true, sessionIds: ["b"] });
   assert.deepEqual(f.calls, []);
   f.panels.invalidate();
   assert.deepEqual(f.calls, [{ id: "a", read: true }], "Explicit refresh still reads visible histories");
+});
+
+test("panel readiness reuses machine snapshots and never treats a connected session as an online daemon", () => {
+  const f = fixture();
+  f.state.online = true;
+  f.state.socketStatus = { state: "connected" };
+  for (const [registered, connected, ready] of [[true, true, true], [true, false, false], [false, true, false]]) {
+    let reads = 0;
+    f.state.machineRegistry = registered ? [{ get id() { reads++; return "machine"; }, connected }] : [];
+    f.state.inventory = new SessionInventory(f.state.sessions, f.state.machineRegistry);
+    const captured = reads;
+    assert.equal(f.panels.historyAvailability("a"), ready ? "ready" : "offline");
+    assert.equal(f.panels.connected("a"), ready);
+    assert.equal(f.panels.historyAvailability("missing"), "unavailable");
+    assert.equal(f.panels.connected("missing"), false);
+    assert.equal(reads, captured);
+  }
 });
 
 test("panel receipts leave message status to the shared outbox, retaining only rejection errors and drafts", () => {

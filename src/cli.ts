@@ -3,8 +3,8 @@ import { Command as CliCommand } from "commander";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setToolDetailCapture } from "./config.js";
-import type { RunningService } from "./server.js";
+import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setToolDetailCapture, storageHome } from "./config.js";
+import type { RunningService } from "./service.js";
 import { AbrClient } from "./client.js";
 import { errorMessage } from "./protocol.js";
 import { installExtension, extensionStatus, removeExtension } from "./extension.js";
@@ -36,8 +36,17 @@ program.command("token").argument("[service]", "server or daemon", "server")
     console.log((await loadConfig())[service].token);
   });
 
-program.command("storage").description("Storage")
-  .command("compact").description("Compact bridge storage").option("--json", "Output JSON")
+const storage = program.command("storage").description("Storage");
+storage.command("migrate").argument("<directory>", "Absolute database destination")
+  .description("Move offline databases without deleting the originals").option("--json", "Output JSON")
+  .action(async (directory: string, options: { json?: boolean }) => {
+    const { migrateStorage } = await import("./storage-maintenance.js");
+    const result = await migrateStorage(configHome(), directory);
+    if (options.json) printJson(result);
+    else printFields("Storage", [["Directory", result.directory], ["Databases", result.databases.join(", ") || "already configured"]],
+      "Original databases were kept. Start the server and daemon to use the new location.");
+  });
+storage.command("compact").description("Compact bridge storage").option("--json", "Output JSON")
   .option("--drop-history", "Delete obsolete abr history copies")
   .action(async (options: { dropHistory?: boolean; json?: boolean }) => {
     const { compactStorage } = await import("./storage-maintenance.js");
@@ -107,8 +116,11 @@ async function hold(service: RunningService, label: string): Promise<void> {
 registerServiceCommands(program, "server", async options => {
     const { startServer } = await import("./server.js");
     const config = await loadConfig();
-    const service = await startServer({ ...config.server, host: options.host ?? config.server.host,
-      port: options.port ?? config.server.port, filePort: options.filePort ?? 7790, home: configHome(), allowRemote: options.allowRemote ?? false });
+    const loginTokenFile = options.loginTokenFile ?? config.server.loginTokenFile;
+    const service = await startServer({ token: config.server.token, host: options.host ?? config.server.host,
+      ...(loginTokenFile === undefined ? {} : { loginTokenFile }),
+      port: options.port ?? config.server.port, filePort: options.filePort ?? 7790, home: configHome(),
+      storageHome: await storageHome(), allowRemote: options.allowRemote ?? false });
     await hold(service, "Server");
   });
 
@@ -120,7 +132,7 @@ registerServiceCommands(program, "daemon", async options => {
     const upstream = options.offline ? undefined : { url: options.server ?? endpointUrl(config.server), token };
     const service = await startDaemon({
       ...config.daemon, host: options.host ?? config.daemon.host, port: options.port ?? config.daemon.port,
-      home: configHome(), machineId: config.machineId, ...(upstream ? { upstream } : {}),
+      home: configHome(), storageHome: await storageHome(), machineId: config.machineId, ...(upstream ? { upstream } : {}),
       ...(options.workspaceRoot ? { workspaceRoot: options.workspaceRoot } : {}),
     });
     await hold(service, "Daemon");

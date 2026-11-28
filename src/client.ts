@@ -140,6 +140,7 @@ export class AbrClient {
       endpoint = `images/${encodeURIComponent(query.eventId)}/${query.index}`;
       params.set("sequence", String(query.sequence));
       if (query.before !== undefined) params.set("before", String(query.before));
+      if (query.offset !== undefined) params.set("offset", String(query.offset));
     } else endpoint = query.operation;
     const value = await this.request(`/api/sessions/${encodeURIComponent(session.id)}/${endpoint}?${params}`, z.record(z.string(), z.unknown()), undefined, 35000);
     const { historyEpoch, ...data } = value;

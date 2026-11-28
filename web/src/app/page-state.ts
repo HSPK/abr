@@ -4,7 +4,8 @@ import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { view, setView } from "./state.ts";
-import { PageStateStorage, type SavedPageState } from "./page-state-storage.ts";
+import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
+  type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
 import { defaultBoardWorkspace } from "../features/boards/tabs.ts";
 import { reconcile } from "solid-js/store";
@@ -28,10 +29,12 @@ interface PageStateOptions {
 
 export class PageState {
   private readonly storage: PageStateStorage;
+  private readonly progressStorage: PageStateStorage<SavedReadingState>;
+  private progress: SavedReadingState | null = null;
   private scope: string | null = null;
   private ready = false;
   private saved: SavedPageState | null = null;
-  private previous: SavedPageState | null = null;
+  private scroll: Pick<SavedPageState, "sidebarScroll" | "machineScroll"> | null = null;
   private reading: SavedPageState["reading"] = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private frame = 0;
@@ -39,7 +42,8 @@ export class PageState {
 
   constructor(options: PageStateOptions) {
     this.options = options;
-    this.storage = new PageStateStorage(() => window.sessionStorage, options.notify);
+    this.storage = new PageStateStorage(() => window.sessionStorage, options.notify, PAGE_STATE_KEY, pageStateSchema);
+    this.progressStorage = new PageStateStorage(() => window.localStorage, options.notify, READING_STATE_KEY, readingStateSchema);
     for (const event of ["input", "change", "click", "keydown", "pointerup"]) document.addEventListener(event, () => this.schedule(), true);
     document.addEventListener("abr:layout", () => this.schedule());
     document.addEventListener("abr:page-state", () => this.schedule());
@@ -56,19 +60,20 @@ export class PageState {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && options.state.canSend) this.reading = null;
     });
   }
-  get hasSaved() { return this.saved !== null; }
+  get hasSaved() { return this.saved !== null || this.progress?.selection != null; }
   activate(scope: string) {
     this.scope = scope;
     this.ready = false;
     this.saved = this.storage.read(scope);
+    this.progress = this.progressStorage.read(scope);
     setView("boards", "workspace", reconcile(this.saved?.boardWorkspace ?? defaultBoardWorkspace(this.saved?.boardPreferences)));
-    this.options.state.readResponses = new Map(this.saved?.readResponses ?? []);
-    this.options.state.manualUnread = new Set(this.saved?.manualUnread ?? []);
+    this.options.state.readResponses = new Map(this.progress?.readResponses ?? this.saved?.readResponses ?? []);
+    this.options.state.manualUnread = new Set(this.progress?.manualUnread ?? this.saved?.manualUnread ?? []);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
     restoreSessionFileStates(this.saved?.sessionFileStates ?? []);
     this.options.state.completionNotices = this.saved?.completionNotices ?? [];
-    this.previous = this.saved;
-    this.reading = this.saved?.reading ?? null;
+    this.scroll = this.saved && { sidebarScroll: this.saved.sidebarScroll, machineScroll: this.saved.machineScroll };
+    this.reading = this.saved ? this.saved.reading : this.progress?.reading ?? null;
   }
   restore() {
     if (!this.scope || this.ready) return;
@@ -91,14 +96,18 @@ export class PageState {
       o.renderTheme();
       layout.composer.manualHeight = saved.composerHeight;
       layout.setSidebarWidth(saved.sidebarWidth);
-      if (saved.selection && state.sessions.some(session => session.id === saved.selection!.id)) {
-        o.selectSession(saved.selection.id, saved.selection);
-        ui.message.setSelectionRange(...saved.caret);
-        timeline.setIndexOpen(saved.userIndexOpen, { focus: false });
-      } else if (saved.selection) {
-        this.reading = null;
-        o.notify("The saved session is no longer listed. Its draft was not sent or moved to another session.");
-      }
+    }
+    const selection = saved ? saved.selection : this.progress?.selection;
+    if (selection && state.sessions.some(session => session.id === selection.id)) {
+      o.selectSession(selection.id, selection);
+      if (saved) ui.message.setSelectionRange(...saved.caret);
+      timeline.setIndexOpen(saved?.userIndexOpen ?? false, { focus: false });
+    } else if (selection) {
+      this.reading = null;
+      o.notify("The saved session is no longer listed. Its draft was not sent or moved to another session.");
+      if (!saved) o.setSidebar(true);
+    }
+    if (saved) {
       o.setPage(saved.page, false);
       o.setSidebarCollapsed(saved.sidebarCollapsed);
       o.setSidebar(saved.sidebarOpen);
@@ -136,18 +145,22 @@ export class PageState {
     clearTimeout(this.timer);
     if (!this.ready || !this.scope || !this.options.state.authenticated) return;
     const snapshot = this.capture(this.scope);
-    this.previous = snapshot;
+    this.scroll = { sidebarScroll: snapshot.sidebarScroll, machineScroll: snapshot.machineScroll };
     this.storage.write(snapshot);
+    const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
+      reading: snapshot.reading, readResponses: snapshot.readResponses, manualUnread: snapshot.manualUnread };
+    this.progressStorage.write(mergeReadingState(this.progress, this.progressStorage.read(this.scope), progress));
+    this.progress = progress;
   }
   deactivate(preserve = false) {
     if (preserve) this.flush();
     clearTimeout(this.timer);
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.ready = false; this.scope = null; this.saved = this.previous = null; this.reading = null;
+    this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     this.options.state.readResponses.clear();
     this.options.state.manualUnread.clear();
-    if (!preserve) this.storage.clear();
+    if (!preserve) { this.storage.clear(); this.progressStorage.clear(); }
   }
   private capture(scope: string): SavedPageState {
     const { state, ui, input, layout, timeline } = this.options;
@@ -198,8 +211,8 @@ export class PageState {
       starredOnly: state.starredOnly,
       machineQuery: ui["machine-search"].value, machineStatus: machineStatus === "online" || machineStatus === "offline" ? machineStatus : "all",
       visibleSessions: state.visibleSessions, visibleMachines: state.visibleMachines,
-      sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : this.previous?.sidebarScroll ?? 0,
-      machineScroll: ui["machine-tree-scroll"].getClientRects().length ? ui["machine-tree-scroll"].scrollTop : this.previous?.machineScroll ?? 0,
+      sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : this.scroll?.sidebarScroll ?? 0,
+      machineScroll: ui["machine-tree-scroll"].getClientRects().length ? ui["machine-tree-scroll"].scrollTop : this.scroll?.machineScroll ?? 0,
       userIndexOpen: timeline.savedView?.indexOpen ?? Boolean(timeline.indexOpen),
       caret: [ui.message.selectionStart, ui.message.selectionEnd], reading,
     };

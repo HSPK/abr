@@ -1,5 +1,5 @@
 import { eventSchema, sessionUserSchema, toolDetailsSchema, type BridgeEvent, type ToolDetails } from "./protocol.js";
-import { messageContent as canonicalMessageContent, messageText as canonicalMessageText, isUserMessage } from "../extensions/copilot/message-content.mjs";
+import { messageText as canonicalMessageText, isUserMessage } from "../extensions/copilot/message-content.mjs";
 import { detailSnapshot } from "../extensions/copilot/tool-details.mjs";
 import { normalizeCitations } from "../extensions/copilot/citations.mjs";
 import { messageImages } from "../extensions/copilot/message-images.mjs";
@@ -43,10 +43,10 @@ export interface EventProjection {
 
 export function projectEvent(event: BridgeEvent): EventProjection {
   const clean = publicEvent(event);
-  const data = record(clean.data) ? clean.data : {};
-  const message = isMessage(clean) && !isPrivateMessage(clean) ? messageText(data) : "";
-  const attachmentCount = messageAttachmentCount(data);
-  const visible = !(isMessage(clean) && !message.trim() && attachmentCount === 0);
+  const messageEvent = isMessage(clean);
+  // publicEvent already removed private content from this data.
+  const message = messageEvent && !isPrivateMessage(clean) ? canonicalMessageText(clean.data) : "";
+  const visible = !messageEvent || message.trim().length > 0;
   const tool = toolDetailsFromEvent(clean);
   const publicText = publicSearchText(clean, message, tool);
   const compactEvent = compactPublicEvent(clean, message, tool);
@@ -56,8 +56,8 @@ export function projectEvent(event: BridgeEvent): EventProjection {
     publicText,
     searchText: publicText.slice(0, SEARCH_TEXT_LIMIT).toLocaleLowerCase(),
     visible,
-    category: clean.type === "terminal.snapshot" ? "terminal" : isMessage(clean) ? "conversation" : "activity",
-    isUserIndex: clean.type === "user.message" && visible && isUserMessage(clean) && messageText(data).trim().length > 0,
+    category: clean.type === "terminal.snapshot" ? "terminal" : messageEvent ? "conversation" : "activity",
+    isUserIndex: visible && isUserMessage(clean),
     toolCallId: tool?.toolCallId ?? null,
     toolName: tool?.toolName ?? null,
     agentId: tool?.agentId ?? null,
@@ -191,14 +191,6 @@ function isMessage(event: BridgeEvent): boolean {
 function isPrivateMessage(event: BridgeEvent): boolean {
   const phase = record(event.data) ? event.data.phase : undefined;
   return typeof phase === "string" && PRIVATE_PHASES.has(phase.trim().toLowerCase());
-}
-
-function messageContent(data: unknown): { text: string; attachmentCount: number } {
-  return canonicalMessageContent(sanitizeValue(data));
-}
-
-function messageAttachmentCount(data: unknown): number {
-  return messageContent(data).attachmentCount;
 }
 
 function terminalText(data: unknown): string {
@@ -335,14 +327,19 @@ function publicSubagentData(type: string, data: Record<string, unknown>): Record
 
 function sanitizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.map(sanitizeValue).filter((item) => item !== undefined);
+    const clean = [];
+    for (const item of value) {
+      const next = sanitizeValue(item);
+      if (next !== undefined) clean.push(next);
+    }
+    return clean;
   }
   if (!record(value)) return value;
   if (isPrivateTypedBlock(value)) return undefined;
   const clean = safeRecord();
-  for (const [key, item] of Object.entries(value)) {
+  for (const key of Object.keys(value)) {
     if (PRIVATE_FIELDS.has(key)) continue;
-    const next = sanitizeValue(item);
+    const next = sanitizeValue(value[key]);
     if (next !== undefined) clean[key] = next;
   }
   return clean;
@@ -385,7 +382,8 @@ function safeRecord(): Record<string, unknown> {
 }
 
 function stripUndefined<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+  for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];
+  return value;
 }
 
 function earliest(left: string | undefined, right: string | undefined): string | undefined {

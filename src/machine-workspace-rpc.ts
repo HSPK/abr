@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { sendWire } from "./transport.js";
 import { workspaceQuerySchema, type WorkspaceCall, type WorkspaceQuery, type WorkspaceReply, type WorkspaceResult } from "./machine-workspace-protocol.js";
 
@@ -36,7 +36,8 @@ export class MachineWorkspaceProxy {
     const result = message.result;
     if (result.status === "error") { pending.finish(new HttpError(result.httpStatus, result.error)); return; }
     if (result.data.operation !== pending.query.operation || "id" in pending.query &&
-      (!("id" in result.data) || result.data.id !== pending.query.id)) throw new Error("Machine workspace response target mismatch");
+      (!("id" in result.data) || result.data.id !== pending.query.id) || "nativeSessionId" in pending.query &&
+      (!("nativeSessionId" in result.data) || result.data.nativeSessionId !== pending.query.nativeSessionId)) throw new Error("Machine workspace response target mismatch");
     pending.finish(undefined, result.data);
   }
   invalidate(socket?: WebSocket) {

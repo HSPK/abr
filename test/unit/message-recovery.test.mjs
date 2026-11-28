@@ -25,6 +25,7 @@ function fixture(context, request) {
     active(version) { return this.version === version; },
     acceptSource(result) { assert.equal(result.historyEpoch, this.historyEpoch); },
     signal: () => new AbortController().signal,
+    scope: () => "",
     path(suffix) { return `/api/sessions/session/${suffix}${suffix.includes("?") ? "&" : "?"}historyEpoch=${this.historyEpoch}`; },
     request: async (path, options) => { reads.push(path); return request(path, options); },
     schedulePaint() {}, updateLoading() {},
@@ -89,6 +90,18 @@ test("overscan message bodies do not occupy read slots before they enter the vie
   await f.flush();
   assert.equal(f.reads.length, 1);
   assert.equal(f.t.fullEvents.peek("reply").event.data.content, "Full native reply");
+});
+
+test("completed and in-flight message bodies require no layout measurements during scrolling", context => {
+  const f = fixture(context, () => assert.fail("Cached bodies must not be fetched"));
+  const wrapper = f.t.list.cache.get(f.item.key).wrapper;
+  wrapper.getBoundingClientRect = () => assert.fail("A settled read must not measure its row");
+  for (const detail of [f.full, { loading: true }, { error: "Explicit retry required" }]) {
+    f.t.fullEvents.set("reply", detail);
+    f.recovery.visible(f.item);
+    f.recovery.refresh();
+  }
+  assert.equal(f.reads.length, 0);
 });
 
 test("a missing lastResponse outside the tail loads a contiguous reading window without splicing the live source", async context => {
@@ -170,7 +183,9 @@ test("scroll intent pauses recovery even before the controller's scroll callback
 
 for (const outcome of ["follow", "scrolled", "published", "superseded", "failed"]) test(`a delayed recovery page respects the current viewport: ${outcome}`, async context => {
   let resolve, reject;
-  const f = fixture(context, () => new Promise((done, fail) => { resolve = done; reject = fail; }));
+  const f = fixture(context, path => path === "/page"
+    ? new Promise((done, fail) => { resolve = done; reject = fail; })
+    : Promise.resolve({ events: [], historyEpoch: "epoch", cursor: 0, oldestCursor: null, hasMore: false, hasEarlier: false }));
   const before = { sequence: 40, event: { ...f.item.event, id: "before-reply", type: "user.message" } };
   const paints = [];
   Object.assign(f.t, {
@@ -188,7 +203,7 @@ for (const outcome of ["follow", "scrolled", "published", "superseded", "failed"
   if (outcome === "published") f.t.window.merge([f.item]);
   if (outcome === "superseded") f.t.session.lastResponse = { id: "newer-reply", completed: true };
   if (outcome === "failed") reject({ kind: "network" });
-  else resolve({ events: [f.item], historyEpoch: "epoch", highWatermark: 50, cursor: 50, hasMore: false, hasEarlier: true });
+  else resolve({ events: [f.item], historyEpoch: "epoch", highWatermark: 50, cursor: 50, oldestCursor: 50, hasMore: false, hasEarlier: true });
   await pending;
   assert.deepEqual(f.t.live.entries, [before], "A recovery page never splices a separate range into the live source");
   if (outcome === "follow") {
@@ -203,9 +218,10 @@ for (const outcome of ["follow", "scrolled", "published", "superseded", "failed"
 });
 
 test("recovering a reply behind background tools follows its end without splicing or following a disjoint live tail", async context => {
-  const f = fixture(context, async () => ({ events: [f.item, { ...f.item, sequence: 60,
+  const f = fixture(context, async path => path === "/page" ? ({ events: [f.item, { ...f.item, sequence: 60,
     event: { ...f.item.event, id: "later-tool", type: "tool.execution_start" } }],
-  historyEpoch: "epoch", cursor: 60, oldestCursor: 50, highWatermark: 100, hasMore: true, hasEarlier: true }));
+  historyEpoch: "epoch", cursor: 60, oldestCursor: 50, highWatermark: 100, hasMore: true, hasEarlier: true })
+    : { events: [], historyEpoch: "epoch", cursor: 0, oldestCursor: null, hasMore: false, hasEarlier: false });
   const paints = [];
   Object.assign(f.t, {
     historyRevision: 0, windowReady: true, hasEarlier: true,

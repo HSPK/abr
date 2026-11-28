@@ -11,7 +11,10 @@ function fixture() {
   const request = async (path, options) => {
     if (options?.method === "POST") {
       commands.push(options.body);
-      if (uncertain) throw new RequestFailure("network");
+      if (uncertain) {
+        statuses.set(options.body.id, "delivery_unknown");
+        throw new RequestFailure("network");
+      }
       return { result: { commandId: options.body.id, sessionId: options.body.sessionId, generation: options.body.generation, status: "queued" } };
     }
     if (path.startsWith("/api/commands/")) {
@@ -60,6 +63,19 @@ test("uncertain response receipts survive panel disposal and reopening without s
   reopened.clear();
 });
 
+test("uncertain responses reconcile late authoritative completion without another submission", async () => {
+  const f = fixture(), controller = f.create();
+  controller.clear(); f.uncertain();
+  controller.setSession(session("same"), true); await controller.refresh();
+  await controller.respond(question, { action: "answer", answer: "One", wasFreeform: false });
+  assert.equal(controller.view.deliveries[interactionKey(question)].status, "delivery_unknown");
+  f.statuses.set(f.commands[0].id, "completed");
+  await controller.refresh();
+  assert.equal(controller.view.deliveries[interactionKey(question)].status, "completed");
+  await controller.respond(question, { action: "answer", answer: "One", wasFreeform: false });
+  assert.equal(f.commands.length, 1);
+  controller.clear();
+});
 test("shared response receipts lock concurrent views and release them after authoritative rejection", async () => {
   const f = fixture(), a = f.create(), b = f.create();
   a.clear();

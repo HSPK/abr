@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -35,9 +35,11 @@ function cookieHeader(value: string): string {
   return `${WEB_SESSION_COOKIE}=${value}`;
 }
 
-async function startIsolated(context: TestContext, token: string): Promise<{ home: string; service: RunningService; base: string }> {
+async function startIsolated(context: TestContext, token: string, loginToken?: string): Promise<{ home: string; service: RunningService; base: string }> {
   const home = await mkdtemp(join(tmpdir(), "abr-web-auth-"));
-  const service = await startServer({ host: "127.0.0.1", port: 0, token, home });
+  const loginTokenFile = join(home, "login-token");
+  if (loginToken !== undefined) await writeFile(loginTokenFile, `${loginToken}\n`, { mode: 0o600 });
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home, ...(loginToken === undefined ? {} : { loginTokenFile }) });
   context.after(async () => {
     await service.close();
     await rm(home, { recursive: true, force: true });
@@ -147,6 +149,83 @@ test("login issues a persistent HttpOnly cookie and API JSON redacts the bearer 
   assert.match(historyText, /\[redacted\]/);
 });
 
+test("additional login token grants browser cookies but not bearer API or daemon access", async context => {
+  const token = "a".repeat(64), loginToken = "BrowserOnly-Token_".repeat(4);
+  const { service, base } = await startIsolated(context, token, loginToken);
+  const sessionId = addFixtureSession(service, `${token} ${loginToken}`);
+  service.store.addEvent({
+    id: randomUUID(), sessionId, generation: "generation", type: "assistant.message",
+    timestamp: new Date().toISOString(), data: { content: `history ${token} ${loginToken}` },
+  });
+  const cookie = await login(base, loginToken);
+  assert.match(cookie.header, /;\s*HttpOnly\b/);
+  assert.match(cookie.header, /;\s*SameSite=Strict\b/);
+  const headers = { cookie: cookieHeader(cookie.value), origin: base };
+  for (const path of ["/api/sessions", `/api/sessions/${encodeURIComponent(sessionId)}/events`]) {
+    const response = await fetch(`${base}${path}`, { headers });
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    assert.ok(!text.includes(token) && !text.includes(loginToken));
+    assert.match(text, /\[redacted\]/);
+  }
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: authHeaders(loginToken) })).status, 401);
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: authHeaders(token) })).status, 200);
+  await login(base, token);
+  for (const [value, requestOrigin, status] of [
+    ["wrong-login-token", base, 401], [loginToken, "http://evil.example", 403],
+  ] as const) {
+    const denied = await fetch(`${base}/api/auth/login`, { method: "POST", headers: authHeaders(value, requestOrigin) });
+    assert.equal(denied.status, status);
+    assert.equal(denied.headers.get("set-cookie"), null);
+  }
+  assert.match((await websocketError(`${base.replace("http:", "ws:")}/bridge/daemon`, authHeaders(loginToken))).message, /401/);
+  for (const path of ["/bridge/browser", "/bridge/machine-terminal"]) {
+    const socket = new WebSocket(`${base.replace("http:", "ws:")}${path}`, { headers });
+    context.after(() => socket.terminate());
+    await once(socket, "open");
+    const closed = once(socket, "close");
+    socket.close();
+    await closed;
+  }
+  const logout = await fetch(`${base}/api/auth/logout`, { method: "POST", headers });
+  assert.equal(logout.status, 200);
+  assert.equal((await fetch(`${base}/api/auth/session`, { headers })).status, 401);
+});
+
+test("additional login cookies survive restart and are revoked when either credential changes or the file is removed from configuration", async context => {
+  const token = "b".repeat(64), loginToken = "BrowserOnly-Token_".repeat(4), rotated = "RotatedBrowserToken_".repeat(4);
+  const home = await mkdtemp(join(tmpdir(), "abr-login-token-restart-"));
+  const loginTokenFile = join(home, "login-token");
+  await writeFile(loginTokenFile, loginToken, { mode: 0o600 });
+  let service: RunningService | undefined;
+  context.after(async () => { await service?.close(); await rm(home, { recursive: true, force: true }); });
+  const start = async (serverToken = token, additional = true) => {
+    await service?.close();
+    service = undefined;
+    service = await startServer({ host: "127.0.0.1", port: 0, home, token: serverToken, ...(additional ? { loginTokenFile } : {}) });
+    return origin(service.server);
+  };
+  let base = await start();
+  const primary = await login(base, token), extra = await login(base, loginToken);
+  const check = (cookie: { value: string }) => fetch(`${base}/api/auth/session`, { headers: { cookie: cookieHeader(cookie.value) } });
+  base = await start();
+  assert.equal((await check(extra)).status, 200);
+  assert.equal((await check(primary)).status, 200);
+  await writeFile(loginTokenFile, rotated);
+  base = await start();
+  assert.equal((await check(extra)).status, 401);
+  assert.equal((await check(primary)).status, 200);
+  assert.equal((await fetch(`${base}/api/auth/login`, { method: "POST", headers: authHeaders(loginToken, base) })).status, 401);
+  const rotatedCookie = await login(base, rotated);
+  base = await start("c".repeat(64));
+  assert.equal((await check(rotatedCookie)).status, 401);
+  assert.equal((await check(primary)).status, 401);
+  const finalCookie = await login(base, rotated);
+  base = await start("c".repeat(64), false);
+  assert.equal((await check(finalCookie)).status, 401);
+  assert.equal((await fetch(`${base}/api/auth/login`, { method: "POST", headers: authHeaders(rotated, base) })).status, 401);
+});
+
 test("session inventory negotiates compression without exposing credentials or changing authenticated data", async context => {
   const token = "9".repeat(64);
   const { service, base } = await startIsolated(context, token);
@@ -185,7 +264,7 @@ test("text UI assets negotiate compression without changing source bytes or secu
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("content-encoding"), encoding === "gzip" ? "gzip" : null);
       assert.equal(response.headers.get("vary"), "Accept-Encoding");
-      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("cache-control"), "public, no-cache");
       assert.equal(response.headers.get("x-content-type-options"), "nosniff");
       assert.equal(response.headers.get("referrer-policy"), "no-referrer");
       if (policy) assert.equal(response.headers.get("content-security-policy"), policy);
@@ -200,6 +279,58 @@ test("text UI assets negotiate compression without changing source bytes or secu
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-encoding"), null);
   await image.arrayBuffer();
+});
+
+test("public assets support cache validators while HTML, workers and authenticated data remain no-store", async context => {
+  const token = "7".repeat(64), { base } = await startIsolated(context, token);
+  for (const path of ["/assets/app.js", "/assets/index.css", "/fonts/plex-sans-400.woff2", "/assets/KaTeX_Main-Regular.woff2"]) {
+    const initial = await fetch(`${base}${path}`);
+    assert.equal(initial.status, 200);
+    assert.equal(initial.headers.get("cache-control"), "public, no-cache");
+    const etag = initial.headers.get("etag");
+    assert.match(etag!, /^W\/"[a-f0-9]{64}"$/);
+    await initial.arrayBuffer();
+    for (const match of [etag!, etag!.slice(2), `"other", ${etag}`, "*"]) {
+      const cached = await fetch(`${base}${path}`, { headers: { "if-none-match": match } });
+      assert.equal(cached.status, 304, path);
+      assert.equal(cached.headers.get("etag"), etag);
+      assert.equal(cached.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(cached.headers.get("set-cookie"), null);
+      assert.equal((await cached.arrayBuffer()).byteLength, 0);
+    }
+    const stale = await fetch(`${base}${path}`, { headers: { "if-none-match": '"different-build"' } });
+    assert.equal(stale.status, 200);
+    assert.ok((await stale.arrayBuffer()).byteLength > 0);
+  }
+  const cookie = await login(base, token);
+  for (const path of ["/", "/sw.js", "/api/auth/session", "/api/sessions"]) {
+    const response = await fetch(`${base}${path}`, { headers: { cookie: cookieHeader(cookie.value), "if-none-match": "*" } });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("etag"), null);
+    await response.arrayBuffer();
+  }
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: { "if-none-match": "*" } })).status, 401);
+});
+
+test("font assets retain exact source bytes and an explicit GET-only allowlist", async context => {
+  const token = "6".repeat(64), { base } = await startIsolated(context, token);
+  for (const format of ["woff2", "woff", "ttf"]) {
+    const path = `/assets/KaTeX_Main-Regular.${format}`;
+    const response = await fetch(`${base}${path}?version=fixture`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), `font/${format}`);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL(`../web${path}`, import.meta.url)));
+  }
+  for (const path of ["/assets/KaTeX_Unknown.woff2", "/assets/KaTeX_Main-Regular.svg",
+    "/assets/KaTeX_Main-Regular.woff2/extra", "/assets/not-registered.js"]) {
+    const response = await fetch(`${base}${path}`, { headers: authHeaders(token) });
+    assert.equal(response.status, 404);
+    await response.arrayBuffer();
+  }
+  const response = await fetch(`${base}/assets/KaTeX_Main-Regular.woff2`, { method: "POST", headers: authHeaders(token) });
+  assert.equal(response.status, 404);
+  await response.arrayBuffer();
 });
 
 test("terminal renderer styles are isolated without relaxing the main application's CSP", async context => {

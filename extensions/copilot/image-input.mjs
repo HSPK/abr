@@ -5,6 +5,13 @@ export const MAX_PENDING_INPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_IMAGE_EDGE = 2048;
 export const imageMimeTypes = ["image/png", "image/jpeg"];
 
+/** Copy an atob-style binary string without generic per-byte callbacks. */
+export function binaryBytes(binary) {
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
 export function imageInfo(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const ascii = (offset, value) => [...value].every((character, i) => bytes[offset + i] === character.charCodeAt(0));
@@ -56,7 +63,7 @@ export function imageInputError(images) {
     let binary;
     try { binary = atob(image.data); } catch { return "Invalid image encoding."; }
     if (binary.length > MAX_IMAGE_BYTES || btoa(binary) !== image.data) return "Invalid image encoding or size.";
-    const info = imageInfo(Uint8Array.from(binary, character => character.charCodeAt(0)));
+    const info = imageInfo(binaryBytes(binary));
     if (!info || info.mimeType !== image.mimeType || !info.width || !info.height ||
         info.width > MAX_IMAGE_EDGE || info.height > MAX_IMAGE_EDGE) return "Unsupported image format or dimensions.";
   }

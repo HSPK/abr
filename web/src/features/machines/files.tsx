@@ -40,6 +40,7 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
         <Button type="button" class="button icon-button" aria-label="Forward folder" title="Forward" disabled={!props.online || !model.canForward() || model.changingRoot()}
           onClick={() => void navigate(1)}><Icon name="forward" /></Button>
         <Button type="button" class="button icon-button" aria-label="Refresh files" title="Refresh" disabled={!props.online}
+          aria-busy={Boolean(model.branches().get(model.root())?.busy)}
           onClick={() => model.refresh()}><Icon name="refresh" /></Button>
         <Button type="button" class="button icon-button" aria-label="Home folder" title="Home" disabled={!props.online || model.changingRoot()}
           onClick={() => void changeRoot(props.tab.homePath ?? props.tab.path ?? "")}><Icon name="home" /></Button>

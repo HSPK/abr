@@ -2,11 +2,11 @@ import { parentPort, workerData } from "node:worker_threads";
 import { chmodSync, existsSync, lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BridgeStore } from "./store.js";
-import { CommandConflictError, PendingInputError, type MetadataChange, type StoreCall } from "./store-protocol.js";
+import { CommandConflictError, PendingInputError, isReceiptRead, type MetadataChange, type ResultWrite, type StoreCall } from "./store-protocol.js";
 
 const port = parentPort;
 if (!port) throw new Error("Metadata worker requires a parent");
-const { path, writeGate } = workerData as { path: string; writeGate?: SharedArrayBuffer };
+const { path, writeGate, readOnly = false } = workerData as { path: string; writeGate?: SharedArrayBuffer; readOnly?: boolean };
 let lock: DatabaseSync | undefined, store: BridgeStore | undefined, failed = false, commandsChanged = false;
 const claims = new Map<number, string>();
 class WriterBusyError extends Error {}
@@ -30,7 +30,7 @@ function gate() { if (writeGate) Atomics.wait(new Int32Array(writeGate), 0, 1); 
 function cancel(id: number) {
   const commandId = claims.get(id);
   if (!commandId) return;
-  const saved = store!.command(commandId);
+  const saved = store!.commandReceipt(commandId);
   if (saved?.result.status === "queued") store!.setResult({ ...saved.result, status: "delivery_unknown",
     error: "Durable command claim was not confirmed before timeout; no dispatch or automatic retry." });
   claims.delete(id);
@@ -41,6 +41,7 @@ function execute(call: StoreCall, id: number): unknown {
     case "setAlias": return db.setAlias(...call.args);
     case "setFavorite": return db.setFavorite(...call.args);
     case "command": return db.command(...call.args);
+    case "commandReceipt": return db.commandReceipt(...call.args);
     case "claimCommand": {
       const result = db.claimCommand(...call.args, gate);
       if (result.created) claims.set(id, call.args[0].id);
@@ -60,16 +61,21 @@ function execute(call: StoreCall, id: number): unknown {
   }
 }
 try {
-  acquire(); store = new BridgeStore(path, { history: false });
-  store.recoverPending(); store.pruneExpiredBrowserSessions();
-  port.postMessage({ type: "ready", snapshot: store.realtimeSnapshot() });
+  if (readOnly) {
+    store = new BridgeStore(path, { history: false, readOnly: true });
+    port.postMessage({ type: "ready" });
+  } else {
+    acquire(); store = new BridgeStore(path, { history: false });
+    store.recoverPending(); store.pruneExpiredBrowserSessions();
+    port.postMessage({ type: "ready", snapshot: store.realtimeSnapshot() });
+  }
   store.onChange(change => { if (change.type === "commands") commandsChanged = true; });
 } catch (error) {
   failed = true;
   try { store?.close(); } finally { release(); }
   port.postMessage({ type: "failed", reason: error instanceof WriterBusyError ? "writer_busy" : "storage_unavailable" });
 }
-port.on("message", (message: { type: string; id: number; changes?: MetadataChange[]; call?: StoreCall; deadline?: number }) => {
+port.on("message", (message: { type: string; id: number; changes?: MetadataChange[]; call?: StoreCall; deadline?: number; writes?: ResultWrite[] }) => {
   try {
     commandsChanged = false;
     if (message.type === "close") {
@@ -77,28 +83,42 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
       try { store?.close(); } finally { release(); }
       port.postMessage({ type: "closed" }); port.close();
     } else if (failed) throw new Error("Storage is unavailable");
+    else if (readOnly && (message.type !== "call" || !message.call || !isReceiptRead(message.call.method))) {
+      throw new Error("Receipt reader rejected a mutation");
+    }
     else if (message.type === "ack" || message.type === "cancel") {
       if (message.type === "cancel") cancel(message.id);
       else claims.delete(message.id);
       if (commandsChanged) port.postMessage({ type: "notice", commandsChanged, pendingBytes: store!.pendingPayloadBytes() });
     } else if (message.type === "metadata" && message.changes) {
       store!.saveRealtime(message.changes, gate);
-      port.postMessage({ type: "result", id: message.id, pendingBytes: store!.pendingPayloadBytes() });
+      port.postMessage({ type: "result", id: message.id });
+    } else if (message.type === "results" && message.writes) {
+      gate();
+      const results = store!.setResults(message.writes);
+      port.postMessage({ type: "result", id: message.id, results, commandsChanged,
+        ...(commandsChanged ? { pendingBytes: store!.pendingPayloadBytes() } : {}) });
     } else if (message.type === "call" && message.call && message.deadline) {
       if (Date.now() >= message.deadline) {
         port.postMessage({ type: "result", id: message.id, expired: true, error: { status: 503, message: "Metadata operation expired before execution." } }); return;
       }
       let result: unknown, error: { status: 409 | 429 | 503; message: string } | undefined;
-      try { result = execute(message.call, message.id); }
+      try {
+        if (readOnly) gate();
+        result = execute(message.call, message.id);
+      }
       catch (cause) {
         error = cause instanceof CommandConflictError ? { status: 409, message: cause.message }
           : cause instanceof PendingInputError ? { status: 429, message: cause.message }
           : { status: 503, message: "Metadata operation failed. Check disk health and permissions; nothing was retried." };
-        if (error.status === 503) console.error("[abr-store] database operation failed", cause instanceof Error ? cause.name : "unknown error");
+        if (error.status === 503) console.error(`[abr-store] database operation failed: method=${message.call.method}`,
+          cause instanceof Error ? cause.name : "unknown error",
+          cause instanceof Error && "errcode" in cause ? cause.errcode : "");
       }
       const expired = Date.now() >= message.deadline;
       if (expired) cancel(message.id);
-      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged, pendingBytes: store!.pendingPayloadBytes() });
+      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged,
+        ...(commandsChanged ? { pendingBytes: store!.pendingPayloadBytes() } : {}) });
     } else throw new Error("Invalid metadata worker request");
   } catch {
     failed = true; port.postMessage({ type: "failed" });

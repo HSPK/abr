@@ -16,7 +16,7 @@ export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | ""
   return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" ? "" : panel;
 }
 export const [sessionToolsView, setTools] = createStore({
-  binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, overlay: false,
+  binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
   slots: slots(),
 });
 export class SessionToolsController {
@@ -58,19 +58,26 @@ export class SessionToolsController {
     if (kind || view.sessionPanel) this.lastPanel = kind || view.sessionPanel;
     this.layout.changeViewport(() => { setView("sessionPanel", kind); this.layout.resizeComposer(); });
     document.dispatchEvent(new Event("abr:layout"));
+    if (sessionToolsView.singlePanel || !kind) queueMicrotask(() => {
+      const id = sessionToolsView.singlePanel ? kind ? "session-tools-choice" : "message-panel-choice" : "session-tools-toggle";
+      document.getElementById(id)?.focus({ preventScroll: true });
+    });
   }
-  togglePanel() { this.setPanel(view.sessionPanel ? "" : this.lastPanel); }
+  togglePanel() {
+    const preferred = inspectionForPanel(this.lastPanel);
+    this.setPanel(view.sessionPanel ? "" : this.lastPanel === "files" || preferred && sessionToolsView.available.includes(preferred)
+      ? this.lastPanel : "files");
+  }
   resize(width: number | null) {
     setView("sessionPanelWidth", width === null ? null : Math.max(220, Math.min(sessionToolsView.maxWidth, Math.round(width))));
-    document.dispatchEvent(new Event("abr:layout"));
   }
   private applyWidth() {
     const grid = document.querySelector<HTMLElement>(".operation-grid");
     if (!grid?.clientWidth) return;
-    const overlay = view.compact || grid.clientWidth <= 620;
-    const max = Math.max(220, Math.min(720, overlay ? grid.clientWidth : grid.clientWidth - 360));
-    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (overlay ? 320 : 300)));
-    setTools({ width, maxWidth: max, overlay });
+    const singlePanel = view.compact || grid.clientWidth <= 620;
+    const max = Math.max(220, Math.min(720, singlePanel ? grid.clientWidth : grid.clientWidth - 360));
+    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (singlePanel ? 320 : 300)));
+    setTools({ width, maxWidth: max, singlePanel });
     const root = document.documentElement, value = `${width}px`;
     if (root.style.getPropertyValue("--session-tools-width") !== value) {
       this.layout.changeViewport(() => { root.style.setProperty("--session-tools-width", value); this.layout.resizeComposer(); });
@@ -78,25 +85,25 @@ export class SessionToolsController {
   }
   private wanted(): InspectionKind[] {
     if (!this.ready || !view.signedIn || view.page !== "sessions" || document.hidden) return [];
-    const panel = inspectionForPanel(view.sessionPanel);
-    return [...new Set<InspectionKind>([
-      ...(panel ? [panel] : []),
-      ...(view.composerPanel === "usage" ? [view.usagePage === "context" ? "context" as const : "quota" as const] : []),
-    ])];
+    const kinds: (InspectionKind | "")[] = [inspectionForPanel(view.sessionPanel),
+      view.composerPanel === "model" ? "models" : view.composerPanel === "usage" ? view.usagePage === "context" ? "context" : "quota" : ""];
+    return kinds.filter(
+      (kind): kind is InspectionKind => kind !== "" && sessionToolsView.available.includes(kind));
   }
   private sync() {
     clearTimeout(this.timer);
     const wanted = this.wanted();
+    if (!wanted.includes("models")) this.nextRead.delete("models");
     for (const [kind, controller] of this.pending) if (!wanted.includes(kind)) {
       controller.abort(); this.pending.delete(kind); setTools("slots", kind, "loading", false);
     }
-    for (const kind of wanted) if (sessionToolsView.available.includes(kind) && !this.pending.has(kind) &&
+    for (const kind of wanted) if (!this.pending.has(kind) &&
       performance.now() >= (this.nextRead.get(kind) ?? 0)) void this.read(kind, false);
-    if (wanted.length) this.timer = setTimeout(() => this.sync(), 5000);
+    if (wanted.some(kind => kind !== "models")) this.timer = setTimeout(() => this.sync(), 5000);
   }
   refresh(kind?: InspectionKind) {
     const target = kind ?? inspectionForPanel(view.sessionPanel);
-    if (target && this.wanted().includes(target) && sessionToolsView.available.includes(target) && !this.pending.has(target)) void this.read(target, true);
+    if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, target !== "models");
   }
   private async read(kind: InspectionKind, announce: boolean) {
     const target = this.session;
@@ -104,24 +111,26 @@ export class SessionToolsController {
     const epoch = this.epoch, controller = new AbortController();
     this.pending.set(kind, controller);
     setTools("slots", kind, "loading", true);
+    if (kind === "models") setTools("slots", kind, "error", "");
     try {
       const query = new URLSearchParams({ generation: target.generation, kind });
       const reply = await this.request(`/api/sessions/${encodeURIComponent(target.id)}/inspect?${query}`, { signal: controller.signal });
       if (epoch !== this.epoch || controller.signal.aborted) return;
       if (!isRecord(reply) || reply.sessionId !== target.id || reply.generation !== target.generation) throw new RequestFailure("protocol");
       const parsed = inspectionSnapshotSchema.safeParse(reply.snapshot);
-      if (!parsed.success || parsed.data.kind !== kind) throw new RequestFailure("protocol");
+      if (!parsed.success || parsed.data.kind !== kind || parsed.data.kind === "models" &&
+          new Set(parsed.data.rows.map(row => row.id)).size !== parsed.data.rows.length) throw new RequestFailure("protocol");
       setTools("slots", kind, "data", reconcile(parsed.data));
       setTools("slots", kind, { error: "", updatedAt: Date.now() });
       this.failures.delete(kind);
-      this.nextRead.set(kind, performance.now() + 5000);
+      this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + 5000);
     } catch (error) {
       if (epoch !== this.epoch || controller.signal.aborted) return;
       if (error instanceof RequestFailure && error.kind === "auth") { this.disconnect(failureMessage(error)); return; }
       const failures = (this.failures.get(kind) ?? 0) + 1;
       this.failures.set(kind, failures);
-      this.nextRead.set(kind, performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
-      const message = error instanceof RequestFailure && error.kind === "network" ? "Server unreachable" : "Unavailable";
+      this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
+      const message = `${failureMessage(error)} ${kind === "models" ? "Use Refresh models to try again." : "Retrying automatically."}`;
       setTools("slots", kind, "error", message);
       if (announce) this.notify(message);
     } finally {

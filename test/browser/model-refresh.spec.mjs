@@ -13,6 +13,16 @@ async function models(request, id, rows) {
   await control(request, "inspection", { id, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("unchanged model settings cannot send a redundant model command", async ({ page, request }) => {
+  await login(page);
+  await page.locator("#model-settings").click();
+  await expect(page.locator(".model-option[aria-pressed=true]")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeDisabled();
+  await page.locator(".model-option[aria-pressed=true]").click();
+  await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeDisabled();
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
 for (const width of [1440, 390, 320]) test(`missing catalogs load on opening and refresh without manual IDs at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await models(request, PAYMENTS, [{ id: "fresh-model", name: "Fresh model", supportedReasoningEfforts: ["low", "high"] }]);
@@ -93,4 +103,72 @@ test("old extensions show an update instruction instead of a Model ID input", as
   await expect(page.locator("#composer-details")).toContainText("reload this session's extension");
   await expect(page.locator("#model-id")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeDisabled();
+});
+
+test("models remain on-demand while session tools poll, and reopening reads again", async ({ page, request }) => {
+  await page.clock.install();
+  await login(page);
+  await page.getByRole("button", { name: "Session tools", exact: true }).click();
+  await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
+  await page.locator("#model-settings").click();
+  await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
+  await page.clock.fastForward(6000);
+  await expect.poll(async () => (await control(request, "commands")).inspectionReads.filter(read => read.kind === "todos").length).toBeGreaterThan(1);
+  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(1);
+  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toBeEnabled();
+  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(2);
+  await page.keyboard.press("Escape");
+  await models(request, PAYMENTS, [{ id: "reopened", name: "Reopened model" }]);
+  await page.locator("#model-settings").click();
+  await expect(page.getByRole("button", { name: "Reopened model", exact: true })).toBeVisible();
+  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(3);
+});
+
+test("losing model inspection cancels a pending refresh and restoring it reloads the catalog", async ({ page, request }) => {
+  await login(page);
+  await page.locator("#model-settings").click();
+  await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
+  const session = (await control(request, "commands")).sessions.find(item => item.id === PAYMENTS);
+  let release;
+  await models(request, PAYMENTS, [{ id: "stale", name: "Stale model" }]);
+  await page.route("**/inspect?**", async route => {
+    if (new URL(route.request().url()).searchParams.get("kind") !== "models") return route.continue();
+    const response = await route.fetch();
+    await new Promise(resolve => { release = resolve; });
+    await route.fulfill({ response });
+  });
+  try {
+    await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+    await expect.poll(() => typeof release).toBe("function");
+    await control(request, "session", { id: PAYMENTS, patch: { capabilities: { ...session.capabilities,
+      inspection: session.capabilities.inspection.filter(kind => kind !== "models") } } });
+    await expect(page.locator("#composer-details")).toContainText("Reload the updated abr extension");
+    await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toHaveAttribute("aria-busy", "false");
+    release(); release = undefined;
+    await page.unrouteAll({ behavior: "wait" });
+    await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stale model", exact: true })).toHaveCount(0);
+    await models(request, PAYMENTS, [{ id: "restored", name: "Restored model" }]);
+    await control(request, "session", { id: PAYMENTS, patch: { capabilities: session.capabilities } });
+    await expect(page.getByRole("button", { name: "Restored model", exact: true })).toBeVisible();
+  } finally { release?.(); }
+});
+
+test("duplicate model IDs are rejected without replacing the last valid catalog", async ({ page, request }) => {
+  await login(page);
+  await page.locator("#model-settings").click();
+  await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
+  await page.route("**/inspect?**", async route => {
+    if (new URL(route.request().url()).searchParams.get("kind") !== "models") return route.continue();
+    const response = await route.fetch(), data = await response.json();
+    data.snapshot.rows = [{ id: "duplicate", name: "Duplicate one" }, { id: "duplicate", name: "Duplicate two" }];
+    data.snapshot.total = 2;
+    await route.fulfill({ json: data });
+  });
+  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await expect(page.locator("#composer-details")).toContainText("Could not load models");
+  await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Duplicate / })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toBeEnabled();
 });

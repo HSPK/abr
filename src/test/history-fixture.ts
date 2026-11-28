@@ -1,10 +1,10 @@
 import { BridgeStore } from "../store.js";
 import { HistorySourceError, type HistoryRead } from "../history-source.js";
-import { startServer, type ServiceOptions } from "../server.js";
+import { startServer, type ServerOptions } from "../server.js";
 
 /** Synthetic test content lives only in this isolated in-memory journal, never the service database. */
 export type HistoryFixtureService = Awaited<ReturnType<typeof startHistoryFixtureServer>>;
-export async function startHistoryFixtureServer(options: ServiceOptions) {
+export async function startHistoryFixtureServer(options: ServerOptions) {
   const memory = new BridgeStore(":memory:");
   const historyRead: HistoryRead = async (session, query) => {
     let data;

@@ -3,14 +3,14 @@ import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, dirname, basename, join, sep, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { platform } from "node:os";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import type { WorkspaceQuery, WorkspaceReply } from "./machine-workspace-protocol.js";
 import { FILE_SERVE_CHUNK_BYTES } from "./local-report-protocol.js";
 
 type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 type Entry = Directory["entries"][number];
 type Query = Extract<WorkspaceQuery, { operation: "directory" }>;
-interface Index { revision: string; signature: string; created: number; entries: Entry[]; bytes: number; orderKey?: string; ordered?: Entry[] }
+interface Index { revision: string; signature: string; created: number; entries: Entry[]; bytes: number; orderKey?: string }
 const MAX_INDEX_BYTES = 8 * 1024 * 1024;
 const CACHE_BYTES = 16 * 1024 * 1024;
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
@@ -68,7 +68,7 @@ export class MachineFiles {
     const orderKey = `${sort}:${order}`;
     if (index.orderKey !== orderKey) {
       const direction = order === "asc" ? 1 : -1;
-      index.ordered = [...index.entries].sort((a, b) => {
+      index.entries.sort((a, b) => {
         const directory = Number(b.kind === "directory") - Number(a.kind === "directory");
         if (directory) return directory;
         const av = sort === "size" ? a.size : sort === "modified" ? a.modified : a.name;
@@ -80,7 +80,7 @@ export class MachineFiles {
       });
       index.orderKey = orderKey;
     }
-    const entries = index.ordered!.slice(query.offset, query.offset + 200);
+    const entries = index.entries.slice(query.offset, query.offset + 200);
     const reply: Directory = { operation: "directory", root: this.root, path, parent: path === dirname(path) ? null : dirname(path),
       revision: index.revision, sort, order, total: index.entries.length, offset: query.offset,
       nextOffset: query.offset + entries.length < index.entries.length ? query.offset + entries.length : null, entries };

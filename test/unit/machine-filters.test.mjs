@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterMachines, groupMachines, SessionInventory } from "../../web/src/domain/model.ts";
+import { filterMachines, SessionInventory } from "../../web/src/domain/model.ts";
+import { createGlobalSearchActions } from "../../web/src/features/global-search/actions.ts";
 
 const session = (id, machineId, changes = {}) => ({
   id, nativeSessionId: id, title: id, machineId, adapter: "extension", pid: 1,
@@ -38,7 +39,10 @@ test("inventory caches canonical primary machine groups until its snapshot is re
   ];
   const registry = [{ id: "machine-a", connected: true }, { id: "machine-b", connected: false }];
   const inventory = new SessionInventory(sessions, registry);
-  assert.deepEqual(inventory.machineGroups, groupMachines(sessions, registry));
+  assert.deepEqual(inventory.machineGroups, [
+    { ...registry[0], sessions: 2, connectedSessions: 1 },
+    { ...registry[1], sessions: 1, connectedSessions: 0 },
+  ]);
   const groups = inventory.machineGroups;
   const reads = identityReads;
   for (let index = 0; index < 10; index++) {
@@ -103,4 +107,29 @@ test("session hostname search is cached and changes only with the registry snaps
   assert.equal(updated.sessionMachineCount, 2);
   assert.equal(new SessionInventory([entries[0]], registry).sessionMachineCount, 1);
   assert.equal(new SessionInventory([], registry).sessionMachineCount, 0);
+});
+
+test("global search shares the machine snapshot without rescanning the registry or losing aliases", () => {
+  let reads = 0;
+  const machines = [
+    { id: "empty", connected: true, hostname: "Empty runner" },
+    { get id() { reads++; return "machine-a"; }, connected: true, hostname: "Build node [42]" },
+  ];
+  const entries = [session("sdk", "machine-a", { capabilities: { read: true, prompt: true } }),
+    session("alias", "machine-a", { machineName: "My runner", capabilities: { read: true, prompt: true } }),
+    session("orphan", "unknown", { capabilities: { read: true, prompt: true } })];
+  const state = { sessions: entries, machineRegistry: machines, recentSessions: ["alias"],
+    inventory: new SessionInventory(entries, machines) };
+  const search = createGlobalSearchActions({ state });
+  const captured = reads;
+  assert.deepEqual(search.globalSessions("build node [42]").map(item => [item.id, item.machine]),
+    [["alias", "My runner"], ["sdk", "Build node [42]"]]);
+  assert.deepEqual(search.globalSessions("empty"), []);
+  assert.equal(search.globalSessions("unknown")[0].machine, "unknown");
+  assert.equal(reads, captured);
+  state.machineRegistry = [{ id: "machine-a", connected: false, hostname: "Renamed runner" }];
+  state.inventory = new SessionInventory(entries, state.machineRegistry);
+  assert.deepEqual(search.globalSessions("build node"), []);
+  assert.deepEqual(search.globalSessions("renamed").map(item => item.id), ["alias", "sdk"]);
+  assert.equal(search.globalSessions("renamed").find(item => item.id === "sdk").machine, "Renamed runner");
 });

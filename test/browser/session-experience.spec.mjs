@@ -52,6 +52,7 @@ test("session actions open Files and resize handles occupy the gutters", async (
 
   await page.getByRole("button", { name: "Session actions" }).click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  await expect(page.locator('[role="menu"][aria-label="Actions"]')).toHaveCount(0);
   await expect(page.locator("#session-tools-panel")).toBeVisible();
   await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -62,10 +63,12 @@ test("session actions open Files and resize handles occupy the gutters", async (
   const toolResize = page.getByRole("separator", { name: "Resize session tools" });
   expect(Number(await toolResize.getAttribute("aria-valuemax"))).toBeGreaterThan(480);
   await expectDividerCentered(toolResize, page.locator("#conversation-column"), page.locator("#session-tools-panel"));
-  await toolResize.focus();
-  await page.keyboard.press("End");
+  await toolResize.press("End");
+  await expect(toolResize).toHaveAttribute("aria-valuenow", await toolResize.getAttribute("aria-valuemax"));
   const fileResize = page.getByRole("separator", { name: "Resize session file list" });
   await expect(fileResize).toBeVisible();
+  await expect.poll(async () => Number(await fileResize.getAttribute("aria-valuemax")))
+    .toBeGreaterThan(Number(await fileResize.getAttribute("aria-valuemin")));
   await expectDividerCentered(fileResize, page.locator("#session-file-list"), page.locator("#session-file-preview"));
   const before = Number(await fileResize.getAttribute("aria-valuenow"));
   await fileResize.focus();
@@ -106,6 +109,85 @@ test("untracked files, including hidden files, show green U badges in both views
   await expect(page.getByRole("treeitem", { name: /^edited\.ts\b/ }).locator(".file-tree-status")).toHaveText("M");
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await expect(change.locator("abbr")).toHaveText("U");
+});
+
+for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and focus and recovers after failure at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  const names = Array.from({ length: 128 }, (_, index) => `file-${String(index).padStart(3, "0")}.ts`);
+  let conflicted = false, failed = false, reads = 0, commands = 0;
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/commands") commands++; });
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON(), root = query.path;
+    if (query.operation === "git-status") {
+      reads++;
+      return route.fulfill(failed ? { status: 502, json: { error: "Fixture status unavailable" } } : {
+        json: { operation: "git-status", root, branch: "main", entries: names.map((name, index) => ({
+          path: `${root}/${name}`, status: "M", staged: false, unstaged: true, untracked: false, conflicted: index === 0 && conflicted,
+        })) },
+      });
+    }
+    if (query.operation === "directory") return route.fulfill({ json: {
+      operation: "directory", root, path: root, parent: null, revision: "stable-git-refresh", total: names.length,
+      sort: "name", order: "asc", offset: 0, nextOffset: null,
+      entries: names.map(name => ({ name, path: `${root}/${name}`, kind: "file", size: 10, modified: null })),
+    } });
+    return route.continue();
+  });
+  await login(page);
+  await page.locator("#message").fill("Keep this draft through Git refreshes");
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const rows = page.locator(".session-change-row"), refresh = page.getByRole("button", { name: "Refresh files", exact: true });
+  await expect(rows).toHaveCount(names.length);
+  await expect(refresh).toBeEnabled();
+  await page.evaluate(() => {
+    const sample = window.__gitRefresh = { added: 0, removed: 0 };
+    sample.observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) if (node.nodeType === 1 && node.matches(".session-change-row")) sample.added++;
+        for (const node of record.removedNodes) if (node.nodeType === 1 && node.matches(".session-change-row")) sample.removed++;
+      }
+    });
+    sample.observer.observe(document.querySelector(".session-change-list"), { childList: true });
+  });
+  const samples = [];
+  for (const stage of ["unchanged", "metadata", "append", "failure", "recovery"]) {
+    conflicted = stage !== "unchanged"; failed = stage === "failure";
+    if (stage === "append") names.push("new-file.ts");
+    if (stage === "failure") await page.evaluate(() => window.__gitRefresh.observer.disconnect());
+    await page.evaluate(() => {
+      const sample = window.__gitRefresh;
+      sample.added = 0; sample.removed = 0;
+      sample.row = document.querySelector(".session-change-row");
+      sample.row?.focus();
+    });
+    const previousReads = reads;
+    const completed = page.waitForResponse(response => response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/workspace") && response.request().postDataJSON().operation === "git-status");
+    await refresh.evaluate(button => button.click());
+    await completed;
+    await expect(refresh).toBeEnabled();
+    if (stage === "failure") {
+      await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
+      continue;
+    }
+    if (stage === "recovery") await page.getByRole("button", { name: "Changes", exact: true }).click();
+    await expect(rows).toHaveCount(names.length);
+    if (conflicted) await expect(rows.first().locator("abbr")).toHaveAttribute("title", "Conflict");
+    if (stage !== "recovery") samples.push({ stage, reads: reads - previousReads, ...await page.evaluate(() => {
+      const sample = window.__gitRefresh;
+      return { added: sample.added, removed: sample.removed, retained: sample.row.isConnected, focused: document.activeElement === sample.row };
+    }) });
+    if (stage === "append") await page.screenshot({ path: info.outputPath("stable-git-refresh.png"), animations: "disabled" });
+  }
+  await info.attach("git-refresh-work", { body: JSON.stringify({ width, rows: 128, samples }), contentType: "application/json" });
+  await expect(page.locator("#message")).toHaveValue("Keep this draft through Git refreshes");
+  expect(commands).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(samples).toEqual(["unchanged", "metadata", "append"].map(stage => ({
+    stage, reads: 1, added: stage === "append" ? 1 : 0, removed: 0, retained: true, focused: true,
+  })));
 });
 
 test("Ctrl+K searches recent sessions, current messages, and native commands", async ({ page }) => {

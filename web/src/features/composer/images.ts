@@ -1,7 +1,7 @@
 import { createStore, reconcile } from "solid-js/store";
 import { batch } from "solid-js";
 import type { Session } from "../../../../src/protocol.ts";
-import { imageInfo, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { binaryBytes, imageInfo, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { draftKey, type SessionTarget } from "../../app/runtime-state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
@@ -63,7 +63,7 @@ async function prepareImage(file: File): Promise<ImageAttachment> {
 }
 
 function preview(attachment: ImageAttachment): DraftImage {
-  const blob = thumbnails.get(attachment) ?? new Blob([Uint8Array.from(atob(attachment.data), character => character.charCodeAt(0))], { type: attachment.mimeType });
+  const blob = thumbnails.get(attachment) ?? new Blob([binaryBytes(atob(attachment.data))], { type: attachment.mimeType });
   return { id: `${Date.now()}-${++imageSequence}`, attachment, url: URL.createObjectURL(blob) };
 }
 let imageSequence = 0;
@@ -115,7 +115,7 @@ export class ImageDrafts {
   has(target: SessionTarget) { return Boolean(this.drafts.get(draftKey(target))?.length); }
   previewBlob(id: string) {
     const attachment = this.drafts.get(this.key)?.find(image => image.id === id)?.attachment;
-    return attachment?.data ? new Blob([Uint8Array.from(atob(attachment.data), character => character.charCodeAt(0))],
+    return attachment?.data ? new Blob([binaryBytes(atob(attachment.data))],
       { type: attachment.mimeType }) : undefined;
   }
   attachments(target: SessionTarget, text = "") {

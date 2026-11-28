@@ -11,9 +11,6 @@ const working = (session: Session) => ["running", "waiting"].includes(session.ac
 export class CompletionTracker {
   private previous = new Map<string, Observation>();
   clear() { this.previous.clear(); }
-  watch(session: Session, watching: boolean) {
-    this.previous.set(session.id, { generation: session.generation, connected: session.connected, working: working(session), watching });
-  }
   observe(sessions: readonly Session[], annotations: Record<string, SessionAnnotations>): CompletionNotice[] {
     const next = new Map<string, Observation>(), notices: CompletionNotice[] = [];
     for (const session of sessions) {

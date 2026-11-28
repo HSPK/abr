@@ -108,6 +108,57 @@ test("native reader returns completion-only details without fabricated arguments
   } finally { await f.cleanup(); }
 });
 
+for (const [mode, maxRecordBytes, passesPerField] of [["buffered", 4096, 1], ["streamed", 128, 2]] as const) {
+  test(`native detail reads reuse unchanged scalar fields (${mode})`, async context => {
+    const f = await fixture(), reader = recoveryReader({ copilotHome: f.home, maxRecordBytes });
+    context.after(async () => { reader.close(); await f.cleanup(); });
+    const fields = { arguments: "Public fixture arguments", output: "Public fixture output", error: "Public fixture error" };
+    await writeJournal(f.path, [
+      toolEvent("tool.execution_start", { toolCallId: "unchanged", arguments: fields.arguments }),
+      toolEvent("tool.execution_complete", { toolCallId: "unchanged", result: fields.output, error: fields.error }),
+    ]);
+    assert.equal((await reader.toolDetails(f.nativeSessionId, "unchanged")).status, "found");
+    const passes = new Map(Object.values(fields).map(value => [value, 0]));
+    context.mock.method(String.prototype, "replace", new Proxy(String.prototype.replace, {
+      apply(target, value, args) {
+        if (passes.has(value) && args[1] === "$1 [redacted]") passes.set(value, passes.get(value)! + 1);
+        return Reflect.apply(target, value, args);
+      },
+    }));
+    const result = await reader.toolDetails(f.nativeSessionId, "unchanged");
+    context.mock.restoreAll();
+    assert.equal(result.status, "found");
+    assert.deepEqual({ arguments: result.details.arguments, output: result.details.output, error: result.details.error }, fields);
+    assert.equal(result.details.detailsTruncated, false);
+    assert.equal(result.details.detailsRedacted, false);
+    assert.deepEqual([...passes.values()], [passesPerField, passesPerField, passesPerField],
+      "Keep one merge-stage scrub and the streaming parser's own redaction");
+  });
+}
+
+test("native detail text reuse retains parsed source flags and structured privacy filtering", async context => {
+  const f = await fixture(), secret = "CREDENTIAL-" + "s".repeat(2048);
+  const reader = recoveryReader({ copilotHome: f.home, secrets: [secret], maxRecordBytes: 128 });
+  context.after(async () => { reader.close(); await f.cleanup(); });
+  await writeJournal(f.path, [
+    toolEvent("tool.execution_start", { toolCallId: "source-flags", arguments: {
+      content: "Visible argument", reasoning: "never-export-reasoning",
+      blocks: [{ type: "analysis", text: "never-export-analysis" }, { role: "system", content: "never-export-system" }],
+      binaryResultsForLlm: [{ data: "never-export-binary" }],
+    } }),
+    toolEvent("tool.execution_complete", { toolCallId: "source-flags",
+      result: "x".repeat(16380) + secret + "tail", error: "Bearer fixture-credential" }),
+  ]);
+  const result = await reader.toolDetails(f.nativeSessionId, "source-flags");
+  assert.equal(result.status, "found");
+  assert.equal(result.details.detailsTruncated, true);
+  assert.equal(result.details.detailsRedacted, true);
+  assert.equal(result.details.output, "x".repeat(16380) + "[red");
+  assert.equal(result.details.error, "Bearer [redacted]");
+  assert.match(result.details.arguments ?? "", /Visible argument/);
+  assert.doesNotMatch(JSON.stringify(result.details), /CRED|never-export/);
+});
+
 test("native reader redacts secrets and excludes binary, reasoning and private-message content", async () => {
   const f = await fixture();
   try {

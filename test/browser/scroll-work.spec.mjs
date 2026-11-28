@@ -1,0 +1,95 @@
+import { test, expect } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+
+async function fixture(page) {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const { VirtualList } = await import("/test-harness.js");
+    const viewport = document.createElement("div");
+    viewport.style.cssText = "position:fixed;inset:30px auto auto 30px;width:500px;height:400px;overflow:auto;background:white;z-index:1000";
+    document.body.append(viewport);
+    const mounted = [], scrolls = [], intents = [];
+    const list = new VirtualList({ viewport, estimate: () => 40, overscan: 4,
+      render: item => {
+        const row = document.createElement("div");
+        row.style.height = "40px";
+        row.textContent = item.key;
+        return row;
+      },
+      onMount: item => mounted.push({ key: item.key, count: list.rows.childElementCount,
+        top: list.cache.get(item.key).wrapper.getBoundingClientRect().top }),
+      onScroll: state => scrolls.push(state),
+      onScrollIntent: () => intents.push({ top: list.scrollTop, direction: list.scrollDirection }),
+    });
+    const items = Array.from({ length: 1000 }, (_, index) => ({ key: `row-${index}`, sequence: index + 1, revision: "1" }));
+    window.scrollWork = { list, viewport, items, mounted, scrolls, intents };
+  });
+}
+
+test("mount notifications read a fully committed virtual range without per-row layout flushes", async ({ page }, info) => {
+  await fixture(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  const before = await cdp.send("Performance.getMetrics");
+  const result = await page.evaluate(() => {
+    const f = window.scrollWork;
+    f.list.setItems(f.items, { follow: false });
+    return { notifications: f.mounted, mounted: f.list.mounted.size };
+  });
+  const after = await cdp.send("Performance.getMetrics");
+  const layouts = after.metrics.find(item => item.name === "LayoutCount").value - before.metrics.find(item => item.name === "LayoutCount").value;
+  await info.attach("mount-work", { body: JSON.stringify({ ...result, layouts }), contentType: "application/json" });
+  await writeFile(info.outputPath("mount-work.json"), JSON.stringify({ ...result, layouts }, null, 2));
+  expect(result.notifications.length).toBeGreaterThan(10);
+  expect(result.notifications.every(item => item.count === result.mounted)).toBe(true);
+  expect(layouts).toBeLessThan(6);
+});
+
+test("a burst of wheel and native scroll events publishes one scroll update per frame", async ({ page }) => {
+  await fixture(page);
+  const result = await page.evaluate(async () => {
+    const f = window.scrollWork;
+    f.list.setItems(f.items);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    f.list.scrollToSequence(500);
+    await new Promise(requestAnimationFrame);
+    f.scrolls.length = 0;
+    for (let i = 0; i < 20; i++) {
+      f.viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+      f.viewport.scrollTop -= 10;
+      f.viewport.dispatchEvent(new Event("scroll"));
+    }
+    const immediate = { intents: f.intents.length, updates: f.scrolls.length, direction: f.intents.at(-1)?.direction };
+    await new Promise(requestAnimationFrame);
+    const result = { updates: f.scrolls.length, direction: f.scrolls.at(-1)?.direction,
+      following: f.list.following, mounted: f.list.mounted.size, immediate };
+    f.list.dispose();
+    return result;
+  });
+  expect(result.updates).toBe(1);
+  expect(result.immediate).toEqual({ intents: 20, updates: 0, direction: "older" });
+  expect(result.direction).toBe("older");
+  expect(result.following).toBe(false);
+  expect(result.mounted).toBeLessThan(30);
+});
+
+test("a synchronous range update consumes an already scheduled layout", async ({ page }) => {
+  await fixture(page);
+  const rebuilds = await page.evaluate(async () => {
+    const f = window.scrollWork;
+    f.list.setItems(f.items, { follow: false });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    let count = 0;
+    const rebuild = f.list.rebuild.bind(f.list);
+    f.list.rebuild = () => { count++; return rebuild(); };
+    f.list.requestLayout();
+    f.list.setItems(f.items, { follow: false });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    f.list.dispose();
+    return count;
+  });
+  expect(rebuilds).toBe(1);
+});

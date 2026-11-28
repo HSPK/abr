@@ -5,11 +5,8 @@ type InventorySession = Pick<Session, "id" | "machineId" | "adapter" | "pid" | "
 const hostKey = (session: InventorySession) => JSON.stringify([session.machineId, session.pid, session.cwd]);
 
 export function listedSessions<T extends InventorySession>(sessions: readonly T[]): T[] {
-  const liveDirectories = new Set(sessions.filter(session =>
-    session.adapter === "extension" && session.connected && session.pid && session.nativeDirectory === "present",
-  ).map(hostKey));
-  return sessions.filter(session => !(session.adapter === "extension" && !session.connected && session.pid &&
-    (session.processState === "missing" || session.nativeDirectory === "missing" && liveDirectories.has(hostKey(session)))));
+  return sessions.filter(session => !(session.adapter === "extension" && !session.connected &&
+    (session.nativeDirectory === "missing" || session.pid && session.processState === "missing")));
 }
 
 export function registeredProcessState(pid: number, probe: (pid: number) => void = pid => { process.kill(pid, 0); }): "present" | "missing" | "unknown" {
@@ -27,5 +24,8 @@ export function directoryCheckCandidates(sessions: readonly Session[]): Session[
     group.push(session);
     groups.set(key, group);
   }
-  return [...groups.values()].filter(group => group.length > 1 && group.some(session => session.connected)).flat();
+  const sharedHostSessions = new Set([...groups.values()]
+    .filter(group => group.length > 1 && group.some(session => session.connected)).flat());
+  return sessions.filter(session => session.adapter === "extension" &&
+    (!session.connected || sharedHostSessions.has(session)));
 }

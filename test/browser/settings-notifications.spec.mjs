@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, setCompletionWatch } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -11,7 +11,7 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 async function allowNotifications(context) {
-  await context.grantPermissions(["notifications"], { origin: "http://127.0.0.1:18789" });
+  await context.grantPermissions(["notifications"]);
   // Headless Chromium can grant Permissions API access without an OS notification service.
   await context.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => "granted" }));
 }
@@ -53,10 +53,7 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
 test("continuous finish notifications open the exact session without changing another draft", async ({ page, context, request }) => {
   await allowNotifications(context); await login(page);
   const worker = await workerFor(context, page);
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
-  await page.getByRole("menuitemcheckbox", { name: "Notify when finish", exact: true }).click();
-  await expect.poll(async () => (await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS]?.notifyWhenFinish).toBe(true);
-  await page.keyboard.press("Escape");
+  await setCompletionWatch(page, true);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await page.locator("#message").fill("Documentation draft");
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
@@ -87,12 +84,7 @@ test("continuous finish notifications open the exact session without changing an
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle", connected: true } });
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveAttribute("data-state", "idle");
   expect(await worker.evaluate(() => self.__shown.length)).toBe(2);
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
-  const watch = page.getByRole("menuitemcheckbox", { name: "Notify when finish", exact: true });
-  await expect(watch).toHaveAttribute("aria-checked", "true");
-  await watch.click();
-  await expect.poll(async () => (await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS]?.notifyWhenFinish).toBe(false);
-  await page.keyboard.press("Escape");
+  await setCompletionWatch(page, false);
   await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveAttribute("data-state", "working");
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
@@ -122,9 +114,7 @@ test("install action uses the browser prompt and denied permissions keep complet
   await page.evaluate(() => dispatchEvent(new Event("focus")));
   await expect(page.locator("#install-app")).toBeDisabled();
   await page.getByRole("button", { name: "Close settings" }).click();
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
-  await page.getByRole("menuitemcheckbox", { name: "Notify when finish", exact: true }).click();
-  await expect(page.locator("#toast")).toContainText("Allow system notifications in Settings");
+  await setCompletionWatch(page, true);
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
   await page.locator("#notifications-tab").click();
   await expect(page.locator(".notification-completed")).toHaveCount(1);

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { recentSessionSchema, type RecentSession } from "./machine-workspace-protocol.js";
 import { nativeSessionProtocolSchema } from "./native-session-protocol.js";
 

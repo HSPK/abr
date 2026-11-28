@@ -90,7 +90,7 @@ export function BoardPanel(props: {
         <SessionConversation sessionId={props.session.id} title={props.session.title} height={height()} active={props.active}
           services={props.actions().panels} onControls={setHistoryControls} />
       </Show>
-      <PaneResize label="Resize conversation height" controls={previewId} width={height()} min={100} max={640} orientation="horizontal"
+      <PaneResize label="Resize conversation height" controls={previewId} width={height()} min={100} max={640} direction="down"
         preferred={props.card.height ?? null} disabled={props.collapsed} change={value => props.change({ height: value ?? undefined })} />
     </div>
     <PaneResize label="Resize card width" controls={panelId} width={width()}

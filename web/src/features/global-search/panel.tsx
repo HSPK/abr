@@ -77,6 +77,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       event.preventDefault();
       if (!view.signedIn) return;
+      if (view.dialogs["global-search-dialog"]) { closeDialog("global-search-dialog"); return; }
       openDialog("global-search-dialog");
       queueMicrotask(() => document.getElementById("global-search-input")?.focus({ preventScroll: true }));
     };
@@ -148,7 +149,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
       <Show when={!results().length || error()}>
         <div class="global-search-empty" role={error() ? "alert" : "status"}>
           <Icon name="search" />
-          <span>{error() || (loading() ? "Searching messages…" : query().trim() ? "No results"
+          <span>{error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : loading() ? "Searching messages…" : query().trim() ? "No results"
             : scope() === "messages" ? "Find a message" : scope() === "commands" ? "No commands available" : "No sessions available")}</span>
           <Show when={!loading() && !error()}><small>{query().trim() ? "Try a different search."
             : scope() === "messages" ? "Search within the current conversation." : "Connect a session to get started."}</small></Show>

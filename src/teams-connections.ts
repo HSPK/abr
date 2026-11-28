@@ -1,5 +1,5 @@
 import { TeamsConnector } from "./teams-connector.js";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { AccountReadError, type TeamsAccountReader } from "./teams-accounts.js";
 import { TeamsStateFile } from "./teams-state.js";
 import type { TeamsControl, TeamsSend, TeamsService, TeamsStatus } from "./teams-protocol.js";

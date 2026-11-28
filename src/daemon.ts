@@ -3,20 +3,20 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./runtime-store.js";
-import { closeServer, createHttpService, listen, HttpError } from "./http.js";
-import { InteractionProxy } from "./interaction-rpc.js";
+import { createHttpService } from "./http.js";
+import { InteractionProxy, InspectionProxy } from "./session-read-rpc.js";
 import type { InteractionReadRequest } from "./interaction-protocol.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./commands.js";
-import { loadExtensionSettings } from "./config.js";
+import { loadExtensionSettings, requirePrivate } from "./config.js";
 import { PersistenceError } from "./store-persistence.js";
 import { NativeHistoryReader } from "./native-history.js";
 import { directoryCheckCandidates, registeredProcessState } from "./session-visibility.js";
 import { responseAfterEvent } from "./session-response.js";
 import { MachineWorkspace } from "./machine-workspace.js";
-import { HistorySourceError, type HistoryRead } from "./history-source.js";
-import { BoundedHistoryReader, historyBinding, historyFailure, historySession } from "./history-rpc.js";
+import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history-source.js";
+import { BoundedHistoryReader } from "./history-rpc.js";
 import { authorized, parseWire, sendWire, websocketUrl } from "./transport.js";
-import { heartbeatSockets, validateListen, type RunningService, type ServiceOptions } from "./server.js";
+import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./service.js";
 import {
   activitySchema, errorMessage, sessionKey, type BridgeEvent, type Command, type CommandResult,
   type HistoryReadRequest, type Session, type TerminalReadRequest,
@@ -48,7 +48,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   validateListen(options);
   const upstreamUrl = options.upstream ? websocketUrl(options.upstream.url, "/bridge/daemon", { allowRemoteHttp: true }) : undefined;
   await mkdir(options.home, { recursive: true, mode: 0o700 });
-  const store = await RuntimeStore.open(join(options.home, "daemon.sqlite"), options.persistence);
+  const directory = options.storageHome ?? options.home;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await requirePrivate(directory, true);
+  const store = await RuntimeStore.open(join(directory, "daemon.sqlite"), options.persistence);
   const extensions = new Map<string, WebSocket>();
   let workspace: MachineWorkspace | undefined;
   try {
@@ -91,58 +94,46 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     noServer: true, maxPayload: MAX_COMMAND_BYTES,
     handleProtocols: (protocols) => protocols.has("abr") ? "abr" : false,
   });
-  const server = createHttpService({
-    token: options.token, store, submit, historyRead: readHistory, interactionRead: readInteractions,
-    inspectionRead: (session, kind) => inspectionProxy.read(session, kind),
-    name: "abr-daemon",
-  });
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => extensions.get(session.id));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => extensions.get(session.id));
+  const server = createHttpService({
+    token: options.token, store, submit, historyRead: readHistory,
+    interactionRead: interactionProxy.read, inspectionRead: inspectionProxy.read, name: "abr-daemon",
+  });
   const inspectionRequests = new Set<string>();
-  function handleInspectionRead(socket: WebSocket, request: InspectionRequest) {
-    if (socket !== upstream || stopping) return;
-    const target = { type: "session-inspection-result" as const, requestId: request.requestId,
-      sessionId: request.sessionId, generation: request.generation, kind: request.kind };
-    if (inspectionRequests.has(request.requestId)) throw new Error("Duplicate active session inspection");
-    if (inspectionRequests.size >= 32) {
-      sendWire(socket, { ...target, status: "error", httpStatus: 429, error: "Too many session readers" }); return;
-    }
-    inspectionRequests.add(request.requestId);
-    void Promise.resolve().then(async () => {
-      const session = store.getSession(request.sessionId);
-      if (!session || session.generation !== request.generation) throw new HttpError(409, "Session binding changed");
-      const snapshot = await inspectionProxy.read(session, request.kind);
-      if (!stopping && socket === upstream) sendWire(socket, { ...target, status: "ok", snapshot });
-    }).catch((error: unknown) => {
-      if (stopping || socket !== upstream) return;
-      const httpStatus = error instanceof HttpError && [409, 429, 502, 504].includes(error.status) ? error.status : 502;
-      sendWire(socket, { ...target, status: "error", httpStatus: httpStatus as 409 | 429 | 502 | 504, error: "Session data is unavailable" });
-    }).finally(() => inspectionRequests.delete(request.requestId));
-  }
-  async function readInteractions(session: Session) {
-    return interactionProxy.read(session);
-  }
   const interactionRequests = new Set<string>();
-  function handleInteractionRead(socket: WebSocket, request: InteractionReadRequest) {
+
+  /** Relay bounded snapshots while retaining each operation's independent admission limit. */
+  function handleSessionRead(socket: WebSocket, request: InspectionRequest | InteractionReadRequest) {
     if (socket !== upstream || stopping) return;
-    const target = { type: "interaction-read-result" as const, requestId: request.requestId, sessionId: request.sessionId, generation: request.generation };
-    if (interactionRequests.has(request.requestId)) throw new Error("Duplicate active interaction read");
-    if (interactionRequests.size >= 32) {
-      sendWire(socket, { ...target, status: "error", httpStatus: 429, error: "Too many pending interaction reads" });
+    const inspection = request.type === "session-inspection-request";
+    const requests = inspection ? inspectionRequests : interactionRequests;
+    const target = inspection ? { ...request, type: "session-inspection-result" as const } :
+      { ...request, type: "interaction-read-result" as const };
+    if (requests.has(request.requestId)) throw new Error(inspection ? "Duplicate active session inspection" : "Duplicate active interaction read");
+    if (requests.size >= 32) {
+      sendWire(socket, { ...target, status: "error", httpStatus: 429,
+        error: inspection ? "Too many session readers" : "Too many pending interaction reads" });
       return;
     }
-    interactionRequests.add(request.requestId);
+    requests.add(request.requestId);
     void Promise.resolve().then(async () => {
       const session = store.getSession(request.sessionId);
-      if (!session || session.generation !== request.generation) throw new HttpError(409, "Interaction binding changed");
-      const snapshot = await readInteractions(session);
-      if (!stopping && socket === upstream) sendWire(socket, { ...target, status: "ok", snapshot });
+      if (!session || session.generation !== request.generation) throw new HttpError(409, inspection ? "Session binding changed" : "Interaction binding changed");
+      if (request.type === "session-inspection-request") {
+        const snapshot = await inspectionProxy.read(session, request.kind);
+        if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "session-inspection-result", status: "ok", snapshot });
+      } else {
+        const snapshot = await interactionProxy.read(session);
+        if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "interaction-read-result", status: "ok", snapshot });
+      }
     }).catch((error: unknown) => {
       if (stopping || socket !== upstream) return;
       const httpStatus = error instanceof HttpError && [409, 429, 502, 504].includes(error.status) ? error.status : 502;
-      const message = error instanceof HttpError ? error.message : "Could not read pending requests";
+      const message = inspection ? "Session data is unavailable" :
+        error instanceof HttpError ? error.message : "Could not read pending requests";
       sendWire(socket, { ...target, status: "error", httpStatus: httpStatus as 409 | 429 | 502 | 504, error: message.slice(0, 1024) });
-    }).finally(() => interactionRequests.delete(request.requestId));
+    }).finally(() => requests.delete(request.requestId));
   }
 
   const historyRequests = new Set<string>();
@@ -227,21 +218,22 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 
   function publishEvent(event: BridgeEvent): void {
     if (event.type === "terminal.snapshot") throw new Error("terminal.snapshot recording is disabled");
-    const session = store.getSession(event.sessionId);
-    const rootEvent = event.data.agentId === undefined && event.data.parentToolCallId === undefined;
-    const reportedActivity = activitySchema.safeParse(event.data.activity);
-    const activity = rootEvent ? reportedActivity.success ? reportedActivity.data : eventActivity(event.type) : undefined;
-    const title = rootEvent && event.type === "session.title_changed" &&
-      typeof event.data.title === "string" && event.data.title.trim() ? event.data.title.trim().slice(0, 512) : undefined;
-    const changedModel = event.data.newModel ?? event.data.model;
-    const model = rootEvent && ["session.model_change", "session.model_changed"].includes(event.type) &&
-      typeof changedModel === "string" && changedModel.trim() ? changedModel.trim().slice(0, 512) : undefined;
-    const modelName = model && typeof event.data.modelName === "string" && event.data.modelName.trim()
-      ? event.data.modelName.trim().slice(0, 512) : undefined;
-    const lastResponse = responseAfterEvent(session?.lastResponse, event);
-    if (session && session.generation === event.generation && (activity || title || model || lastResponse !== session.lastResponse)) {
-      publishSession({ ...session, lastResponse, ...(activity ? { activity } : {}), ...(title ? { title } : {}),
-        ...(model ? { model, modelName } : {}), updatedAt: new Date().toISOString() });
+    if (event.data.agentId === undefined && event.data.parentToolCallId === undefined) {
+      const session = store.getSession(event.sessionId);
+      const reportedActivity = activitySchema.safeParse(event.data.activity);
+      const activity = reportedActivity.success ? reportedActivity.data : eventActivity(event.type);
+      const title = event.type === "session.title_changed" &&
+        typeof event.data.title === "string" && event.data.title.trim() ? event.data.title.trim().slice(0, 512) : undefined;
+      const changedModel = event.data.newModel ?? event.data.model;
+      const model = ["session.model_change", "session.model_changed"].includes(event.type) &&
+        typeof changedModel === "string" && changedModel.trim() ? changedModel.trim().slice(0, 512) : undefined;
+      const modelName = model && typeof event.data.modelName === "string" && event.data.modelName.trim()
+        ? event.data.modelName.trim().slice(0, 512) : undefined;
+      const lastResponse = responseAfterEvent(session?.lastResponse, event);
+      if (session && session.generation === event.generation && (activity || title || model || lastResponse !== session.lastResponse)) {
+        publishSession({ ...session, lastResponse, ...(activity ? { activity } : {}), ...(title ? { title } : {}),
+          ...(model ? { model, modelName } : {}), updatedAt: new Date().toISOString() });
+      }
     }
     notifyHistoryChanged(event.sessionId);
   }
@@ -310,7 +302,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     const timer = setTimeout(() => {
       deliveryTimers.delete(timer);
       void (async () => {
-        if ((await store.command(command.id))?.result.status === "queued") {
+        if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; command was not retried"));
         }
       })().catch(error => console.error(`[abr-daemon] receipt timeout: ${errorMessage(error)}`));
@@ -416,7 +408,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         } else if (message.type === "session-inspection-result") {
           inspectionProxy.receive(socket, message);
         } else if (message.type === "result") {
-          const original = await store.command(message.result.commandId);
+          const original = await store.commandReceipt(message.result.commandId);
           if (extensions.get(session.id) !== socket) return;
           if (!original || original.command.sessionId !== session.id ||
               message.result.sessionId !== session.id ||
@@ -465,7 +457,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("open", () => {
       retryDelay = 500;
       sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true,
-        historyCapabilities: { userNavigation: true, images: true }, ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, backgroundSessions: true as const, forkSessions: true as const } : {}),
+        historyCapabilities: { userNavigation: true, images: true }, ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: store.sessions().filter(session => session.adapter === "extension") });
       void replayResults(socket).catch(() => console.error("[abr-daemon] restored receipts are not durably confirmed"));
     });
@@ -506,10 +498,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           });
         } else if (message.type === "history-read-request") {
           handleHistoryReadRequest(socket, message);
-        } else if (message.type === "interaction-read-request") {
-          handleInteractionRead(socket, message);
-        } else if (message.type === "session-inspection-request") {
-          handleInspectionRead(socket, message);
+        } else if (message.type === "interaction-read-request" || message.type === "session-inspection-request") {
+          handleSessionRead(socket, message);
         } else if (message.type === "terminal-read-request") {
           handleTerminalReadRequest(socket, message);
         } else if (message.type === "error") {
@@ -581,5 +571,4 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 }
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
 import { SessionLauncher } from "./session-launcher.js";
-import { InspectionProxy } from "./session-inspection-rpc.js";
 import type { InspectionRequest } from "./session-inspection-protocol.js";

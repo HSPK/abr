@@ -16,7 +16,8 @@ function timeline() {
     messageArrival: new MessageArrival(),
     fullEvents: new BoundedCache(10), historyPages: new BoundedCache(10), pendingDetails: new Map(), toolUpdates: new Map(),
     ui: { events: { dataset: {} }, "history-empty": {} }, render: { setRunningEntry() {} },
-    list: { items: [], setItems(items) { this.items = items; } }, paint, loadMessage() {}, messageRecovery: { refresh() {} },
+    list: { items: [], replacements: new Map(), reconcileKeys(keys) { this.replacements = keys; },
+      setItems(items) { this.items = items; } }, paint, messageRecovery: { load() {}, refresh() {} },
   });
   t.publication = new TimelinePublication((follow, anchor) => t.paint(follow, anchor));
   const add = (id, messageId) => {
@@ -48,6 +49,7 @@ test("validated native data outside the published window cannot remove a sent me
   assert.equal(t.list.items.length, 1);
   assert.equal(t.list.items[0].localStatus, undefined);
   assert.equal(t.outbox.entries.size, 0);
+  assert.equal(t.list.replacements.get("outgoing:submitted").key, t.list.items[0].key);
 });
 
 test("a confirmed native message behind another message's hydration gate keeps its local replacement", () => {

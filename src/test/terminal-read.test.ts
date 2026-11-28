@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
-import { TerminalReader, plainTerminalText, validateTerminalSession } from "../terminal-read.js";
-import { HttpError } from "../http.js";
-import { terminalReadResultSchema, wireSchema, type Session, type TerminalAdapter } from "../protocol.js";
+import { plainTerminalText } from "../terminal-text.js";
+import { terminalReadResultSchema, wireSchema, type Session, type WireMessage } from "../protocol.js";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import WebSocket from "ws";
+import { startServer } from "../server.js";
+import { AbrClient } from "../client.js";
 
 function session(id = "pane", adapter: "tmux" | "herdr" | "process" | "extension" = "tmux"): Session {
   return {
@@ -15,179 +20,57 @@ function session(id = "pane", adapter: "tmux" | "herdr" | "process" | "extension
   };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
-}
-
-test("terminal reads coalesce, cache in memory, expire and bound sanitized content", async () => {
-  let now = 10000;
-  let reads = 0;
-  let target = session();
-  const release = deferred<string>();
-  const adapter: TerminalAdapter = {
-    name: "tmux", async discover() { return [target]; },
-    async read() { reads++; return reads === 1 ? release.promise : "fresh"; },
-    async send() {}, async interrupt() {},
-  };
-  const reader = new TerminalReader((id, generation) => ({
-    session: validateTerminalSession(target, id, generation, "machine"), adapter,
-  }), { now: () => now });
-  try {
-    const first = reader.read(target.id, target.generation);
-    const duplicate = reader.read(target.id, target.generation);
-    await sleep(0);
-    assert.equal(reads, 1);
-    release.resolve(`\x1b[31m${"x".repeat(70000)}\x1b[0m\x07`);
-    const [one, two] = await Promise.all([first, duplicate]);
-    assert.deepEqual(one, two);
-    assert.equal(one.content, "x".repeat(65536));
-    assert.equal(one.truncated, true);
-    assert.equal(one.capturedAt, new Date(now).toISOString());
-    one.content = "caller mutation";
-    assert.equal((await reader.read(target.id, target.generation)).content.length, 65536);
-    assert.equal(reads, 1);
-    target = { ...target, generation: "new" };
-    await assert.rejects(reader.read(target.id, "generation"), /generation changed/);
-    target = { ...target, generation: "generation", connected: false };
-    await assert.rejects(reader.read(target.id, target.generation), /offline/);
-    target = { ...target, connected: true };
-    now += 1001;
-    assert.equal((await reader.read(target.id, target.generation)).content, "fresh");
-    assert.equal(reads, 2);
-    reader.invalidate(target.id);
-    await reader.read(target.id, target.generation);
-    assert.equal(reads, 3);
-  } finally { reader.close(); }
-  await assert.rejects(reader.read(target.id, target.generation), /closed/);
-});
-
-test("read validation rejects wrong source, ownership, capabilities and generation", () => {
+test("disabled capture keeps HTTP and legacy wire compatibility without inspecting terminal bindings", { timeout: 10000 }, async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-retired-terminal-")), token = "a".repeat(64);
+  const service = await startServer({ home, token, host: "127.0.0.1", port: 0 });
+  const address = service.server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const daemon = new WebSocket(`${base.replace("http:", "ws:")}/bridge/daemon`, { headers: { authorization: `Bearer ${token}` } });
+  const frames: WireMessage[] = [];
+  daemon.on("message", raw => frames.push(wireSchema.parse(JSON.parse(raw.toString()))));
+  context.after(async () => { daemon.terminate(); await service.close(); await rm(home, { recursive: true, force: true }); });
+  await once(daemon, "open");
+  const registered = once(daemon, "message", { signal: AbortSignal.timeout(5000) });
   const target = session();
-  for (const adapter of ["process", "extension"] as const) {
-    const wrong = session("pane", adapter);
-    assert.throws(() => validateTerminalSession(wrong, wrong.id, wrong.generation), /tmux or herdr/);
+  daemon.send(JSON.stringify({ type: "snapshot", machineId: target.machineId, sessions: [target], receiptAcknowledgements: true }));
+  const [registration] = await registered;
+  assert.equal(wireSchema.parse(JSON.parse(registration.toString())).type, "result-ack");
+  const client = new AbrClient(base, token);
+  for (const adapter of ["tmux", "herdr", "process", "extension"] as const) {
+    await assert.rejects(client.terminal(session("pane", adapter)), /Terminal sessions are no longer supported/);
   }
-  assert.throws(() => validateTerminalSession(undefined, target.id, target.generation), /not found/);
-  assert.throws(() => validateTerminalSession(target, target.id, target.generation, "another"), /owned/);
-  assert.throws(() => validateTerminalSession({ ...target, nativeSessionId: "arbitrary-path" }, target.id, target.generation), /owned/);
-  assert.throws(() => validateTerminalSession({ ...target, capabilities: { ...target.capabilities, read: false } }, target.id, target.generation), /readable/);
-  assert.throws(() => validateTerminalSession(target, target.id, "stale"), /generation changed/);
-  assert.equal(validateTerminalSession(session("pane", "herdr"), "machine:herdr:pane", "generation").adapter, "herdr");
-});
-
-test("in-flight terminal reads reject stale binding results, invalidation and adapter failures", async () => {
-  let target = session();
-  let release = deferred<string>();
-  const reader = new TerminalReader((id, generation) => ({
-    session: validateTerminalSession(target, id, generation),
-    adapter: {
-      name: "tmux", async discover() { return []; },
-      read: () => release.promise, async send() {}, async interrupt() {},
-    },
-  }));
-  try {
-    const stale = reader.read(target.id, target.generation);
-    await sleep(0);
-    target = { ...target, generation: "new" };
-    release.resolve("old content");
-    await assert.rejects(stale, /generation changed/);
-    release = deferred<string>();
-    const invalidated = reader.read(target.id, target.generation);
-    await sleep(0);
-    reader.invalidate(target.id);
-    await assert.rejects(invalidated, /disconnected or changed/);
-    release.resolve("late content");
-    await sleep(0);
-    release = deferred<string>();
-    const afterClose = reader.read(target.id, target.generation);
-    await sleep(0);
-    reader.close();
-    await assert.rejects(afterClose, /disconnected or changed/);
-    release.resolve("do not retain");
-  } finally { reader.close(); }
-  const failing = new TerminalReader(() => ({
-    session: target,
-    adapter: {
-      name: "tmux", async discover() { return []; },
-      async read() { throw new Error("private terminal output must not be reflected"); },
-      async send() {}, async interrupt() {},
-    },
-  }));
-  try {
-    await assert.rejects(failing.read(target.id, target.generation), (error: unknown) =>
-      error instanceof HttpError && error.status === 502 && !error.message.includes("private"));
-  } finally { failing.close(); }
-  const staleAdapter = new TerminalReader(() => ({
-    session: target,
-    adapter: {
-      name: "tmux", async discover() { return []; },
-      async read() { throw new Error("Stale tmux foreground process"); },
-      async send() {}, async interrupt() {},
-    },
-  }));
-  try {
-    await assert.rejects(staleAdapter.read(target.id, target.generation),
-      (error: unknown) => error instanceof HttpError && error.status === 409);
-  } finally { staleAdapter.close(); }
-});
-
-test("cache hits revalidate after lookup and the LRU retains at most 32 entries", async () => {
-  let reads = 0;
-  let validations = 0;
-  let changing = false;
-  const reader = new TerminalReader((id) => {
-    validations++;
-    const target = session(id.split(":").at(-1));
-    if (changing && validations % 2 === 0) target.connected = false;
-    return { session: target, adapter: {
-      name: "tmux", async discover() { return []; },
-      async read() { reads++; return "x".repeat(65536); },
-      async send() {}, async interrupt() {},
-    } };
+  assert.equal((await fetch(`${base}/api/sessions/${encodeURIComponent(target.id)}/terminal`)).status, 401);
+  let bindingReads = 0;
+  const getSession = service.store.getSession.bind(service.store);
+  const lookup = context.mock.method(service.store, "getSession", (id: string) => {
+    const current = getSession(id);
+    return current && new Proxy(current, { get(value, key, receiver) {
+      if (key === "capabilities") bindingReads++;
+      return Reflect.get(value, key, receiver);
+    } });
   });
-  try {
-    for (let index = 0; index < 33; index++) await reader.read(session(String(index)).id, "generation");
-    assert.equal(reads, 33);
-    await reader.read(session("32").id, "generation");
-    assert.equal(reads, 33);
-    await reader.read(session("0").id, "generation");
-    assert.equal(reads, 34);
-    validations = 0;
-    changing = true;
-    await assert.rejects(reader.read(session("0").id, "generation"), /binding changed/);
-  } finally { reader.close(); }
-});
-
-test("terminal reads bound concurrent adapters and callers, and timeout releases pending requests", async () => {
-  const release = deferred<string>();
-  let reads = 0;
-  const reader = new TerminalReader((id) => ({
-    session: session(id.split(":").at(-1)),
-    adapter: {
-      name: "tmux", async discover() { return []; },
-      async read() { reads++; return release.promise; },
-      async send() {}, async interrupt() {},
-    },
-  }), { timeoutMs: 25 });
-  try {
-    const pending = Array.from({ length: 8 }, (_, index) => reader.read(session(String(index)).id, "generation"));
-    const outcomes = Promise.allSettled(pending);
-    await assert.rejects(reader.read(session("overflow").id, "generation"), /concurrent terminal reads/);
-    const duplicates = Array.from({ length: 120 }, () => reader.read(session("0").id, "generation"));
-    const duplicateOutcomes = Promise.allSettled(duplicates);
-    await assert.rejects(reader.read(session("0").id, "generation"), /Too many terminal read requests/);
-    for (const result of await outcomes) {
-      assert.equal(result.status, "rejected");
-      if (result.status === "rejected") assert.equal((result.reason as HttpError).status, 504);
-    }
-    await duplicateOutcomes;
-    assert.equal(reads, 8);
-    release.resolve("late");
-    await sleep(0);
-    assert.equal((await reader.read(session("new").id, "generation")).content, "late");
-  } finally { reader.close(); }
+  const updated = { ...target, title: "Updated registration" };
+  const changed = new Promise<void>(resolve => {
+    const unsubscribe = service.store.onChange(change => {
+      if (change.type === "sessions" && service.store.getSession(target.id)?.title === updated.title) {
+        unsubscribe(); resolve();
+      }
+    });
+  });
+  for (const result of [
+    { status: "ok", content: "Ignored legacy capture", capturedAt: new Date().toISOString(), truncated: false },
+    { status: "error", httpStatus: 409, error: "Unsupported capture" },
+  ]) {
+    daemon.send(JSON.stringify({ type: "terminal-read-result", requestId: randomUUID(),
+      sessionId: target.id, generation: target.generation, ...result }));
+  }
+  daemon.send(JSON.stringify({ type: "session", session: updated }));
+  await changed;
+  lookup.mock.restore();
+  assert.equal(bindingReads, 0);
+  assert.deepEqual(service.store.getSession(target.id), updated);
+  assert.equal(daemon.readyState, WebSocket.OPEN);
+  assert.equal(frames.some(frame => frame.type === "terminal-read-request"), false);
 });
 
 test("wire terminal result schemas are bounded and failures cannot look like empty successful reads", () => {

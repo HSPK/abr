@@ -1,10 +1,19 @@
 import type { TimelineItem } from "../../domain/model.ts";
 import type { Request } from "../../shared/request.ts";
-import { MAX_HISTORY_IMAGE_BASE64, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
-import { imageInfo, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
+import { binaryBytes, imageInfo, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 
 export interface Picture { url: string; width: number; height: number; bytes: number }
-interface ImageResponse { historyEpoch: string; status: string; before?: number; data?: string; mimeType?: string }
+interface ImageResponse {
+  historyEpoch: string; status: string; before?: number; data?: string; mimeType?: string;
+  offset?: number; byteLength?: number; width?: number; height?: number;
+}
+function imageBytes(data: string) {
+  if (data.length > MAX_HISTORY_IMAGE_BASE64 || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("Invalid image encoding");
+  const binary = atob(data);
+  if (binary.length > MAX_HISTORY_IMAGE_BYTES || btoa(binary) !== data) throw new Error("Invalid image encoding");
+  return binaryBytes(binary);
+}
 class PictureCache {
   private entries = new Map<string, Picture>();
   private bytes = 0;
@@ -13,13 +22,13 @@ class PictureCache {
     if (value) { this.entries.delete(key); this.entries.set(key, value); }
     return value;
   }
-  add(key: string, data: string, mimeType: string) {
-    const binary = atob(data), bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  add(key: string, data: string | Uint8Array<ArrayBuffer>, mimeType: string) {
+    const bytes = typeof data === "string" ? imageBytes(data) : data;
     const info = imageInfo(bytes);
     if (!info || info.mimeType !== mimeType) throw new Error("Invalid image");
+    const cached = this.get(key);
+    if (cached) return cached;
     const value = { url: URL.createObjectURL(new Blob([bytes], { type: mimeType })), width: info.width, height: info.height, bytes: bytes.length };
-    const old = this.entries.get(key);
-    if (old) { this.bytes -= old.bytes; URL.revokeObjectURL(old.url); this.entries.delete(key); }
     this.entries.set(key, value); this.bytes += value.bytes;
     while (this.entries.size > 64 || this.bytes > 16 * 1024 * 1024) {
       const first = this.entries.keys().next().value!, item = this.entries.get(first)!;
@@ -57,20 +66,51 @@ export class MessageImageReader {
     while (this.active >= 2 && !signal.aborted && epoch === this.epoch) await new Promise(resolve => setTimeout(resolve, 50));
     signal.throwIfAborted();
     if (epoch !== this.epoch) throw new Error("Image binding changed");
+    const cached = this.cache.get(key);
+    if (cached) return cached;
     this.active++;
     try {
       let before: number | undefined;
+      let offset = 0;
+      let assembly: { bytes: Uint8Array<ArrayBuffer>; mimeType: string; width: number; height: number } | undefined;
       for (;;) {
         signal.throwIfAborted();
         if (epoch !== this.epoch) throw new Error("Image binding changed");
         const query: URLSearchParams = new URLSearchParams({ sequence: String(entry.sequence), historyEpoch,
+          ...(offset ? { offset: String(offset) } : {}),
           ...(before === undefined ? {} : { before: String(before) }) });
         const reply: ImageResponse = await this.request<ImageResponse>(
           `/api/sessions/${encodeURIComponent(entry.event.sessionId)}/images/${encodeURIComponent(entry.event.id)}/${image.index}?${query}`, { signal });
         if (reply.historyEpoch !== historyEpoch || signal.aborted || epoch !== this.epoch) throw new Error("Image source changed");
         const value = reply;
-        if (value.status === "ready" && typeof value.data === "string" && value.data.length <= MAX_HISTORY_IMAGE_BASE64 &&
-            ["image/png", "image/jpeg", "image/webp"].includes(value.mimeType ?? "")) return this.cache.add(key, value.data, value.mimeType!);
+        if (value.status === "ready" || value.status === "chunk") {
+          if (typeof value.data !== "string" || typeof value.mimeType !== "string" ||
+              !["image/png", "image/jpeg", "image/webp"].includes(value.mimeType)) throw new Error("Invalid image response");
+          const bytes = imageBytes(value.data);
+          if (value.status === "ready") {
+            if (offset) throw new Error("Image transfer changed");
+            return this.cache.add(key, bytes, value.mimeType);
+          }
+          const { byteLength, width, height } = value;
+          if (value.offset !== offset || typeof byteLength !== "number" || !Number.isSafeInteger(byteLength) ||
+              byteLength <= MAX_HISTORY_IMAGE_BYTES || byteLength > MAX_HISTORY_IMAGE_TOTAL_BYTES ||
+              offset >= byteLength || bytes.length !== Math.min(MAX_HISTORY_IMAGE_BYTES, byteLength - offset) ||
+              typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 || width > 16384 ||
+              typeof height !== "number" || !Number.isSafeInteger(height) || height < 1 || height > 16384 ||
+              width * height > 24_000_000) throw new Error("Invalid image slice");
+          if (!assembly) {
+            const info = imageInfo(bytes);
+            if (!info || info.mimeType !== value.mimeType || info.width !== width || info.height !== height) throw new Error("Invalid image header");
+            assembly = { bytes: new Uint8Array(byteLength), mimeType: value.mimeType, width, height };
+          }
+          if (assembly.bytes.length !== byteLength || assembly.mimeType !== value.mimeType ||
+              assembly.width !== width || assembly.height !== height) throw new Error("Image transfer changed");
+          assembly.bytes.set(bytes, offset);
+          offset += bytes.length;
+          if (offset === byteLength) return this.cache.add(key, assembly.bytes, assembly.mimeType);
+          before = undefined;
+          continue;
+        }
         if (value.status !== "pending" || !Number.isSafeInteger(value.before) || value.before! >= (before ?? entry.sequence - 1)) throw new Error("Invalid image cursor");
         before = value.before;
         await new Promise(resolve => setTimeout(resolve, 50));

@@ -58,6 +58,59 @@ for (const width of [1440, 390]) {
 for (const width of [1440, 390, 320]) {
   test.describe(`inline controls at ${width}px`, () => {
     test.use({ viewport: { width, height: 1000 }, hasTouch: width < 820, isMobile: width < 820 });
+    test("session heading keeps status semantic and selector backgrounds unclipped", async ({ page, request }, info) => {
+      await login(page);
+      const status = page.getByRole("status", { name: "Session status", exact: true });
+      const dot = page.locator(".conversation-status .session-indicator");
+      await expect(status).toHaveText("Working");
+      if (width === 1440) {
+        await expect(status).toBeVisible();
+        await expect(dot).toHaveCount(0);
+      } else {
+        await expect.soft(dot).toHaveCount(1);
+        const choice = page.getByRole("button", { name: "Choose session panel", exact: true });
+        for (const [title, truncated] of [["ABR", false], ["Long session title ".repeat(15), true]]) {
+          await control(request, "session", { id: PAYMENTS, patch: { title } });
+          await expect(choice.locator(":scope > span")).toHaveText(title);
+          expect(await choice.locator(":scope > span").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(truncated);
+          await expect(dot).toBeInViewport();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+          await page.screenshot({ path: info.outputPath(truncated ? "long-heading.png" : "short-heading.png"), animations: "disabled" });
+        }
+        await control(request, "session", { id: PAYMENTS, patch: { title: "Payments API" } });
+        await expect(choice).toHaveAttribute("title", "Payments API");
+        await choice.click();
+        await expect(page.getByRole("menuitem", { name: "Messages", exact: true })).toBeVisible();
+        expect(await choice.evaluate(button => {
+          const bounds = button.getBoundingClientRect(), clipped = [];
+          for (let parent = button.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+            const style = getComputedStyle(parent), clip = parent.getBoundingClientRect();
+            if (style.overflowX !== "visible" && (bounds.left < clip.left - .5 || bounds.right > clip.right + .5) ||
+                style.overflowY !== "visible" && (bounds.top < clip.top - .5 || bounds.bottom > clip.bottom + .5)) {
+              clipped.push({ parent: parent.id || parent.className || parent.tagName, overflow: `${style.overflowX}/${style.overflowY}`,
+                button: bounds.toJSON(), clip: clip.toJSON() });
+            }
+          }
+          return clipped;
+        })).toEqual([]);
+        await page.screenshot({ path: info.outputPath("session-heading-menu.png"), animations: "disabled" });
+        await page.keyboard.press("Escape");
+        await expect(dot).toHaveAttribute("data-state", "working");
+        await expect(dot).toHaveCSS("background-color", "rgb(21, 128, 61)");
+        expect((await status.boundingBox()).width).toBeLessThanOrEqual(1);
+        expect((await page.locator(".conversation-status").boundingBox()).width).toBeLessThanOrEqual(16);
+        for (const [activity, state, label] of [["waiting", "waiting", "Waiting"], ["idle", "idle", "Idle"],
+          ["waiting_permission", "attention", "Approval required"]]) {
+          await control(request, "session", { id: PAYMENTS, patch: { activity } });
+          await expect(dot).toHaveAttribute("data-state", state);
+          await expect(status).toHaveText(label);
+        }
+        await control(request, "session", { id: PAYMENTS, patch: { connected: false } });
+        await expect(dot).toHaveAttribute("data-state", "offline");
+        await expect(status).toHaveText("Offline");
+      }
+      await page.screenshot({ path: info.outputPath("session-heading-status.png"), animations: "disabled" });
+    });
     test("selection, filtering and anchored composer details preserve focus and layout", async ({ page, request }, info) => {
       const reportedAt = new Date().toISOString();
       await control(request, "session", { id: PAYMENTS, patch: {
@@ -89,28 +142,33 @@ for (const width of [1440, 390, 320]) {
       expect(Math.abs(geometry.centered)).toBeLessThan(1);
       await expect(page.locator(".composer-actions > button")).toHaveCount(1);
       await expect(page.locator(".composer-actions > button").first()).toHaveAttribute("id", "interrupt");
-      const tools = await page.locator("#session-tools-toggle").boundingBox();
-      const usage = await page.locator("#usage-toggle").boundingBox();
       expect(await page.locator(".composer-controls").evaluate(element => parseFloat(getComputedStyle(element).gap))).toBeLessThanOrEqual(3);
-      expect(tools.x - (usage.x + usage.width)).toBeGreaterThanOrEqual(0);
-      expect(tools.x - (usage.x + usage.width)).toBeLessThanOrEqual(3);
-      expect(Math.abs(tools.y + tools.height / 2 - usage.y - usage.height / 2)).toBeLessThan(2);
-      await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCount(1);
-      await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCSS("stroke", "none");
-      const metadataStyle = await page.evaluate(() => {
-        const usage = document.getElementById("usage-toggle"), tools = document.getElementById("session-tools-toggle");
-        const style = element => {
-          const value = getComputedStyle(element);
-          return [value.color, value.backgroundColor, value.borderTopWidth, value.paddingInlineStart, value.paddingInlineEnd];
-        };
-        const meter = usage.querySelector(".context-meter").getBoundingClientRect();
-        const icon = tools.querySelector(".ui-icon").getBoundingClientRect();
-        return { usage: style(usage), tools: style(tools), meter: meter.width, icon: icon.width,
-          heightDifference: tools.getBoundingClientRect().height - usage.getBoundingClientRect().height };
-      });
-      expect(metadataStyle.tools).toEqual(metadataStyle.usage);
-      expect(metadataStyle.icon).toBe(16);
-      expect(metadataStyle.heightDifference).toBe(0);
+      if (width < 820) {
+        await expect(page.locator("#session-tools-toggle")).toBeHidden();
+        await expect(page.getByRole("button", { name: "Choose session panel" })).toBeVisible();
+      } else {
+        const tools = await page.locator("#session-tools-toggle").boundingBox();
+        const usage = await page.locator("#usage-toggle").boundingBox();
+        expect(tools.x - (usage.x + usage.width)).toBeGreaterThanOrEqual(0);
+        expect(tools.x - (usage.x + usage.width)).toBeLessThanOrEqual(3);
+        expect(Math.abs(tools.y + tools.height / 2 - usage.y - usage.height / 2)).toBeLessThan(2);
+        await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCount(1);
+        await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCSS("stroke", "none");
+        const metadataStyle = await page.evaluate(() => {
+          const usage = document.getElementById("usage-toggle"), tools = document.getElementById("session-tools-toggle");
+          const style = element => {
+            const value = getComputedStyle(element);
+            return [value.color, value.backgroundColor, value.borderTopWidth, value.paddingInlineStart, value.paddingInlineEnd];
+          };
+          const meter = usage.querySelector(".context-meter").getBoundingClientRect();
+          const icon = tools.querySelector(".ui-icon").getBoundingClientRect();
+          return { usage: style(usage), tools: style(tools), meter: meter.width, icon: icon.width,
+            heightDifference: tools.getBoundingClientRect().height - usage.getBoundingClientRect().height };
+        });
+        expect(metadataStyle.tools).toEqual(metadataStyle.usage);
+        expect(metadataStyle.icon).toBe(16);
+        expect(metadataStyle.heightDifference).toBe(0);
+      }
       for (const selector of [".history-panel", "#message-form", "#model-settings", "#usage-toggle"]) {
         await expect(page.locator(selector)).toHaveCSS("border-radius", "8px");
       }
@@ -147,22 +205,25 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#message").fill("Preserve the active draft while filtering.");
       if (width < 820) await page.locator("#sessions-tab").click();
       await page.locator("#filter-toggle").click();
-      await expect(page.getByRole("region", { name: "Session filters", exact: true })).toBeVisible();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Session filters", exact: true })).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
       await expect(page.locator("#session-search")).not.toBeFocused();
       await expect(page.locator("#tag-filter")).toBeEnabled();
+      expect(await page.locator("#registry-options").evaluate(element => {
+        const panel = document.querySelector("#session-panel").getBoundingClientRect();
+        const filters = element.getBoundingClientRect();
+        const toolbar = document.querySelector(".sidebar-toolbar").getBoundingClientRect();
+        return getComputedStyle(element).position === "fixed" && filters.left >= panel.left && filters.right <= panel.right &&
+          filters.top >= toolbar.bottom && filters.bottom <= innerHeight - 8;
+      })).toBe(true);
+      await page.screenshot({ path: info.outputPath("filters-anchored.png"), animations: "disabled" });
       await chooseSessionFilter(page, "tag", "work");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await page.locator('[data-status="offline"]').click();
       await expect(page.locator(".session-card")).toHaveCount(0);
       await expect(page.locator("#message")).toHaveValue("Preserve the active draft while filtering.");
-      expect(await page.locator("#registry-options").evaluate(element => {
-        const panel = document.querySelector("#session-panel").getBoundingClientRect();
-        const filters = element.getBoundingClientRect();
-        const list = document.querySelector(".registry-scroll").getBoundingClientRect();
-        return getComputedStyle(element).position === "static" && filters.left >= panel.left && filters.right <= panel.right && filters.bottom <= list.top;
-      })).toBe(true);
-      await page.screenshot({ path: info.outputPath("filters-inline.png"), animations: "disabled" });
+      await expect(page.locator("#registry-options")).toBeHidden();
+      await page.locator("#filter-toggle").click();
       await page.locator("#reset-filters").click();
       await expect(page.locator(".session-card")).toHaveCount(3);
       await page.locator("#filter-toggle").click();

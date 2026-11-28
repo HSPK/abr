@@ -1,11 +1,11 @@
 import type { TimelineController } from "./controller.ts";
 import type { Session } from "../../domain/model.ts";
-import type { MessageDetail, SyncPage, TimelinePage, UserPage } from "./types.ts";
+import type { MessageDetail, TimelinePage, UserPage } from "./types.ts";
 import type { ReadingPosition } from "./reading-view.ts";
 import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { historyEpoch, timelinePage, userPage, messageDetail, validObject } from "./history-validation.ts";
-import { pageCursor } from "./state.ts";
+import { readBootstrap, seedBootstrap } from "./bootstrap-data.ts";
 
 export function invalidateReads(t: TimelineController) {
   t.version++;
@@ -130,61 +130,39 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
 
 export async function bootstrap(t: TimelineController, version: number, signal: AbortSignal) {
   const session = t.session!;
-  let source: SyncPage | null = null;
-  if (session.adapter === "extension") {
-    let legacy = false;
-    source = await t.request<SyncPage>(t.path(`bootstrap?limit=${JUMP_PAGE}`, null), { signal }).catch(error => {
-      if (validObject(error) && error.kind === "http" && error.status === 404) { legacy = true; return null; }
-      throw error;
-    });
-    if (!legacy && !source) throw new Error("Invalid initial timeline response");
-  }
-  if (!t.active(version)) return;
+  const source = session.adapter === "extension"
+    ? await readBootstrap(t.request, session, signal) : null;
+  if (!t.active(version) || signal.aborted) return;
   let events: TimelinePage, users: UserPage;
-  let epoch = historyEpoch(source ?? {}, null);
+  let epoch = source?.epoch ?? null;
   if (source) {
-    epoch = historyEpoch(source.events, epoch);
-    epoch = historyEpoch(source.users, epoch);
-    events = timelinePage(source.events, session, epoch);
-    users = userPage(source.users, session, epoch);
+    events = source.events;
+    users = source.users;
   } else {
     const [rawEvents, rawUsers] = await Promise.all([
       t.request(t.path(`events?tail=true&visible=true&compact=true&limit=${HISTORY_PAGE}${t.scope()}`, null), { signal }),
       session.adapter === "extension" ? t.request(t.path("user-messages?tail=true&limit=1000", null), { signal })
         : Promise.resolve({ messages: [], cursor: 0, hasEarlier: false, hasMore: false }),
     ]);
-    if (!t.active(version)) return;
+    if (!t.active(version) || signal.aborted) return;
     events = timelinePage(rawEvents, session, null);
     users = userPage(rawUsers, session, historyEpoch(events, null));
     epoch = historyEpoch(users, historyEpoch(events, null));
     timelinePage(events, session, epoch);
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    const prepared = await prepareWindow(t, events, epoch, signal, () => Boolean(t.active(version)));
-    if (!prepared || !t.active(version)) return;
+    const prepared = await prepareWindow(t, events, epoch, signal, () => Boolean(t.active(version) && !signal.aborted));
+    if (!prepared || !t.active(version) || signal.aborted) return;
     if (prepared.position.revision !== t.reading.revision) continue;
     const commit = () => {
-      if (!t.active(version)) return;
+      if (!t.active(version) || signal.aborted) return;
       if (prepared.position.revision !== t.reading.revision) { t.onHistoryReset?.(); return; }
       resetSourceData(t, epoch);
-      t.historyEpoch = epoch;
-      t.sourcePending = false;
-      t.sourceRecovered();
-      t.rangedHistory = events.scanBefore !== undefined;
-      t.live.replace(events.events);
-      t.liveEarlier = events.hasEarlier;
-      t.liveCursor = pageCursor(events, source?.highWatermark);
-      t.users.replace(users.messages);
-      t.userCursor = session.adapter === "extension" ? pageCursor(users, source?.highWatermark) : t.liveCursor;
-      t.latestUserSequence = t.users.newest;
-      t.usersEarlier = users.hasEarlier;
-      t.booted = t.usersBooted = true;
-      t.moreSync = events.hasMore || users.hasMore;
-      t.validatePage(events);
+      seedBootstrap(t, { epoch, events, users, highWatermark: source?.highWatermark });
       if (prepared.detail?.event) t.fullEvents.set(prepared.detail.event.id, prepared.detail);
       t.reading.commit(prepared.page, { follow: prepared.position.follow, anchor: prepared.position.anchor,
         anchorSequence: prepared.position.sequence, activeSequence: prepared.activeSequence });
-      t.paintUsers(true);
+      t.paintUsers();
       t.stateChanged();
       t.scheduleOlderUsers();
       t.fillViewport();

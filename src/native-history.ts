@@ -4,9 +4,8 @@ import { lstat, open, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
-import { detailSnapshot } from "../extensions/copilot/tool-details.mjs";
+import { detailSnapshot, textSnapshot } from "../extensions/copilot/tool-details.mjs";
 import { isUserMessage, messageContent } from "../extensions/copilot/message-content.mjs";
-import { textSnapshot } from "../extensions/copilot/event-data.mjs";
 import { sessionKey, type Session, type ToolDetails } from "./protocol.js";
 import { HistorySourceError, HISTORY_REPLY_BUDGET, type HistoryQuery, type HistoryReply, type HistoryToolResult } from "./history-source.js";
 import { projectEvent, preview } from "./event-public.js";
@@ -323,6 +322,10 @@ function snapshotField(details: ToolDetails, field: "arguments" | "output" | "er
   if (value === undefined) return;
   const publicValue = publicDetailValue(value, details, secrets);
   if (publicValue === undefined) return;
+  if (typeof value === "string" && publicValue === value) {
+    details[field] = value;
+    return;
+  }
   const snapshot = detailSnapshot(publicValue, secrets);
   details[field] = snapshot.text;
   details.detailsTruncated ||= snapshot.truncated;

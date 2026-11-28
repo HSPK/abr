@@ -24,9 +24,12 @@ export function InventoryRow(props: InventoryRowProps) {
   return <Show when={local.action} fallback={row}><div class="inventory-row-shell">{row}{local.action}</div></Show>;
 }
 
-export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement>) {
-  const [local, attributes] = splitProps(props, ["class", "children"]);
-  return <aside {...attributes} class={`inventory-sidebar ${local.class ?? ""}`}>{local.children}</aside>;
+export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement> & { loading?: boolean }) {
+  const [local, attributes] = splitProps(props, ["class", "children", "loading"]);
+  return <aside {...attributes} class={`inventory-sidebar ${local.class ?? ""}`} aria-busy={Boolean(local.loading)}>
+    {local.children}
+    <Show when={local.loading}><div class="list-loading" role="status" aria-label="Refreshing list" /></Show>
+  </aside>;
 }
 
 export function InventoryToolbar(props: { searchId: string; label: string; icon: JSX.Element; children?: JSX.Element; value?: string; onInput?: JSX.EventHandler<HTMLInputElement, InputEvent> }) {

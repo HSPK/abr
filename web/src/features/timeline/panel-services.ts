@@ -48,13 +48,13 @@ export class PanelServices {
   historyAvailability(id: string) {
     const state = this.context.state, session = this.session(id);
     if (!state.authenticated || !session?.capabilities.read) return "unavailable";
-    return state.machineRegistry.some(machine => machine.id === session.machineId && machine.connected) ? "ready" : "offline";
+    return state.inventory.machineById.get(session.machineId)?.connected ? "ready" : "offline";
   }
   live() { return this.context.state.authenticated && this.context.state.socketStatus.state === "connected"; }
   connected(id: string) {
     const state = this.context.state, session = this.session(id);
     return state.authenticated && state.online && state.socketStatus.state === "connected" &&
-      state.machineRegistry.some(machine => machine.id === session?.machineId && machine.connected);
+      Boolean(session && state.inventory.machineById.get(session.machineId)?.connected);
   }
   watch(id: string, update: PanelUpdate) {
     if (!this.watchers.has(id) && this.watchers.size >= 63) throw new Error("Too many visible conversations. Collapse a group, then refresh this history to enable live updates.");

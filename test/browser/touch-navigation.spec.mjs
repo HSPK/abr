@@ -16,6 +16,49 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highlight rows before selection at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 844 });
+  await login(page);
+  const boards = page.locator("#boards-tab"), navBox = await boards.boundingBox();
+  await page.mouse.move(navBox.x + navBox.width / 2, navBox.y + navBox.height / 2);
+  expect(await boards.evaluate(element => element.matches(":hover"))).toBe(true);
+  await expect(boards).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const navTouch = await page.context().newCDPSession(page);
+  await navTouch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: navBox.x + 10, y: navBox.y + 15 }] });
+  await expect(boards).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await navTouch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: navBox.x + 70, y: navBox.y + 15 }] });
+  await navTouch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await navTouch.detach();
+  await expect(boards).toHaveAttribute("aria-selected", "false");
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#sessions-tab").tap();
+  const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  const payments = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
+  expect(await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches)).toBe(true);
+  const box = await docs.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  expect(await docs.evaluate(element => element.matches(":hover"))).toBe(true);
+  await expect(docs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await expect(docs).toHaveAttribute("aria-pressed", "false");
+  await expect(docs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: info.outputPath("sidebar-touch-contact.png"), animations: "disabled" });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 35 }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 60 }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
+  await expect(docs).toHaveAttribute("aria-pressed", "false");
+  await expect(payments).toHaveAttribute("aria-pressed", "true");
+  await expect(docs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await docs.tap();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+  await page.locator("#sessions-tab").tap();
+  await expect(docs).toHaveAttribute("aria-pressed", "true");
+  await expect(docs).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: info.outputPath("sidebar-selected.png"), animations: "disabled" });
+});
+
 test("reconnecting is yellow without a banner and recovery preserves the draft", async ({ page }, info) => {
   let transport, allow = true;
   const waiting = [];
@@ -86,7 +129,7 @@ for (const width of [390, 320]) test(`header actions toggle and keep drafts whil
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
-test("tapping a message opens its copy menu without extra buttons", async ({ page }, info) => {
+test("tapping a message leaves the menu closed while long press still offers copy", async ({ page }, info) => {
   await login(page);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: async value => { window.__touchCopy = value; },
@@ -95,7 +138,13 @@ test("tapping a message opens its copy menu without extra buttons", async ({ pag
   const text = await message.locator(".event-content").textContent();
   await expect(page.locator(".message-menu")).toHaveCount(0);
   await message.locator(".event-content").tap();
+  await expect(page.getByRole("menu")).toBeHidden();
+  const box = await message.locator(".event-content").boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 20, y: box.y + box.height / 2 }] });
   await expect(page.getByRole("menuitem", { name: "Copy message", exact: true })).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
   expect(await page.evaluate(() => window.__touchCopy)).toBeUndefined();
   await page.screenshot({ path: info.outputPath("touch-message-menu.png"), animations: "disabled" });
   await page.getByRole("menuitem", { name: "Copy message", exact: true }).tap();

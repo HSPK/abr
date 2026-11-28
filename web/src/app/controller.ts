@@ -1,21 +1,21 @@
-import { sourceLabels, sessionStatus, SessionInventory, filterMachines, readablePath, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
+import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { createRenderer } from "../features/timeline/renderer.tsx";
 import { view, setView, resetView, updateRows, openDialog, closeDialog, onDialogClose } from "./state.ts";
 import { dialogOpen } from "./state.ts";
 import { BrowserConnection } from "../shared/connection.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
+import { ActiveReader } from "../features/timeline/active-reader.ts";
 import { supportsSecureIds } from "../shared/command-id.ts";
 import { WorkspaceLayout } from "./workspace.ts";
-import { WorkspaceLifecycle } from "../shared/lifecycle.ts";
 import { InputComposer, inputOptions } from "../features/composer/controller.ts";
 import { ImageDrafts } from "../features/composer/images.ts";
 import { reconcile } from "solid-js/store";
-import { batch } from "solid-js";
+import { batch, createEffect, on } from "solid-js";
 import { markResponseRead, unreadResponse } from "../domain/response-read-state.ts";
 import type { UIElements } from "../shared/dom.ts";
-import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft } from "./runtime-state.ts";
-import type { Page, SessionTarget, Selection } from "./runtime-state.ts";
+import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState } from "./runtime-state.ts";
+import type { Page, Selection } from "./runtime-state.ts";
 import { createRequest, RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord as object } from "../shared/guards.ts";
 import { validSession, validMachine, validAnnotations, createMachineRequest } from "./api.ts";
@@ -28,16 +28,17 @@ import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
 import { InteractionController } from "../features/interactions/controller.ts";
 import { PageState } from "./page-state.ts";
 import { createAuth } from "./auth.ts";
+import { InventoryRequest } from "./inventory-request.ts";
 import { bindSidebarPreview } from "./sidebar-preview.ts";
-import { SessionToolsController } from "../features/session-tools/controller.ts";
+import { SessionToolsController, sessionToolsView } from "../features/session-tools/controller.ts";
 import { MessageImageReader } from "../features/timeline/message-image-cache.ts";
+import { avatars } from "../features/timeline/avatar-cache.ts";
 import { createGlobalSearchActions } from "../features/global-search/actions.ts";
 import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-input.ts";
-import { renderRegistry } from "./registry.ts";
+import { RegistryRenderer } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
 import { CompletionNotifications } from "../features/notifications/controller.ts";
-import { ModelCatalog } from "../features/composer/model-catalog.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createApplicationPanels } from "./panels.ts";
 export type { ApplicationActions } from "./contracts.ts";
@@ -47,13 +48,14 @@ export function startApplication(): ApplicationActions {
   const machineContactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
   const mobile = matchMedia(COMPACT_LAYOUT_QUERY);
-  const state = createRuntimeState();
+  const state: RuntimeState = createRuntimeState();
+  const registry = new RegistryRenderer();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
-  const modelCatalog = new ModelCatalog(request, disconnect);
+  const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
   const pwa: BrowserPwa = new BrowserPwa(target => completions.open(target), notify);
-  const completions: CompletionNotifications = new CompletionNotifications({ state, request, pwa, notify, disconnect, select: selectSession,
-    persist: () => pageState?.schedule(), refresh: () => { rebuildInventory(); renderSessions(); } });
+  const completions: CompletionNotifications = new CompletionNotifications({ state, pwa, notify, select: selectSession,
+    persist: () => pageState?.schedule() });
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
@@ -69,7 +71,7 @@ export function startApplication(): ApplicationActions {
     if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
   } });
   // API responses redact the server credential; browser requests use an HttpOnly session cookie.
-  const render = createRenderer(() => "", notify, {
+  const render = createRenderer(notify, {
     localLink: (id, href) => {
       const session = state.sessions.find(item => item.id === id);
       return state.authenticated && session ? `/local-report?${new URLSearchParams({ session: id, generation: session.generation, href, origin: location.origin })}` : null;
@@ -79,27 +81,43 @@ export function startApplication(): ApplicationActions {
     onToolOpen: (item, force) => timeline.openTool(item, force),
     onToolRead: (item, force) => timeline.openTool(item, force, true),
     onToolClose: () => timeline.closeTool(),
-    onMessageRetry: (item) => timeline.loadMessage(item),
+    onMessageRetry: (item) => timeline.messageRecovery.load(item),
   });
   const { safe } = render;
   const input = new InputComposer({
     ui, render,
     onChange: () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); },
-    onResize: () => layout.resizeComposer(),
+    onResize: () => layout.requestComposerResize(),
   });
   const images = new ImageDrafts(
-    () => { state.inputVersion++; storeDraft(); controls(); layout.resizeComposer(); },
-    () => { controls(); layout.resizeComposer(); }, message => notice("action-error", message),
+    () => { state.inputVersion++; storeDraft(); controls(); layout.requestComposerResize(); },
+    () => { controls(); layout.requestComposerResize(); }, message => notice("action-error", message),
     (key, names) => dropImageDraftMarkers(state.drafts, key, names));
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
   const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
   const timeline = new TimelineController({
     ui, request, render, notify, onChange: () => { controls(); pageState?.schedule(); },
-    onHistoryReset: () => requestSync({ events: true }, 0),
+    onHistoryReset: () => historyReader.request(),
     onError: (error, { handledLocally = false } = {}) => {
       if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
       else if (timeline.handleSourceError(error)) return;
       else if (!handledLocally) notice("action-error", error instanceof RequestFailure ? failureMessage(error) : "Conversation data could not be loaded. Retry the operation.");
+    },
+  });
+  const historyReader = new ActiveReader({
+    current: () => {
+      const session = currentSession();
+      return conversationVisible() && session?.capabilities.read ? session : null;
+    },
+    read: (session, signal) => timeline.sync(session, signal),
+    more: () => timeline.moreSync && !timeline.reading.pending,
+    pending: value => timeline.setSyncPending(value),
+    settled: () => { pageState?.afterSync(); controls(); },
+    error: error => {
+      if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
+      else if (!timeline.handleSourceError(error)) timeline.handleSourceError({
+        code: "history_unavailable", sourceMessage: failureMessage(error),
+      });
     },
   });
   const panels = createApplicationPanels({ state, request, timeline, ui, input, notify, disconnect, persist: () => pageState?.schedule(),
@@ -118,14 +136,9 @@ export function startApplication(): ApplicationActions {
       renderConnection();
       controls();
     },
-    onReady: () => { panels.invalidate(); requestSync({ sessions: true, events: true, commands: true }); },
+    onReady: () => { inventoryRequest.connected(); panels.invalidate(); requestSync({ sessions: true, events: true, commands: true }); },
     onChange: change => { if (panels.receive(change)) requestSync(change); },
     onExpired: () => disconnect("Your session expired. Sign in again."),
-  });
-  const lifecycle = new WorkspaceLifecycle({
-    layout, connection: browserConnection, authenticated: () => state.authenticated,
-    onPresence: (visible) => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
-    refresh: () => requestSync({ sessions: true, events: true, commands: true }, 0),
   });
   pageState = new PageState({ state, ui, input, layout, timeline, notify, selectSession, setPage, setSidebar,
     savedDraftText: (target, text) => images.storageText(target, text),
@@ -133,14 +146,13 @@ export function startApplication(): ApplicationActions {
 
   const { updateCommand, refreshCommands, sendCommand, submitModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, currentSession, confirmedTarget,
-    controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding, connection, draftKey,
+    controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => panels.command(record, result),
   });
   const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, updateCommand, openInspector,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
-    toggleFinishNotification: id => completions.toggle(id),
     persist: () => pageState?.schedule(),
   });
 
@@ -154,7 +166,7 @@ export function startApplication(): ApplicationActions {
     setView("notices", id, message);
   }
 
-  function connection(message: string, _tone = "") {
+  function connection(message: string) {
     state.connectionMessage = message;
     renderConnection();
   }
@@ -164,7 +176,7 @@ export function startApplication(): ApplicationActions {
     const fresh = socket.measuredAt && Date.now() - socket.measuredAt < 15000;
     const connected = state.authenticated && state.online && socket.state === "connected" && fresh;
     const latency = socket.latencyMs === null ? "" : `WebSocket latency: ${Math.round(socket.latencyMs)} ms`;
-    const label = !state.authenticated ? state.restoring ? "Checking saved session" : "Sign in to connect"
+    const label = !state.authenticated ? state.restoring ? "Connecting" : "Sign in to connect"
       : connected ? latency : socket.state === "checking" ? "Checking server connection"
         : state.connectionMessage === "Connected" ? "Reconnecting" : state.connectionMessage;
     setView("connection", { connected: Boolean(connected), reconnecting: state.authenticated && !connected, label });
@@ -174,10 +186,9 @@ export function startApplication(): ApplicationActions {
     setView("auth", {
       busy: state.authBusy || state.restoring || state.authenticating,
       required: state.authRequired,
-      restoreLabel: state.restoring ? "Restoring session…" : state.authenticated ? "Connecting…" : "Waiting for server…",
       signingOut: state.signingOut,
       signout: state.signingOut ? "Signing out…" : state.authenticated ? "Sign out" : "Sign in",
-      label: state.restoring ? "Checking session..." : state.authBusy || state.authenticating ? "Signing in..." : "Sign in",
+      label: state.restoring ? "Connecting" : state.authBusy || state.authenticating ? "Signing in..." : "Sign in",
     });
     renderConnection();
     renderRefresh();
@@ -189,30 +200,23 @@ export function startApplication(): ApplicationActions {
 
   function manualRefresh(change: SyncChange) {
     if (!state.authenticated || state.manualRefresh) return;
-    state.manualRefresh = "queued";
+    if (state.page === "connections") {
+      const epoch = state.epoch;
+      state.manualRefresh = "active";
+      void teamsConnection.panel.refresh().finally(() => {
+        if (epoch !== state.epoch) return;
+        state.manualRefresh = "";
+        renderRefresh();
+      });
+    } else state.manualRefresh = "queued";
     if (state.page === "boards") panels.invalidate();
     if (state.page === "machines") setView("machineRefresh", value => value + 1);
-    if (state.page === "connections") void teamsConnection.panel.refresh();
     renderRefresh();
     requestSync(change, 0);
   }
 
-  async function requestInventory(epoch: number, signal: AbortSignal) {
-    const manual = state.manualRefresh === "queued";
-    if (manual) {
-      state.manualRefresh = "active";
-      renderRefresh();
-    }
-    try { return await request("/api/sessions", { signal }); }
-    finally {
-      if (manual && epoch === state.epoch) {
-        state.manualRefresh = "";
-        renderRefresh();
-      }
-    }
-  }
-
   const { restoreSession, signIn, signOut } = createAuth({ state, ui, request, disconnect, renderAuth, controls, notice, connection,
+    prepare: () => inventoryRequest.prepare(),
     activate: scope => {
       pageState?.activate(scope);
       pwa.activate(scope);
@@ -224,7 +228,7 @@ export function startApplication(): ApplicationActions {
   function rebuildInventory() {
     state.sessions = state.nativeSessions.map(session => {
       const annotation = state.annotations[session.id];
-      if (!state.authenticating && state.authenticated && state.viewVisible && state.page === "sessions" && state.selection?.id === session.id) {
+      if (!state.authenticating && conversationVisible() && state.selection?.id === session.id) {
         if (markResponseRead(session, state.readResponses, state.manualUnread)) pageState?.schedule();
       }
       return { ...session, nativeTitle: session.title, title: annotation?.name || session.title, tags: annotation?.tags ?? [], starred: favorites.isStarred(session.id),
@@ -236,7 +240,7 @@ export function startApplication(): ApplicationActions {
 
   function markCurrentResponseRead() {
     const session = currentSession();
-    if (!session || !state.authenticated || state.authenticating || !state.viewVisible || state.page !== "sessions" ||
+    if (!session || !conversationVisible() || state.authenticating ||
         !markResponseRead(session, state.readResponses, state.manualUnread)) return;
     rebuildInventory();
     renderSessions();
@@ -308,7 +312,7 @@ export function startApplication(): ApplicationActions {
     storeDraft();
     layout.close();
     input.close();
-    if (page !== "sessions") { timeline.setVisible(false); browserConnection.subscribe(null); }
+    if (page !== "sessions") { historyReader.clear(); timeline.setVisible(false); browserConnection.subscribe(null); }
     batch(() => {
       setView("composerPanel", "");
       state.page = page;
@@ -352,6 +356,7 @@ export function startApplication(): ApplicationActions {
       id: inspectorId ?? undefined, title: safe(session?.title || inspectorId || "Unavailable"),
       source: session ? sourceLabels[session.adapter] : "Unavailable", status: session ? sessionStatus(session).label : "Unavailable",
       machine: safe(session ? machineLabel(session.machineId) : "Unavailable"),
+      machineId: session?.machineId, nativeSessionId: session?.adapter === "extension" ? session.nativeSessionId : undefined,
       path: safe(session?.cwd || "No workspace path"), hasPath: Boolean(session?.cwd?.trim()),
       pid: session?.pid ? `PID ${session.pid}` : "PID unavailable",
       capability: session ? Object.entries(session.capabilities).filter(([key, enabled]) => ["read", "prompt", "interrupt"].includes(key) && enabled).map(([key]) => key).join(" · ") : "Unavailable",
@@ -364,12 +369,13 @@ export function startApplication(): ApplicationActions {
     inspectorCopyVersion++;
     notice("session-copy-feedback");
     notice("workspace-copy-feedback");
+    notice("launch-copy-feedback");
   }
 
-  function copyInspectorField(field: "workspace" | "session") {
+  function copyInspectorField(field: "workspace" | "session" | "launch", attach?: string) {
     const session = inspectedSession();
-    const value = field === "session" ? inspectorId : session?.cwd;
-    const feedback = field === "session" ? "session-copy-feedback" : "workspace-copy-feedback";
+    const value = field === "session" ? inspectorId : field === "launch" ? attach : session?.cwd;
+    const feedback = `${field}-copy-feedback`;
     if (!value) {
       notice(feedback, field === "session" ? "No session is selected." : "Workspace path is unavailable.");
       return;
@@ -377,19 +383,24 @@ export function startApplication(): ApplicationActions {
     resetInspectorCopy();
     const version = inspectorCopyVersion;
     const binding = inspectorCopyIdentity(session);
-    void render.copy(value, field === "session" ? "Session ID copied" : "Workspace path copied", message => {
+    void render.copy(value, field === "session" ? "Session ID copied" : field === "launch" ? "Attach command copied" : "Workspace path copied", message => {
       if (!dialogOpen("inspector-dialog") || version !== inspectorCopyVersion || binding !== inspectorCopyIdentity()) return;
       notice(feedback, message);
     });
   }
 
+  function conversationVisible() {
+    return state.authenticated && state.viewVisible && state.page === "sessions" && Boolean(state.selection) &&
+      (!sessionToolsView.singlePanel || !view.sessionPanel);
+  }
   function updateReaders() {
     const session = currentSession();
-    const visible = state.authenticated && state.viewVisible && state.page === "sessions" && Boolean(state.selection);
+    const visible = conversationVisible();
     browserConnection.subscribe(visible && session?.capabilities.read ? session.id : null);
     timeline.setVisible(visible && Boolean(session?.capabilities.read), {
       retainInteraction: state.authenticated && !state.viewVisible && state.page === "sessions",
     });
+    if (!visible || !session?.capabilities.read) historyReader.clear();
   }
 
   function controls() {
@@ -405,7 +416,6 @@ export function startApplication(): ApplicationActions {
     images.configure(target, Boolean(ready && !changingModel && session?.capabilities.prompt));
     interactions.setSession(session ?? null, responseReady);
     sessionTools.setSession(session ?? null, responseReady);
-    modelCatalog.setSession(session ?? null, responseReady);
     state.canSend = Boolean(ready && !changingModel && session?.capabilities.prompt && (ui.message.value.trim() || target && images.has(target)) && images.canSend && input.valid && ui.message.value.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
     const model = safe(currentModelName(session));
     setView("usage", reconcile(session?.usage ?? null));
@@ -436,16 +446,16 @@ export function startApplication(): ApplicationActions {
   }
 
   function machineLabel(id: string) {
-    const hostname = state.inventory.machineById.get(id)?.hostname;
-    return aliases.name({ kind: "machine", machineId: id }) || hostname || `Machine ${shortMachineId(id)}`;
+    const machine = state.inventory.machineById.get(id);
+    return machine?.alias || machine?.hostname || `Machine ${shortMachineId(id)}`;
   }
 
   function renderSessions() {
-    renderRegistry({ state, ui, safe, machineLabel, shortMachineId, hasImages: session => images.has(session), sort: favorites.sort });
+    registry.render({ state, ui, safe, machineLabel, shortMachineId, hasImages: session => images.has(session), sort: favorites.sort });
   }
 
   function browseMachine(id: string) {
-    if (!state.inventory.machines.includes(id)) {
+    if (!state.inventory.machineById.has(id)) {
       notify("That machine is no longer listed.");
       return;
     }
@@ -505,10 +515,11 @@ export function startApplication(): ApplicationActions {
       pid: session?.pid ? `PID ${session.pid}` : "PID unavailable",
       capability: session?.capabilities.prompt ? "Messages and interruption" : "Read-only observation",
       generation: state.selection.generation, status: status.label, sdk: session?.adapter === "extension",
+      statusState: sessionIndicator({ status: status.label, statusTone: status.tone }).state,
     });
     let message = "";
     if (!session) message = "This session is no longer listed. Choose an available session; no instruction will be redirected automatically.";
-    else if (!session.capabilities.read) message = "Process discovery only. Load the abr extension to read the conversation and send instructions.";
+    else if (!session.capabilities.read) message = "Load the abr extension in this session to read its conversation and send messages.";
     notice("session-notice", message);
     if (session && !session.capabilities.read) ui["history-empty"].textContent = "No conversation available for this source.";
     controls();
@@ -554,30 +565,8 @@ export function startApplication(): ApplicationActions {
     setSidebar(false);
     ui.events.focus({ preventScroll: true });
     layout.resizeComposer();
-    primeConversation(session);
-    requestSync({ events: true, commands: true });
-  }
-
-  function primeConversation(session: NonNullable<ReturnType<typeof currentSession>>) {
-    if (timeline.booted || !session.capabilities.read || state.sending) return;
-    const version = timeline.version, epoch = state.epoch;
-    const signal = timeline.contextController.signal;
-    const release = timeline.publication.hold();
-    void (async () => {
-      try {
-        await timeline.sync(session);
-        if (epoch === state.epoch && version === timeline.version && timeline.outbox.awaitingNative(session)) {
-          await refreshCommands(epoch, signal);
-        }
-      } catch (error) {
-        if (epoch !== state.epoch || version !== timeline.version || signal.aborted) return;
-        if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
-        else if (!timeline.handleSourceError(error)) notice("action-error", failureMessage(error));
-      } finally {
-        release();
-        if (epoch === state.epoch && version === timeline.version && !signal.aborted) requestSync({ events: true, commands: true });
-      }
-    })();
+    if (restored) return;
+    requestSync({ events: true, commands: true }, 0);
   }
 
   function refreshBinding() {
@@ -601,12 +590,11 @@ export function startApplication(): ApplicationActions {
 
   async function runSync(epoch: number, signal: AbortSignal) {
     const refreshInventory = state.forceSessions || state.authenticating;
-    const refreshEvents = state.syncEvents || refreshInventory;
     const refreshPending = state.syncCommands;
-    state.forceSessions = state.syncEvents = state.syncCommands = false;
+    state.forceSessions = state.syncCommands = false;
     try {
       if (refreshInventory) {
-        const data = await requestInventory(epoch, signal);
+        const data = await inventoryRequest.read(epoch, signal);
         if (epoch !== state.epoch || signal.aborted) return;
         if (!object(data) || !Array.isArray(data.sessions) || !data.sessions.every(validSession) ||
             new Set(data.sessions.map((session) => session.id)).size !== data.sessions.length ||
@@ -641,28 +629,14 @@ export function startApplication(): ApplicationActions {
       pwa.flushNavigation();
       setView("signedIn", true);
       renderAuth();
-      const selected = currentSession();
-      const reconcileDelivery = timeline.visible && timeline.outbox.awaitingNative(selected ?? null);
-      const release = reconcileDelivery ? timeline.publication.hold() : () => {};
-      try {
-        if (selected && refreshEvents && (timeline.visible || reconcileDelivery)) {
-          try { await timeline.sync(selected, signal); }
-          catch (error) { if (!timeline.handleSourceError(error)) throw error; }
-        }
-        if (epoch !== state.epoch || signal.aborted) return;
-        if (refreshPending || reconcileDelivery) await refreshCommands(epoch, signal);
-      } finally { release(); }
-      if (timeline.moreSync && timeline.visible) { state.syncQueued = true; state.syncEvents = true; }
-      if (refreshEvents && !state.syncEvents && !state.forceSessions && !timeline.busy && !timeline.sourcePending &&
-          (!selected || timeline.session?.id === selected.id && timeline.session.generation === selected.generation)) {
-        timeline.setSyncPending(false);
-      }
+      if (refreshInventory) historyReader.request();
+      if (refreshPending) await refreshCommands(epoch, signal);
       if (epoch !== state.epoch || signal.aborted) return;
       await pageState?.afterSync();
       markCurrentResponseRead();
       if (state.page === "sessions" && state.viewVisible) void interactions.sync(signal);
       if (epoch !== state.epoch || signal.aborted) return;
-      connection("Connected", "good");
+      connection("Connected");
       controls();
       if (refreshInventory) panels.invalidate({ sessions: true });
     } catch (error) {
@@ -671,9 +645,8 @@ export function startApplication(): ApplicationActions {
       state.online = false;
       completions.tracker.clear();
       state.forceSessions ||= refreshInventory;
-      state.syncEvents ||= refreshEvents;
       state.syncCommands ||= refreshPending;
-      connection(`Reconnecting: ${failureMessage(error)}`, "bad");
+      connection(`Reconnecting: ${failureMessage(error)}`);
       if (state.authenticating) notice("auth-error", `${failureMessage(error)} Retrying your saved session.`);
       controls();
     }
@@ -682,11 +655,15 @@ export function startApplication(): ApplicationActions {
   function requestSync(change: SyncChange = {}, delay = 40) {
     if (!state.authenticated) return;
     state.forceSessions ||= change.sessions === true;
-    state.syncEvents ||= change.events === true;
-    state.syncCommands ||= change.commands === true;
-    if (state.syncEvents || state.forceSessions) timeline.setSyncPending(true);
+    if (change.events || change.sessions) historyReader.request(delay);
+    state.syncCommands ||= change.commands === true || change.events === true && timeline.outbox.awaitingNative(currentSession() ?? null);
+    if (change.events && !state.forceSessions && !state.syncCommands && state.online) return;
     state.syncQueued = true;
-    if (state.syncPromise || state.sending || state.timer) return;
+    if (state.syncPromise || state.sending) return;
+    if (state.timer) {
+      if (delay !== 0) return;
+      clearTimeout(state.timer);
+    }
     state.timer = setTimeout(() => {
       state.timer = null;
       state.syncQueued = false;
@@ -696,14 +673,16 @@ export function startApplication(): ApplicationActions {
       state.syncPromise = promise;
       void promise.finally(() => {
         if (state.syncPromise === promise) { state.syncPromise = null; state.syncController = null; }
-        if (state.authenticated && !state.sending && (state.syncQueued || !state.online)) requestSync({}, state.online ? 40 : RETRY_MS);
+        if (state.authenticated && !state.sending && (state.syncQueued || !state.online)) requestSync({}, state.online ? timeline.syncDelay : RETRY_MS);
       });
     }, delay);
   }
 
   function disconnect(message = "", preservePage = false) {
+    registry.clear();
+    inventoryRequest.clear();
+    historyReader.clear();
     panels.clear();
-    modelCatalog.clear();
     pageState?.deactivate(preservePage);
     pwa.deactivate(preservePage); completions.clear();
     state.completionNotices = [];
@@ -747,9 +726,10 @@ export function startApplication(): ApplicationActions {
     inspectorId = null;
     state.visibleMachines = SESSION_PAGE_SIZE;
     timeline.clear();
-    render.clearAvatars();
+    avatars.clear();
+    render.clearMarkdown();
     setPage("sessions", false);
-    state.syncEvents = state.syncCommands = false;
+    state.syncCommands = false;
     state.forceSessions = true;
     layout.close();
     ui.token.value = "";
@@ -767,15 +747,20 @@ export function startApplication(): ApplicationActions {
     notice("auth-error", message);
     notice("action-error");
     notice("signout-notice");
-    connection(message ? "Access required" : "Signed out", message ? "warn" : "");
+    connection(message ? "Access required" : "Signed out");
     ui.token.focus();
   }
 
+  createEffect(on(() => sessionToolsView.singlePanel && Boolean(view.sessionPanel), (hidden, wasHidden) => {
+    if (hidden === wasHidden) return;
+    updateReaders();
+    if (conversationVisible()) { markCurrentResponseRead(); historyReader.request(); }
+  }, { defer: true }));
   const { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, manualRefresh, requestSync,
-    setPage, setSidebar, showSessions, selectSession,
-    openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession,
+    setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession,
+    onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
   });
   onDialogClose("inspector-dialog", () => {
@@ -789,7 +774,7 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { panels, images, sessionTools, notify, refreshModels: () => modelCatalog.refresh(), pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+  return { panels, images, sessionTools, notify, pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
     aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),

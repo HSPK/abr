@@ -1,6 +1,7 @@
 import { messageContent } from "./message-content.mjs";
 import { messageImages } from "./message-images.mjs";
 import { normalizeCitations } from "./citations.mjs";
+import { textSnapshot } from "./tool-details.mjs";
 
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value, limit) => typeof value === "string" && value.trim() && value.length <= limit;
@@ -30,26 +31,6 @@ export function metadata(data, fields, secrets = []) {
     else if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) result[field] = value;
   }
   return result;
-}
-
-export function textSnapshot(value, secrets = [], limit = 65536) {
-  let lookahead = 512;
-  for (const secret of secrets) lookahead = Math.max(lookahead, secret.length);
-  const source = value.slice(0, limit + lookahead);
-  let clean = source;
-  // Redact before clipping; splitting long messages into tool-sized chunks can expose split secrets.
-  for (const secret of secrets) clean = clean.split(secret).join("[redacted]");
-  clean = clean
-    .replace(/\b(Bearer|Basic)[ \t]+[^\s"'<>;,]+/gi, "$1 [redacted]")
-    .replace(/-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?(?:-----END(?: [A-Z0-9]+)* PRIVATE KEY-----|$)/g, "[redacted private key]")
-    .replace(/\b((?:[a-z][\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key))\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi, "$1=[redacted]");
-  let text = clean.slice(0, limit);
-  if (/[\uD800-\uDBFF]$/.test(text) && /^[\uDC00-\uDFFF]/.test(clean.slice(limit))) text = text.slice(0, -1);
-  return {
-    text,
-    truncated: value.length > source.length || clean.length > text.length,
-    redacted: clean !== source,
-  };
 }
 
 // Both the live producer and native reader use this allowlist; only the reader requests bodies.

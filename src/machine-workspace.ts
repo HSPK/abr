@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { arch, hostname, platform, uptime, userInfo } from "node:os";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { workspaceQuerySchema, type WorkspaceQuery, type WorkspaceReply } from "./machine-workspace-protocol.js";
 import { MachineFiles } from "./machine-files.js";
 import { MachineFileSearch } from "./machine-file-search.js";
@@ -84,6 +84,10 @@ export class MachineWorkspace {
     if (operation === "session-recents") {
       if (!this.launcher) throw new HttpError(409, "Saved sessions are unavailable on this daemon.");
       return this.launcher.recentSessions(this.root);
+    }
+    if (operation === "session-launch-info") {
+      if (!this.launcher) throw new HttpError(409, "Session launch details are unavailable on this daemon.");
+      return this.launcher.launchInfo(query.nativeSessionId);
     }
     if (operation === "session-launch-settings") {
       if (!this.launcher) throw new HttpError(409, "Session creation is unavailable on this daemon.");

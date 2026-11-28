@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import WebSocket from "ws";
 import { MachineWorkspace } from "../machine-workspace.js";
+import { MachineFileSearch } from "../machine-file-search.js";
 import { startDaemon } from "../daemon.js";
 import { startServer } from "../server.js";
 import type { WorkspaceQuery, WorkspaceReply } from "../machine-workspace-protocol.js";
@@ -60,9 +61,25 @@ test("machine workspace reports staged and unstaged Git line ranges", async cont
   assert.deepEqual(reply.lines, [
     { start: 1, end: 1, status: "modified" },
     { start: 2, end: 2, status: "deleted" },
-    { start: 4, end: 4, status: "added" },
-    { start: 5, end: 5, status: "added" },
+    { start: 4, end: 5, status: "added" },
   ]);
+});
+
+test("machine workspace keeps large Git changes as compact line ranges", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-git-compact-"));
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => { workspace.close(); await rm(root, { recursive: true, force: true }); });
+  await exec("git", ["init", "-q", root]);
+  await exec("git", ["-C", root, "config", "user.email", "abr@example.invalid"]);
+  await exec("git", ["-C", root, "config", "user.name", "abr test"]);
+  const path = join(root, "tracked.txt"), count = 20000;
+  await writeFile(path, "before\n".repeat(count));
+  await exec("git", ["-C", root, "add", "tracked.txt"]);
+  await exec("git", ["-C", root, "commit", "-qm", "initial"]);
+  await writeFile(path, "after\n".repeat(count));
+  const reply = await workspace.run({ operation: "git-lines", cwd: root, path });
+  assert.ok(reply.operation === "git-lines");
+  assert.deepEqual(reply.lines, [{ start: 1, end: count, status: "modified" }]);
 });
 
 test("machine browsing is read-only and bounded but not restricted to its default directory", async context => {
@@ -198,6 +215,13 @@ test("file sorting and filtering cover the whole directory before stable paginat
   if (sizes.operation !== "directory") assert.fail("Expected directory");
   assert.equal(sizes.entries[0]?.name, "file-205.txt");
   assert.ok(sizes.entries.every((entry, index) => !index || entry.size! >= sizes.entries[index - 1]!.size!));
+  const descending = await workspace.run({ operation: "directory", offset: 0, sort: "name", order: "desc" });
+  assert.ok(descending.operation === "directory");
+  assert.equal(descending.entries[0]?.name, "file-205.txt");
+  const restored = await workspace.run({ operation: "directory", offset: 200, revision: first.revision });
+  assert.ok(restored.operation === "directory");
+  assert.deepEqual(restored.entries, next.entries);
+  assert.equal(first.entries[0]?.name, "file-1.txt", "later sorts must not reorder returned pages");
   const filtered = await workspace.run({ operation: "directory", offset: 0, q: "FILE-20" });
   if (filtered.operation !== "directory") assert.fail("Expected directory");
   assert.equal(filtered.total, 7);
@@ -206,6 +230,52 @@ test("file sorting and filtering cover the whole directory before stable paginat
   assert.equal(hidden.total, 1);
   await workspace.run({ operation: "directory", offset: 0, refresh: true });
   await assert.rejects(workspace.run({ operation: "directory", offset: 200, revision: first.revision }), /listing changed/);
+});
+
+test("file search keeps one owner through cancellation, receipt eviction and shutdown", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-search-owner-"));
+  const query = { operation: "search" as const, id: randomUUID(), query: "needle" };
+  let release!: (path: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const search = new MachineFileSearch(() => pending);
+  context.after(async () => { search.close(); await rm(root, { recursive: true, force: true }); });
+  const running = search.run(query);
+  await assert.rejects(search.run({ ...query, id: randomUUID() }), /Another file search/);
+  for (let index = 0; index < 4100; index++) search.cancel(randomUUID());
+  await assert.rejects(search.run(query), /already used/);
+  search.cancel(query.id);
+  release(root);
+  assert.equal((await running).cancelled, true);
+  const cancelled = randomUUID();
+  search.cancel(cancelled);
+  assert.equal((await search.run({ ...query, id: cancelled })).cancelled, true);
+  const closing = search.run({ ...query, id: randomUUID() });
+  search.close();
+  assert.equal((await closing).cancelled, true);
+  await assert.rejects(search.run({ ...query, id: randomUUID() }), /stopping/);
+});
+
+test("file search releases failed owners and preserves bounded UTF-8 results", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-search-output-"));
+  const search = new MachineFileSearch(async path => path ?? root);
+  context.after(async () => { search.close(); await rm(root, { recursive: true, force: true }); });
+  const query = { operation: "search" as const, id: randomUUID(), query: "needle" };
+  await assert.rejects(search.run({ ...query, path: join(root, "missing") }), /ENOENT/);
+  await writeFile(join(root, "unicode.txt"), "\u4e2d\u6587 needle \u00e9\n".repeat(240));
+  const result = await search.run({ ...query, id: randomUUID() });
+  assert.equal(result.cancelled, false);
+  assert.equal(result.truncated, true);
+  assert.equal(result.matches.length, 200);
+  assert.deepEqual(result.matches[0], {
+    path: join(root, "unicode.txt"), line: 1, column: 4, preview: "\u4e2d\u6587 needle \u00e9", matchStart: 3, matchEnd: 9,
+  });
+  await writeFile(join(root, "unicode.txt"), `${"x".repeat(140000)}needle\nneedle after oversized record\n`);
+  const next = await search.run({ ...query, id: randomUUID() });
+  assert.equal(next.truncated, false);
+  assert.match(next.notice!, /Very long matching lines/);
+  assert.equal(next.matches.length, 1);
+  assert.equal(next.matches[0]?.line, 2);
+  assert.equal(next.matches[0]?.preview, "needle after oversized record");
 });
 
 test("authenticated machine requests route to the owning daemon, not Copilot sessions", async context => {
@@ -220,6 +290,7 @@ test("authenticated machine requests route to the owning daemon, not Copilot ses
     workspaceRoot: root, upstream: { url, token } });
   context.after(async () => { await daemon.close(); await server.close(); await rm(root, { recursive: true, force: true }); });
   for (let count = 0; count < 100 && !server.store.machines().some(machine => machine.connected); count++) await delay(20);
+  context.mock.method(server.store, "machines", () => assert.fail("Single-machine requests must not enumerate the inventory"));
   const endpoint = `${url}/api/machines/${machineId}/workspace`;
   const unauthorized = await fetch(endpoint, { method: "POST", headers: { origin: url }, body: JSON.stringify({ operation: "info" }) });
   assert.equal(unauthorized.status, 401);
@@ -231,6 +302,12 @@ test("authenticated machine requests route to the owning daemon, not Copilot ses
   const info = await request({ operation: "info" });
   assert.equal(info.operation, "info");
   if (info.operation === "info") assert.equal(info.root, root);
+  const nativeSessionId = randomUUID();
+  assert.deepEqual(await request({ operation: "session-launch-info", nativeSessionId }), { operation: "session-launch-info", nativeSessionId, launch: null });
+  const missing = await fetch(`${url}/api/machines/${machineId}-missing/workspace`, { method: "POST",
+    headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ operation: "info" }) });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json() as { error: string }).error, "Machine not found");
   assert.equal((await request({ operation: "directory", offset: 0 })).operation, "directory");
   assert.equal(server.store.sessions().length, 0);
   const missingSource = await fetch(endpoint, { method: "POST",
@@ -310,6 +387,12 @@ test("legacy workspace declarations never receive unsupported requests or lose t
   });
   assert.equal(fork.status, 409);
   assert.match((await fork.json() as { error: string }).error, /Update the owning daemon/);
+  const launchInfo = await fetch(`${origin}/api/machines/${machineId}/workspace`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ operation: "session-launch-info", nativeSessionId: randomUUID() }),
+  });
+  assert.equal(launchInfo.status, 409);
+  assert.match((await launchInfo.json() as { error: string }).error, /Update the owning daemon/);
   assert.equal(messages.some(message => message.type === "machine-workspace-request"), false);
   assert.equal(socket.readyState, WebSocket.OPEN);
 });

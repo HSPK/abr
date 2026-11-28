@@ -31,6 +31,72 @@ test("source preview highlights TypeScript syntax", async ({ page }) => {
   await page.keyboard.up("Shift");
   await expect(page.locator(".cm-selectionBackground")).toBeVisible();
 });
+
+test("same-file refresh keeps rendered content and display mode during a read and failure", async ({ page }) => {
+  await login(page);
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("File source", { exact: true });
+  await expect(source).toContainText("Preview guide");
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/workspace", async route => {
+    if (!["file-document", "file-lines"].includes(route.request().postDataJSON().operation)) return route.continue();
+    await held;
+    await route.fulfill({ status: 503, json: { error: "Read temporarily unavailable" } });
+  });
+  try {
+    const refresh = page.getByRole("button", { name: "Reload file", exact: true });
+    await refresh.click();
+    await expect(refresh).toHaveAttribute("aria-busy", "true");
+    await expect(source).toContainText("Preview guide");
+    release();
+    await expect(refresh).toHaveAttribute("aria-busy", "false");
+    await expect(source).toContainText("Preview guide");
+    await expect(page.getByRole("button", { name: "Source", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".machine-files").getByRole("alert")).toBeVisible();
+  } finally { release(); }
+});
+for (const width of [1440, 390]) test(`Git gutter renders compact million-line changes inside a bounded preview at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const root = "/workspace/services/payments-api", path = `${root}/range.ts`;
+  const content = Array.from({ length: 8 }, (_, index) => `const value${index} = ${index};`).join("\n") + "\n";
+  let commands = 0;
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/commands") commands++; });
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture",
+      entries: [{ path, status: "M", staged: true, unstaged: false, untracked: false, conflicted: false }] } });
+    if (query.operation === "directory" && query.path === root) return route.fulfill({ json: {
+      operation: "directory", root, path: root, parent: dirname(root), revision: "compact-git-fixture", sort: "name", order: "asc",
+      total: 1, offset: 0, nextOffset: null, entries: [{ name: "range.ts", path, kind: "file", size: content.length, modified: null }],
+    } });
+    if (query.operation === "file-document" && query.path === path) return route.fulfill({ json: {
+      operation: "file-document", path, content, size: 20000000, truncated: true, binary: false,
+    } });
+    if (query.operation === "git-lines") return route.fulfill({ json: { operation: "git-lines", path, lines: [
+      { start: 1, end: 1, status: "deleted" }, { start: 2, end: 3, status: "modified" }, { start: 4, end: 1000000, status: "added" },
+    ] } });
+    return route.continue();
+  });
+  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  if (width === 1440) await page.getByRole("button", { name: "Session tools", exact: true }).click();
+  await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  await expect(page.locator('[role="menu"][aria-label="Session panels"]')).toHaveCount(0);
+  if (width === 1440) await page.getByRole("separator", { name: "Resize session tools", exact: true }).press("End");
+  await page.locator(".session-change-row").filter({ hasText: "range.ts" }).click();
+  await expect(page.locator(".cm-git-deleted")).toHaveCount(1);
+  await expect(page.locator(".cm-git-modified")).toHaveCount(2);
+  await expect(page.locator(".cm-git-added")).toHaveCount(6);
+  await expect(page.getByRole("textbox", { name: "File source" })).toHaveAttribute("aria-readonly", "true");
+  await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+  expect(commands).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("compact-git-gutter.png"), animations: "disabled" });
+});
 for (const width of [1440, 390]) test(`file browsing and search can leave Home and return at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);

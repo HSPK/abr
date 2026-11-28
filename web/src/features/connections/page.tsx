@@ -61,10 +61,11 @@ function ConnectionPanel(props: {
     : state().accounts?.status === "no_user" ? "No selectable user account. Sign in with your Teams account." : "");
   return <>
     <div class="connections-sidebar-shell">
-      <InventorySidebar id="connection-list-panel" class="connections-sidebar" aria-label="Connection browser">
+      <InventorySidebar id="connection-list-panel" class="connections-sidebar" aria-label="Connection browser" loading={state().loading}>
         <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}
           value={search()} onInput={event => setSearch(event.currentTarget.value)}>
           <Button class="button icon-button" aria-label="Reload connections" title="Reload connections" disabled={state().loading}
+            aria-busy={state().loading}
             onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
         </InventoryToolbar>
         <div class="registry-scroll">
@@ -84,7 +85,6 @@ function ConnectionPanel(props: {
               {accounts().length ? "No matching connections" : "No connections"}
             </p></Show>
           </section>
-          <Show when={state().loading}><p class="field-help" role="status">Loading connections…</p></Show>
           <Show when={state().error}><p class="connection-error" role="alert">{state().error}</p></Show>
           <Show when={accountNote()}><p class="field-help" role="status">{accountNote()}</p></Show>
         </div>

@@ -38,8 +38,8 @@ function BoardWorkspace(props: { actions: () => ApplicationActions }) {
         setView("boards", "workspace", "tabs", reconcile(next.tabs));
         setView("boards", "workspace", "activeId", next.activeId); persist();
       }}
-      renameTab={name => { setView("boards", "workspace", "tabs", tab => tab.id === workspace().activeId, "name", name); persist(); }}
-      removeTab={() => { setView("boards", "workspace", reconcile(removeBoardTab(workspace(), workspace().activeId))); persist(); }}
+      renameTab={(id, name) => { setView("boards", "workspace", "tabs", tab => tab.id === id, "name", name); persist(); }}
+      removeTab={id => { setView("boards", "workspace", reconcile(removeBoardTab(workspace(), id))); persist(); }}
       reset={() => { setView("boards", "workspace", "tabs", tab => tab.id === workspace().activeId, "preferences", reconcile(boardTabPreferences(active().type))); persist(); }}
       collapse={value => change({ collapsed: value, cards: active().preferences.cards.map(([id, card]) => [id, { ...card, collapsed: value }]),
         ...(!value ? { projectsCollapsed: false, expandedProjects: [], collapsedGroups: [] } : {}) })} />
@@ -72,11 +72,15 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
       collapsedGroups: preferences().collapsedGroups.filter(key => key !== id) });
   };
   createEffect(() => setGroups(reconcile(boardSections(view.boards.sessions, preferences()), { key: "id" })));
-  const laneFor = (id: string) => groups.flatMap(group => group.lanes).find(lane => lane.sessions.some(session => session.id === id));
-  const canDrop = (target: string) => dragging && dragging !== target && manual() &&
-    Boolean(laneFor(dragging)) && laneFor(dragging)?.id === laneFor(target)?.id;
+  const lanes = createMemo(() => {
+    const result = new Map<string, string>();
+    for (const group of groups) for (const lane of group.lanes) for (const session of lane.sessions) result.set(session.id, lane.id);
+    return result;
+  });
+  const sameLane = (source: string, target: string) => lanes().has(source) && lanes().get(source) === lanes().get(target);
+  const canDrop = (target: string) => dragging && dragging !== target && manual() && sameLane(dragging, target);
   function reorder(source: string, target: string, after = false) {
-    if (!manual() || !laneFor(source) || laneFor(source)?.id !== laneFor(target)?.id) return;
+    if (!manual() || !sameLane(source, target)) return;
     change({ order: moveBoardCard(preferences().order, view.boards.sessions.map(session => session.id), source, target, after) });
     setAnnouncement(`Moved ${view.boards.sessions.find(session => session.id === source)?.title ?? "session"} ${after ? "after" : "before"} ${view.boards.sessions.find(session => session.id === target)?.title ?? "session"}.`);
   }
