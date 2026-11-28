@@ -25,6 +25,7 @@
 .button > .ui-icon { transition: transform var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out); }
 .button:active:not(:disabled, .workspace-tab, .inventory-row, .project-toggle) > .ui-icon { scale: .94; }
 .button[aria-busy="true"] .icon-refresh { animation: refresh-turn .9s linear infinite; }
+@keyframes refresh-turn { to { transform: rotate(360deg); } }
 .button[aria-busy="true"] { cursor: progress; }
 @media (hover: hover) and (pointer: fine) {
   .project-toggle:hover { background: transparent; color: var(--text); }

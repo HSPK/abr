@@ -33,7 +33,6 @@ export interface UIElements {
   "machine-status-filter": HTMLButtonElement;
   connect: HTMLButtonElement;
   disconnect: HTMLButtonElement;
-  refresh: HTMLButtonElement;
   interrupt: HTMLButtonElement;
   "notifications-tab": HTMLButtonElement;
   "sessions-tab": HTMLButtonElement;

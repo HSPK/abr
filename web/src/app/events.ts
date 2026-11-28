@@ -22,7 +22,6 @@ interface EventContext {
   setMachineStatus: (status: string | undefined) => void;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
-  manualRefresh: (change: SyncChange) => void;
   requestSync: (change?: SyncChange, delay?: number) => void;
   setPage: (page: Page, focus?: boolean) => void;
   setSidebar: (open: boolean) => void;
@@ -38,7 +37,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
   function suspend() {
@@ -72,8 +71,6 @@ export function bindEvents(context: EventContext) {
   });
   ui.disconnect.addEventListener("click", () => void signOut());
   ui["signout-retry"].addEventListener("click", () => void signOut());
-  ui.refresh.addEventListener("click", () => manualRefresh(state.page === "sessions"
-    ? { sessions: true, events: true, commands: true } : { sessions: true }));
   for (const id of ["history-source-retry", "history-status-retry"]) ui[id].addEventListener("click", () => {
     timeline.retrySource();
     requestSync({ events: true }, 0);

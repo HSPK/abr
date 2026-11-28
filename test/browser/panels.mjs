@@ -23,6 +23,11 @@ export async function openWorkspaceControls(page) {
   if (await page.locator("#settings-page").isHidden()) await page.locator("#workspace-menu-toggle").click();
 }
 
+export async function refreshWorkspace(page) {
+  await page.locator("#workspace-menu-toggle").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
+}
+
 export async function chooseSessionFilter(page, kind, value) {
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   if (await page.locator("#registry-options").isHidden()) await page.locator("#filter-toggle").click();
