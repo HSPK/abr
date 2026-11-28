@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
+import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
 import type { HistoryQuery } from "./history-source.js";
 import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./interaction-protocol.js";
 import { workspaceRequestSchema, workspaceResultSchema } from "./machine-workspace-protocol.js";
@@ -165,24 +166,6 @@ export const toolDetailsSchema = z.object({
   detailsRedacted: z.boolean().optional(),
   recovered: z.boolean().optional(),
 });
-export const toolDetailRequestSchema = z.object({
-  type: z.literal("tool-detail-request"),
-  requestId: z.string().uuid(),
-  sessionId: z.string().min(1).max(512),
-  generation: z.string().min(1).max(128),
-  toolCallId: z.string().min(1).max(256),
-  agentId: z.string().max(256).optional(),
-});
-export const toolDetailResultSchema = z.object({
-  type: z.literal("tool-detail-result"),
-  requestId: z.string().uuid(),
-  sessionId: z.string().min(1).max(512),
-  generation: z.string().min(1).max(128),
-  toolCallId: z.string().min(1).max(256),
-  status: z.enum(["found", "missing", "unavailable"]),
-  details: toolDetailsSchema.optional(),
-  error: z.string().max(1024).optional(),
-});
 export const terminalContentSchema = z.object({
   sessionId: z.string().min(1).max(512),
   generation: z.string().min(1).max(128),
@@ -251,7 +234,8 @@ export const historyQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("event"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
     sequence: sequenceSchema.min(1).optional() }).strict(),
   z.object({ operation: z.literal("image"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
-    sequence: sequenceSchema.min(1), index: z.number().int().min(0).max(15), before: sequenceSchema.optional() }).strict(),
+    sequence: sequenceSchema.min(1), index: z.number().int().min(0).max(15), before: sequenceSchema.optional(),
+    offset: sequenceSchema.max(MAX_HISTORY_IMAGE_TOTAL_BYTES - 1).optional() }).strict(),
   z.object({
     operation: z.literal("tool-details"), historyEpoch: epochSchema.optional(),
     toolCallId: z.string().min(1).max(256), agentId: z.string().min(1).max(256).optional(),
@@ -297,6 +281,7 @@ export const wireSchema = z.discriminatedUnion("type", [
     fileTools: z.literal(true).optional(),
     backgroundSessions: z.literal(true).optional(),
     forkSessions: z.literal(true).optional(),
+    sessionLaunchInfo: z.literal(true).optional(),
     terminalStream: z.literal(true).optional(),
     receiptAcknowledgements: z.literal(true).optional(),
   }),
@@ -308,8 +293,6 @@ export const wireSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("result-ack"), commandIds: z.array(z.string().uuid()).max(32) }),
   z.object({ type: z.literal("heartbeat") }),
   z.object({ type: z.literal("error"), error: z.string() }),
-  toolDetailRequestSchema,
-  toolDetailResultSchema,
   terminalReadRequestSchema,
   terminalReadResultSchema,
   historyReadRequestSchema,
@@ -334,21 +317,11 @@ export type InputMode = z.infer<typeof inputModeSchema>;
 export type CommandResult = z.infer<typeof resultSchema>;
 export type WireMessage = z.infer<typeof wireSchema>;
 export type ToolDetails = z.infer<typeof toolDetailsSchema>;
-export type ToolDetailRequest = z.infer<typeof toolDetailRequestSchema>;
-export type ToolDetailResult = z.infer<typeof toolDetailResultSchema>;
 export type TerminalContent = z.infer<typeof terminalContentSchema>;
 export type TerminalReadRequest = z.infer<typeof terminalReadRequestSchema>;
 export type TerminalReadResult = z.infer<typeof terminalReadResultSchema>;
 export type HistoryReadRequest = z.infer<typeof historyReadRequestSchema>;
 export type HistoryReadResult = z.infer<typeof historyReadResultSchema>;
-
-export interface TerminalAdapter {
-  readonly name: "tmux" | "herdr" | "process";
-  discover(): Promise<Session[]>;
-  read(session: Session): Promise<string>;
-  send(session: Session, text: string): Promise<void>;
-  interrupt(session: Session): Promise<void>;
-}
 
 export function sessionKey(machineId: string, adapter: string, nativeId: string): string {
   return `${machineId}:${adapter}:${nativeId}`;

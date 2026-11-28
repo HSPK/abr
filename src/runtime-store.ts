@@ -4,7 +4,7 @@ import type { BrowserSession, StoreChange } from "./store.js";
 import type { ConnectionDelivery } from "./connection-delivery.js";
 import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
-import { favoriteKey, favoriteTargetSchema, type FavoriteTarget } from "./favorites.js";
+import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } from "./favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "./inventory-aliases.js";
 
 export class RuntimeStore {
@@ -16,6 +16,7 @@ export class RuntimeStore {
   private readonly aliasCache = new Map<string, InventoryAlias>();
   private favoriteRevision = 0;
   private readonly contacts = new Map<string, number>();
+  private readonly sessionContacts = new Map<string, number>();
   private readonly sizes = new Map<string, number>();
   private readonly listeners = new Set<(change: StoreChange) => void>();
   private cacheBytes = 0;
@@ -41,29 +42,36 @@ export class RuntimeStore {
     const size = Buffer.byteLength(JSON.stringify(value)) + 128;
     if (this.cacheBytes + this.reservedBytes - (this.sizes.get(key) ?? 0) + size + extraBytes > MAX_REALTIME_BYTES ||
         this.sizes.size + this.reservedRows + extraRows + (this.sizes.has(key) ? 0 : 1) > 16384) throw new PersistenceError("Realtime metadata cache is full.");
+    return size;
   }
   private reserveCache(key: string, value: unknown) {
-    const bytes = Buffer.byteLength(JSON.stringify(value)) + 128;
     // Earlier queued mutations may remove or shrink the currently cached row.
-    this.checkCache(key, value, this.sizes.get(key) ?? 0, this.sizes.has(key) ? 1 : 0);
+    const bytes = this.checkCache(key, value, this.sizes.get(key) ?? 0, this.sizes.has(key) ? 1 : 0);
     this.reservedBytes += bytes; this.reservedRows++;
     return () => { this.reservedBytes -= bytes; this.reservedRows--; };
   }
-  private cache<T>(map: Map<string, T>, prefix: string, id: string, value: T) {
-    const key = prefix + id, size = Buffer.byteLength(JSON.stringify(value)) + 128;
+  private cache<T>(map: Map<string, T>, prefix: string, id: string, value: T, size = Buffer.byteLength(JSON.stringify(value)) + 128) {
+    const key = prefix + id;
     this.cacheBytes += size - (this.sizes.get(key) ?? 0); this.sizes.set(key, size); map.set(id, value);
   }
-  private deleteBrowser(hash: string) {
-    this.cacheBytes -= this.sizes.get("b:" + hash) ?? 0; this.sizes.delete("b:" + hash); this.browserCache.delete(hash);
+  private deleteCache<T>(map: Map<string, T>, prefix: string, id: string) {
+    this.cacheBytes -= this.sizes.get(prefix + id) ?? 0; this.sizes.delete(prefix + id); map.delete(id);
   }
   onChange(listener: (change: StoreChange) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private changed(change: StoreChange) {
     for (const listener of this.listeners) try { listener(change); } catch { console.error("[abr-store] change listener failed"); }
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
-  notifyHistory(sessionId: string) { this.notifyHistoryChanged(sessionId); }
   getSession(id: string) { const value = this.sessionCache.get(id); return value ? structuredClone(value) : undefined; }
-  sessions() { return [...this.sessionCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => structuredClone(value)); }
+  sessions() { return structuredClone([...this.sessionCache.values()].sort((a, b) => a.id.localeCompare(b.id))); }
+  hasMachine(id: string) { return this.machineCache.has(id); }
+  hasProject(machineId: string, cwd: string): boolean {
+    const key = projectKey(machineId, cwd);
+    for (const session of this.sessionCache.values()) {
+      if (session.machineId === machineId && session.adapter === "extension" && projectKey(machineId, session.cwd) === key) return true;
+    }
+    return false;
+  }
   machines() { return [...this.machineCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => ({ ...value })); }
   annotations() { return structuredClone(Object.fromEntries(this.annotationCache)); }
   aliases() { return structuredClone([...this.aliasCache].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)); }
@@ -82,10 +90,7 @@ export class RuntimeStore {
     const settled = starred ? this.reserveCache("f:" + key, parsed) : undefined;
     return this.persistence.call("setFavorite", [parsed, starred], result => {
       if (result.starred) this.cache(this.favoriteCache, "f:", key, result.target);
-      else {
-        this.cacheBytes -= this.sizes.get("f:" + key) ?? 0;
-        this.sizes.delete("f:" + key); this.favoriteCache.delete(key);
-      }
+      else this.deleteCache(this.favoriteCache, "f:", key);
       const changed = result.revision !== this.favoriteRevision;
       this.favoriteRevision = result.revision;
       if (changed) this.changed({ type: "sessions" });
@@ -94,11 +99,16 @@ export class RuntimeStore {
   putSession(session: Session) {
     const value = sessionSchema.parse(session), previous = this.sessionCache.get(value.id);
     const machine = this.machineCache.has(value.machineId) ? undefined : { id: value.machineId, connected: false };
-    this.checkCache("s:" + value.id, value, machine ? Buffer.byteLength(JSON.stringify(machine)) + 128 : 0, machine ? 1 : 0);
+    const machineBytes = machine ? Buffer.byteLength(JSON.stringify(machine)) + 128 : 0;
+    const size = this.checkCache("s:" + value.id, value, machineBytes, machine ? 1 : 0);
     const changed = !isDeepStrictEqual({ ...previous, updatedAt: undefined }, { ...value, updatedAt: undefined });
-    this.persistence.observe("s:" + value.id, { kind: "session", value }, () => this.changed({ type: "sessions" }), changed);
-    this.cache(this.sessionCache, "s:", value.id, value);
-    if (machine) this.cache(this.machineCache, "m:", value.machineId, machine);
+    const now = Date.now();
+    if (changed || now - (this.sessionContacts.get(value.id) ?? 0) >= 60000) {
+      this.persistence.observe("s:" + value.id, { kind: "session", value }, () => this.changed({ type: "sessions" }), changed);
+      this.sessionContacts.set(value.id, now);
+    }
+    this.cache(this.sessionCache, "s:", value.id, value, size);
+    if (machine) this.cache(this.machineCache, "m:", value.machineId, machine, machineBytes);
   }
   registerMachine(id: string, hostname?: string) {
     const previous = this.machineCache.get(id);
@@ -107,9 +117,9 @@ export class RuntimeStore {
     this.saveMachine(value, true); this.contacts.set(id, now.getTime());
   }
   private saveMachine(value: Machine, notify: boolean) {
-    this.checkCache("m:" + value.id, value);
+    const size = this.checkCache("m:" + value.id, value);
     this.persistence.observe("m:" + value.id, { kind: "machine", value }, () => this.changed({ type: "sessions" }), notify);
-    this.cache(this.machineCache, "m:", value.id, value);
+    this.cache(this.machineCache, "m:", value.id, value, size);
   }
   touchMachine(id: string) {
     const previous = this.machineCache.get(id);
@@ -143,13 +153,15 @@ export class RuntimeStore {
     return value && value.credentialFingerprint === fingerprint && Date.parse(value.expiresAt) > now.getTime() ? { ...value } : undefined;
   }
   saveBrowserSession(hash: string, fingerprint: string, expiresAt: string) {
-    for (const [key, value] of this.browserCache) if (Date.parse(value.expiresAt) <= Date.now()) this.deleteBrowser(key);
+    for (const [key, value] of this.browserCache) if (Date.parse(value.expiresAt) <= Date.now()) this.deleteCache(this.browserCache, "b:", key);
     const value = { sessionHash: hash, credentialFingerprint: fingerprint, expiresAt };
     const settled = this.reserveCache("b:" + hash, value);
     return this.persistence.call("saveBrowserSession", [hash, fingerprint, expiresAt], () => this.cache(this.browserCache, "b:", hash, value), settled);
   }
-  revokeBrowserSession(hash: string) { return this.persistence.call("revokeBrowserSession", [hash], () => this.deleteBrowser(hash)); }
+  revokeBrowserSession(hash: string) { return this.persistence.call("revokeBrowserSession", [hash], () => this.deleteCache(this.browserCache, "b:", hash)); }
   command(id: string) { return this.persistence.call("command", [id]); }
+  /** Keep receipt-only callers off the queued-payload transfer path. */
+  commandReceipt(id: string) { return this.persistence.call("commandReceipt", [id]); }
   claimCommand(command: Command, result: CommandResult) { return this.persistence.call("claimCommand", [command, result]); }
   addCommand(command: Command, result: CommandResult) { return this.persistence.call("addCommand", [command, result]); }
   setResult(result: CommandResult) { return this.persistence.call("setResult", [result]); }

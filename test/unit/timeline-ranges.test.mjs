@@ -53,6 +53,36 @@ test("a prefetched page survives a density change without another read but never
   assert.match(reads[1], /historyEpoch=replacement$/);
 });
 
+for (const direction of ["older", "newer"]) test(`a delayed ${direction} page cannot splice across an evicted boundary`, async () => {
+  let release, paints = 0, merges = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const timeline = {
+    session: { id: "session" }, visible: true, booted: true, windowReady: true, version: 1, historyRevision: 0,
+    historyEpoch: "epoch", historyLatency: 200, reading: { revision: 1 },
+    window: { oldest: 100, newest: 200, entries: Array(80), merge() { merges++; } },
+    ui: { events: { clientHeight: 600 } }, list: { totalHeight: 12000 },
+    historyPages: new BoundedCache(10), path: suffix => suffix, scope: () => "",
+    active(version) { return version === this.version; }, signal: signal => signal,
+    request: async () => {
+      await gate;
+      return { events: [], cursor: 99, oldestCursor: null, hasEarlier: true, hasMore: true, scanBefore: 50 };
+    },
+    validatePage: page => page, needsHistory: () => true, sourceRecovered() {}, stateChanged() {}, fillViewport() {},
+    paint() { paints++; }, onError(error) { throw error; },
+  };
+  timeline.historyPath = historyPath.bind(timeline);
+  timeline.cachedHistory = cachedHistory.bind(timeline);
+  const pending = loadHistory.call(timeline, direction);
+  timeline.window.oldest = 120;
+  timeline.window.newest = 220;
+  release(); await pending;
+  assert.equal(merges, 0);
+  assert.equal(paints, 0);
+  assert.equal(timeline.fillCursor, null);
+  assert.equal(timeline.filling, false);
+  assert.match(timeline.historyPath(direction), direction === "older" ? /before=120&/ : /after=220&/);
+});
+
 test("slow scrolling leaves a useful reading buffer, while fast scrolling can prefetch farther ahead", () => {
   const timeline = Object.assign(Object.create(TimelineController.prototype), {
     hasEarlier: true, ui: { events: { clientHeight: 600, scrollTop: 1400 } },

@@ -51,6 +51,7 @@ export interface TargetView {
   capability?: string;
   generation?: string;
   status?: string;
+  statusState?: string;
   sdk?: boolean;
   interruptTarget?: string;
 }
@@ -101,6 +102,7 @@ export interface UIState {
   machinePanelWidth: number | null;
   machinePreview: boolean;
   machineRefresh: number;
+  inventoryRevision: number;
   collapsedProjects: string[];
   starredProjects: string[];
   favoriteBusy: string[];
@@ -113,14 +115,14 @@ export interface UIState {
   editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
   notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
-  auth: { busy: boolean; required: boolean; restoreLabel: string; label: string; signout: string; signingOut?: boolean };
+  auth: { busy: boolean; required: boolean; label: string; signout: string; signingOut?: boolean };
   connection: { connected: boolean; reconnecting: boolean; label: string };
   refreshing: string;
   notices: Record<string, string>;
   theme: "light" | "dark";
   selected: boolean;
   target: TargetView;
-  inspector: TargetView & { id?: string; extensionVersion?: string };
+  inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string };
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
@@ -142,6 +144,7 @@ function initialView(): UIState { return {
   machinePanelWidth: null,
   machinePreview: false,
   machineRefresh: 0,
+  inventoryRevision: 0,
   collapsedProjects: [],
   starredProjects: [],
   favoriteBusy: [],
@@ -154,8 +157,8 @@ function initialView(): UIState { return {
   editor: { mode: "name", busy: false, title: "", conflict: false },
   notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
-  auth: { busy: true, required: false, restoreLabel: "Restoring session…", label: "Checking session...", signout: "Sign in" },
-  connection: { connected: false, reconnecting: false, label: "Checking saved session" },
+  auth: { busy: true, required: false, label: "Connecting", signout: "Sign in" },
+  connection: { connected: false, reconnecting: false, label: "Connecting" },
   refreshing: "",
   notices: {},
   theme: "light",

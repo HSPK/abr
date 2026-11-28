@@ -5,10 +5,12 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { statSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BridgeStore } from "../store.js";
-import { compactStorage } from "../storage-maintenance.js";
+import { compactStorage, migrateStorage } from "../storage-maintenance.js";
+import { storageHome } from "../config.js";
 import { commandResult, existingCommand } from "../commands.js";
 import type { Command, Session } from "../protocol.js";
 import type { ConnectionDelivery } from "../connection-delivery.js";
@@ -22,6 +24,52 @@ const makeSession = (): Session => {
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false },
   };
 };
+
+test("storage migration preserves every table and receipt, keeps originals and redirects compaction", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-migration-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, "databases"), target = makeSession();
+  const command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "Pending fixture" };
+  for (const name of ["server.sqlite", "daemon.sqlite"]) {
+    const store = new BridgeStore(join(home, name), { history: false });
+    store.putSession(target);
+    store.addCommand(command, commandResult(command, "queued"));
+    store.saveBrowserSession("session-hash", "fingerprint", "2099-01-01T00:00:00.000Z");
+    store.close();
+  }
+  await writeFile(join(home, "config.json"), '{"unchanged":true}\n', { mode: 0o600 });
+  const result = await migrateStorage(home, directory);
+  assert.deepEqual(result.databases, ["server.sqlite", "daemon.sqlite"]);
+  assert.equal(await storageHome(home), directory);
+  assert.equal(await readFile(join(home, "config.json"), "utf8"), '{"unchanged":true}\n');
+  for (const name of result.databases) {
+    const source = new BridgeStore(join(home, name), { history: false, readOnly: true });
+    const copied = new BridgeStore(join(directory, name), { history: false, readOnly: true });
+    try {
+      assert.deepEqual(copied.command(command.id), source.command(command.id));
+      assert.deepEqual(copied.getSession(target.id), target);
+      assert.equal((await stat(join(directory, name))).mode & 0o777, 0o600);
+    } finally { source.close(); copied.close(); }
+  }
+  assert.deepEqual((await migrateStorage(home, directory)).databases, []);
+  const compacted = await compactStorage(home, { dropHistory: true });
+  assert.equal(compacted.length, 2);
+  assert.equal((await stat(join(directory, "server.sqlite"))).size > 0, true);
+});
+
+test("storage migration refuses active databases and occupied destinations without switching settings", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-migration-busy-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, "databases"), source = new BridgeStore(join(home, "server.sqlite"), { history: false });
+  try { await assert.rejects(migrateStorage(home, directory), /open or busy/); }
+  finally { source.close(); }
+  assert.equal(await storageHome(home), home);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, "server.sqlite"), "Do not overwrite", { mode: 0o600 });
+  await assert.rejects(migrateStorage(home, directory), /already contains/);
+  assert.equal(await readFile(join(directory, "server.sqlite"), "utf8"), "Do not overwrite");
+  assert.equal(await storageHome(home), home);
+});
 
 test("offline compaction drops duplicate bodies while preserving metadata, logins and command identity", async (context) => {
   const home = await mkdtemp(join(process.cwd(), ".abr-compact-"));

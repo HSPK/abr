@@ -1,7 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from "node:fs/promises";
+import { chmod, link, mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,8 +11,45 @@ import { SessionLauncher } from "../session-launcher.js";
 import { MachineWorkspace } from "../machine-workspace.js";
 import { sessionManagerName } from "../session-launch-profiles.js";
 import { SessionLaunchSettingsFile } from "../session-launch-settings.js";
-import { workspaceQuerySchema, type SessionLauncherKind, type TmuxTarget, type HerdrTarget } from "../machine-workspace-protocol.js";
+import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget, type HerdrTarget } from "../machine-workspace-protocol.js";
 const exec = promisify(execFile);
+
+async function assertLaunchInfo(workspace: MachineWorkspace, reply: Extract<WorkspaceReply, { operation: "session-open" | "session-fork" | "session-resume" }>) {
+  const launch = { launcher: reply.launcher, attach: reply.attach };
+  assert.deepEqual(await workspace.run({ operation: "session-launch-info", nativeSessionId: reply.nativeSessionId }),
+    { operation: "session-launch-info", nativeSessionId: reply.nativeSessionId, launch });
+}
+
+test("launch info reads only the committed exact-native receipt and rejects unavailable or unsafe records", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-launch-info-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const launcher = new SessionLauncher(home), nativeSessionId = randomUUID(), id = randomUUID();
+  assert.deepEqual(await launcher.launchInfo(nativeSessionId), { operation: "session-launch-info", nativeSessionId, launch: null });
+  const directory = join(home, "session-launches"), receipt = join(directory, `${id}.json`), target = join(directory, `${nativeSessionId}.launch`);
+  await mkdir(directory, { mode: 0o700 });
+  const launch = { id, cwd: "/fixture", nativeSessionId, launcher: "tmux" as const, attach: "tmux -L fixture attach-session" };
+  await writeFile(receipt, JSON.stringify({ fingerprint: "claimed", reply: { operation: "session-fork", ...launch } }), { mode: 0o600 });
+  await writeFile(join(directory, `${randomUUID()}.json`), "unrelated corrupt receipt", { mode: 0o600 });
+  await link(receipt, target);
+  const expected = { operation: "session-launch-info", nativeSessionId, launch: { launcher: launch.launcher, attach: launch.attach } };
+  assert.deepEqual(await launcher.launchInfo(nativeSessionId), expected);
+  assert.deepEqual(await new SessionLauncher(home).launchInfo(nativeSessionId), expected);
+  assert.equal(workspaceReplySchema.safeParse({ ...expected, launch: { ...expected.launch, nativeSessionId: randomUUID() } }).success, false);
+  await chmod(target, 0o644);
+  await assert.rejects(launcher.launchInfo(nativeSessionId), /Invalid launch receipt/);
+  await chmod(target, 0o600);
+  await writeFile(target, JSON.stringify({ reply: { operation: "session-fork", ...launch, nativeSessionId: randomUUID() } }));
+  await assert.rejects(launcher.launchInfo(nativeSessionId), /Invalid session launch receipt/);
+  await writeFile(target, JSON.stringify({ fingerprint: "pending" }));
+  await assert.rejects(launcher.launchInfo(nativeSessionId), /Invalid session launch receipt/);
+  await writeFile(target, "{broken");
+  await assert.rejects(launcher.launchInfo(nativeSessionId), /Invalid launch receipt/);
+  await writeFile(target, "x".repeat(16385));
+  await assert.rejects(launcher.launchInfo(nativeSessionId), /Invalid launch receipt/);
+  await unlink(target); await symlink(receipt, target);
+  await assert.rejects(launcher.launchInfo(nativeSessionId), { code: "ELOOP" });
+  await assert.rejects(launcher.launchInfo("../outside"));
+});
 
 interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean }
 async function fixture(t: TestContext, mode: SessionLauncherKind = "tmux") {
@@ -90,6 +127,22 @@ test("shared Herdr starts an isolated test server then adds tabs without touchin
   assert.equal((await readdir(join(f.home, "session-launches"))).some(name => name.endsWith(".toml")), false);
 });
 
+test("a launch metadata commit failure keeps its completed receipt and never launches again on replay", async t => {
+  const f = await fixture(t); if (!f) return;
+  const id = randomUUID();
+  f.ids.push(id); f.sockets.add(sessionManagerName(id));
+  await mkdir(join(f.home, "session-launches", `${id}.launch`), { recursive: true, mode: 0o700 });
+  const query = { operation: "session-open" as const, id, launcher: "tmux" as const, cwd: f.cwd };
+  await assert.rejects(f.workspace.run(query), /Machine operation failed/);
+  await f.started(id);
+  const record = JSON.parse(await readFile(join(f.home, "session-launches", `${id}.json`), "utf8"));
+  assert.equal(record.reply.nativeSessionId, id);
+  assert.deepEqual(await f.workspace.run(query), record.reply);
+  assert.equal(await readFile(join(f.cwd, `starts-${id}`), "utf8"), "started\n");
+  await assert.rejects(f.launcher.launchInfo(id), /Invalid launch receipt/);
+  assert.equal((await readdir(join(f.home, "session-launches"))).some(name => name.endsWith(".tmp") || name.endsWith(".tmp.launch")), false);
+});
+
 for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a client PTY and survives workspace replacement`, async t => {
   const f = await fixture(t, mode); if (!f) return;
   const { query, reply, child } = await f.launch();
@@ -110,6 +163,9 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a cl
   assert.doesNotThrow(() => process.kill(child.pid, 0));
   const replacement = await MachineWorkspace.create(f.root, new SessionLauncher(f.home, f.options)); f.workspaces.push(replacement);
   assert.deepEqual(await replacement.run(query), reply);
+  await assertLaunchInfo(replacement, reply);
+  assert.equal((await stat(join(f.home, "session-launches", `${query.id}.json`))).ino,
+    (await stat(join(f.home, "session-launches", `${reply.nativeSessionId}.launch`))).ino);
   assert.equal(await readFile(join(f.cwd, `starts-${query.id}`), "utf8"), "started\n");
   await assert.rejects(exec(join(f.home, "session-launches", `${query.id}.sh`), [], { cwd: f.cwd, timeout: 3000 }), /cannot be repeated/);
 });
@@ -150,6 +206,25 @@ test("launch settings persist per machine and reject stale edits", async t => {
   assert.equal((await file.read()).defaultLauncher, "herdr");
   await file.write({ revision: 3, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
   assert.equal((await file.read()).defaultLauncher, "tmux");
+});
+
+test("tmux launch skips other launchers and receipt replay needs no capability probing", async t => {
+  const f = await fixture(t); if (!f) return;
+  const probe = join(f.root, "herdr-probed"), herdr = join(f.root, "unselected-herdr");
+  await writeFile(herdr, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(probe)}, 'probed'); process.exit(1);\n`, { mode: 0o700 });
+  let installed = true, checks = 0;
+  const launcher = new SessionLauncher(f.home, { ...f.options, executables: { herdr },
+    extensionInstalled: async () => { checks++; return installed; } });
+  const id = randomUUID();
+  f.ids.push(id); f.sockets.add(sessionManagerName(id));
+  const reply = await launcher.launch(id, f.cwd);
+  await f.started(id);
+  await assert.rejects(stat(probe), { code: "ENOENT" });
+  assert.equal(checks, 1);
+  installed = false;
+  assert.deepEqual(await launcher.launch(id, f.cwd), reply);
+  assert.equal(checks, 1);
+  assert.equal(await readFile(join(f.cwd, `starts-${id}`), "utf8"), "started\n");
 });
 
 test("old PTY launch requests are rejected and missing capabilities never fall back to a terminal", async t => {
@@ -201,6 +276,7 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} forks once and star
   assert.ok(reply.operation === "session-fork");
   assert.equal(reply.nativeSessionId, forkId);
   assert.equal(reply.id, id);
+  await assertLaunchInfo(workspace, reply);
   const child = await f.started(forkId);
   assert.deepEqual(child.args, [`--resume=${forkId}`, "--yolo"]);
   assert.deepEqual(await workspace.run(query), reply);
@@ -231,6 +307,7 @@ test("tmux resumes an unregistered saved session without replacing its native ID
   const reply = await workspace.run(query);
   assert.ok(reply.operation === "session-resume");
   assert.equal(reply.nativeSessionId, nativeSessionId);
+  await assertLaunchInfo(workspace, reply);
   const child = await f.started(nativeSessionId);
   assert.deepEqual(child.args, [`--resume=${nativeSessionId}`, "--yolo"]);
   assert.equal(child.nativeHome, f.nativeHome);
@@ -255,4 +332,30 @@ test("unknown native fork outcomes stay claimed across retries and daemon replac
   await assert.rejects(missingHistory.launch(missingId, f.cwd, "tmux", undefined, source), /history is missing/);
   await assert.rejects(readFile(join(f.cwd, `launched-${missingFork}.json`)), { code: "ENOENT" });
   await assert.rejects(missingHistory.launch(missingId, f.cwd, "tmux", undefined, source), /already requested/);
+});
+
+test("expired fork startup retains its claim and saved history without launching or repeating", async t => {
+  const f = await fixture(t); if (!f) return;
+  const nativeSessionId = randomUUID(), forkId = randomUUID(), id = randomUUID();
+  const source = { sessionId: "source", generation: "original" };
+  const directory = join(f.nativeHome, "session-state", forkId);
+  let forks = 0;
+  const launcher = new SessionLauncher(f.home, { ...f.options,
+    resolveForkSource: () => ({ nativeSessionId, cwd: f.cwd }),
+    forkNative: async () => {
+      forks++;
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "events.jsonl"), "saved fork history\n");
+      t.mock.timers.tick(41000);
+      return forkId;
+    },
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    await assert.rejects(launcher.launch(id, f.cwd, "tmux", undefined, source), /expired or stopped/);
+    await assert.rejects(launcher.launch(id, f.cwd, "tmux", undefined, source), /already requested/);
+    assert.equal(forks, 1);
+    assert.equal(await readFile(join(directory, "events.jsonl"), "utf8"), "saved fork history\n");
+    await assert.rejects(stat(join(f.cwd, `launched-${forkId}.json`)), { code: "ENOENT" });
+  } finally { t.mock.timers.reset(); }
 });

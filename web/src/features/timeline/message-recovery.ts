@@ -61,12 +61,12 @@ export class MessageRecovery {
   }
   visible(item: TimelineItem) {
     if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    const cached = this.timeline.fullEvents.get(item.event.id);
+    if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     const wrapper = this.timeline.list.cache.get(item.key)?.wrapper;
     if (!wrapper) return;
     const bounds = wrapper.getBoundingClientRect(), viewport = this.timeline.ui.events.getBoundingClientRect();
     if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return;
-    const cached = this.timeline.fullEvents.get(item.event.id);
-    if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
     else this.load(item);
   }

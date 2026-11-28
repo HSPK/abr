@@ -1,5 +1,6 @@
 export const TEST_TOKEN = "abr-browser-fixture-not-a-production-credential";
-export const CONTROL_URL = "http://127.0.0.1:18790";
+export const TEST_LOGIN_TOKEN = "BrowserOnly-fixture_NotAProductionCredential+/==";
+export const CONTROL_URL = `http://127.0.0.1:${process.env.ABR_BROWSER_CONTROL_PORT ?? 18790}`;
 export const MACHINE = "11111111-1111-4111-8111-111111111111";
 export const OTHER_MACHINE = "22222222-2222-4222-8222-222222222222";
 export const MACHINE_HOSTNAME = "dev-workstation";
@@ -8,6 +9,22 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export async function setCompletionWatch(page, enabled) {
+  const inventory = await (await page.request.get("/api/sessions")).json();
+  const previous = inventory.annotations[PAYMENTS] ?? { name: "", tags: [], revision: 0 };
+  await Promise.all([
+    page.waitForResponse(async response => response.request().method() === "GET" &&
+      new URL(response.url()).pathname === "/api/sessions" && response.ok() &&
+      (await response.json()).annotations[PAYMENTS]?.notifyWhenFinish === enabled),
+    page.request.put(`/api/sessions/${encodeURIComponent(PAYMENTS)}/annotations`, {
+      headers: { origin: new URL(page.url()).origin }, data: { ...previous, notifyWhenFinish: enabled },
+    }).then(response => {
+      if (!response.ok()) throw new Error(`Completion fixture update failed: HTTP ${response.status()}`);
+    }),
+  ]);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+}
+
 export async function expandBoardProjects(page) {
   await page.getByRole("button", { name: "Board options", exact: true }).click();
   await page.getByRole("dialog", { name: "Board options", exact: true }).getByRole("button", { name: "Restore all cards", exact: true }).click();

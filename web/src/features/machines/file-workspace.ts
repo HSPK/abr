@@ -1,5 +1,5 @@
 import { batch, createMemo, createSignal } from "solid-js";
-import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { GitLineRange, WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import type { Directory, FileEntry } from "./file-model.ts";
@@ -7,7 +7,7 @@ import type { Directory, FileEntry } from "./file-model.ts";
 export interface OpenFile {
   path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number;
   targetLine?: number; column?: number;
-  gitLines?: { start: number; end: number; status: "added" | "modified" | "deleted" }[];
+  gitLines?: GitLineRange[];
 }
 export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
 interface Branch { data?: Directory; entries: FileEntry[]; busy: boolean; error?: string }
@@ -138,7 +138,8 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
   async function open(path: string, line?: number, column?: number) {
     const requestVersion = ++fileVersion;
     fileController?.abort(); fileController = new AbortController();
-    setOpening(true); setError(""); setActivePath(path); setDocument(undefined);
+    setOpening(true); setError(""); setActivePath(path);
+    if (document()?.path !== path) setDocument(undefined);
     try {
       const reply = await actions.machineRequest(machineId, line && capabilities().lineWindows
         ? { operation: "file-window", path, line } : { operation: capabilities().assets ? "file-document" : "file", path }, fileController.signal);

@@ -10,8 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import WebSocket from "ws";
 import { BridgeStore } from "../store.js";
 import { RuntimeStore } from "../runtime-store.js";
-import { PersistenceError } from "../store-persistence.js";
-import { commandResult } from "../commands.js";
+import { StorePersistence, PersistenceError } from "../store-persistence.js";
+import { commandResult, existingCommandAsync } from "../commands.js";
 import { startServer } from "../server.js";
 import { startDaemon } from "../daemon.js";
 import { TeamsConnector } from "../teams-connector.js";
@@ -28,10 +28,235 @@ async function until(predicate: () => boolean | Promise<boolean>) {
 }
 function release(gate: Int32Array) { Atomics.store(gate, 0, 0); Atomics.notify(gate, 0); }
 
+test("receipt coalescing never crosses a durable claim barrier", async t => {
+  const store = await RuntimeStore.open(":memory:");
+  t.after(() => store.closeAsync());
+  const target = session(), command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "interrupt" };
+  const completed = commandResult(command, "completed");
+  const early = store.setResult(completed);
+  const claim = store.claimCommand(command, commandResult(command, "queued"));
+  const late = store.setResult(completed);
+  assert.equal(await early, false);
+  assert.equal((await claim).created, true);
+  assert.equal(await late, true);
+  assert.equal((await store.commandReceipt(command.id))?.result.status, "completed");
+});
+
+test("legacy pending indexes upgrade to payload-free byte accounting and committed notifications remain exact", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-pending-index-")), path = join(home, "metadata.sqlite");
+  const target = session(), old: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation,
+    kind: "prompt", text: "Legacy queued input" };
+  const legacy = new BridgeStore(path, { history: false });
+  try { legacy.addCommand(old, commandResult(old, "queued")); } finally { legacy.close(); }
+  const migration = new DatabaseSync(path);
+  try {
+    migration.exec(`DROP INDEX IF EXISTS commands_pending_payload;
+      CREATE INDEX IF NOT EXISTS commands_pending ON commands(id) WHERE json_extract(result,'$.status')='queued'`);
+  } finally { migration.close(); }
+  const store = await RuntimeStore.open(path);
+  t.after(async () => { await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  assert.equal((await store.command(old.id))?.result.status, "delivery_unknown");
+  assert.equal(store.pendingPayloadBytes(), 0);
+  const command: Command = { ...old, id: randomUUID(), text: "Fixture \u4f60\u597d" };
+  await store.claimCommand(command, commandResult(command, "queued"));
+  const bytes = Buffer.byteLength(JSON.stringify(command));
+  assert.equal(store.pendingPayloadBytes(), bytes);
+  const reader = new BridgeStore(path, { history: false, readOnly: true }), disk = new DatabaseSync(path, { readOnly: true });
+  try {
+    const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+    assert.equal(reader.pendingPayloadBytes(), bytes);
+    const sql = prepare.mock.calls[0]?.arguments[0];
+    prepare.mock.restore();
+    assert.ok(typeof sql === "string");
+    const rootpage = disk.prepare("SELECT rootpage FROM sqlite_master WHERE name='commands'").get()!.rootpage;
+    const operations = disk.prepare(`EXPLAIN ${sql}`).all();
+    const tableCursors = new Set(operations.filter(row => row.opcode === "OpenRead" && row.p2 === rootpage).map(row => row.p1));
+    assert.equal(operations.some(row => row.opcode === "Column" && tableCursors.has(row.p1)), false,
+      "Pending byte accounting must not fetch command payloads from the table");
+  } finally { reader.close(); disk.close(); }
+  await store.setResult(commandResult(command, "accepted"));
+  assert.equal(store.pendingPayloadBytes(), 0);
+  assert.equal((await store.command(command.id))?.pendingCommand, undefined);
+  assert.equal(store.persistenceStatus().failed, false);
+});
+
+test("metadata coalescing respects durable call barriers and queue accounting settles exactly", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-queue-barriers-"));
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  const writer = new StorePersistence(join(home, "metadata.sqlite"), { writeGate: gate.buffer });
+  await writer.snapshot();
+  t.after(async () => { release(gate); await writer.close(); await rm(home, { recursive: true, force: true }); });
+  const target = session(), committed: string[] = [];
+  const command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "Fixture only" };
+  const result = commandResult(command, "queued");
+  Atomics.store(gate, 0, 1);
+  const first = writer.call("claimCommand", [command, result]);
+  const claimedBytes = Buffer.byteLength(JSON.stringify({ method: "claimCommand", args: [command, result] }));
+  writer.observe(target.id, { kind: "session", value: { ...target, title: "Before" } }, () => committed.push("before"));
+  const barrier = writer.call("flush", []);
+  for (const title of ["Superseded", "After"]) {
+    writer.observe(target.id, { kind: "session", value: { ...target, title } }, () => committed.push(title));
+  }
+  assert.equal(writer.status().pendingWrites, 3);
+  assert.equal(writer.pendingCommandBytes(), claimedBytes);
+  release(gate);
+  await Promise.all([first, barrier]);
+  await writer.call("flush", []);
+  assert.deepEqual(committed, ["before", "After"]);
+  assert.equal(writer.status().pendingWrites, 0);
+  assert.equal(writer.pendingCommandBytes(), 0);
+  assert.equal(writer.status().pendingBytes, 0);
+});
+
+test("committed receipts stay readable while the writer is blocked and uncommitted claims stay invisible", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-independent-reads-"));
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"), { writeGate: gate.buffer, timeoutMs: 150 });
+  t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const target = session(), command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "interrupt" };
+  store.putSession(target); await store.flush();
+  await store.addCommand(command, commandResult(command, "accepted"));
+  Atomics.store(gate, 0, 1);
+  const uncommitted = { ...command, id: randomUUID() };
+  const claim = assert.rejects(store.claimCommand(uncommitted, commandResult(uncommitted, "queued")), PersistenceError);
+  await delay(20);
+  const [saved, missing, page] = await Promise.all([
+    store.command(command.id), store.command(uncommitted.id), store.resultPage(),
+  ]);
+  assert.equal(saved?.result.status, "accepted");
+  assert.equal(missing, undefined);
+  assert.deepEqual(page.results.map(result => result.commandId), [command.id]);
+  await claim;
+  release(gate); await store.flush();
+  assert.equal((await store.command(uncommitted.id))?.result.status, "delivery_unknown");
+  assert.equal(store.persistenceStatus().failed, false);
+});
+
+test("receipt-only worker reads omit queued payloads without waiting for the writer", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-receipt-only-"));
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"), { writeGate: gate.buffer, timeoutMs: 150 });
+  t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const command: Command = { id: randomUUID(), sessionId: session().id, generation: "one", kind: "prompt", text: "Private queued input",
+    attachments: [{ mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=" }] };
+  const queued = commandResult(command, "queued");
+  await store.addCommand(command, queued);
+  const { pendingCommand: payload, ...expected } = (await store.command(command.id))!;
+  assert.deepEqual(payload, command);
+  Atomics.store(gate, 0, 1);
+  const uncommitted = { ...command, id: randomUUID() };
+  const claim = assert.rejects(store.claimCommand(uncommitted, commandResult(uncommitted, "queued")), PersistenceError);
+  await delay(20);
+  const receipt = await store.commandReceipt(command.id);
+  assert.deepEqual(receipt, expected);
+  assert.equal(JSON.stringify(receipt).includes(command.text), false);
+  assert.deepEqual(await existingCommandAsync(store, command), queued);
+  assert.equal(await store.commandReceipt(uncommitted.id), undefined);
+  await claim;
+  release(gate); await store.flush();
+  assert.equal((await store.commandReceipt(uncommitted.id))?.result.status, "delivery_unknown");
+  assert.equal(store.persistenceStatus().failed, false);
+  const disk = new DatabaseSync(join(home, "metadata.sqlite"));
+  try {
+    disk.prepare("UPDATE commands SET body=json_set(body,'$.mode',NULL) WHERE id=?").run(command.id);
+  } finally { disk.close(); }
+  await assert.rejects(store.commandReceipt(command.id), PersistenceError);
+  await assert.rejects(store.command(command.id), PersistenceError);
+  assert.equal((await store.commandReceipt(uncommitted.id))?.result.status, "delivery_unknown");
+});
+
+test("receipt read backpressure and deadlines never block durable writes or release expired reads later", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-read-pressure-"));
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"), { readGate: gate.buffer, timeoutMs: 500, maxQueueWrites: 2 });
+  t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const target = session(), command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "interrupt" };
+  Atomics.store(gate, 0, 1);
+  const reads = Promise.allSettled([store.command(command.id), store.resultPage()]);
+  await delay(20);
+  await assert.rejects(store.command(randomUUID()), /read queue is full/);
+  await store.addCommand(command, commandResult(command, "accepted"));
+  const results = await reads;
+  assert.ok(results.every(result => result.status === "rejected" && result.reason instanceof PersistenceError));
+  assert.equal(store.persistenceStatus().failed, false);
+  release(gate);
+  await until(() => store.persistenceStatus().pendingReads === 0);
+  assert.equal((await store.command(command.id))?.result.status, "accepted");
+});
+
+test("timestamp-only observations update the realtime cache without repeated disk writes", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-observation-throttle-"));
+  const path = join(home, "metadata.sqlite"), store = await RuntimeStore.open(path);
+  t.after(async () => { await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const original = session();
+  store.putSession(original); await store.flush();
+  const changes: string[] = [];
+  store.onChange(change => changes.push(change.type));
+  const latest = new Date(Date.now() + 1000).toISOString();
+  for (let index = 0; index < 50; index++) {
+    store.putSession({ ...original, updatedAt: latest });
+    assert.equal(store.persistenceStatus().pendingWrites, 0);
+  }
+  assert.equal(store.getSession(original.id)?.updatedAt, latest);
+  await store.flush();
+  const disk = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(JSON.parse(String(disk.prepare("SELECT body FROM sessions WHERE id=?").get(original.id)!.body)).updatedAt, original.updatedAt);
+  } finally { disk.close(); }
+  assert.deepEqual(changes, []);
+  store.putSession({ ...original, updatedAt: latest, activity: "running" });
+  await store.flush();
+  assert.deepEqual(changes, ["sessions"]);
+});
+
+test("inventory reads preserve ordering and detach nested metadata between sessions and callers", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-inventory-copy-"));
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"));
+  t.after(async () => { await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const first = session(randomUUID(), "ffffffff-ffff-4fff-8fff-ffffffffffff");
+  first.capabilities.input = { modes: ["immediate"], defaultMode: "immediate",
+    slashCommands: [{ name: "help", description: "Help" }] };
+  const nativeSessionId = "00000000-0000-4000-8000-000000000000";
+  const second = { ...first, nativeSessionId, id: sessionKey(first.machineId, "extension", nativeSessionId) };
+  store.putSession(first); store.putSession(second);
+  const [earlier, later] = store.sessions();
+  assert.ok(earlier && later && earlier.capabilities.input);
+  assert.deepEqual([earlier.id, later.id], [second.id, first.id]);
+  earlier.capabilities.input.slashCommands[0]!.description = "Caller edit";
+  earlier.capabilities.input.modes.push("enqueue");
+  earlier.title = "Caller title";
+  assert.equal(later.capabilities.input?.slashCommands[0]?.description, "Help");
+  assert.deepEqual(store.sessions(), [second, first]);
+  await store.flush();
+  const disk = new DatabaseSync(join(home, "metadata.sqlite"), { readOnly: true });
+  try {
+    assert.deepEqual(JSON.parse(String(disk.prepare("SELECT body FROM sessions WHERE id=?").get(first.id)!.body)), first);
+  } finally { disk.close(); }
+});
+
+test("metadata bursts across microtasks commit once while explicit calls drain the pending batch", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-persistence-batch-"));
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"));
+  t.after(async () => { await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
+  const original = session(), changes: string[] = [];
+  store.onChange(change => changes.push(change.type));
+  for (let index = 0; index < 20; index++) {
+    store.putSession({ ...original, title: `Latest ${index}` });
+    await Promise.resolve();
+  }
+  await store.flush();
+  assert.deepEqual(changes, ["sessions"]);
+  const disk = new DatabaseSync(join(home, "metadata.sqlite"), { readOnly: true });
+  try {
+    assert.equal(JSON.parse(String(disk.prepare("SELECT body FROM sessions WHERE id=?").get(original.id)!.body)).title, "Latest 19");
+    assert.equal(disk.prepare("PRAGMA journal_mode").get()!.journal_mode, "wal");
+  } finally { disk.close(); }
+});
+
 test("blocked durable writes leave metadata reads and timers responsive, coalesce observations, and survive restart", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-persistence-")), path = join(home, "metadata.sqlite");
   const gate = new Int32Array(new SharedArrayBuffer(4));
-  let store = await RuntimeStore.open(path, { writeGate: gate.buffer, timeoutMs: 120 });
+  let store = await RuntimeStore.open(path, { writeGate: gate.buffer, timeoutMs: 500 });
   t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
   const original = session();
   store.putSession(original); await store.flush();
@@ -89,7 +314,7 @@ test("write backpressure rejects before mutation, preserves command fingerprints
 
 test("a stalled durable Teams claim never becomes an outgoing message after recovery", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-teams-persistence-")), gate = new Int32Array(new SharedArrayBuffer(4));
-  const store = await RuntimeStore.open(join(home, "metadata.sqlite"), { writeGate: gate.buffer, timeoutMs: 100 });
+  const store = await RuntimeStore.open(join(home, "metadata.sqlite"), { writeGate: gate.buffer, timeoutMs: 500 });
   const target = session(), sent: string[] = [];
   store.putSession(target); await store.flush();
   const connector = new TeamsConnector({ home, store, changed: () => {}, intervalMs: 10,
@@ -163,7 +388,8 @@ for (const blocked of ["server", "daemon"] as const) test(`${blocked} disk stall
   await until(() => frames.filter(frame => frame.type === "heartbeat").length > heartbeat);
   const result = await submitting;
   assert.equal(result.status, blocked === "server" ? 503 : 202);
-  await result.arrayBuffer();
+  const resultBody = await result.json() as { code?: string };
+  if (blocked === "server") assert.equal(resultBody.code, "storage_unavailable");
   if (blocked === "daemon") await until(async () => (await server.store.command(command.id))?.result.status === "delivery_unknown");
   const health = await (await fetch(`${blocked === "server" ? base : local}/health`, { signal: AbortSignal.timeout(1000) })).json() as {
     status: string; persistence: { blocked: boolean; pendingWrites: number };
@@ -204,10 +430,17 @@ for (const blocked of ["server", "daemon"] as const) test(`${blocked} disk stall
 test("atomic claims, late-claim cancellation and paged replay keep command history out of the realtime snapshot", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-claim-")), path = join(home, "metadata.sqlite");
   const gate = new Int32Array(new SharedArrayBuffer(4)), target = session();
-  const store = await RuntimeStore.open(path, { timeoutMs: 100, writeGate: gate.buffer });
+  const command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "Not cached" };
+  const setup = new BridgeStore(path, { history: false });
+  try {
+    for (let index = 0; index < 130; index++) {
+      const item = { ...command, id: randomUUID() };
+      setup.addCommand(item, commandResult(item, "accepted"));
+    }
+  } finally { setup.close(); }
+  const store = await RuntimeStore.open(path, { timeoutMs: 500, writeGate: gate.buffer });
   t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
   store.putSession(target); await store.flush();
-  const command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "Not cached" };
   const queued = commandResult(command, "queued");
   const claims = await Promise.all([store.claimCommand(command, queued), store.claimCommand(command, queued)]);
   assert.equal(claims.filter(claim => claim.created).length, 1);
@@ -218,10 +451,6 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   await assert.rejects(store.claimCommand(late, commandResult(late, "queued")), PersistenceError);
   release(gate); await store.flush();
   assert.equal((await store.command(late.id))?.result.status, "delivery_unknown");
-  for (let index = 0; index < 130; index++) {
-    const item = { ...command, id: randomUUID() };
-    await store.addCommand(item, commandResult(item, "accepted"));
-  }
   const first = await store.resultPage();
   assert.equal(first.results.length, 128); assert.ok(first.next);
   const second = await store.resultPage(first.next);

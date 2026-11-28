@@ -46,6 +46,12 @@ test("incremental navigation commits only complete scan batches and reuses bound
   const earlier = await reader.window(context, { offset: 0, limit: 3 });
   assert.equal(earlier.entries[0]?.ordinal, 1);
   assert.equal(decodes, 3, "Older windows still decode and verify their indexed records");
+  const middle = await reader.window(context, { offset: 8, limit: 3 });
+  assert.deepEqual(middle.entries.map(entry => entry.ordinal), [9, 10, 11]);
+  assert.equal(decodes, 6, "Position lookup starts at the requested ordinal, not the beginning");
+  assert.doesNotThrow(() => reader.verify(session.id, context.epoch, { offset: 0, length: 1 }, "digest-0"));
+  assert.throws(() => reader.verify(session.id, context.epoch, { offset: 0, length: 1 }, "changed"), NativeRangeChanged);
+  assert.throws(() => reader.verify(session.id, context.epoch, { offset: 8, length: 2 }, "digest-8"), NativeRangeChanged);
   assert.throws(() => reader.verify(session.id, context.epoch, { offset: 79, length: 1 }, "changed"), NativeRangeChanged);
   batchSize = 2;
   const before = scans, partial = await reader.overview({ ...context, epoch: "source-two" });

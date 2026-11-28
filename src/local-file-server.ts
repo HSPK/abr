@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import { HttpError, closeServer, listen } from "./http.js";
+import { HttpError, closeServer, listen } from "./service.js";
 import { WebAuth } from "./web-auth.js";
 import { authorized } from "./transport.js";
 import type { StoreAccess } from "./store-protocol.js";
@@ -22,11 +22,10 @@ export class LocalFileServer {
     });
   });
   private readonly mounts = new Map<string, Mount>();
-  private readonly auth: WebAuth;
   private active = 0;
   private stopping = false;
-  constructor(private readonly token: string, private readonly store: StoreAccess, private readonly call: WorkspaceCall) {
-    this.auth = new WebAuth(token, store);
+  constructor(private readonly token: string, private readonly store: StoreAccess, private readonly call: WorkspaceCall,
+    private readonly auth = new WebAuth(token, store)) {
     this.server.requestTimeout = 15000;
     this.server.headersTimeout = 10000;
     this.server.maxHeadersCount = 64;

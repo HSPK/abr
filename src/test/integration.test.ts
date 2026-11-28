@@ -264,8 +264,10 @@ test("pending requests cross both authenticated hops and responses unblock SDK a
   await until(() => client.command(answer.id), receipt => receipt.result.status === "completed");
   assert.equal(answers, 1);
   for (const store of [server.store, daemon.store]) {
-    assert.doesNotMatch(JSON.stringify(store.command(answer.id)), /private-fixture-answer|Private fixture question/);
-    assert.equal("pendingCommand" in store.command(answer.id)!, false);
+    const saved = await store.command(answer.id);
+    assert.ok(saved);
+    assert.doesNotMatch(JSON.stringify(saved), /private-fixture-answer|Private fixture question/);
+    assert.equal("pendingCommand" in saved, false);
   }
 });
 

@@ -1,8 +1,6 @@
 import type {
-  AgentDirectory, Session, TimelineEntry, TimelineItem, BridgeEvent, ToolView, UserMessageItem,
+  TimelineEntry, TimelineItem, BridgeEvent, ToolView, UserMessageItem,
 } from "../../domain/model.ts";
-import type { OrderedWindow, BoundedCache, Direction } from "./state.ts";
-import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
 
 export interface TimelineUI {
   events: HTMLElement;
@@ -101,79 +99,4 @@ export interface ToolDetail {
   loading: boolean;
   tool?: ToolView;
   error?: string;
-}
-export interface TimelineState {
-  ui: TimelineUI;
-  request: TimelineRequest;
-  render: TimelineRenderer;
-  notify: TimelineOptions["notify"];
-  onError: TimelineOptions["onError"];
-  onChange: TimelineOptions["onChange"];
-  onHistoryReset: TimelineOptions["onHistoryReset"];
-  session: Session | null;
-  historyEpoch: string | null;
-  sourceUnavailable: boolean;
-  cached: boolean;
-  cacheAt: number;
-  lastSourceReset: number;
-  mobile: MediaQueryList;
-  window: OrderedWindow<TimelineEntry>;
-  live: OrderedWindow<TimelineEntry>;
-  users: OrderedWindow<UserMessageItem>;
-  lifecycle: OrderedWindow<TimelineEntry>;
-  fullEvents: BoundedCache<string, MessageDetail>;
-  historyPages: BoundedCache<string, TimelinePage>;
-  toolDetails: BoundedCache<string, ToolDetail>;
-  agents: AgentDirectory;
-  detailEvents: OrderedWindow<TimelineEntry>;
-  detailKey: string | null;
-  detailBase: TimelineItem | null;
-  detailAgentKey: string | null;
-  toolUpdates: Map<string, TimelineEntry>;
-  pendingDetails: Map<string, boolean>;
-  toolRefresh: Map<string, TimelineItem>;
-  detailQueue: { key: string; run: () => Promise<void>; version: number }[];
-  detailActive: number;
-  version: number;
-  liveCursor: number;
-  userCursor: number;
-  visible: boolean;
-  savedView: {
-    version: number; anchor: ReadingAnchor | null; follow: boolean;
-    userAnchor: ReadingAnchor | null; userFollow: boolean; indexOpen: boolean;
-  } | null;
-  mainTail: boolean;
-  viewRevision: number;
-  contextController: AbortController;
-  list: VirtualList<TimelineItem>;
-  userList: VirtualList<UserMessageItem>;
-  busy: boolean;
-  syncPending: boolean;
-  loading: boolean;
-  filling: boolean;
-  booted: boolean;
-  windowReady: boolean;
-  usersBooted: boolean;
-  usersEarlier: boolean;
-  hasEarlier: boolean;
-  liveEarlier: boolean;
-  moreSync: boolean;
-  restoringView: boolean;
-  indexOpen: boolean;
-  fillDirection: Direction | null;
-  fillCursor: string | null;
-  fillFrame: number;
-  paintFrame: number;
-  pendingJump: number | null;
-  activeSequence: number | null;
-  currentUser: UserMessageItem | null;
-  latestUserSequence: number;
-  historySequence: number | undefined;
-  historyNavigation: boolean;
-  historyDirection: Direction | null;
-  historyRevision: number;
-  historyLatency: number;
-  historyController: AbortController | null;
-  scrollVelocity: number;
-  scrollSample: { top: number; direction?: Direction | null; at: number } | null;
 }

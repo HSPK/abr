@@ -44,7 +44,7 @@ for (const width of [1440, 390]) test(`a missing first journal invites a first m
       ? route.fulfill({ status: 502, json: { code: "history_missing", error: "Native history journal is missing" } })
       : route.continue());
   await login(page, "message");
-  await expect(page.locator(".history-first-message")).toHaveText("Type Your First Message");
+  await expect(page.locator(".history-first-message")).toHaveText("Send a message to start");
   await expect(page.locator(".history-first-message .icon-messages")).toBeVisible();
   await expect(page.locator("#history-source-notice")).toBeHidden();
   await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeHidden();
@@ -133,7 +133,8 @@ for (const kind of ["message", "tool"]) {
         await expect(page.locator("#app")).toBeHidden();
       } else {
         if (kind === "tool") await page.locator("#tool-dialog-close").click();
-        await expect(page.locator("#history-source-notice")).toContainText("Native source unavailable.");
+        await expect(page.locator("#history-source-notice")).toContainText("Loaded messages are preserved; native history reads will retry automatically.");
+        await expect(page.locator("#events")).toContainText(kind === "message" ? "Recover this public response." : "Retry strategy");
         await expect(page.locator("#app")).toBeVisible();
         await expect(page.locator("#action-error")).toBeHidden();
       }

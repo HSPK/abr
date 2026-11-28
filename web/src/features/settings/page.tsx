@@ -25,13 +25,15 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
         <p class="field-help">A server connection is required. Conversation content is not cached offline.</p>
       </section>
       <section class="settings-section"><h2>Notifications</h2>
-        <p id="notification-permission" class="field-help">System permission: {pwaView.permission === "unsupported" ? "Unavailable — HTTPS or a supported browser is required" : pwaView.permission === "default" ? "Not requested" : pwaView.permission}.</p>
+        <p id="notification-permission" class="field-help">System permission: {pwaView.permission === "unsupported" ? "Unavailable — HTTPS or a supported browser is required"
+          : pwaView.permission === "default" ? "Not requested" : pwaView.permission === "granted" ? "Allowed" : "Blocked"}.</p>
         <Button id="enable-notifications" class="button secondary" disabled={pwaView.permission === "unsupported" || pwaView.permission === "granted" && pwaView.worker === "ready"}
           onClick={() => void props.actions().pwa.enableNotifications()}><Icon name="notifications" />
           {pwaView.permission === "granted" && pwaView.worker === "ready" ? "System notifications enabled" : "Enable system notifications"}</Button>
-        <p class="field-help">Right-click a session and enable “Notify when finish” to watch every Working → Idle transition.
+        <p class="field-help">Completion watches configured through the CLI can show system alerts and appear in the Notifications page.
           Keep abr open; closing every tab/app stops monitoring. Notifications contain session titles, not replies.</p>
-        <p class="field-help" role="status">PWA service: {pwaView.worker}</p>
+        <p class="field-help" role="status">Background alerts: {pwaView.worker === "ready" ? "Active"
+          : pwaView.worker === "starting" ? "Starting…" : pwaView.worker === "error" ? "Needs attention" : "Unavailable"}</p>
         <p class="notice danger" role="alert" hidden={!pwaView.error}>{pwaView.error}</p>
       </section>
       <section class="settings-section"><h2>Connection</h2>

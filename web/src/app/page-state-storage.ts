@@ -4,9 +4,11 @@ import { boardPreferencesSchema } from "../features/boards/preferences.ts";
 import { boardWorkspaceSchema } from "../features/boards/tabs.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
+export const READING_STATE_KEY = "abr.reading-state.v1";
 const maximumLength = 1_000_000;
 const target = z.object({ id: z.string().min(1).max(512), generation: z.string().min(1).max(128) });
-const position = z.number().finite().min(0).max(100_000_000);
+// Safari's rubber-band scrolling can report a negative scrollTop for ordinary lists.
+const position = z.number().finite().max(100_000_000).transform(value => Math.max(0, value));
 export const pageStateSchema = z.object({
   version: z.literal(1),
   scope: z.string().regex(/^[a-f0-9]{64}$/),
@@ -47,15 +49,38 @@ export const pageStateSchema = z.object({
   }).nullable(),
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
+export const readingStateSchema = pageStateSchema.pick({
+  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true,
+});
+export type SavedReadingState = z.infer<typeof readingStateSchema>;
 
-export class PageStateStorage {
+/** Apply this tab's read-marker changes without replacing other tabs' progress. */
+export function mergeReadingState(previous: SavedReadingState | null, stored: SavedReadingState | null, incoming: SavedReadingState): SavedReadingState {
+  if (!stored) return incoming;
+  const before = new Map(previous?.readResponses ?? []), next = new Map(incoming.readResponses ?? []);
+  const responses = new Map(stored.readResponses ?? []);
+  for (const [id, value] of next) if (before.get(id) !== value) responses.set(id, value);
+  for (const [id, value] of before) if (!next.has(id) && responses.get(id) === value) responses.delete(id);
+  const oldUnread = new Set(previous?.manualUnread ?? []), newUnread = new Set(incoming.manualUnread ?? []);
+  const unread = new Set(stored.manualUnread ?? []);
+  for (const id of newUnread) if (!oldUnread.has(id)) unread.add(id);
+  for (const id of oldUnread) if (!newUnread.has(id)) unread.delete(id);
+  return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512) };
+}
+
+export class PageStateStorage<T extends { scope: string } = SavedPageState> {
   private last: string | null = null;
   private failure = "";
-  private storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
-  private notify: (message: string) => void;
-  constructor(storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">, notify: (message: string) => void) {
+  private readonly storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  private readonly notify: (message: string) => void;
+  private readonly key: string;
+  private readonly schema: z.ZodType<T>;
+  constructor(storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">,
+    notify: (message: string) => void, key: string, schema: z.ZodType<T>) {
     this.storage = storage;
     this.notify = notify;
+    this.key = key;
+    this.schema = schema;
   }
   private report(message: string) {
     if (this.failure !== message) {
@@ -64,19 +89,19 @@ export class PageStateStorage {
       this.notify(message);
     }
   }
-  read(scope: string): SavedPageState | null {
+  read(scope: string): T | null {
     let raw: string | null;
-    try { raw = this.storage().getItem(PAGE_STATE_KEY); }
+    try { raw = this.storage().getItem(this.key); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
       this.report("Browser storage is unavailable. Page changes cannot be restored after refresh.");
       return null;
     }
-    if (raw === null) return null;
+    if (raw === null) { this.last = null; return null; }
     let value: unknown;
     try { value = raw.length <= maximumLength ? JSON.parse(raw) : null; }
     catch (error) { if (!(error instanceof SyntaxError)) throw error; value = null; }
-    const parsed = pageStateSchema.safeParse(value);
+    const parsed = this.schema.safeParse(value);
     if (!parsed.success) {
       this.clear();
       this.report("Invalid saved page state was discarded.");
@@ -86,16 +111,22 @@ export class PageStateStorage {
     this.last = raw;
     return parsed.data;
   }
-  write(value: SavedPageState) {
-    const parsed = pageStateSchema.safeParse(value);
-    const serialized = parsed.success ? JSON.stringify(parsed.data) : "";
-    if (!serialized || serialized.length > maximumLength) {
+  write(value: T) {
+    const parsed = this.schema.safeParse(value);
+    if (!parsed.success) {
+      const fields = parsed.error.issues.slice(0, 3).map(issue => issue.path.join(".") || "snapshot").join(", ");
+      this.clear();
+      this.report(`Page state could not be saved (invalid ${fields}). Keep a copy of your drafts before refreshing.`);
+      return;
+    }
+    const serialized = JSON.stringify(parsed.data);
+    if (serialized.length > maximumLength) {
       this.clear();
       this.report("Page state is too large to save. Keep a copy of your drafts before refreshing.");
       return;
     }
     if (serialized === this.last) return;
-    try { this.storage().setItem(PAGE_STATE_KEY, serialized); this.last = serialized; this.failure = ""; }
+    try { this.storage().setItem(this.key, serialized); this.last = serialized; this.failure = ""; }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
       this.clear();
@@ -104,7 +135,7 @@ export class PageStateStorage {
   }
   clear() {
     this.last = null;
-    try { this.storage().removeItem(PAGE_STATE_KEY); }
+    try { this.storage().removeItem(this.key); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
       this.report("Browser storage could not clear saved page state.");

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { InputRejected } from "./input.mjs";
-import { textSnapshot } from "./event-data.mjs";
-import { detailSnapshot } from "./tool-details.mjs";
+import { detailSnapshot, textSnapshot } from "./tool-details.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const string = (value, limit) => typeof value === "string" && value.length <= limit;

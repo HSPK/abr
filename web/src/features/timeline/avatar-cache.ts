@@ -1,14 +1,17 @@
+import { createStore, type SetStoreFunction } from "solid-js/store";
+
 const MAX_IMAGE_BYTES = 512 * 1024;
 const MAX_CACHE_BYTES = 4 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 64;
 const CACHE_MS = 60 * 60 * 1000;
 const ERROR_CACHE_MS = 30 * 1000;
 
+interface AvatarState { url?: string; failed: boolean }
 interface AvatarEntry {
   expiresAt: number;
   bytes: number;
-  url?: string;
-  pending?: Promise<string>;
+  state: AvatarState;
+  update: SetStoreFunction<AvatarState>;
   controller?: AbortController;
 }
 
@@ -17,30 +20,39 @@ export class AvatarCache {
   private bytes = 0;
   private readonly request: typeof fetch;
   private readonly now: () => number;
-  constructor(request: typeof fetch = (...args) => fetch(...args), now: () => number = Date.now) { this.request = request; this.now = now; }
+  private readonly decode: (url: string, signal: AbortSignal) => Promise<void>;
+  constructor(request: typeof fetch = (...args) => fetch(...args), now: () => number = Date.now,
+    decode: (url: string, signal: AbortSignal) => Promise<void> = async (url, signal) => {
+      const image = new Image();
+      const cancel = () => image.removeAttribute("src");
+      signal.addEventListener("abort", cancel, { once: true });
+      try { signal.throwIfAborted(); image.src = url; await image.decode(); }
+      finally { signal.removeEventListener("abort", cancel); }
+    }) { this.request = request; this.now = now; this.decode = decode; }
 
-  read(source: string): string | Promise<string> {
+  read(source: string): AvatarState {
     const match = /^\/api\/sessions\/[^/?#]+\/avatar\?login=([a-z\d](?:[a-z\d-]{0,37}[a-z\d])?)$/i.exec(source);
     if (!match) throw new Error("Invalid avatar source");
     const key = match[1]!.toLowerCase();
-    const cached = this.entries.get(key);
-    if (cached) {
-      if (cached.expiresAt > this.now()) {
-        this.entries.delete(key); this.entries.set(key, cached);
-        if (cached.url) return cached.url;
-        if (cached.pending) return cached.pending;
-        throw new Error("Avatar unavailable");
-      }
-      this.remove(key);
+    let cached = this.entries.get(key);
+    if (!cached) {
+      const [state, update] = createStore<AvatarState>({ failed: false });
+      cached = { expiresAt: -Infinity, bytes: 0, state, update };
     }
-    const entry: AvatarEntry = { expiresAt: Infinity, bytes: 0, controller: new AbortController() };
+    const entry = cached;
+    this.entries.delete(key);
     this.entries.set(key, entry);
     this.trim();
-    entry.pending = this.load(source, key, entry).catch(error => {
-      entry.expiresAt = this.now() + ERROR_CACHE_MS;
-      throw error;
-    }).finally(() => { delete entry.pending; delete entry.controller; });
-    return entry.pending;
+    if (entry.expiresAt <= this.now() && !entry.controller) {
+      entry.controller = new AbortController();
+      void this.load(source, key, entry).catch(() => {
+        if (this.entries.get(key) === entry) {
+          entry.expiresAt = this.now() + ERROR_CACHE_MS;
+          entry.update("failed", true);
+        }
+      }).finally(() => { delete entry.controller; });
+    }
+    return entry.state;
   }
 
   private async load(source: string, key: string, entry: AvatarEntry) {
@@ -75,13 +87,20 @@ export class AvatarCache {
       }
       controller.signal.throwIfAborted();
       if (!bytes || this.entries.get(key) !== entry) throw new Error("Avatar source changed");
-      entry.url = URL.createObjectURL(new Blob(chunks, { type }));
+      const url = URL.createObjectURL(new Blob(chunks, { type }));
+      try {
+        await this.decode(url, controller.signal);
+        controller.signal.throwIfAborted();
+        if (this.entries.get(key) !== entry) throw new Error("Avatar source changed");
+      } catch (error) { URL.revokeObjectURL(url); throw error; }
+      const previous = entry.state.url;
+      this.bytes += bytes - entry.bytes;
       entry.bytes = bytes;
       entry.expiresAt = this.now() + CACHE_MS;
-      this.bytes += bytes;
+      entry.update({ url, failed: false });
+      if (previous) URL.revokeObjectURL(previous);
       this.entries.delete(key); this.entries.set(key, entry);
       this.trim();
-      return entry.url;
     } finally { clearTimeout(timeout); }
   }
 
@@ -91,10 +110,14 @@ export class AvatarCache {
     this.entries.delete(key);
     this.bytes -= entry.bytes;
     entry.controller?.abort();
-    if (entry.url) URL.revokeObjectURL(entry.url);
+    if (entry.state.url) URL.revokeObjectURL(entry.state.url);
+    entry.update({ url: undefined, failed: false });
   }
+
   private trim() {
     while (this.entries.size > MAX_CACHE_ENTRIES || this.bytes > MAX_CACHE_BYTES) this.remove(this.entries.keys().next().value!);
   }
   clear() { for (const key of this.entries.keys()) this.remove(key); }
 }
+
+export const avatars = new AvatarCache();

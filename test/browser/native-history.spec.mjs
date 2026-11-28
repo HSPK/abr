@@ -37,7 +37,7 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#events")).toHaveText("");
       await expect(page.locator("#history-empty")).toHaveText("");
       await expect(page.locator(".history-first-message")).toBeVisible();
-      await expect(page.locator(".history-first-message")).toHaveText("Type Your First Message");
+      await expect(page.locator(".history-first-message")).toHaveText("Send a message to start");
       await expect(page.locator("#message")).toBeEnabled();
 
       await control(request, "native-history", { id: DOCS, unavailable: true });
@@ -208,12 +208,16 @@ test("the first native epoch replaces an already-loaded legacy transcript instea
   let legacy = true;
   await page.route("**/api/sessions/**", async route => {
     const response = await route.fetch();
-    if (!response.ok() || !/\/(?:events|user-messages|sync)$/.test(new URL(route.request().url()).pathname)) {
+    if (!response.ok() || !/\/(?:bootstrap|events|user-messages|user-overview|user-window|sync)$/.test(new URL(route.request().url()).pathname)) {
       await route.fulfill({ response });
       return;
     }
     const data = await response.json();
-    if (legacy) delete data.historyEpoch;
+    if (legacy) {
+      delete data.historyEpoch;
+      if (data.events && !Array.isArray(data.events)) delete data.events.historyEpoch;
+      if (data.users) delete data.users.historyEpoch;
+    }
     await route.fulfill({ response, json: data });
   });
   await login(page);

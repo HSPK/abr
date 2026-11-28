@@ -2,6 +2,7 @@ import { DatabaseSync, type StatementSync, type SQLInputValue } from "node:sqlit
 import { chmodSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
+import { ZodError } from "zod";
 import {
   commandSchema, commandMetadataSchema, eventSchema, machineSchema, resultSchema, sessionSchema, sessionAnnotationsSchema, toolDetailsSchema,
   type BridgeEvent, type Command, type CommandMetadata, type CommandResult, type Machine, type Session, type SessionAnnotations, type ToolDetails,
@@ -10,8 +11,8 @@ import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageTe
 import { responseIdentity } from "../extensions/copilot/input.mjs";
 import { messageControlIdentity } from "../extensions/copilot/message-controls.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../extensions/copilot/image-input.mjs";
-import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage } from "./store-protocol.js";
-import { favoriteKey, favoriteTargetSchema, favoritesSchema, type FavoriteTarget, type FavoriteChange } from "./favorites.js";
+import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage, type ResultWrite, type ResultWriteOutcome } from "./store-protocol.js";
+import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type FavoriteTarget, type FavoriteChange } from "./favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "./inventory-aliases.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
@@ -28,7 +29,11 @@ export function commandMetadata(command: Command | CommandMetadata): CommandMeta
 }
 
 export function commandFingerprint(command: Command): string {
-  const parsed = commandSchema.parse(command);
+  return fingerprintParsedCommand(commandSchema.parse(command));
+}
+
+/** Reuse command validation instead of decoding image inputs again. */
+function fingerprintParsedCommand(parsed: Command): string {
   const identity: unknown[] = [
     parsed.id, parsed.sessionId, parsed.generation, parsed.kind,
     parsed.kind === "message" ? messageControlIdentity(parsed) : parsed.kind === "respond" ? responseIdentity(parsed) : parsed.kind === "interrupt" ? null : parsed.text,
@@ -38,15 +43,14 @@ export function commandFingerprint(command: Command): string {
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
-export function compactCommandRow(body: string, resultBody: string, fingerprint?: string): { body: string; result: string; fingerprint: string } {
-  const value: unknown = JSON.parse(body);
-  const result = resultSchema.parse(JSON.parse(resultBody));
+export function compactCommandRow(value: unknown, resultValue: unknown, fingerprint?: string): { body: string; result: string; fingerprint: string } {
+  const result = resultSchema.parse(resultValue);
   const full = commandSchema.safeParse(value);
   const metadata = full.success ? commandMetadata(full.data) : commandMetadataSchema.parse(value);
   if (metadata.id !== result.commandId || metadata.sessionId !== result.sessionId || metadata.generation !== result.generation) {
     throw new Error("Stored command receipt target mismatch");
   }
-  const canonical = full.success ? commandFingerprint(full.data) : fingerprint;
+  const canonical = full.success ? fingerprintParsedCommand(full.data) : fingerprint;
   if (!canonical || !/^[a-f0-9]{64}$/.test(canonical) || (fingerprint && fingerprint !== canonical)) {
     throw new Error("Stored command fingerprint is missing or invalid");
   }
@@ -155,6 +159,7 @@ export class BridgeStore {
   private readonly projectionVersion = "9";
   private readonly changeListeners = new Set<(change: StoreChange) => void>();
   private readonly connectedMachines = new Map<string, { lastSeenAt: string; persistedAt: number }>();
+  private readonly statements = new Map<string, StatementSync>();
   private closed = false;
 
   realtimeSnapshot(): RealtimeSnapshot {
@@ -200,13 +205,31 @@ export class BridgeStore {
   }
 
   private run(sql: string, ...values: SQLInputValue[]) {
-    return this.db.prepare(sql).run(...values);
+    return this.statement(sql).run(...values);
+  }
+
+  /** Reuse prepared statements for the bounded metadata and receipt hot paths. */
+  private statement(sql: string): StatementSync {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      if (this.statements.size >= 128) {
+        const oldest = this.statements.keys().next().value;
+        if (oldest !== undefined) this.statements.delete(oldest);
+      }
+      this.statements.set(sql, statement);
+    }
+    return statement;
   }
 
   persistenceStatus() { return { pendingWrites: 0, pendingBytes: 0, blocked: false, failed: false }; }
 
-  constructor(path: string, private readonly options: { history?: boolean } = {}) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, private readonly options: { history?: boolean; readOnly?: boolean } = {}) {
+    this.db = new DatabaseSync(path, { readOnly: options.readOnly ?? false });
+    if (options.readOnly) {
+      this.db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY");
+      return;
+    }
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.db.exec(`
       PRAGMA journal_mode=WAL;
@@ -297,7 +320,9 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS commands (
         id TEXT PRIMARY KEY, body TEXT NOT NULL, result TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT ''
       );
-      CREATE INDEX IF NOT EXISTS commands_pending ON commands(id) WHERE json_extract(result,'$.status')='queued';
+      CREATE INDEX IF NOT EXISTS commands_pending_payload ON commands(id,length(CAST(body AS BLOB)))
+        WHERE json_extract(result,'$.status')='queued';
+      DROP INDEX IF EXISTS commands_pending;
       CREATE TABLE IF NOT EXISTS connection_deliveries (
         id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
       );
@@ -311,11 +336,13 @@ export class BridgeStore {
     if (!this.db.prepare("PRAGMA table_info(commands)").all().some((column) => column.name === "fingerprint")) {
       this.db.exec("ALTER TABLE commands ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''");
     }
+    this.db.exec("CREATE INDEX IF NOT EXISTS commands_settled ON commands(id) WHERE json_extract(result,'$.status')<>'queued'");
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const update = this.db.prepare("UPDATE commands SET body=?,result=?,fingerprint=? WHERE id=?");
       for (const row of this.db.prepare("SELECT id,body,result,fingerprint FROM commands WHERE fingerprint='' OR json_type(body,'$.text') IS NOT NULL").iterate()) {
-        const compact = compactCommandRow(String(row.body), String(row.result), String(row.fingerprint) || undefined);
+        const compact = compactCommandRow(JSON.parse(String(row.body)), JSON.parse(String(row.result)),
+          String(row.fingerprint) || undefined);
         update.run(compact.body, compact.result, compact.fingerprint, String(row.id));
       }
       this.db.exec("COMMIT");
@@ -333,10 +360,6 @@ export class BridgeStore {
 
   notifyHistoryChanged(sessionId: string): void {
     this.changed({ type: "events", sessionId });
-  }
-
-  notifyHistory(sessionId: string): void {
-    this.notifyHistoryChanged(sessionId);
   }
 
   private requireHistory(): void {
@@ -435,6 +458,20 @@ export class BridgeStore {
     if (Number(result.changes) !== 1) return undefined;
     this.changed({ type: "sessions" });
     return next;
+  }
+
+  hasMachine(id: string): boolean {
+    return this.statement("SELECT 1 FROM machines WHERE id=?").get(id) !== undefined;
+  }
+
+  hasProject(machineId: string, cwd: string): boolean {
+    const key = projectKey(machineId, cwd);
+    const rows = this.statement("SELECT json_extract(body, '$.cwd') AS cwd FROM sessions WHERE json_extract(body, '$.machineId')=? AND json_extract(body, '$.adapter')='extension'");
+    for (const row of rows.iterate(machineId)) {
+      if (typeof row.cwd !== "string") throw new Error("Stored project path is invalid");
+      if (projectKey(machineId, row.cwd) === key) return true;
+    }
+    return false;
   }
 
   machines(): Machine[] {
@@ -961,7 +998,7 @@ export class BridgeStore {
   }
 
   command(id: string): StoredCommand | undefined {
-    const row = this.db.prepare("SELECT body,result,fingerprint FROM commands WHERE id=?").get(id);
+    const row = this.statement("SELECT body,result,fingerprint FROM commands WHERE id=?").get(id);
     if (!row) return undefined;
     const result = resultSchema.parse(JSON.parse(String(row.result)));
     const body: unknown = JSON.parse(String(row.body));
@@ -973,13 +1010,27 @@ export class BridgeStore {
     };
   }
 
+  /** Read durable receipt metadata without revalidating or returning queued input. */
+  commandReceipt(id: string): Omit<StoredCommand, "pendingCommand"> | undefined {
+    const row = this.statement(`SELECT json_extract(body,'$.id','$.sessionId','$.generation','$.kind','$.mode') AS metadata,
+      json_type(body,'$.mode') AS modeType,result,fingerprint FROM commands WHERE id=?`).get(id);
+    if (!row) return undefined;
+    const [commandId, sessionId, generation, kind, mode]: unknown[] = JSON.parse(String(row.metadata));
+    return {
+      command: commandMetadataSchema.parse({ id: commandId, sessionId, generation, kind,
+        ...(row.modeType === null ? {} : { mode }) }),
+      result: resultSchema.parse(JSON.parse(String(row.result))),
+      fingerprint: String(row.fingerprint),
+    };
+  }
+
   pendingPayloadBytes(): number {
-    const row = this.db.prepare("SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS bytes FROM commands WHERE json_extract(result,'$.status')='queued'").get();
+    const row = this.statement("SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS bytes FROM commands WHERE json_extract(result,'$.status')='queued'").get();
     return Number(row?.bytes ?? 0);
   }
 
   connectionDelivery(id: string): { fingerprint: string; receipt: ConnectionDelivery } | undefined {
-    const row = this.db.prepare("SELECT fingerprint,receipt FROM connection_deliveries WHERE id=?").get(id);
+    const row = this.statement("SELECT fingerprint,receipt FROM connection_deliveries WHERE id=?").get(id);
     return row ? { fingerprint: String(row.fingerprint), receipt: connectionDeliverySchema.parse(JSON.parse(String(row.receipt))) } : undefined;
   }
 
@@ -1007,18 +1058,19 @@ export class BridgeStore {
   }
 
   addCommand(command: Command, result: CommandResult): void {
-    const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
+    const row = compactCommandRow(command, result);
     this.run("INSERT INTO commands(id,body,result,fingerprint) VALUES(?,?,?,?)", command.id, row.body, row.result, row.fingerprint);
     this.changed({ type: "commands" });
   }
 
   claimCommand(command: Command, result: CommandResult, beforeCommit?: () => void): CommandClaim {
-    const row = compactCommandRow(JSON.stringify(command), JSON.stringify(result));
+    const row = compactCommandRow(command, result);
     this.db.exec("BEGIN IMMEDIATE");
-    let existing: StoredCommand | undefined;
+    let existing: CommandResult | undefined;
     try {
-      existing = this.command(command.id);
-      if (existing && existing.fingerprint !== row.fingerprint) throw new CommandConflictError("Command ID was already used with different content");
+      const saved = this.statement("SELECT result,fingerprint FROM commands WHERE id=?").get(command.id);
+      existing = saved ? resultSchema.parse(JSON.parse(String(saved.result))) : undefined;
+      if (saved && String(saved.fingerprint) !== row.fingerprint) throw new CommandConflictError("Command ID was already used with different content");
       if (!existing && result.status === "queued" && command.kind === "prompt" && command.attachments?.length &&
           this.pendingPayloadBytes() + Buffer.byteLength(row.body) > MAX_PENDING_INPUT_BYTES) {
         throw new PendingInputError("Too much input is awaiting delivery. Wait before sending more images.");
@@ -1028,25 +1080,52 @@ export class BridgeStore {
       this.db.exec("COMMIT");
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
     if (!existing) this.changed({ type: "commands" });
-    return { created: !existing, result: existing?.result ?? result };
+    return { created: !existing, result: existing ?? result };
   }
 
-  setResult(result: CommandResult): boolean {
+  /** Reuse durable input validation; status updates only need canonical metadata. */
+  setResult(result: CommandResult, notify = true): boolean {
     result = resultSchema.parse(result);
-    const saved = this.command(result.commandId);
+    const saved = this.commandReceipt(result.commandId);
     if (!saved) return false;
-    const current = saved.result;
-    if (result.sessionId !== saved.command.sessionId || result.generation !== saved.command.generation) {
-      throw new Error("Command result target mismatch");
+    const { result: current, command: metadata } = saved;
+    if (result.sessionId !== metadata.sessionId || result.generation !== metadata.generation) {
+      throw new CommandConflictError("Command result target mismatch");
     }
     if (current.status !== "queued" && result.status === "queued") return false;
     if (current.status === "completed" && result.status !== "completed") return false;
     if (current.status === "accepted" && result.status === "delivery_unknown") return false;
     if (isDeepStrictEqual(current, result)) return true;
-    const updated = this.run("UPDATE commands SET result=?,body=? WHERE id=?",
-      JSON.stringify(result), JSON.stringify(result.status === "queued" ? saved.pendingCommand : saved.command), result.commandId).changes === 1;
-    if (updated && !isDeepStrictEqual(current, result)) this.changed({ type: "commands" });
+    const updated = this.run("UPDATE commands SET result=?,body=CASE WHEN ?='queued' THEN body ELSE ? END WHERE id=?",
+      JSON.stringify(result), result.status, JSON.stringify(metadata), result.commandId).changes === 1;
+    if (updated && notify) this.changed({ type: "commands" });
     return updated;
+  }
+
+  /** Commit adjacent receipt updates together without batching claims or crossing deadlines. */
+  setResults(writes: readonly ResultWrite[]): ResultWriteOutcome[] {
+    if (!writes.length || writes.length > 256 || Buffer.byteLength(JSON.stringify(writes)) > 1024 * 1024) throw new Error("Invalid receipt batch size");
+    const counter = this.statement("SELECT total_changes() AS count");
+    const before = counter.get()!.count, outcomes: ResultWriteOutcome[] = [];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const write of writes) {
+        if (Date.now() >= write.deadline) { outcomes.push({ id: write.id, expired: true }); continue; }
+        try { outcomes.push({ id: write.id, result: this.setResult(write.result, false) }); }
+        catch (error) {
+          if (!(error instanceof CommandConflictError) && !(error instanceof ZodError)) throw error;
+          console.error("[abr-store] receipt update failed:", error instanceof Error ? error.name : "unknown error");
+          outcomes.push({ id: write.id, error: { status: 503, message: "Receipt persistence failed. Check disk health; nothing was resent." } });
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); }
+      catch (rollbackError) { console.error("[abr-store] receipt batch rollback failed:", rollbackError); }
+      throw error;
+    }
+    if (counter.get()!.count !== before) this.changed({ type: "commands" });
+    return outcomes;
   }
 
   markUnconfirmed(sessionIds: ReadonlySet<string>, reason: string): CommandResult[] {
@@ -1071,7 +1150,7 @@ export class BridgeStore {
   resultPage(after: string): ResultPage {
     const results: CommandResult[] = [];
     let bytes = 0, next: string | undefined;
-    for (const row of this.db.prepare("SELECT id,result FROM commands WHERE id>? AND json_extract(result,'$.status')<>'queued' ORDER BY id LIMIT 129").iterate(after)) {
+    for (const row of this.statement("SELECT id,result FROM commands WHERE id>? AND json_extract(result,'$.status')<>'queued' ORDER BY id LIMIT 129").iterate(after)) {
       const result = resultSchema.parse(JSON.parse(String(row.result))), size = Buffer.byteLength(JSON.stringify(result));
       if (results.length >= 128 || bytes + size > 1024 * 1024) { next = results.at(-1)!.commandId; break; }
       results.push(result); bytes += size;

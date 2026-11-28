@@ -1,21 +1,12 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { dirname, relative, resolve, sep } from "node:path";
-import { HttpError } from "./http.js";
+import { relative, resolve, sep } from "node:path";
+import { HttpError } from "./service.js";
+import type { GitLineRange, GitStatusEntry } from "./machine-workspace-protocol.js";
 
 const exec = promisify(execFile);
 const MAX_GIT_OUTPUT = 1024 * 1024;
 const GIT_TIMEOUT_MS = 10000;
-
-export interface GitStatusEntry {
-  path: string;
-  status: string;
-  staged: boolean;
-  unstaged: boolean;
-  untracked: boolean;
-  conflicted: boolean;
-}
-export interface GitLineRange { start: number; end: number; status: "added" | "modified" | "deleted" }
 
 async function git(cwd: string, args: string[]) {
   try {
@@ -69,7 +60,12 @@ export async function gitStatus(cwd: string) {
   return { root, branch, entries: parseStatus(output, root) };
 }
 
-function parseHunks(output: string): GitLineRange[] {
+export async function gitLines(cwd: string, file: string) {
+  const root = resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
+  const absolute = resolve(file);
+  if (!inside(root, absolute)) throw new HttpError(400, "File is outside the Git repository");
+  const path = relative(root, absolute);
+  const output = await git(root, ["diff", "HEAD", "--no-ext-diff", "--unified=0", "--", path]);
   const ranges: GitLineRange[] = [];
   for (const match of output.matchAll(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
     const oldCount = Number(match[1] ?? 1), start = Number(match[2]), count = Number(match[3] ?? 1);
@@ -77,15 +73,4 @@ function parseHunks(output: string): GitLineRange[] {
     else ranges.push({ start, end: start + count - 1, status: oldCount === 0 ? "added" : "modified" });
   }
   return ranges;
-}
-
-export async function gitLines(cwd: string, file: string) {
-  const root = resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
-  const absolute = resolve(file);
-  if (!inside(root, absolute)) throw new HttpError(400, "File is outside the Git repository");
-  const path = relative(root, absolute);
-  const output = await git(root, ["diff", "HEAD", "--no-ext-diff", "--unified=0", "--", path]);
-  const lines = new Map<number, GitLineRange["status"]>();
-  for (const range of parseHunks(output)) for (let line = range.start; line <= range.end; line++) lines.set(line, range.status);
-  return [...lines].sort((a, b) => a[0] - b[0]).map(([start, status]) => ({ start, end: start, status }));
 }

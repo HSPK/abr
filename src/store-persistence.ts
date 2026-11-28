@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads";
-import type { MetadataChange, RealtimeSnapshot, StoreCall, StoreCalls } from "./store-protocol.js";
+import type { MetadataChange, RealtimeSnapshot, ResultWrite, ResultWriteOutcome, StoreCall, StoreCalls } from "./store-protocol.js";
+import { isReceiptRead } from "./store-protocol.js";
+import { StoreReader } from "./store-reader.js";
 
 export interface PersistenceOptions {
   timeoutMs?: number;
@@ -8,6 +10,8 @@ export interface PersistenceOptions {
   maxQueueWrites?: number;
   /** Isolated-test gate: hold a worker transaction before commit. */
   writeGate?: SharedArrayBuffer;
+  /** Isolated-test gate: hold receipt reads without blocking the writer. */
+  readGate?: SharedArrayBuffer;
 }
 export class PersistenceError extends Error {
   constructor(message: string, readonly status: 409 | 429 | 503 = 503) { super(message); }
@@ -21,15 +25,21 @@ interface CallJob extends BaseJob {
 }
 type Job = MetadataJob | CallJob;
 interface Flight { id: number; jobs: Job[]; startedAt: number }
-const writeCall = (call: StoreCall) => !["command", "connectionDelivery", "resultPage", "flush"].includes(call.method);
+const writeCall = (call: StoreCall) => call.method !== "flush" && !isReceiptRead(call.method);
 
 export class StorePersistence {
   private readonly worker: Worker;
-  private queue: Job[] = [];
+  private reader: StoreReader | undefined;
+  private readonly queue = new Set<Job>();
+  private readonly observations = new Map<string, MetadataJob>();
   private flight: Flight | undefined;
   private bytes = 0;
+  private writes = 0;
+  private inputBytes = 0;
+  private queuedCalls = 0;
   private nextId = 0;
   private scheduled = false;
+  private metadataTimer: NodeJS.Timeout | undefined;
   private failure: PersistenceError | undefined;
   private closing = false;
   private stopped = false;
@@ -43,7 +53,7 @@ export class StorePersistence {
   pendingBytes = 0;
   onCommandsChanged: (() => void) | undefined;
 
-  constructor(path: string, options: PersistenceOptions = {}) {
+  constructor(private readonly path: string, private readonly options: PersistenceOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 5000;
     this.maxBytes = options.maxQueueBytes ?? 32 * 1024 * 1024;
     this.maxJobs = options.maxQueueWrites ?? 4096;
@@ -57,7 +67,7 @@ export class StorePersistence {
     });
     this.worker.on("message", (message: {
       type: string; id?: number; snapshot?: RealtimeSnapshot; result?: unknown; pendingBytes?: number;
-      error?: { status: 409 | 429 | 503; message: string }; expired?: boolean; reason?: string; commandsChanged?: boolean;
+      error?: { status: 409 | 429 | 503; message: string }; expired?: boolean; reason?: string; commandsChanged?: boolean; results?: ResultWriteOutcome[];
     }) => {
       if (this.failure && message.type !== "closed") return;
       if (typeof message.pendingBytes === "number") this.pendingBytes = message.pendingBytes;
@@ -65,24 +75,31 @@ export class StorePersistence {
       if (message.type === "ready" && message.snapshot) {
         clearTimeout(timer); this.pendingBytes = message.snapshot.pendingBytes; this.ready(message.snapshot);
       } else if (message.type === "result" && this.flight && this.flight.id === message.id) {
-        const flight = this.flight; this.flight = undefined;
+        const flight = this.flight;
+        const outcomes = new Map(message.results?.map(outcome => [outcome.id, outcome]));
+        if (flight.jobs[0]?.kind === "call" && flight.jobs.length > 1 &&
+            (outcomes.size !== flight.jobs.length || flight.jobs.some(job => !outcomes.has(job.id)))) {
+          this.fail("Invalid receipt batch response."); return;
+        }
+        this.flight = undefined;
         for (const job of flight.jobs) {
-          this.bytes -= job.bytes;
+          this.account(job, -1);
           if (job.kind === "metadata") { if (job.notify) job.committed(); }
           else {
+            const outcome = outcomes.get(job.id) ?? message;
             clearTimeout(job.timer);
             job.settled?.();
-            if (!message.error) job.apply?.(message.result);
-            const expired = job.expired || message.expired || Date.now() >= job.deadline;
+            if (!outcome.error) job.apply?.(outcome.result);
+            const expired = job.expired || outcome.expired || Date.now() >= job.deadline;
             this.worker.postMessage({ type: expired ? "cancel" : "ack", id: job.id });
             if (!job.expired) {
               if (expired) job.reject(this.timeoutError());
-              else if (message.error) job.reject(new PersistenceError(message.error.message, message.error.status));
-              else job.resolve(message.result);
+              else if (outcome.error) job.reject(new PersistenceError(outcome.error.message, outcome.error.status));
+              else job.resolve(outcome.result);
             }
           }
         }
-        this.pump();
+        this.schedule();
       } else if (message.type === "notice") {
         return;
       } else if (message.type === "closed") {
@@ -96,38 +113,57 @@ export class StorePersistence {
     this.worker.on("error", () => { clearTimeout(timer); this.fail("Metadata worker failed. No automatic command retry."); });
     this.worker.on("exit", () => { clearTimeout(timer); if (!this.stopped) this.fail("Metadata worker stopped before persistence was confirmed."); });
   }
-  snapshot() { return this.initialized; }
-  status() {
-    const jobs = [...(this.flight?.jobs ?? []), ...this.queue];
-    return { pendingWrites: jobs.filter(job => job.kind === "metadata" || writeCall(job.call)).length,
-      pendingBytes: this.bytes, blocked: Boolean(this.flight && Date.now() - this.flight.startedAt >= this.timeoutMs), failed: Boolean(this.failure) };
+  /** Start the WAL reader only after schema migration and pending recovery commit. */
+  async snapshot() {
+    const snapshot = await this.initialized;
+    if (this.path !== ":memory:" && !this.reader) {
+      this.reader = new StoreReader(this.path, this.options);
+      await this.reader.initialized();
+    }
+    return snapshot;
   }
-  pendingCommandBytes() {
-    return [...(this.flight?.jobs ?? []), ...this.queue].reduce((sum, job) =>
-      sum + (job.kind === "call" && ["claimCommand", "addCommand"].includes(job.call.method) ? job.bytes : 0), 0);
+  status() {
+    return { pendingWrites: this.writes,
+      pendingBytes: this.bytes, blocked: Boolean(this.flight && Date.now() - this.flight.startedAt >= this.timeoutMs), failed: Boolean(this.failure),
+      ...this.reader?.status() };
+  }
+  pendingCommandBytes() { return this.inputBytes; }
+  /** Account for queued and in-flight jobs without rescanning either collection. */
+  private account(job: Job, delta: 1 | -1) {
+    this.bytes += delta * job.bytes;
+    this.writes += delta * Number(job.kind === "metadata" || writeCall(job.call));
+    if (job.kind === "call" && (job.call.method === "claimCommand" || job.call.method === "addCommand")) {
+      this.inputBytes += delta * job.bytes;
+    }
+  }
+  /** Remove a queued job in constant time without releasing in-flight accounting. */
+  private remove(job: Job) {
+    if (!this.queue.delete(job)) return false;
+    if (job.kind === "call") this.queuedCalls--;
+    else if (this.observations.get(job.key) === job) this.observations.delete(job.key);
+    return true;
   }
   private check(bytes: number, replaces?: Job, closing = false) {
     if (this.failure) throw this.failure;
     if (this.closing && !closing) throw new PersistenceError("Metadata storage is closing.");
     if (this.bytes + bytes - (replaces?.bytes ?? 0) > this.maxBytes ||
-        !replaces && this.queue.length + (this.flight?.jobs.length ?? 0) >= this.maxJobs) {
+        !replaces && this.queue.size + (this.flight?.jobs.length ?? 0) >= this.maxJobs) {
       throw new PersistenceError("Metadata storage is busy. Nothing new was dispatched; wait for disk recovery.");
     }
   }
   observe(key: string, value: MetadataChange, committed: () => void, notify = true): number {
-    const barrier = this.queue.findLastIndex(job => job.kind === "call");
-    const index = this.queue.findIndex((job, position) => position > barrier && job.kind === "metadata" && job.key === key);
+    const previous = this.observations.get(key);
     const bytes = Buffer.byteLength(JSON.stringify(value));
-    this.check(bytes, this.queue[index]);
-    const previous = this.queue[index];
-    if (previous?.kind === "metadata") notify ||= previous.notify;
-    if (index >= 0) this.bytes -= this.queue.splice(index, 1)[0]!.bytes;
+    this.check(bytes, previous);
+    if (previous) { notify ||= previous.notify; this.remove(previous); this.account(previous, -1); }
     const id = ++this.nextId;
-    this.queue.push({ kind: "metadata", id, key, value, bytes, committed, notify }); this.bytes += bytes;
+    const job: MetadataJob = { kind: "metadata", id, key, value, bytes, committed, notify };
+    this.queue.add(job); this.observations.set(key, job); this.account(job, 1);
     this.schedule();
     return id;
   }
   call<K extends keyof StoreCalls>(method: K, args: StoreCalls[K]["args"], apply?: (value: StoreCalls[K]["result"]) => void, settled?: () => void): Promise<StoreCalls[K]["result"]> {
+    if (this.reader && isReceiptRead(method) && !this.closing) return this.reader.call(method, args);
     const call = { method, args } as StoreCall, bytes = Buffer.byteLength(JSON.stringify(call));
     try { this.check(bytes, undefined, method === "flush"); } catch (error) { settled?.(); return Promise.reject(error); }
     return new Promise((resolve, reject) => {
@@ -136,48 +172,84 @@ export class StorePersistence {
         apply: apply ? value => apply(value as StoreCalls[K]["result"]) : undefined,
         timer: setTimeout(() => {
           job.expired = true;
-          const index = this.queue.indexOf(job);
-          if (index >= 0) { this.queue.splice(index, 1); this.bytes -= job.bytes; job.settled?.(); }
+          if (this.remove(job)) { this.account(job, -1); job.settled?.(); }
           else this.worker.postMessage({ type: "cancel", id: job.id });
           reject(this.timeoutError());
         }, this.timeoutMs),
       };
-      this.queue.push(job); this.bytes += bytes; this.schedule();
+      this.observations.clear();
+      this.queue.add(job); this.queuedCalls++; this.account(job, 1); this.schedule();
     });
   }
-  private timeoutError() { return new PersistenceError("Metadata persistence timed out. No automatic dispatch or retry will occur."); }
+  private timeoutError() {
+    const active = this.flight?.jobs[0];
+    console.error(`[abr-store] writer timed out: active=${active?.kind === "call" ? active.call.method : active?.kind ?? "none"} queued=${this.queue.size}`);
+    return new PersistenceError("Metadata persistence timed out. No automatic dispatch or retry will occur.");
+  }
   private schedule() {
     if (this.scheduled) return;
     this.scheduled = true;
-    queueMicrotask(() => { this.scheduled = false; this.pump(); });
+    queueMicrotask(() => {
+      this.scheduled = false;
+      if (this.failure || this.flight || !this.queue.size) return;
+      if (this.queuedCalls) {
+        clearTimeout(this.metadataTimer); this.metadataTimer = undefined;
+        this.pump();
+      } else {
+        // Coalesce observation bursts without delaying durable command barriers.
+        this.metadataTimer ??= setTimeout(() => {
+          this.metadataTimer = undefined;
+          this.pump();
+        }, 16);
+      }
+    });
   }
   private pump() {
-    if (this.failure || this.flight || !this.queue.length) return;
-    const first = this.queue.shift()!, jobs = [first];
+    if (this.failure || this.flight || !this.queue.size) return;
+    const first = this.queue.values().next().value!;
+    this.remove(first);
+    const jobs = [first];
     let bytes = first.bytes;
-    if (first.kind === "metadata") while (this.queue[0]?.kind === "metadata" && jobs.length < 256 && bytes + this.queue[0].bytes <= 1024 * 1024) {
-      const next = this.queue.shift()!; jobs.push(next); bytes += next.bytes;
+    if (first.kind === "metadata") for (const next of this.queue) {
+      if (next.kind !== "metadata" || jobs.length >= 256 || bytes + next.bytes > 1024 * 1024) break;
+      this.remove(next); jobs.push(next); bytes += next.bytes;
+    }
+    const writes: ResultWrite[] = [];
+    if (first.kind === "call" && first.call.method === "setResult") {
+      const write = { id: first.id, deadline: first.deadline, result: first.call.args[0] };
+      writes.push(write); bytes = Buffer.byteLength(JSON.stringify(write)) + 2;
+      for (const next of this.queue) {
+        if (next.kind !== "call" || next.call.method !== "setResult" || jobs.length >= 256) break;
+        const write = { id: next.id, deadline: next.deadline, result: next.call.args[0] };
+        const size = Buffer.byteLength(JSON.stringify(write)) + 1;
+        if (bytes + size > 1024 * 1024) break;
+        this.remove(next); jobs.push(next); writes.push(write); bytes += size;
+      }
     }
     const id = jobs.at(-1)!.id;
     this.flight = { id, jobs, startedAt: Date.now() };
     try {
-      this.worker.postMessage(first.kind === "call" ? { type: "call", id, call: first.call, deadline: first.deadline }
+      this.worker.postMessage(first.kind === "call" ? jobs.length > 1 ? { type: "results", id, writes }
+        : { type: "call", id, call: first.call, deadline: first.deadline }
         : { type: "metadata", id, changes: jobs.flatMap(job => job.kind === "metadata" ? [job.value] : []) });
     } catch { this.fail("Could not queue metadata operations."); }
   }
   private fail(message: string) {
     if (this.failure) return;
+    clearTimeout(this.metadataTimer); this.metadataTimer = undefined;
     this.failure = new PersistenceError(message); console.error(`[abr-store] ${message}`);
     this.rejectReady(this.failure);
     for (const job of [...this.queue, ...(this.flight?.jobs ?? [])]) if (job.kind === "call") {
       clearTimeout(job.timer); job.settled?.(); if (!job.expired) job.reject(this.failure);
     }
-    this.queue = []; this.flight = undefined; this.bytes = 0;
+    this.queue.clear(); this.observations.clear(); this.flight = undefined;
+    this.bytes = this.writes = this.inputBytes = this.queuedCalls = 0;
   }
   async close() {
     if (this.closing) return;
     this.closing = true;
     try {
+      await this.reader?.close();
       await this.call("flush", []);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new PersistenceError("Metadata worker shutdown timed out.")), this.timeoutMs);

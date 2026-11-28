@@ -60,7 +60,7 @@ export function RecentSessionsDialog(props: { actions: () => ApplicationActions 
       <SelectControl id="recent-session-machine" label="Machine" value={machine()}
         options={machines().map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} onChange={setMachine} />
       <Button class="button icon-button" aria-label="Refresh recent sessions" title="Refresh recent sessions"
-        disabled={loading() || !machine()} onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></Button>
+        disabled={loading() || !machine()} aria-busy={loading()} onClick={() => setRevision(value => value + 1)}><Icon name="refresh" /></Button>
       <div class="recent-session-search"><Icon name="search" /><input id="recent-session-search" aria-label="Search saved sessions"
         placeholder="Search saved sessions" autocomplete="off" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></div>
     </div>

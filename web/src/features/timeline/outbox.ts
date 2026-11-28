@@ -4,6 +4,7 @@ import { messageSpeaker } from "../../domain/model.ts";
 import { rememberOutgoingImages } from "./message-image-cache.ts";
 
 type Prompt = Extract<Command, { kind: "prompt" }>;
+interface ProjectionWindow { epoch: string | null; newest: number }
 interface LocalPrompt {
   attachmentCount: number;
   images: { index: number; name: string; mimeType: string }[];
@@ -16,13 +17,15 @@ interface LocalPrompt {
   nativeTail: number;
   nativeEpoch: string | null;
   identityUnavailable: boolean;
+  confirmationDelayed?: boolean;
   edited?: number;
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
-  private targetsSession(item: LocalPrompt, session: Session | null) {
+  private targetsSession(item: LocalPrompt, session: Session | null, window?: ProjectionWindow) {
     return Boolean(session && item.command.sessionId === session.id &&
-      (session.adapter === "extension" || item.command.generation === session.generation));
+      (session.adapter === "extension" || item.command.generation === session.generation) &&
+      (!window || item.nativeEpoch === window.epoch && window.newest >= item.nativeTail));
   }
   canAdd(text: string) {
     let bytes = text.length * 2;
@@ -41,7 +44,13 @@ export class Outbox {
     if (!item) return;
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
+    item.confirmationDelayed = false;
     if (result.messageId) item.messageId = result.messageId;
+  }
+  /** Keep the submitted message visible while its existing receipt is unreadable. */
+  deferConfirmation(id: string) {
+    const item = this.entries.get(id);
+    if (item) item.confirmationDelayed = true;
   }
   changeMessage(sessionId: string, generation: string, messageId: string, text?: string) {
     for (const [id, item] of this.entries) if (item.command.sessionId === sessionId && item.command.generation === generation && item.messageId === messageId) {
@@ -52,7 +61,7 @@ export class Outbox {
   private followsSubmission(item: LocalPrompt, entry: TimelineEntry, epoch: string | null) {
     return item.command.sessionId === entry.event.sessionId && (epoch !== item.nativeEpoch || entry.sequence > item.nativeCursor);
   }
-  reconcile(published: readonly TimelineEntry[]) {
+  reconcile<T extends TimelineEntry>(published: readonly T[], replace?: (key: string, entry: T) => void) {
     const replacements = new Set<string>();
     for (const entry of published) {
       const { event } = entry;
@@ -62,6 +71,7 @@ export class Outbox {
             (item.messageId === event.data.messageId || item.messageId === event.id)) {
           this.entries.delete(id);
           replacements.add(event.id);
+          replace?.(`outgoing:${id}`, entry);
         }
       }
     }
@@ -90,26 +100,27 @@ export class Outbox {
       this.followsSubmission(item, entry, epoch) && !item.messageId && !item.identityUnavailable &&
       (item.status === "sending" || item.status === "queued")));
   }
-  awaitingNative(session: Session | null) {
-    return [...this.entries.values()].some(item => this.targetsSession(item, session));
+  awaitingNative(session: Session | null, window?: ProjectionWindow) {
+    for (const item of this.entries.values()) if (this.targetsSession(item, session, window)) return true;
+    return false;
   }
   blocksReply(sequence: number, epoch: string | null, session: Session | null) {
     return [...this.entries.values()].some(item => this.targetsSession(item, session) &&
       (epoch !== item.nativeEpoch || sequence <= item.nativeCursor));
   }
-  project(session: Session | null, window?: { epoch: string | null; newest: number }): TimelineItem[] {
+  project(session: Session | null, window?: ProjectionWindow): TimelineItem[] {
     if (!session) return [];
-    return [...this.entries.values()].filter(item => this.targetsSession(item, session))
-      .filter(item => !window || item.nativeEpoch === window.epoch && window.newest >= item.nativeTail)
+    return [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
       .map((item, index) => {
-        const status: TimelineItem["localStatus"] = item.status === "sending" ? "Sending" : item.status === "queued" ? "Pending" : undefined;
+        const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
+        const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : item.status === "queued" ? "Pending" : undefined;
         const content = item.command.text;
         const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
           generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
-          revision: `${item.status}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
-          localStatus: status, localDeliveryUnconfirmed: item.status === "delivery_unknown", localCommandId: item.command.id };
-        return { ...entry, speaker: messageSpeaker(entry) };
+          revision: `${item.status}:${confirming}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
+          localStatus: status, localDeliveryUnconfirmed: confirming, localCommandId: item.command.id };
+        return { ...entry, speaker: messageSpeaker(entry, session) };
       });
   }
   clear() { this.entries.clear(); }

@@ -25,8 +25,8 @@ function session(overrides: Partial<Session> = {}): Session {
   };
 }
 
-test("only offline missing-directory siblings of a live directory are omitted without merging identities", () => {
-  const missing = session({ nativeDirectory: "missing" });
+test("offline missing-directory entries are omitted even without a replacement on their shared host", () => {
+  const missing = session({ nativeDirectory: "missing", processState: "present" });
   const live = session({ connected: true, nativeDirectory: "present" });
   const archived = session({ nativeDirectory: "present" });
   const unverified = session({ nativeDirectory: "unknown" });
@@ -34,25 +34,31 @@ test("only offline missing-directory siblings of a live directory are omitted wi
   const otherMachine = session({ machineId: "another", nativeDirectory: "missing" });
   const otherProject = session({ cwd: "/another", nativeDirectory: "missing" });
   const otherPid = session({ pid: 456, nativeDirectory: "missing" });
-  const entries = [missing, live, archived, unverified, onlineMissing, otherMachine, otherProject, otherPid];
-  assert.deepEqual(listedSessions(entries), entries.slice(1));
-  assert.equal(entries.length, 8);
+  const noPid = session({ pid: undefined, nativeDirectory: "missing" });
+  const otherAdapter = session({ adapter: "process", nativeDirectory: "missing" });
+  const entries = [missing, live, archived, unverified, onlineMissing, otherMachine, otherProject, otherPid, noPid, otherAdapter];
+  assert.deepEqual(listedSessions(entries), [live, archived, unverified, onlineMissing, otherAdapter]);
+  assert.equal(entries.length, 10);
   assert.equal(listedSessions(entries)[0], live);
-  assert.deepEqual(listedSessions([missing, { ...live, connected: false }]).map(s => s.id), [missing.id, live.id]);
-  assert.equal(listedSessions([missing, { ...live, nativeDirectory: "unknown" }]).length, 2);
+  assert.deepEqual(listedSessions([missing]), []);
+  assert.deepEqual(listedSessions([missing, { ...live, connected: false }]).map(s => s.id), [live.id]);
+  assert.equal(listedSessions([missing, { ...live, nativeDirectory: "unknown" }]).length, 1);
   assert.equal(listedSessions([{ ...missing, nativeDirectory: "present" }, live]).length, 2);
   assert.equal(listedSessions([{ ...missing, connected: true }, live]).length, 2);
 });
 
-test("directory probes are limited to same-machine PID/project groups with a live member", () => {
+test("directory probes include isolated offline registrations without probing unrelated online sessions", () => {
   const missing = session();
   const live = session({ connected: true });
-  assert.deepEqual(directoryCheckCandidates([
+  const entries = [
     missing, live, session({ machineId: "another" }), session({ cwd: "/another" }),
-    session({ pid: 456 }), session({ pid: undefined }), session({ adapter: "process" }),
-  ]), [missing, live]);
-  assert.deepEqual(directoryCheckCandidates([missing]), []);
-  assert.deepEqual(directoryCheckCandidates([missing, { ...live, connected: false }]), []);
+    session({ pid: 456 }), session({ pid: undefined }),
+  ];
+  assert.deepEqual(directoryCheckCandidates([...entries, session({ adapter: "process" })]), entries);
+  assert.deepEqual(directoryCheckCandidates([missing]), [missing]);
+  const disconnected = { ...live, connected: false };
+  assert.deepEqual(directoryCheckCandidates([missing, disconnected]), [missing, disconnected]);
+  assert.deepEqual(directoryCheckCandidates([live, { ...live, cwd: "/another" }]), []);
   assert.equal("nativeDirectory" in registrationSchema.parse({ ...live, nativeDirectory: "missing" }), false);
   assert.equal("processState" in registrationSchema.parse({ ...live, processState: "missing" }), false);
 });
@@ -85,8 +91,8 @@ test("directory evidence distinguishes absent sessions from empty, unsafe or una
   assert.equal(await reader.directoryState(linkedId), "unknown");
 });
 
-test("CLI list omits the missing sibling but exact-ID info still resolves it", async context => {
-  const missing = session({ nativeDirectory: "missing" });
+test("CLI list omits an isolated missing-directory entry but exact-ID info still resolves it", async context => {
+  const missing = session({ cwd: "/closed", nativeDirectory: "missing", processState: "present" });
   const live = session({ connected: true, nativeDirectory: "present" });
   const output: string[] = [];
   context.mock.method(console, "log", (value: string) => output.push(value));
@@ -102,7 +108,7 @@ test("CLI list omits the missing sibling but exact-ID info still resolves it", a
   assert.equal(JSON.parse(output.pop()!).id, missing.id);
 });
 
-test("daemon publishes directory evidence through the server and restores entries when files appear", async context => {
+test("daemon checks an isolated offline session on a live shared host and restores it when files appear", async context => {
   const home = await mkdtemp(join(process.cwd(), ".abr-visibility-integration-"));
   const previousHome = process.env.COPILOT_HOME;
   process.env.COPILOT_HOME = join(home, "copilot");
@@ -122,7 +128,7 @@ test("daemon publishes directory evidence through the server and restores entrie
   };
   const token = "visibility-integration-test-token";
   const machineId = randomUUID();
-  const old = session({ machineId, pid: process.pid });
+  const old = session({ machineId, pid: process.pid, cwd: "/fixture/old-workspace" });
   old.id = sessionKey(machineId, "extension", old.nativeSessionId);
   const live = session({ machineId, pid: process.pid });
   live.id = sessionKey(machineId, "extension", live.nativeSessionId);
@@ -156,8 +162,7 @@ test("daemon publishes directory evidence through the server and restores entrie
       await delay(20);
     }
   };
-  await waitFor(() => server.store.getSession(old.id)?.nativeDirectory === "missing" &&
-    server.store.getSession(live.id)?.nativeDirectory === "present");
+  await waitFor(() => server.store.getSession(old.id)?.nativeDirectory === "missing");
   assert.equal(server.store.getSession(live.id)?.processState, "present");
   const response = await fetch(`${origin(server.server)}/api/sessions`, { headers: { authorization: `Bearer ${token}` } });
   const inventory = await response.json() as { sessions: Session[] };

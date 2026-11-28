@@ -71,7 +71,7 @@ const deliveryMessages: Record<DeliveryStatus, string> = {
   queued: "Response queued. Waiting for Copilot to resolve this request.",
   completed: "Response completed by Copilot. Waiting for this request to leave the pending list; it cannot be submitted again.",
   rejected: "Copilot rejected this response. Refresh the request before trying again, or continue in the local terminal.",
-  delivery_unknown: "Delivery is uncertain. This request is locked to prevent duplicate responses. Refresh or check the local terminal.",
+  delivery_unknown: "Confirming response delivery. Your response is preserved and cannot be sent again. Check the local terminal if confirmation remains delayed.",
 };
 
 export class InteractionController {
@@ -213,7 +213,7 @@ export class InteractionController {
     }
     const status = parsed.data.status;
     // Keep settled markers until authoritative removal: pending snapshots can lag SDK success.
-    if (receipt.status === "delivery_unknown" || receipt.status === "completed") return;
+    if (receipt.status === "completed") return;
     receipt.status = status;
     if (status === "rejected") this.receipts.delete(receipt.key);
     this.delivery(receipt.key, status, deliveryMessages[status]);
@@ -221,7 +221,7 @@ export class InteractionController {
 
   private async reconcileReceipts(signal: AbortSignal, current: () => boolean) {
     for (const receipt of [...this.receipts.values()]) {
-      if (receipt.status !== "queued" && receipt.status !== "sending") continue;
+      if (receipt.status !== "queued" && receipt.status !== "sending" && receipt.status !== "delivery_unknown") continue;
       const raw = await this.options.request(`/api/commands/${encodeURIComponent(receipt.id)}`, { signal });
       if (!current()) return;
       const parsed = receiptSchema.safeParse(raw);

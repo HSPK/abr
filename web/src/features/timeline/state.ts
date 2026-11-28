@@ -16,7 +16,7 @@ export class OrderedWindow<T extends Sequenced = Sequenced> {
   maxWeight: number;
   weigh: (value: T) => number;
   weight: number;
-  entries: T[];
+  entries: readonly T[];
   version: number;
   constructor(limit = 2000, { maxWeight = Infinity, weigh = () => 1 }: WeightOptions<T> = {}) {
     this.limit = limit;
@@ -30,26 +30,34 @@ export class OrderedWindow<T extends Sequenced = Sequenced> {
   replace(entries: readonly T[]) { this.clear(); this.merge(entries); }
   merge(incoming: readonly T[], direction: Direction = "newer", anchor?: number) {
     if (!incoming.length) return false;
-    const additions = [...incoming].sort((a, b) => a.sequence - b.sequence);
-    const merged: T[] = [];
-    let left = 0, right = 0;
-    while (left < this.entries.length || right < additions.length) {
-      const a = this.entries[left], b = additions[right];
-      if (!b || (a && a.sequence < b.sequence)) { merged.push(a); left++; }
-      else if (!a || b.sequence < a.sequence) { merged.push(b); right++; }
-      else { merged.push(b); left++; right++; }
+    const ordered = incoming.every((entry, index) => !index || entry.sequence > incoming[index - 1].sequence);
+    const sorted = ordered ? incoming : [...incoming].sort((a, b) => a.sequence - b.sequence);
+    const additions = ordered ? sorted : sorted.filter((entry, index) => !index || entry.sequence !== sorted[index - 1].sequence);
+    let merged: T[], weight: number;
+    if (!this.entries.length || additions[0].sequence > this.newest) {
+      merged = this.entries.concat(additions);
+      weight = this.weight + additions.reduce((total, entry) => total + this.weigh(entry), 0);
+    } else if (additions.at(-1)!.sequence < this.oldest!) {
+      merged = [...additions, ...this.entries];
+      weight = this.weight + additions.reduce((total, entry) => total + this.weigh(entry), 0);
+    } else {
+      merged = [];
+      let left = 0, right = 0;
+      while (left < this.entries.length || right < additions.length) {
+        const a = this.entries[left], b = additions[right];
+        if (!b || (a && a.sequence < b.sequence)) { merged.push(a); left++; }
+        else if (!a || b.sequence < a.sequence) { merged.push(b); right++; }
+        else { merged.push(b); left++; right++; }
+      }
+      weight = merged.reduce((total, entry) => total + this.weigh(entry), 0);
     }
-    const unique = merged.filter((entry, index) => index === 0 || entry.sequence !== merged[index - 1].sequence);
-    const weights = unique.map(this.weigh);
-    let weight = weights.reduce((total, value) => total + value, 0);
-    let start = 0, end = unique.length;
-    const pinned = anchor === undefined ? -1 : unique.findIndex((entry) => entry.sequence === anchor);
+    let start = 0, end = merged.length;
     // Keep a contiguous range containing the reading anchor, even when a page is larger than the budget.
     while (end - start > 1 && (end - start > this.limit || weight > this.maxWeight)) {
-      if ((direction === "older" && end - 1 !== pinned) || start === pinned) weight -= weights[--end];
-      else weight -= weights[start++];
+      if ((direction === "older" && merged[end - 1].sequence !== anchor) || merged[start].sequence === anchor) weight -= this.weigh(merged[--end]);
+      else weight -= this.weigh(merged[start++]);
     }
-    this.entries = unique.slice(start, end);
+    this.entries = start || end < merged.length ? merged.slice(start, end) : merged;
     this.weight = weight;
     this.version++;
     return true;
@@ -70,8 +78,8 @@ export class BoundedCache<K, V> {
     this.weight = 0; this.values = new Map(); this.weights = new Map();
   }
   get(key: K) {
-    if (!this.values.has(key)) return undefined;
     const value = this.values.get(key)!;
+    if (value === undefined && !this.values.has(key)) return undefined;
     this.values.delete(key);
     this.values.set(key, value);
     return value;
@@ -83,17 +91,13 @@ export class BoundedCache<K, V> {
     return this.values.delete(key);
   }
   set(key: K, value: V) {
-    this.weight -= this.weights.get(key) ?? 0;
-    this.values.delete(key);
-    this.values.set(key, value);
     const weight = this.weigh(value);
+    this.delete(key);
+    this.values.set(key, value);
     this.weights.set(key, weight);
     this.weight += weight;
     while (this.values.size > this.limit || (this.values.size > 1 && this.weight > this.maxWeight)) {
-      const oldest = this.values.keys().next().value!;
-      this.weight -= this.weights.get(oldest)!;
-      this.weights.delete(oldest);
-      this.values.delete(oldest);
+      this.delete(this.values.keys().next().value!);
     }
   }
   clear() { this.values.clear(); this.weights.clear(); this.weight = 0; }

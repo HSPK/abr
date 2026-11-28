@@ -110,7 +110,7 @@ test("sidebar keyboard bounds, drag cancellation and narrow screens never overfl
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect.poll(() => sidebarWidth(page)).toBe(220);
-  await expect(page.locator("html")).not.toHaveClass(/sidebar-resizing/);
+  await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
   await grip.press("End");
   await page.setViewportSize({ width: 900, height: 800 });
   await expect.poll(() => sidebarWidth(page)).toBe(320);

@@ -8,6 +8,7 @@ import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem
 import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading } from "./history.ts";
 import { historyEpoch, timelinePage, userPage, validObject, cancelled } from "./history-validation.ts";
 import { ReadingView } from "./reading-view.ts";
+import { retainReadingWindow } from "./reading-window.ts";
 import { rebind, reloadSource } from "./source-handoff.ts";
 import { SessionCache } from "./session-cache.ts";
 import { Outbox } from "./outbox.ts";
@@ -16,15 +17,84 @@ import { paint } from "./presentation.ts";
 import { UserNavigation } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
-import type { TimelineState, TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetailResponse } from "./types.ts";
+import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail, ToolDetailResponse } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
 const USER_ROW_HEIGHT = 78;
 const MiB = 1024 * 1024;
 const encode = encodeURIComponent;
 
-export interface TimelineController extends TimelineState {}
 export class TimelineController {
+  declare ui: TimelineOptions["ui"];
+  declare request: TimelineOptions["request"];
+  declare render: TimelineOptions["render"];
+  declare notify: TimelineOptions["notify"];
+  declare onError: TimelineOptions["onError"];
+  declare onChange: TimelineOptions["onChange"];
+  declare onHistoryReset: TimelineOptions["onHistoryReset"];
+  declare session: Session | null;
+  historyEpoch: string | null = null;
+  sourceUnavailable = false;
+  cached = false;
+  cacheAt = 0;
+  lastSourceReset = 0;
+  declare mobile: MediaQueryList;
+  declare window: OrderedWindow<TimelineEntry>;
+  declare live: OrderedWindow<TimelineEntry>;
+  declare users: OrderedWindow<UserMessageItem>;
+  declare lifecycle: OrderedWindow<TimelineEntry>;
+  declare fullEvents: BoundedCache<string, MessageDetail>;
+  declare historyPages: BoundedCache<string, TimelinePage>;
+  declare toolDetails: BoundedCache<string, ToolDetail>;
+  declare agents: AgentDirectory;
+  declare detailEvents: OrderedWindow<TimelineEntry>;
+  detailKey: string | null = null;
+  detailBase: TimelineItem | null = null;
+  detailAgentKey: string | null = null;
+  toolUpdates = new Map<string, TimelineEntry>();
+  pendingDetails = new Map<string, boolean>();
+  toolRefresh = new Map<string, TimelineItem>();
+  detailQueue: { key: string; run: () => Promise<void>; version: number }[] = [];
+  detailActive = 0;
+  version = 0;
+  liveCursor = 0;
+  userCursor = 0;
+  visible = true;
+  savedView: { version: number; anchor: ReadingAnchor | null; follow: boolean; indexOpen: boolean } | null = null;
+  mainTail = true;
+  viewRevision = 0;
+  contextController = new AbortController();
+  declare list: VirtualList<TimelineItem>;
+  declare userList: VirtualList<UserMessageItem>;
+  declare busy: boolean;
+  declare syncPending: boolean;
+  declare loading: boolean;
+  declare filling: boolean;
+  declare booted: boolean;
+  declare windowReady: boolean;
+  declare usersBooted: boolean;
+  declare usersEarlier: boolean;
+  declare hasEarlier: boolean;
+  declare liveEarlier: boolean;
+  declare moreSync: boolean;
+  declare restoringView: boolean;
+  declare indexOpen: boolean;
+  declare fillDirection: Direction | null;
+  declare fillCursor: string | null;
+  declare fillFrame: number;
+  declare paintFrame: number;
+  declare pendingJump: number | null;
+  declare activeSequence: number | null;
+  declare currentUser: UserMessageItem | null;
+  declare latestUserSequence: number;
+  declare historySequence: number | undefined;
+  declare historyNavigation: boolean;
+  declare historyDirection: Direction | null;
+  declare historyRevision: number;
+  declare historyLatency: number;
+  declare historyController: AbortController | null;
+  declare scrollVelocity: number;
+  declare scrollSample: { top: number; direction?: Direction | null; at: number } | null;
   projectionDirty = true;
   historyBefore: { oldest: number | null; cursor: number } | null = null;
   historyAfter: { newest: number; cursor: number } | null = null;
@@ -59,6 +129,7 @@ export class TimelineController {
     this.updateLoading();
   }
   sync = sync;
+  get syncDelay() { return this.visible && this.moreSync ? 0 : 40; }
   historyPath = historyPath;
   loadHistory = loadHistory;
   cachedHistory = cachedHistory;
@@ -78,11 +149,6 @@ export class TimelineController {
     this.onChange = onChange;
     this.onLoadingChange = onLoadingChange;
     this.onHistoryReset = onHistoryReset;
-    this.historyEpoch = null;
-    this.sourceUnavailable = false;
-    this.cached = false;
-    this.cacheAt = 0;
-    this.lastSourceReset = 0;
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.window = new OrderedWindow<TimelineEntry>(navigation ? 10000 : 1500, { maxWeight: (navigation ? 24 : 4) * MiB, weigh: estimatedBytes });
     this.live = new OrderedWindow<TimelineEntry>(navigation ? 1000 : 500, { maxWeight: (navigation ? 4 : 2) * MiB, weigh: estimatedBytes });
@@ -93,27 +159,12 @@ export class TimelineController {
     this.toolDetails = new BoundedCache(300);
     this.agents = new AgentDirectory(this.window.limit + this.live.limit);
     this.detailEvents = new OrderedWindow<TimelineEntry>(4);
-    this.detailKey = null;
-    this.detailBase = null;
-    this.detailAgentKey = null;
-    this.toolUpdates = new Map();
-    this.pendingDetails = new Map();
-    this.toolRefresh = new Map();
-    this.detailQueue = [];
-    this.detailActive = 0;
-    this.version = 0;
-    this.liveCursor = this.userCursor = 0;
-    this.visible = true;
-    this.savedView = null;
-    this.mainTail = true;
-    this.viewRevision = 0;
-    this.contextController = new AbortController();
     this.list = new VirtualList<TimelineItem>({
       viewport: ui.events, empty: ui["history-empty"],
       origin: "end",
       render: (item, existing) => render.event(item, existing),
       dispose: render.disposeEvent,
-      estimate: (item) => item.speakerHeader ? 32 : item.tool || item.agentTask ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, messageText(item.event.data).length / 3) : 70,
+      estimate: (item) => item.speakerHeader ? 32 : item.tool || item.agentTask ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
       inlineWidth: (item) => item.tool || item.agentTask ? render.toolWidth(item.agentTask?.label ?? item.tool?.toolName ?? "Tool call") + (render.isRunningEntry(item.key) ? 30 : 0) : null,
       inlineInsets: (style) => ({
         start: parseFloat(style.getPropertyValue("--message-inset-start")),
@@ -125,8 +176,14 @@ export class TimelineController {
       canAnchor: (item) => !item.speakerHeader,
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask ? 1 : 8,
-      onMount: (item) => this.loadVisibleDetail(item),
+      onMount: (item) => { if (this.visible) this.messageRecovery.visible(item); },
       onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.messageRecovery.refresh(); this.fillViewport(); },
+      onScrollIntent: () => {
+        this.reading.changed();
+        this.sampleScroll(this.list.scrollTop, this.list.scrollDirection);
+        if (this.historySequence !== undefined) this.cancelHistory();
+        if (!this.list.following) this.messageArrival.stop();
+      },
       onScroll: ({ top, bottom, following, direction }) => {
         if (!this.visible) return;
         this.reading.changed();
@@ -147,7 +204,7 @@ export class TimelineController {
     this.userList = new VirtualList<UserMessageItem>({
       viewport: ui["user-message-markers"], empty: ui["user-index-empty"], estimate: () => USER_ROW_HEIGHT, maximum: 60,
       preserveFocus: true,
-      render: (item, existing) => this.renderMarker(item, existing),
+      render: (item, existing) => this.navigation.renderMarker(item, existing),
       dispose: render.disposeEvent,
       onScroll: position => { if (navigation) { this.hidePreview(); this.navigation?.scroll(position); } },
       onLayout: () => { if (navigation) this.navigation?.listLayout(); },
@@ -186,7 +243,7 @@ export class TimelineController {
     this.mobile.addEventListener("change", () => {
       this.setIndexOpen(false);
       this.userList.heights.clear();
-      this.paintUsers(true);
+      this.paintUsers();
     }, { signal: this.listeners.signal });
     ui.events.addEventListener("touchmove", () => this.reading.changed(), { passive: true });
     ui.events.addEventListener("keydown", (event) => {
@@ -194,15 +251,7 @@ export class TimelineController {
         event.preventDefault();
         this.pendingJump = null;
         this.activate(null);
-        this.cancelHistory();
-        this.reading.follow();
-        if (this.sourcePending) { this.onHistoryReset?.(); return; }
-        this.hasEarlier ||= this.window.oldest !== null && this.window.oldest < this.live.oldest!;
-        if (this.window.newest >= this.live.oldest!) this.window.merge(this.live.entries);
-        else this.window.replace(this.live.entries);
-        this.windowReady = this.booted;
-        this.loading = !this.windowReady;
-        this.paint(true);
+        this.showOutgoing();
         this.stateChanged();
       }
     });
@@ -331,15 +380,14 @@ export class TimelineController {
     this.stateChanged();
   }
   showOutgoing() {
-    this.list.finishElastic(true);
+    this.list.finishInteraction(true);
     this.cancelHistory();
     this.reading.follow();
     if (this.sourcePending) { this.paint(true); this.onHistoryReset?.(); return; }
-    this.window.replace(this.live.entries);
-    this.windowReady = this.booted;
-    this.loading = !this.booted;
-    this.hasEarlier = this.liveEarlier;
-    this.paint(true);
+    if (!this.booted) { this.paint(true); return; }
+    const tail: TimelinePage = { events: [...this.live.entries], historyEpoch: this.historyEpoch,
+      oldestCursor: this.live.oldest, cursor: this.liveCursor, hasEarlier: this.liveEarlier, hasMore: Boolean(this.moreSync) };
+    this.reading.commit(retainReadingWindow(this, tail, this.historyEpoch, true) ?? tail, { follow: true });
   }
   preserveLayout<T>(change: () => T): T {
     if (!this.visible) return change();
@@ -367,7 +415,7 @@ export class TimelineController {
       this.messageArrival.stop();
       this.savedView = this.session ? {
         version: this.version, anchor: this.list.anchor(), follow: this.mainTail && this.list.following,
-        userAnchor: this.userList.anchor(), userFollow: this.userList.following, indexOpen: this.indexOpen,
+        indexOpen: this.indexOpen,
       } : null;
       if (this.savedView) this.mainTail = this.savedView.follow;
       if (this.historyNavigation && this.historySequence !== undefined) this.pendingJump = this.historySequence;
@@ -397,7 +445,7 @@ export class TimelineController {
     this.mainTail = saved?.follow ?? this.mainTail;
     if (this.projectionDirty) this.paint(this.mainTail, saved?.anchor);
     else this.list.setItems(this.list.items, { follow: this.mainTail, anchor: saved?.anchor });
-    this.paintUsers(saved?.userFollow ?? this.userList.following, saved?.userAnchor);
+    this.paintUsers();
     this.restoringView = false;
     this.drainDetails();
     this.messageRecovery.refresh();
@@ -536,7 +584,7 @@ export class TimelineController {
     if (!item.tool && item.isUserMessage) item = { ...item, activeAnchor: item.sequence === this.activeSequence, revision: `${item.revision}:${item.sequence === this.activeSequence}` };
     if (item.tool && !details) return item;
     if (item.tool && details) {
-      const key = this.toolKey(item);
+      const key = this.callKey(item.event);
       const detail = this.toolDetails.get(key);
       if (detail && detail.revision === (item.toolRevision ?? item.revision)) {
         return { ...item, sourceRevision: item.toolRevision ?? item.revision, tool: { ...mergeToolView(item.tool, detail.tool), detailError: detail.error, detailLoading: detail.loading }, revision: `${item.revision}:details-${detail.version}` };
@@ -549,12 +597,6 @@ export class TimelineController {
     return item;
   }
   callKey(event: BridgeEvent) { return JSON.stringify([event.sessionId, this.session?.adapter === "extension" ? null : event.generation, event.data.agentId ?? "", event.data.toolCallId]); }
-  toolKey(item: TimelineItem) { return this.callKey(item.event); }
-  loadVisibleDetail(item: TimelineItem) {
-    if (!this.visible) return;
-    if (item.speakerHeader) return;
-    this.messageRecovery.visible(item);
-  }
 
   schedulePaint() {
     this.projectionDirty = true;
@@ -580,7 +622,7 @@ export class TimelineController {
       this.refreshToolDialog();
       return;
     }
-    const key = this.toolKey(item);
+    const key = this.callKey(item.event);
     if (key !== this.detailKey) {
       this.detailKey = key;
       this.detailBase = { ...item, toolRevision: item.toolRevision ?? item.sourceRevision ?? item.revision };
@@ -607,7 +649,7 @@ export class TimelineController {
       return source;
     }
     const current = projectTimeline(this.detailEvents.entries, { mergeConnectionGenerations: this.session?.adapter === "extension", agents: this.agents })
-      .find((item) => item.tool && this.toolKey(item) === this.detailKey) ?? this.detailBase;
+      .find((item) => item.tool && this.callKey(item.event) === this.detailKey) ?? this.detailBase;
     const spawnedAgents = this.detailBase.spawnedAgents?.map((agent) => this.agents.records.get(agent.key) ?? agent);
     const source = {
       ...current, agentTask, spawnedAgents,
@@ -617,13 +659,10 @@ export class TimelineController {
     this.render.updateToolDialog(this.decorate(source, true));
     return source;
   }
-  loadMessage(item: TimelineItem) {
-    this.messageRecovery.load(item);
-  }
   loadTool(item: TimelineItem, force = false) {
     if (!this.visible || !this.session || !item.tool || !this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) return;
     if (this.sourcePending) { this.notify("Native history is refreshing. Retry details when the reading window is ready."); return; }
-    const key = this.toolKey(item);
+    const key = this.callKey(item.event);
     const tool = item.tool;
     const revision = item.toolRevision ?? item.sourceRevision ?? item.revision;
     const cached = this.toolDetails.get(key);
@@ -688,7 +727,7 @@ export class TimelineController {
     this.list.dispose();
     this.userList.dispose();
   }
-  paintUsers(_follow = false, _anchor?: ReadingAnchor | null) { if (this.navigationEnabled) this.navigation.refresh(); }
+  paintUsers() { if (this.navigationEnabled) this.navigation.refresh(); }
   updateCurrentUser() {
     if (!this.visible || !this.list.canLayout()) return;
     const anchor = this.list.anchor();
@@ -720,8 +759,6 @@ export class TimelineController {
   }
   scheduleOlderUsers() { if (this.navigationEnabled) this.navigation.scheduleOverview(); }
   cancelOlderUsers() { if (this.navigationEnabled) this.navigation.suspend(); }
-  renderMarker(item: UserMessageItem, existing: HTMLElement | null) {
-    return this.navigation.renderMarker(item, existing);
-  }
+
   hidePreview() { if (this.navigationEnabled) this.navigation.hidePreview(); }
 }

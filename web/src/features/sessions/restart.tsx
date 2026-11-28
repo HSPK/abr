@@ -2,11 +2,10 @@ import { createStore } from "solid-js/store";
 import { createEffect } from "solid-js";
 import type { Command, CommandResult } from "../../../../src/protocol.ts";
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "../../app/runtime-state.ts";
-import { MAX_PENDING_COMMANDS } from "../../app/runtime-state.ts";
-import { validResult } from "../../app/api.ts";
+import { MAX_PENDING_COMMANDS, pendingCommand } from "../../app/runtime-state.ts";
+import { postCommand, rejectedCommand } from "../../app/command-response.ts";
 import { view, openDialog, closeDialog, onDialogClose } from "../../app/state.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
-import { isRecord } from "../../shared/guards.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { Modal, Button } from "../../components/index.tsx";
 
@@ -29,8 +28,8 @@ export class SessionRestart {
 
   constructor(context: RestartContext) {
     this.context = context;
-    onDialogClose("restart-dialog", () => this.store[1]({ target: null, title: "", busy: false }));
-    createEffect(() => { if (!view.signedIn) this.attempts.clear(); });
+    onDialogClose("restart-dialog", () => this.store[1]("target", null));
+    createEffect(() => { if (!view.signedIn) { this.attempts.clear(); this.store[1]({ target: null, title: "", busy: false }); } });
   }
 
   available(session: NamedSession, name: "restart" | "exit" = "restart") {
@@ -56,10 +55,9 @@ export class SessionRestart {
     const { target, epoch, busy, action } = this.view;
     if (!target || busy || epoch !== this.context.state.epoch) return;
     this.store[1]("busy", true);
-    try { await this.submit(target, epoch, action); }
-    finally {
-      if (epoch === this.context.state.epoch && this.view.target === target) closeDialog("restart-dialog");
-    }
+    const submission = this.submit(target, epoch, action);
+    closeDialog("restart-dialog");
+    await submission;
   }
 
   close(target: SessionTarget) { this.open(target, "exit"); }
@@ -75,22 +73,21 @@ export class SessionRestart {
     }
     const command: Command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "slash",
       text: name === "exit" ? "/exit --all-sessions" : "/restart" };
-    const record: PendingCommand = { command, status: "sending", preserveDraft: true };
+    const record = pendingCommand(command, { preserveDraft: true });
     this.attempts.set(target.id, { epoch, record });
     state.pendingCommands.set(command.id, record);
+    notify(`Requesting ${name === "exit" ? "close" : "restart"}: ${session.title}`);
     try {
-      const data = await request("/api/commands", { method: "POST", body: command });
+      const result = await postCommand(request, command);
       if (epoch !== state.epoch) return;
-      if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
-      updateCommand(record, data.result.status, data.result);
+      updateCommand(record, result.status, result);
     } catch (error) {
       if (epoch !== state.epoch) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
-      const rejected = error instanceof RequestFailure && error.kind === "http" && error.status >= 400 && error.status < 500 && error.status !== 408;
+      const rejected = rejectedCommand(error);
       record.status = rejected ? "rejected" : "delivery_unknown";
       if (rejected) state.pendingCommands.delete(command.id);
-      notify(error instanceof RequestFailure && (error.kind === "network" || [408, 502, 503, 504].includes(error.status))
-        ? "Server unreachable" : rejected ? failureMessage(error) : `${label} unconfirmed`);
+      notify(`${session.title}: ${rejected ? failureMessage(error) : `${label} unconfirmed; check the session status. Nothing was resent.`}`);
     } finally {
       if (epoch === state.epoch) refresh();
     }
@@ -103,8 +100,9 @@ export function SessionRestartDialog(props: { controller: SessionRestart }) {
     <p>{props.controller.view.title}</p>
     {props.controller.view.action === "exit" && <p>All sessions in the same CLI process will close. Saved history is kept.</p>}
     <div class="dialog-actions">
-      <Button id="restart-cancel" class="button" onClick={() => closeDialog("restart-dialog")}>Cancel</Button>
-      <Button class="button primary" disabled={props.controller.view.busy} onClick={() => void props.controller.confirm()}>{label()}</Button>
+      <Button id="restart-cancel" class="button" onClick={() => closeDialog("restart-dialog")}>{props.controller.view.action === "exit" ? "Keep running" : "Cancel"}</Button>
+      <Button class={props.controller.view.action === "exit" ? "button destructive" : "button primary"} disabled={props.controller.view.busy}
+        onClick={() => void props.controller.confirm()}>{props.controller.view.busy ? "Working…" : label()}</Button>
     </div>
   </Modal>;
 }

@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { isUserMessage } from "./message-content.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
 import { agentFields, eventData, metadata, taskCompletionMessage } from "./event-data.mjs";
-import { dispatchSlash, inputCapabilities, InputRejected, promptMode, validateInput, responseIdentity } from "./input.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
 import { createInteractions } from "./interactions.mjs";
 import { createInteractionReads } from "./interaction-reads.mjs";
 import { createInspectionReads, projectInspection } from "./session-inspection.mjs";
@@ -184,20 +184,18 @@ export async function startBridge({
       metadataWarning(label, "SDK API unsupported");
       return undefined;
     }
-    let timer;
     try {
-      return await Promise.race([
-        Promise.resolve().then(() => owner[method](...args)),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), metadataTimeoutMs); }),
-      ]);
+      return await readWithTimeout(() => owner[method](...args), metadataTimeoutMs);
     } catch {
       // SDK errors can contain authentication details; never serialize them.
       metadataWarning(label, "SDK read failed or timed out");
       failedMetadata.add(label);
       return undefined;
-    } finally { clearTimeout(timer); }
+    }
   }
-  let snapshot = await readMetadata(session.rpc?.metadata, "snapshot", "metadata.snapshot");
+  const startupSnapshot = readMetadata(session.rpc?.metadata, "snapshot", "metadata.snapshot");
+  const startupInputs = inputCapabilities(session, metadataTimeoutMs, closeHost, startupSnapshot);
+  let snapshot = await startupSnapshot;
   if (snapshot && (!object(snapshot) || snapshot.sessionId !== session.sessionId ||
       typeof snapshot.workingDirectory !== "string" || snapshot.workingDirectory.length > 4096)) {
     metadataWarning("metadata.snapshot", "SDK returned invalid or mismatched session metadata");
@@ -221,12 +219,8 @@ export async function startBridge({
     if (typeof list !== "function") { setActivity("idle"); return; }
     if (backgroundRead) { backgroundReadAgain = true; return; }
     backgroundRead = (async () => {
-      let timer;
       try {
-        const value = await Promise.race([
-          Promise.resolve().then(() => list.call(session.rpc.tasks)),
-          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), metadataTimeoutMs); }),
-        ]);
+        const value = await readWithTimeout(() => list.call(session.rpc.tasks), metadataTimeoutMs);
         if (!foregroundIdle || !object(value) || !Array.isArray(value.tasks)) return;
         const active = value.tasks.some(task => object(task) &&
           typeof task.status === "string" && !["completed", "failed", "cancelled"].includes(task.status));
@@ -235,7 +229,6 @@ export async function startBridge({
         metadataWarning("tasks.list.activity", "SDK read failed or timed out");
         if (foregroundIdle && registration.activity !== "waiting") setActivity("idle");
       } finally {
-        clearTimeout(timer);
         backgroundRead = undefined;
         if (backgroundReadAgain) {
           backgroundReadAgain = false;
@@ -273,7 +266,7 @@ export async function startBridge({
       deadlines.delete(controller);
     }
   }
-  const inputs = await inputCapabilities(session, metadataTimeoutMs, closeHost);
+  const inputs = await startupInputs;
   const registration = {
     extensionVersion: extensionManifest.version,
     nativeSessionId: session.sessionId, generation, cwd, pid: process.ppid, title: String(title).slice(0, 512),
@@ -333,7 +326,7 @@ export async function startBridge({
   registration.pendingInteractions = interactions.pendingCount;
   const interactionReads = createInteractionReads(() => interactions.snapshot(), { timeoutMs: metadataTimeoutMs });
   function acceptModels(snapshot) {
-    if (stopped || snapshot.kind !== "models") return;
+    if (stopped || snapshot.kind !== "models" || registration.models === snapshot.rows) return;
     registration.models = snapshot.rows;
     for (const model of snapshot.rows) modelNames.set(model.id, model.name);
     while (modelNames.size > 256) modelNames.delete(modelNames.keys().next().value);
@@ -500,16 +493,9 @@ export async function startBridge({
     deliverResult(result);
   }
 
-  async function handleCommand(command, signature) {
+  async function handleCommand(command, signature, parsedSlash) {
     if (command.sessionId !== sessionId || command.generation !== generation || stopped) {
       deliverResult(resultFor(command, "rejected", stopped ? "Extension is stopping" : "Invalid command input or stale session/generation"), false);
-      return;
-    }
-    let parsedSlash;
-    try { parsedSlash = validateInput(command, inputs); }
-    catch (error) {
-      if (!(error instanceof InputRejected)) throw error;
-      deliverResult(resultFor(command, "rejected", describe(error)), false);
       return;
     }
     // A failed ID stays final in this bridge; unrelated IDs must still claim durably.
@@ -582,7 +568,8 @@ export async function startBridge({
           return { ...resultFor(command, outcome.status), ...(outcome.output ? { output: detailSnapshot(outcome.output, secrets).text.slice(0, 8192) } : {}) };
         }
         if (command.kind === "prompt") {
-          deliveryMode = await promptMode(session, command.mode, registration.activity);
+          // Keep the async boundary so deadline/shutdown guards are armed before SDK entry.
+          deliveryMode = await (command.mode && command.mode !== "auto" ? command.mode : "immediate");
           signal.throwIfAborted();
           if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
           if (command.attachments?.length && registration.models?.find(model => model.id === registration.model)?.supportsImages === false) {
@@ -650,7 +637,9 @@ export async function startBridge({
   }
 
   function receive(raw) {
-    if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX_COMMAND_BYTES) throw new Error("Invalid daemon frame");
+    if (typeof raw !== "string") throw new Error("Invalid daemon frame");
+    const inputBytes = Buffer.byteLength(raw);
+    if (inputBytes > MAX_COMMAND_BYTES) throw new Error("Invalid daemon frame");
     let frame;
     try { frame = JSON.parse(raw); } catch { throw new Error("Invalid daemon JSON"); }
     if (!object(frame)) throw new Error("Invalid daemon message");
@@ -686,7 +675,8 @@ export async function startBridge({
       if (!ready || !object(command) || typeof command.id !== "string" || !uuid.test(command.id) ||
           !text(command.sessionId, 512) || !text(command.generation, 128)) throw new Error("Invalid command target or ID");
       const id = command.id.toLowerCase();
-      try { validateInput(command, inputs); }
+      let parsedSlash;
+      try { parsedSlash = validateInput(command, inputs); }
       catch (error) {
         deliverResult(resultFor(command, "rejected", describe(error)), false);
         return;
@@ -699,7 +689,6 @@ export async function startBridge({
         return;
       }
       const control = command.kind === "interrupt" || command.kind === "respond" || (command.kind === "prompt" && command.mode === "immediate");
-      const inputBytes = Buffer.byteLength(raw);
       const needsInputBudget = command.kind === "prompt" || command.kind === "slash" || command.kind === "message";
       if ((control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) ||
           needsInputBudget && queuedInputBytes + retainedImageBytes + inputBytes > MAX_PENDING_INPUT_BYTES) {
@@ -719,7 +708,7 @@ export async function startBridge({
       else queuedCommands++;
       activeCommands.set(id, signature);
       queuedInputBytes += inputBytes;
-      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command, signature)).catch((error) => {
+      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command, signature, parsedSlash)).catch((error) => {
         log(`Command failed closed: ${describe(error)}`);
         failStorage(command, signature, "delivery_unknown", "Command receipt could not be read; refusing to retry");
       }).finally(() => {
@@ -1004,6 +993,7 @@ export async function startBridge({
     return closing;
   }
 
+  connect();
   const initialModelRevision = modelRevision;
   await Promise.all([
     refreshUser(),
@@ -1022,6 +1012,5 @@ export async function startBridge({
     }),
   ]);
   await refreshRootContext();
-  if (!stopped) connect();
   return { generation, registration, stop };
 }

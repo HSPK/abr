@@ -11,7 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { startDaemon } from "../daemon.js";
 import { sessionKey, wireSchema, type Machine, type Session } from "../protocol.js";
-import { startServer, type RunningService } from "../server.js";
+import { startServer } from "../server.js";
+import type { RunningService } from "../service.js";
 import { BridgeStore, type StoreChange } from "../store.js";
 import { teamsStatusSchema } from "../teams-protocol.js";
 

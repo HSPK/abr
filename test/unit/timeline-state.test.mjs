@@ -67,6 +67,17 @@ test("first-message presentation distinguishes new journals from unavailable rec
   assert.equal(timeline.sourceUnavailable, true, "Missing journals remain read errors, not successful empty history");
 });
 
+test("known history backlog skips notification debounce without scheduling hidden readers aggressively", () => {
+  const timeline = Object.create(TimelineController.prototype);
+  timeline.visible = true;
+  timeline.moreSync = false;
+  assert.equal(timeline.syncDelay, 40);
+  timeline.moreSync = true;
+  assert.equal(timeline.syncDelay, 0);
+  timeline.visible = false;
+  assert.equal(timeline.syncDelay, 40);
+});
+
 test("cancelling prefetch allows the same short reading window to fill again", () => {
   const previous = globalThis.requestAnimationFrame;
   const frames = [];
@@ -76,7 +87,7 @@ test("cancelling prefetch allows the same short reading window to fill again", (
     const request = new AbortController();
     const timeline = {
       visible: true, sourceUnavailable: false, restoringView: false, publication: { active: false },
-      list: { overscrolling: false, following: true }, ui: { events: { clientHeight: 600 } },
+      list: { following: true }, ui: { events: { clientHeight: 600 } },
       session: { id: "session" }, booted: true, windowReady: true, loading: false, filling: false,
       window: { entries: [{ sequence: 10 }], oldest: 10, newest: 10 }, version: 1, mainTail: true,
       historyPages: { peek: () => undefined }, historyPath: () => "/older", needsHistory: () => true,
@@ -225,6 +236,43 @@ test("history budgets retain a contiguous reading anchor and account for replace
   assert.equal(window.weight, 0);
 });
 
+test("disjoint history pages only weigh additions and evictions without mutating retained snapshots", () => {
+  for (const direction of ["older", "newer"]) {
+    let weighed = 0;
+    const window = new OrderedWindow(1000, { maxWeight: 2000, weigh: entry => { weighed++; return entry.size; } });
+    window.replace(Array.from({ length: 1000 }, (_, index) => ({ sequence: index + 10, size: 2 })));
+    const saved = window.entries, original = [...saved];
+    weighed = 0;
+    const next = { sequence: direction === "older" ? 9 : 1010, size: 2 };
+    window.merge([next], direction);
+    assert.ok(weighed <= 2, `A one-entry page must not reweigh ${weighed} entries`);
+    assert.deepEqual(saved, original);
+    assert.equal(window.entries.length, 1000);
+    assert.equal(window.weight, 2000);
+    assert.equal(direction === "older" ? window.entries[0] : window.entries.at(-1), next);
+  }
+});
+
+test("incremental history merges match contiguous weighted trimming for duplicates, overlaps and oversized pages", () => {
+  const rows = sequences => sequences.map((sequence, index) => ({ sequence, size: index % 4 + 1 }));
+  for (const direction of ["older", "newer"]) for (const anchor of [undefined, 10, 11, 12, 100]) {
+    for (const sequences of [[1, 2, 3], [15, 14, 14, 13], [11, 10, 13, 11], [9, 10, 11, 12, 13]]) {
+      const window = new OrderedWindow(4, { maxWeight: 8, weigh: entry => entry.size });
+      window.replace(rows([10, 11, 12]));
+      const incoming = rows(sequences), expected = new Map(window.entries.map(entry => [entry.sequence, entry]));
+      for (const entry of [...incoming].reverse()) expected.set(entry.sequence, entry);
+      const entries = [...expected.values()].sort((a, b) => a.sequence - b.sequence);
+      while (entries.length > 1 && (entries.length > 4 || entries.reduce((sum, entry) => sum + entry.size, 0) > 8)) {
+        if (direction === "older" && entries.at(-1).sequence !== anchor || entries[0].sequence === anchor) entries.pop();
+        else entries.shift();
+      }
+      window.merge(incoming, direction, anchor);
+      assert.deepEqual(window.entries, entries, `${direction}, anchor ${anchor}, page ${sequences}`);
+      assert.equal(window.weight, entries.reduce((sum, entry) => sum + entry.size, 0));
+    }
+  }
+});
+
 test("byte-bounded caches reuse recent pages and retain at most one oversized item", () => {
   const cache = new BoundedCache(10, { maxWeight: 8, weigh: (value) => value.length });
   cache.set("a", "1234"); cache.set("b", "5678"); cache.get("a"); cache.set("c", "abcd");
@@ -239,6 +287,33 @@ test("byte-bounded caches reuse recent pages and retain at most one oversized it
   assert.equal(cache.weight, 0);
   const value = { content: "Unicode text" };
   assert.equal(estimatedBytes(value), 256 + JSON.stringify(value).length * 2);
+});
+
+test("failed cache measurements preserve payloads, bounds and recency", () => {
+  const cache = new BoundedCache(2, { maxWeight: 8, weigh: value => {
+    if (value === "invalid") throw new Error("Invalid payload");
+    return value.length;
+  } });
+  cache.set("a", "1234"); cache.set("b", "5678"); cache.get("a");
+  for (const key of ["a", "new"]) {
+    assert.throws(() => cache.set(key, "invalid"), /Invalid payload/);
+    assert.deepEqual([...cache.values], [["b", "5678"], ["a", "1234"]]);
+    assert.equal(cache.weight, 8);
+  }
+  cache.set("c", "abcd");
+  assert.deepEqual([...cache.values.keys()], ["a", "c"]);
+  assert.equal(cache.weight, 8);
+});
+
+test("cached undefined values still refresh recency rather than behaving like a missing key", () => {
+  const cache = new BoundedCache(2);
+  cache.set("undefined", undefined);
+  cache.set("old", 1);
+  cache.get("undefined");
+  cache.set("new", 2);
+  assert.equal(cache.values.has("undefined"), true);
+  assert.equal(cache.values.has("old"), false);
+  assert.equal(cache.weight, 2);
 });
 
 test("command UUIDs use cryptographic random values when randomUUID is unavailable on HTTP", () => {

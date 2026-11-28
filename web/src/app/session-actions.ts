@@ -18,6 +18,7 @@ import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
 import type { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { MessageControls } from "../features/messages/controller.ts";
+import { createTargetedSubmit } from "./targeted-commands.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
@@ -51,17 +52,18 @@ interface SessionActionsContext {
   manualRefresh: (change: SyncChange) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
   updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
-  toggleFinishNotification(id: string): Promise<void>;
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const toggleFinishNotification = context.toggleFinishNotification;
   const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
   let modelTarget: SessionTarget | null = null;
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
-  const messageControls = new MessageControls(context);
+  const editSubmission = createTargetedSubmit({ state, request, origin: "message-edit", update: context.updateCommand,
+    clearDraft: () => {}, disconnect, refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
+  const messageControls = new MessageControls({ ...context, editSubmission });
+  render.setMessageControls(messageControls);
   let annotationEdit: AnnotationEdit | null = null;
   onDialogClose("annotation-dialog", () => { annotationEdit = null; });
 
@@ -191,8 +193,7 @@ export function createSessionActions(context: SessionActionsContext) {
       if (session) return { ...base, kind: "session", id: session.id, generation: session.generation,
         cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
         fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
-        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session),
-        notifyWhenFinish: state.annotations[session.id]?.notifyWhenFinish === true };
+        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
     }
     const project = target?.closest<HTMLElement>(".project-group");
     if (project?.dataset.machineId && project.dataset.project !== undefined) {
@@ -228,7 +229,7 @@ export function createSessionActions(context: SessionActionsContext) {
       aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, context.cwd);
     }
     else if (action === "machine-alias" && (context.kind === "project" || context.kind === "machine")) {
-      aliases.open({ kind: "machine", machineId: context.machineId }, state.machineRegistry.find(machine => machine.id === context.machineId)?.hostname || context.machineId);
+      aliases.open({ kind: "machine", machineId: context.machineId }, state.inventory.machineById.get(context.machineId)?.hostname || context.machineId);
     }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
     else if (action === "open" && context.kind === "session") selectSession(context.id);
@@ -242,7 +243,6 @@ export function createSessionActions(context: SessionActionsContext) {
       openForkDialog({ sessionId: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd, title: session.title });
     }
     else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
-    else if (action === "notify-finish" && context.kind === "session") void toggleFinishNotification(context.id);
     else if ((action === "mark-read" || action === "mark-unread") && context.kind === "session") {
       const session = state.sessions.find(item => item.id === context.id);
       if (!session) return;
@@ -256,7 +256,6 @@ export function createSessionActions(context: SessionActionsContext) {
     }
     else if (action === "sessions") showSessions();
     else if (action === "machines") setPage("machines");
-    else if (action === "notifications") setPage("notifications");
     else if (action === "refresh") manualRefresh({ sessions: true, events: true, commands: true });
     else if (action === "tool-details" && context.kind === "tool") {
       const trigger = context.key && context.revision === state.revision && document.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(context.key)}"] .tool-badge`);

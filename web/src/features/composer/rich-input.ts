@@ -271,7 +271,7 @@ export class RichInput {
     const present = new Set([...this.editor.querySelectorAll<HTMLElement>("[data-draft-image]")].map(node => node.dataset.draftImage));
     for (const image of this.items) if (!present.has(image.id)) this.images.remove(image.id);
     this.input.dispatchEvent(new Event("input", { bubbles: true }));
-    this.layout.resizeComposer();
+    this.layout.requestComposerResize();
   }
   private deleteImage(backward: boolean) {
     if (this.input.readOnly || this.composing) return false;

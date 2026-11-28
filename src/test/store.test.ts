@@ -40,6 +40,70 @@ test("command IDs cannot be reused for different work; restart does not retry am
   } finally { store.close(); }
 });
 
+test("receipt batches isolate invalid targets, skip expired updates and notify only after commit", async () => {
+  const home = await mkdtemp(join(tmpdir(), "abr-receipt-batch-")), path = join(home, "metadata.sqlite");
+  const store = new BridgeStore(path, { history: false }), reader = new DatabaseSync(path, { readOnly: true });
+  try {
+    const commands: Command[] = Array.from({ length: 4 }, () => ({ id: randomUUID(), sessionId: "s", generation: "g", kind: "interrupt" }));
+    for (const command of commands) store.addCommand(command, commandResult(command, "accepted"));
+    let notices = 0, observed: string[] = [];
+    store.onChange(change => {
+      if (change.type !== "commands") return;
+      notices++;
+      observed = commands.map(command => JSON.parse(String(reader.prepare("SELECT result FROM commands WHERE id=?").get(command.id)!.result)).status);
+    });
+    const writes = commands.map((command, id) => ({ id, deadline: Date.now() + 10000, result: commandResult(command, "completed") }));
+    writes[1]!.result.sessionId = "wrong-session";
+    writes[2]!.deadline = 0;
+    const outcomes = store.setResults(writes);
+    assert.equal(notices, 1);
+    assert.equal(outcomes[0]?.result, true);
+    assert.equal(outcomes[1]?.error?.status, 503);
+    assert.equal(outcomes[2]?.expired, true);
+    assert.equal(outcomes[3]?.result, true);
+    assert.deepEqual(commands.map(command => store.commandReceipt(command.id)?.result.status), ["completed", "accepted", "accepted", "completed"]);
+    assert.deepEqual(observed, ["completed", "accepted", "accepted", "completed"]);
+    store.setResults([writes[0]!, writes[3]!]);
+    assert.equal(notices, 1, "duplicate receipts do not emit extra notifications");
+  } finally { reader.close(); store.close(); await rm(home, { recursive: true, force: true }); }
+});
+
+test("a receipt batch rolls back every update and emits no notification when commit fails", async () => {
+  const home = await mkdtemp(join(tmpdir(), "abr-receipt-rollback-")), path = join(home, "metadata.sqlite");
+  const store = new BridgeStore(path, { history: false }), setup = new DatabaseSync(path);
+  try {
+    const commands: Command[] = Array.from({ length: 2 }, () => ({ id: randomUUID(), sessionId: "s", generation: "g", kind: "interrupt" }));
+    for (const command of commands) store.addCommand(command, commandResult(command, "accepted"));
+    setup.exec(`CREATE TABLE receipt_guard(id TEXT PRIMARY KEY);
+      CREATE TABLE receipt_check(id TEXT REFERENCES receipt_guard(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER receipt_failure AFTER UPDATE ON commands BEGIN INSERT INTO receipt_check(id) VALUES(NEW.id); END;`);
+    let notices = 0;
+    store.onChange(() => notices++);
+    const writes = commands.map((command, id) => ({ id, deadline: Date.now() + 10000, result: commandResult(command, "completed") }));
+    assert.throws(() => store.setResults(writes), /FOREIGN KEY constraint failed/);
+    assert.deepEqual(commands.map(command => store.commandReceipt(command.id)?.result.status), ["accepted", "accepted"]);
+    assert.equal(notices, 0);
+  } finally { setup.close(); store.close(); await rm(home, { recursive: true, force: true }); }
+});
+
+test("an automatic SQLite rollback stops the receipt batch before any later update", async () => {
+  const home = await mkdtemp(join(tmpdir(), "abr-receipt-abort-")), path = join(home, "metadata.sqlite");
+  const store = new BridgeStore(path, { history: false }), setup = new DatabaseSync(path);
+  try {
+    const commands: Command[] = Array.from({ length: 3 }, () => ({ id: randomUUID(), sessionId: "s", generation: "g", kind: "interrupt" }));
+    for (const command of commands) store.addCommand(command, commandResult(command, "accepted"));
+    setup.exec(`CREATE TRIGGER receipt_failure BEFORE UPDATE ON commands WHEN NEW.id='${commands[1]!.id}'
+      BEGIN SELECT RAISE(ROLLBACK, 'receipt write aborted'); END;`);
+    let notices = 0;
+    store.onChange(() => notices++);
+    assert.throws(() => store.setResults(commands.map((command, id) => ({
+      id, deadline: Date.now() + 10000, result: commandResult(command, "completed"),
+    }))), /receipt write aborted/);
+    assert.deepEqual(commands.map(command => store.commandReceipt(command.id)?.result.status), ["accepted", "accepted", "accepted"]);
+    assert.equal(notices, 0);
+  } finally { setup.close(); store.close(); await rm(home, { recursive: true, force: true }); }
+});
+
 test("the durable outbox scans only its partial pending index after acknowledgements and restart", async (context) => {
   const home = await mkdtemp(join(tmpdir(), "abr-outbox-"));
   const path = join(home, "bridge.sqlite");

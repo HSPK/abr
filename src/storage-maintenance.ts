@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { lstat, open, realpath, rename, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { requirePrivate } from "./config.js";
+import { constants } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, open, realpath, rename, stat, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
+import { requirePrivate, setStorageHome, storageHome } from "./config.js";
 import { BridgeStore } from "./store.js";
 
 const retainedTables = ["sessions", "machines", "commands", "browser_sessions", "session_annotations", "connection_deliveries", "favorites", "inventory_aliases"] as const;
@@ -142,11 +143,80 @@ async function prepareReplacement(database: LockedDatabase, tables: string[]): P
   try { await descriptor.sync(); } finally { await descriptor.close(); }
 }
 
+/** Copy offline databases under retained source locks, then switch their location. */
+export async function migrateStorage(home: string, target: string): Promise<{ directory: string; databases: string[] }> {
+  if (!isAbsolute(target)) throw new Error("Storage migration requires an absolute destination");
+  if (process.env.ABR_STORAGE_HOME !== undefined) throw new Error("Unset ABR_STORAGE_HOME before persisting a storage migration");
+  await requirePrivate(home, true);
+  const configured = await storageHome(home);
+  if ((await lstat(configured)).isSymbolicLink()) throw new Error("Refusing to migrate through a symlinked storage directory");
+  await requirePrivate(configured, true);
+  const source = await realpath(configured);
+  await mkdir(target, { recursive: true, mode: 0o700 });
+  if ((await lstat(target)).isSymbolicLink()) throw new Error("Refusing a symlinked storage destination");
+  await requirePrivate(target, true);
+  const directory = await realpath(target);
+  if (source === directory) return { directory, databases: [] };
+  const paths: DatabasePath[] = [];
+  for (const database of ["server.sqlite", "daemon.sqlite"] as const) {
+    for (const suffix of ["", "-wal", "-shm", "-journal", ".writer.sqlite", ".writer.sqlite-journal"]) {
+      if (await fileExists(join(directory, database + suffix))) throw new Error(`Destination already contains ${database + suffix}; nothing was replaced`);
+    }
+    const path = join(source, database);
+    if (!await fileExists(path)) continue;
+    const identity = await lstat(path);
+    if (!identity.isFile() || identity.isSymbolicLink()) throw new Error("Refusing a nonregular or symlinked source database");
+    await requirePrivate(path, false);
+    for (const suffix of ["-wal", "-shm", "-journal"]) {
+      if (await fileExists(path + suffix) && !(await lstat(path + suffix)).isFile()) throw new Error("Refusing a nonregular SQLite sidecar");
+    }
+    paths.push({ database, path, identity });
+  }
+  const locked: LockedDatabase[] = [], installed: string[] = [];
+  let configuredTarget = false;
+  try {
+    for (const path of paths) locked.push(await lockDatabase(path));
+    for (const database of locked) {
+      await checkIdentity(database);
+      database.original.exec("COMMIT");
+      const destination = join(directory, database.database);
+      await copyFile(database.path, destination, constants.COPYFILE_EXCL);
+      installed.push(destination);
+      await chmod(destination, 0o600);
+      const copied = new DatabaseSync(destination, { readOnly: true });
+      try {
+        if (copied.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("Migrated database failed integrity checking");
+        for (const row of database.original.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()) {
+          const table = identifier(String(row.name));
+          const expected = database.original.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count;
+          if (copied.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count !== expected) throw new Error("Migrated database row counts differ");
+        }
+      } finally { copied.close(); }
+      const descriptor = await open(destination, "r");
+      try { await descriptor.sync(); } finally { await descriptor.close(); }
+    }
+    const descriptor = await open(directory, "r");
+    try { await descriptor.sync(); } finally { await descriptor.close(); }
+    // Once switching is attempted, retain verified copies even if directory sync fails.
+    configuredTarget = true;
+    await setStorageHome(directory, home);
+    return { directory, databases: locked.map(database => database.database) };
+  } finally {
+    for (const database of locked) database.original.close();
+    if (!configuredTarget) {
+      for (const path of installed) await unlink(path);
+    }
+  }
+}
+
 export async function compactStorage(home: string, options: { dropHistory: boolean }): Promise<StorageCompaction[]> {
   if (!options.dropHistory) throw new Error("Compaction permanently deletes abr-only history; explicit --drop-history confirmation is required");
   if ((await lstat(home)).isSymbolicLink()) throw new Error("Refusing to compact through a symlinked abr home");
   await requirePrivate(home, true);
-  const directory = await realpath(home);
+  const configured = await storageHome(home);
+  if ((await lstat(configured)).isSymbolicLink()) throw new Error("Refusing to compact through a symlinked storage directory");
+  await requirePrivate(configured, true);
+  const directory = await realpath(configured);
   const paths: DatabasePath[] = [];
   for (const database of ["server.sqlite", "daemon.sqlite"] as const) {
     const path = join(directory, database);

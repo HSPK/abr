@@ -79,7 +79,7 @@ test("an unconfirmed restart is not resubmitted and does not create a feedback p
   await menu(page);
   await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
   await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
-  await expect(page.locator("#toast")).toHaveText("Server unreachable");
+  await expect(page.locator("#toast")).toContainText("Restart unconfirmed; check the session status. Nothing was resent.");
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#command-feedback")).toBeHidden();
   await menu(page);
@@ -102,11 +102,14 @@ test("a late restart receipt cannot close a newer confirmation", async ({ page, 
   await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
   await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
   await expect.poll(() => blocked).toBe(true);
-  await page.locator("#restart-cancel").click();
-  await menu(page, PAYMENTS);
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  release();
-  await expect(page.locator("#toast")).toContainText("Restart command handled");
-  await expect(page.locator("#restart-dialog")).toBeVisible();
-  await expect(page.locator("#restart-dialog")).toContainText("Payments API");
+  try {
+    await expect(page.locator("#restart-dialog")).toBeHidden();
+    await menu(page, PAYMENTS);
+    await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
+    release();
+    await expect(page.locator("#toast")).toContainText("Restart command handled");
+    await expect(page.locator("#restart-dialog")).toBeVisible();
+    await expect(page.locator("#restart-dialog")).toContainText("Payments API");
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+  } finally { release(); }
 });

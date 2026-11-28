@@ -1,5 +1,5 @@
 import type { TimelineController } from "./controller.ts";
-import type { Session } from "../../domain/model.ts";
+import type { Session, TimelineEntry } from "../../domain/model.ts";
 import type { Direction } from "./state.ts";
 import type { SyncPage, TimelinePage } from "./types.ts";
 import { pageCursor } from "./state.ts";
@@ -8,6 +8,8 @@ import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
+import { validateBootstrap } from "./bootstrap-data.ts";
+import { applyLiveUpdate } from "./live-update.ts";
 
 function pageKey(path: string) {
   return path.replace(/&limit=\d+/, "");
@@ -50,7 +52,7 @@ export async function sync(this: TimelineController, session: Session, externalS
   if (generationChanged) rebind(this, session);
   else if (reconnected) this.retrySource();
   this.session = { ...session };
-  if (this.busy) return;
+  if (this.busy || this.reading.pending) return;
   if (this.sourceUnavailable && performance.now() < this.sourceRetryAt) { this.moreSync = false; return; }
   const sourceWasUnavailable = this.sourceUnavailable || !this.ui["history-source-notice"].hidden;
   const version = this.version;
@@ -63,50 +65,11 @@ export async function sync(this: TimelineController, session: Session, externalS
       return;
     }
     const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200${this.scope()}`), { signal });
-    if (!this.active(version)) return;
+    if (!this.active(version) || signal.aborted) return;
     if (!result) throw new Error("Invalid timeline sync response");
-    this.acceptSource(result);
-    const events = this.validatePage(result.events);
-    const users = this.validateUsers(result.users);
-    this.sourceRecovered();
-    this.rangedHistory ||= events.scanBefore !== undefined;
-    this.liveCursor = pageCursor(events, result.highWatermark);
-    this.userCursor = pageCursor(users, result.highWatermark);
-    this.ui.events.dataset.syncedThrough = String(this.liveCursor);
-    this.ui["user-message-markers"].dataset.syncedThrough = String(this.userCursor);
-    const liveOldest = this.live.oldest;
-    this.live.merge(events.events);
-    this.liveEarlier ||= liveOldest !== null && this.live.oldest! > liveOldest;
-    const agentsChanged = this.agents.observe(events.events, this.session.adapter === "extension");
-    const detailUpdates = this.detailKey ? events.events.filter((item) =>
-      ["tool.execution_start", "tool.execution_complete"].includes(item.event.type) && this.callKey(item.event) === this.detailKey) : [];
-    if (detailUpdates.length) this.detailEvents.merge(detailUpdates);
-    let changed = false;
-    if (this.mainTail && !this.loading) {
-      const oldest = this.window.oldest;
-      const position = this.reading.capture();
-      changed = this.window.merge(events.events, "newer", position.follow ? undefined : position.sequence);
-      this.hasEarlier ||= oldest !== null && this.window.oldest! > oldest;
-    } else {
-      const visibleCalls = new Set(this.window.entries.filter((item) => item.event.data.toolCallId).map((item) => this.callKey(item.event)));
-      const updates = events.events.filter((item) => item.event.data.toolCallId && visibleCalls.has(this.callKey(item.event)));
-      for (const update of updates) this.toolUpdates.set(this.callKey(update.event), update);
-      changed = updates.length > 0;
-    }
-    if (users.messages.length) {
-      const oldest = this.users.oldest;
-      this.users.merge(users.messages);
-      this.latestUserSequence = Math.max(this.latestUserSequence, this.users.newest);
-      this.usersEarlier ||= oldest !== null && this.users.oldest! > oldest;
-      this.paintUsers(this.userList.following);
-    }
-    if (changed || activityChanged || agentsChanged || identityChanged || generationChanged || sourceWasUnavailable) this.paint(this.mainTail && this.list.following);
+    const source = validateBootstrap(result, this.session, this.historyEpoch, this.booted || this.usersBooted);
+    applyLiveUpdate(this, source, activityChanged || identityChanged || generationChanged || sourceWasUnavailable);
     if (sourceWasUnavailable) this.scheduleOlderUsers();
-    if (detailUpdates.length) {
-      const detail = this.refreshToolDialog();
-      if (detail) this.loadTool(detail);
-    }
-    this.moreSync = events.hasMore || users.hasMore;
   } catch (error) {
     if (this.active(version)) throw error;
   } finally {
@@ -128,6 +91,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
       (sequence === undefined && (this.loading || !this.booted))) return;
   const version = this.version;
   const intent = this.reading.revision;
+  const boundary = direction === "older" ? this.window.oldest : this.window.newest;
   const replyId = recoverReply ? this.session.lastResponse?.id : undefined;
   const revision = ++this.historyRevision;
   const controller = new AbortController();
@@ -147,6 +111,10 @@ export async function loadHistory(this: TimelineController, direction: Direction
       const started = performance.now();
       const response = await this.request(path, { signal: this.signal(controller.signal) });
       if (!this.active(version) || revision !== this.historyRevision || sequence !== undefined && intent !== this.reading.revision) return;
+      if (sequence === undefined && boundary !== (direction === "older" ? this.window.oldest : this.window.newest)) {
+        this.fillCursor = null;
+        return;
+      }
       if (sequence === undefined) this.historyLatency = Math.min(2000, (this.historyLatency + performance.now() - started) / 2);
       page = this.validatePage(response);
       this.sourceRecovered();
@@ -246,7 +214,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
 export function cachedHistory(this: TimelineController, path: string, sequence?: number): TimelinePage | undefined {
   const exact = this.historyPages.get(pageKey(path));
   if (exact || sequence === undefined) return exact;
-  const fromTarget = (page: Pick<TimelinePage, "events" | "highWatermark" | "hasEarlier" | "hasMore">): TimelinePage | undefined => {
+  const fromTarget = (page: Pick<TimelinePage, "highWatermark" | "hasEarlier" | "hasMore"> & { events: readonly TimelineEntry[] }): TimelinePage | undefined => {
     const index = page.events.findIndex((item) => item.sequence === sequence);
     if (index < 0) return;
     const events = page.events.slice(index, index + JUMP_PAGE);
@@ -272,10 +240,10 @@ export function needsHistory(this: TimelineController, direction: Direction | nu
 }
 
 export function fillViewport(this: TimelineController) {
-  if (!this.visible || this.sourcePending || this.sourceUnavailable || this.restoringView || this.publication.active || this.list.overscrolling || this.fillFrame) return;
+  if (!this.visible || this.sourcePending || this.sourceUnavailable || this.restoringView || this.publication.active || this.fillFrame) return;
   this.fillFrame = requestAnimationFrame(() => {
     this.fillFrame = 0;
-    if (!this.visible || this.sourcePending || this.list.overscrolling || !this.ui.events.clientHeight ||
+    if (!this.visible || this.sourcePending || !this.ui.events.clientHeight ||
         !this.session || !this.booted || this.loading || this.filling) return;
     if (!this.window.entries.length) {
       if (this.hasEarlier && this.historyBefore?.cursor) void this.loadHistory("older", undefined, { follow: true });

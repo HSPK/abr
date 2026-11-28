@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { z } from "zod";
 import { eventSchema, historyQuerySchema, toolDetailsSchema, type HistoryReadResult, type Session } from "./protocol.js";
-import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
+import { HISTORY_REPLY_BUDGET, HistorySourceError, historyBinding, historyFailure, historySession,
+  type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
 import { sendWire } from "./transport.js";
 import { userOverviewSchema as overview, userWindowSchema as userWindow } from "./navigation-protocol.js";
-import { MAX_HISTORY_IMAGE_BASE64 } from "../extensions/copilot/message-images.mjs";
+import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
 import { imageInfo } from "../extensions/copilot/image-input.mjs";
 
 const HISTORY_TIMEOUT_MS = 30000;
@@ -29,22 +30,15 @@ const tools = z.object({
   error: z.string().max(4096).optional(),
 }).strict();
 const sync = z.object({ events, users, search: events.optional(), highWatermark: sequence }).strict();
+const imageData = z.object({ mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+    data: z.string().max(MAX_HISTORY_IMAGE_BASE64).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384) }).strict();
 const image = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending"), before: sequence }).strict(),
-  z.object({ status: z.literal("ready"), mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
-    data: z.string().max(MAX_HISTORY_IMAGE_BASE64).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-    width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384) }).strict(),
+  imageData.extend({ status: z.literal("ready") }),
+  imageData.extend({ status: z.literal("chunk"), offset: sequence.max(MAX_HISTORY_IMAGE_TOTAL_BYTES - 1),
+    byteLength: sequence.min(MAX_HISTORY_IMAGE_BYTES + 1).max(MAX_HISTORY_IMAGE_TOTAL_BYTES) }),
 ]);
-
-export function historyBinding(session: Session): string {
-  return JSON.stringify([session.id, session.machineId, session.nativeSessionId, session.adapter, session.generation]);
-}
-
-export function historySession(session: Session | undefined): Session {
-  if (!session) throw new HistorySourceError("Session is not known", 404);
-  if (session.adapter !== "extension") throw new HistorySourceError("Native history is only available for Copilot extension sessions", 409);
-  return session;
-}
 
 export function validateHistoryReply(session: Session, query: HistoryQuery, value: unknown): HistoryReply {
   try {
@@ -62,10 +56,17 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
       query.operation === "user-messages" ? users : query.operation === "sync" ? sync : events;
     const data = schema.parse(outer.data);
     if (query.operation === "image" && "status" in data) {
-      if (data.status === "ready") {
-        const bytes = Buffer.from(data.data, "base64"), info = imageInfo(bytes);
-        if (bytes.toString("base64") !== data.data || !info || info.mimeType !== data.mimeType ||
-            info.width !== data.width || info.height !== data.height || info.width * info.height > 24_000_000) throw new Error("Invalid image");
+      if (data.status === "ready" || data.status === "chunk") {
+        const bytes = Buffer.from(data.data, "base64");
+        if (bytes.toString("base64") !== data.data || bytes.length > MAX_HISTORY_IMAGE_BYTES ||
+            data.width * data.height > 24_000_000) throw new Error("Invalid image");
+        if (data.status === "ready" && (query.offset ?? 0) !== 0 ||
+            data.status === "chunk" && (data.offset !== (query.offset ?? 0) || data.offset >= data.byteLength ||
+              bytes.length !== Math.min(MAX_HISTORY_IMAGE_BYTES, data.byteLength - data.offset))) throw new Error("Invalid image slice");
+        if (data.status === "ready" || data.offset === 0) {
+          const info = imageInfo(bytes);
+          if (!info || info.mimeType !== data.mimeType || info.width !== data.width || info.height !== data.height) throw new Error("Invalid image header");
+        }
       } else if (data.status === "pending" && data.before >= (query.before ?? query.sequence - 1)) throw new Error("Image scan did not advance");
     }
     const checkEvents = (list: z.infer<typeof events>): void => {
@@ -132,10 +133,6 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
     if (error instanceof HistorySourceError) throw error;
     throw new HistorySourceError("Invalid native history response", 502);
   }
-}
-
-export function historyFailure(error: unknown): HistorySourceError {
-  return error instanceof HistorySourceError ? error : new HistorySourceError("Native history read failed", 502);
 }
 
 function parseQuery(input: HistoryQuery): HistoryQuery {

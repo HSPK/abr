@@ -71,7 +71,7 @@ export function HerdrTargetFields(props: {
   return <div class="herdr-target-fields new-session-grid">
     <div class="new-session-field">
       <div class="herdr-space-label"><label for="herdr-session">Herdr session</label>
-        <Button class="button icon-button" aria-label="Refresh Herdr sessions" disabled={props.disabled || sessionLoading()}
+        <Button class="button icon-button" aria-label="Refresh Herdr sessions" disabled={props.disabled || sessionLoading()} aria-busy={sessionLoading()}
           onClick={() => setSessionRefresh(value => value + 1)}><Icon name="refresh" /></Button>
       </div>
       <SelectControl id="herdr-session" label="Herdr session" value={selectedSession()} disabled={props.disabled || sessionLoading()}
@@ -98,7 +98,7 @@ export function HerdrTargetFields(props: {
     </div>
     <div class="new-session-field">
       <div class="herdr-space-label"><label for="herdr-space">Space</label>
-        <Button class="button icon-button" aria-label="Refresh Herdr spaces" disabled={props.disabled || loading()}
+        <Button class="button icon-button" aria-label="Refresh Herdr spaces" disabled={props.disabled || loading()} aria-busy={loading()}
           onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" /></Button>
       </div>
       <SelectControl id="herdr-space" label="Space" value={selectedSpace()} disabled={props.disabled || loading() || !result()}

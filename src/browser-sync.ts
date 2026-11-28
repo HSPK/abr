@@ -6,31 +6,18 @@ import { WebAuth, WebAuthError } from "./web-auth.js";
 const COALESCE_MS = 50;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
+const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4 } as const;
 
-interface Changes {
-  sessions: boolean;
-  events: boolean;
-  commands: boolean;
-}
 interface BrowserClient {
   request: IncomingMessage;
-  sessionId: string | null;
-  pending: Changes;
-  sessionIds?: Set<string>;
+  pending: number;
+  sessionIds: Set<string>;
   changedIds?: Set<string>;
 }
 type BrowserMessage =
   | { type: "ping"; id: string }
   | { type: "subscribe"; sessionId: string | null }
   | { type: "subscribe-many"; sessionIds: string[] };
-
-function emptyChanges(): Changes {
-  return { sessions: false, events: false, commands: false };
-}
-
-function hasChanges(changes: Changes): boolean {
-  return changes.sessions || changes.events || changes.commands;
-}
 
 function parseBrowserMessage(data: string): BrowserMessage {
   const value: unknown = JSON.parse(data);
@@ -84,7 +71,7 @@ export class BrowserSync {
   }
 
   private readonly connect = (socket: WebSocket, request: IncomingMessage): void => {
-    const client: BrowserClient = { request, sessionId: null, pending: emptyChanges() };
+    const client: BrowserClient = { request, sessionIds: new Set(), pending: 0 };
     this.clients.set(socket, client);
     socket.on("message", (data, isBinary) => {
       if (!this.authenticate(socket)) return;
@@ -100,19 +87,16 @@ export class BrowserSync {
         this.send(socket, { type: "pong", id: message.id });
       } else if (message.type === "subscribe") {
         this.setSubscription(socket, client, message.sessionId ? [message.sessionId] : []);
-        client.sessionId = message.sessionId;
-        delete client.sessionIds;
         delete client.changedIds;
         // The acknowledgement triggers cursor catchup for the new selection, including pre-subscription writes.
-        client.pending.events = false;
+        client.pending &= ~CHANGE_FLAGS.events;
         this.send(socket, { type: "subscribed", sessionId: message.sessionId });
       } else {
-        const changedIds = client.changedIds ?? new Set(client.pending.events && client.sessionId ? [client.sessionId] : []);
+        const changedIds = client.changedIds ?? new Set(client.pending & CHANGE_FLAGS.events ? client.sessionIds : []);
         this.setSubscription(socket, client, message.sessionIds);
-        client.sessionId = null;
-        client.sessionIds = new Set(message.sessionIds);
-        client.changedIds = new Set([...changedIds].filter(id => client.sessionIds!.has(id)));
-        client.pending.events = client.changedIds.size > 0;
+        for (const id of changedIds) if (!client.sessionIds.has(id)) changedIds.delete(id);
+        client.changedIds = changedIds;
+        client.pending = (client.pending & ~CHANGE_FLAGS.events) | (changedIds.size ? CHANGE_FLAGS.events : 0);
         this.send(socket, { type: "subscribed-many", sessionIds: message.sessionIds });
       }
     });
@@ -129,7 +113,7 @@ export class BrowserSync {
   };
 
   private setSubscription(socket: WebSocket, client: BrowserClient, ids: string[]): void {
-    const previous = client.sessionIds ?? new Set(client.sessionId ? [client.sessionId] : []);
+    const previous = client.sessionIds;
     const next = new Set(ids);
     for (const id of previous) {
       if (next.has(id)) continue;
@@ -143,6 +127,7 @@ export class BrowserSync {
       sockets.add(socket);
       this.subscribers.set(id, sockets);
     }
+    client.sessionIds = next;
   }
 
   private removeClient(socket: WebSocket): void {
@@ -157,12 +142,8 @@ export class BrowserSync {
     for (const socket of sockets) {
       const client = this.clients.get(socket);
       if (!client) continue;
-      if (change.type === "events") {
-        client.pending.events = true;
-        client.changedIds?.add(change.sessionId);
-      } else {
-        client.pending[change.type] = true;
-      }
+      client.pending |= CHANGE_FLAGS[change.type];
+      if (change.type === "events") client.changedIds?.add(change.sessionId);
       this.dirty.add(socket);
     }
     if (this.dirty.size && !this.timer) {
@@ -176,10 +157,12 @@ export class BrowserSync {
     for (const socket of this.dirty) {
       this.dirty.delete(socket);
       const client = this.clients.get(socket);
-      if (!client || !hasChanges(client.pending)) continue;
+      if (!client?.pending) continue;
       const changes = client.pending;
-      client.pending = emptyChanges();
-      this.send(socket, { type: "changed", ...changes, ...(client.changedIds ? { sessionIds: [...client.changedIds] } : {}) });
+      client.pending = 0;
+      this.send(socket, { type: "changed",
+        sessions: Boolean(changes & CHANGE_FLAGS.sessions), events: Boolean(changes & CHANGE_FLAGS.events),
+        commands: Boolean(changes & CHANGE_FLAGS.commands), ...(client.changedIds ? { sessionIds: [...client.changedIds] } : {}) });
       client.changedIds?.clear();
     }
   }

@@ -38,6 +38,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
       <Button id="context-back" class="button icon-button" aria-label="Back to usage" onClick={() => showUsagePage("summary")}><Icon name="back" /></Button>
       <h3>Context composition</h3>
       <Button class="button icon-button" aria-label="Refresh context composition"
+        aria-busy={slot().loading}
         disabled={!available() || !sessionToolsView.online || slot().loading}
         onClick={() => props.actions().sessionTools.refresh("context")}><Icon name="refresh" /></Button>
     </header>

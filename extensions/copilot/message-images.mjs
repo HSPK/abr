@@ -1,6 +1,7 @@
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 export const MAX_HISTORY_IMAGE_BYTES = 448 * 1024;
 export const MAX_HISTORY_IMAGE_BASE64 = Math.ceil(MAX_HISTORY_IMAGE_BYTES / 3) * 4;
+export const MAX_HISTORY_IMAGE_TOTAL_BYTES = 16 * 1024 * 1024;
 export const historyImageTypes = ["image/png", "image/jpeg", "image/webp"];
 export function messageImages(data) {
   if (!object(data)) return [];

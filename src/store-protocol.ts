@@ -17,10 +17,18 @@ export interface RealtimeSnapshot {
 export type MetadataChange = { kind: "session"; value: Session } | { kind: "machine"; value: Machine };
 export interface CommandClaim { created: boolean; result: CommandResult }
 export interface ResultPage { results: CommandResult[]; next?: string }
+export interface ResultWrite { id: number; deadline: number; result: CommandResult }
+export interface ResultWriteOutcome {
+  id: number;
+  result?: boolean;
+  expired?: boolean;
+  error?: { status: 503; message: string };
+}
 export interface StoreCalls {
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
   command: { args: [id: string]; result: StoredCommand | undefined };
+  commandReceipt: { args: [id: string]; result: ReturnType<BridgeStore["commandReceipt"]> };
   claimCommand: { args: [command: Command, result: CommandResult]; result: CommandClaim };
   addCommand: { args: [command: Command, result: CommandResult]; result: void };
   setResult: { args: [result: CommandResult]; result: boolean };
@@ -35,12 +43,17 @@ export interface StoreCalls {
   flush: { args: []; result: void };
 }
 export type StoreCall = { [K in keyof StoreCalls]: { method: K; args: StoreCalls[K]["args"] } }[keyof StoreCalls];
+export type ReceiptReadMethod = "command" | "commandReceipt" | "connectionDelivery" | "resultPage";
+/** Only immutable receipt queries may bypass the durable writer queue. */
+export function isReceiptRead(method: keyof StoreCalls): method is ReceiptReadMethod {
+  return method === "command" || method === "commandReceipt" || method === "connectionDelivery" || method === "resultPage";
+}
 export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
-export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "machines" |
-  "onChange" | "notifyHistoryChanged" | "notifyHistory" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases"> & {
-  [K in "command" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "machines" | "hasMachine" | "hasProject" |
+  "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases"> & {
+  [K in "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

@@ -1,32 +1,24 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
-import type { Speaker } from "../../domain/model.ts";
-import type { AvatarCache } from "./avatar-cache.ts";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { cleanText, type Speaker } from "../../domain/model.ts";
+import { avatars } from "./avatar-cache.ts";
 
-export function MessageAvatar(props: { speaker: Speaker; cache: AvatarCache; safe(value: unknown): string }) {
-  const [url, setUrl] = createSignal<string>();
-  const [failed, setFailed] = createSignal(false);
-  createEffect(() => {
+export function MessageAvatar(props: { speaker: Speaker }) {
+  const avatar = createMemo(() => {
     const source = props.speaker.kind === "user" ? props.speaker.avatar : undefined;
-    setUrl(undefined); setFailed(false);
     if (!source) return;
-    let active = true;
-    onCleanup(() => { active = false; });
-    const loaded = (value: string) => { if (active) setUrl(value); };
-    const unavailable = () => { if (active) setFailed(true); };
-    try {
-      const image = props.cache.read(source);
-      if (typeof image === "string") loaded(image);
-      else void image.then(loaded, unavailable);
-    } catch { unavailable(); }
+    try { return avatars.read(source); }
+    catch { return { url: undefined, failed: true }; }
   });
+  const [failed, setFailed] = createSignal(false);
+  createEffect(() => { avatar()?.url; setFailed(false); });
   return <span class={`message-avatar ${props.speaker.kind === "copilot" ? "copilot-avatar" : "user-avatar"}`} aria-hidden="true"
     data-avatar-key={JSON.stringify([props.speaker.kind, props.speaker.name, props.speaker.avatar])}
-    title={failed() ? "GitHub avatar unavailable" : undefined}>
+    title={failed() || avatar()?.failed ? avatar()?.url ? "GitHub avatar refresh unavailable" : "GitHub avatar unavailable" : undefined}>
     <Show when={props.speaker.kind === "copilot"} fallback={<>
-      <span class="avatar-initial">{[...props.safe(props.speaker.name).trim()][0]?.toUpperCase() || "?"}</span>
-      <Show when={!failed() && url()} keyed>{image =>
-        <img alt="" width="24" height="24" loading="lazy" decoding="async" referrerPolicy="no-referrer" src={image}
-          onError={() => { if (url() === image) setFailed(true); }} />
+      <span class="avatar-initial">{[...cleanText(props.speaker.name).trim()][0]?.toUpperCase() || "?"}</span>
+      <Show when={!failed() && avatar()?.url} keyed>{image =>
+        <img alt="" width="24" height="24" loading="eager" decoding="sync" referrerPolicy="no-referrer" src={image}
+          onError={() => { if (avatar()?.url === image) setFailed(true); }} />
       }</Show>
     </>}><span class="copilot-avatar-icon" /></Show>
   </span>;

@@ -11,7 +11,7 @@ import { BrowserSync } from "../browser-sync.js";
 import { commandResult } from "../commands.js";
 import { startDaemon } from "../daemon.js";
 import { sessionKey, type BridgeEvent, type Command, type Session } from "../protocol.js";
-import { type RunningService } from "../server.js";
+import type { RunningService } from "../service.js";
 import type { HistoryFixtureService } from "./history-fixture.js";
 import { startHistoryFixtureServer as startServer } from "./history-fixture.js";
 import { BridgeStore, type StoreChange, type SyncPage } from "../store.js";
@@ -344,6 +344,7 @@ test("ready and subscription acknowledgements recover writes missed before subsc
   assert.deepEqual(caughtUp.users.messages.map((entry) => entry.id), [offlineEvent.id]);
   assert.deepEqual(caughtUp.search?.events.map((entry) => entry.event.id), [offlineEvent.id]);
   assert.equal(caughtUp.events.events[0]?.event.generation, "later-generation");
+  assert.deepEqual(await reconnected.next("changed"), { type: "changed", sessions: true, events: false, commands: false });
   await quiet(reconnected);
 });
 
@@ -444,6 +445,27 @@ test("multi-panel event bursts visit only indexed subscribers and preserve retai
     store.addEvent(event("session-1"));
     context.mock.timers.tick(50);
     assert.deepEqual(sockets[1]!.frames, []);
+
+    const socket = sockets[0]!;
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "subscribe", sessionId: "session-0" })), false);
+    socket.frames.length = 0;
+    store.addEvent(event("session-0"));
+    store.putSession(session("inventory-only"));
+    const command = { id: randomUUID(), sessionId: "session-0", generation: "generation", kind: "interrupt" as const };
+    store.addCommand(command, commandResult(command, "queued"));
+    subscribe(socket, ["session-0", "session-1"]);
+    socket.frames.length = 0;
+    context.mock.timers.tick(50);
+    assert.deepEqual(socket.frames.splice(0), [{
+      type: "changed", sessions: true, events: true, commands: true, sessionIds: ["session-0"],
+    }], "Changing subscription shape retains coalesced flags and still-watched events");
+
+    store.addEvent(event("session-1"));
+    store.putSession(session("another-inventory"));
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "subscribe", sessionId: "session-0" })), false);
+    socket.frames.length = 0;
+    context.mock.timers.tick(50);
+    assert.deepEqual(socket.frames.splice(0), [SESSIONS], "Single-session acknowledgement replaces stale event flags, not inventory flags");
   } finally { sync.close(); wss.close(); store.close(); }
 });
 

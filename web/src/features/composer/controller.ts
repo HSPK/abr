@@ -1,7 +1,6 @@
 import { promptSyntaxError, visibleSlashCommands } from "../../../../extensions/copilot/input.mjs";
 import type { Session } from "../../../../src/protocol.ts";
 import type { UIElements } from "../../shared/dom.ts";
-import { isRecord } from "../../shared/guards.ts";
 
 export type InputMode = "auto" | "enqueue" | "immediate";
 export type InputCapabilities = NonNullable<Session["capabilities"]["input"]>;
@@ -27,14 +26,6 @@ export const inputModes: Record<InputMode, InputModeOption> = {
   enqueue: { value: "enqueue", label: "Queue next", description: "Explicitly queue this input in Copilot." },
   immediate: { value: "immediate", label: "Send now", description: "Start an idle session or steer active work, without cancelling it." },
 };
-
-export function validInputCapabilities(input: unknown): input is InputCapabilities | undefined {
-  return input === undefined || (isRecord(input) &&
-    Array.isArray(input.modes) && input.modes.length > 0 && input.modes.every((mode) => Object.hasOwn(inputModes, mode)) &&
-    input.modes.includes(input.defaultMode) && Array.isArray(input.slashCommands) &&
-    input.slashCommands.every((command: unknown) => isRecord(command) && typeof command.name === "string" &&
-      typeof command.description === "string" && (command.usage === undefined || typeof command.usage === "string")));
-}
 
 export function inputOptions(session?: InputSession): InputSettings {
   const input = session?.capabilities.input;

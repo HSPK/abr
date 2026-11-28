@@ -1,8 +1,7 @@
 import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type Setter } from "solid-js";
 import { render as mount } from "solid-js/web";
-import { marked, Marked } from "marked";
-import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
-import { cleanText, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
+import { secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
+import { cleanText as safe, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
 import type { AgentRecord, Session, TimelineItem, UserMessageItem } from "../../domain/model.ts";
 import { BoundedCache } from "./state.ts";
 import { automaticInput, type AutomaticInput } from "./automatic-input.ts";
@@ -12,19 +11,20 @@ import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
 import { Button, Icon, Modal } from "../../components/index.tsx";
 import { CompactNotice } from "../../components/compact-notice.tsx";
-import { openContextMenu } from "../../shared/menu-trigger.ts";
 import { openDialog, closeDialog, dialogOpen, onDialogClose } from "../../app/state.ts";
 import type { UIElements } from "../../shared/dom.ts";
 import { RunningMark } from "./running-mark.tsx";
 import { Tabs } from "@kobalte/core/tabs";
 import { formatDuration, formatTimestamp } from "../../shared/format.ts";
 import { copyText } from "../../shared/clipboard.ts";
-import { commandId } from "../../shared/command-id.ts";
 import { renderCitations } from "./citations.ts";
-import { AvatarCache } from "./avatar-cache.ts";
 import { MessageAvatar } from "./message-avatar.tsx";
-import { mathExtension, plainMathParts, FORMULAS_PER_MESSAGE, type Formula, type FormulaFormat } from "./math-syntax.ts";
+import { plainMathParts, type Formula, type FormulaFormat } from "./math-syntax.ts";
+import { MarkdownCache } from "./markdown-cache.ts";
+import { FormulaCache } from "./math-cache.ts";
 import { MathFormula, formulaFor, exportFormula } from "./math.tsx";
+import type { MessageControls } from "../messages/controller.ts";
+import { InlineMessageEditor } from "../messages/panel.tsx";
 
 export interface RendererOptions {
   idPrefix?: string;
@@ -50,16 +50,18 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
-export function createRenderer(getSecret: () => string, notify: (message: string) => void, { idPrefix, root, onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false }: RendererOptions = {}) {
+export function createRenderer(notify: (message: string) => void, { idPrefix, root, onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false }: RendererOptions = {}) {
   const domId = (id: string) => idPrefix ? `${idPrefix}-${id}` : id;
   const dialogId = domId("tool-dialog");
-  const safe = (value: unknown) => cleanText(value, getSecret());
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
-  const avatars = new AvatarCache();
+  const markdownCache = new MarkdownCache();
+  const formulaCache = new FormulaCache();
+  const clearMarkdown = () => { markdownCache.clear(); formulaCache.clear(); };
   const toolWidths = new BoundedCache<string, number>(256);
   const expandedNotices = new BoundedCache<string, boolean>(128);
   const [runningEntry, setRunningEntry] = createSignal<string | null>(null);
+  const [messageControls, setMessageControls] = createSignal<MessageControls>();
   const isRunningEntry = createSelector(() => running() ? runningEntry() : null);
   const senderTime = new Intl.DateTimeFormat(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
   const [detail, setDetail] = createSignal<TimelineItem | null>(null);
@@ -95,33 +97,20 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     await copy(value, `Formula copied as ${format === "latex" ? "LaTeX" : format === "markdown" ? "Markdown" : format === "mathml" ? "MathML" : "HTML"}`);
   }
   function plainMessage(text: string) {
-    return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} />);
+    return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
   }
   function markdown(value: unknown, citations?: unknown, sessionId?: string) {
-    const tableSources = new Map<string, string>();
-    const mathSources = new Map<string, Formula>();
-    const parser = new Marked(mathExtension(formula => {
-      if (mathSources.size >= FORMULAS_PER_MESSAGE) return `<code>${formula.latex.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`;
-      const id = commandId();
-      mathSources.set(id, formula);
-      return `<span data-abr-math="${id}"></span>`;
-    }));
-    const renderer = new marked.Renderer();
-    renderer.table = function (token) {
-      const id = commandId();
-      tableSources.set(id, token.raw.trim());
-      return marked.Renderer.prototype.table.call(this, token).replace("<table>", `<table data-abr-table="${id}">`);
-    };
-    const fragment = sanitizeMarkdownFragment(parser.parse(safe(value), { async: false, gfm: true, renderer }));
+    const text = safe(value);
+    const { fragment, tables: tableSources, formulas: mathSources } = markdownCache.read(text);
     for (const placeholder of fragment.querySelectorAll("[data-abr-math]")) {
       const formula = mathSources.get(placeholder.getAttribute("data-abr-math") ?? "");
       placeholder.removeAttribute("data-abr-math");
       if (formula) {
-        const element = <MathFormula formula={formula} />;
+        const element = <MathFormula formula={formula} cache={formulaCache} />;
         if (element instanceof HTMLElement) placeholder.replaceWith(element);
       }
     }
-    renderCitations(fragment, citations, safe(value).length, safe);
+    renderCitations(fragment, citations, text.length, safe);
     secureMarkdownLinks(fragment, href => sessionId ? localLink?.(sessionId, href) : undefined);
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
@@ -172,13 +161,13 @@ export function createRenderer(getSecret: () => string, notify: (message: string
       const date = new Date(props.entry.event.timestamp);
       return Number.isFinite(date.valueOf()) ? senderTime.format(date) : "Time unavailable";
     };
-    return <><MessageAvatar speaker={speaker()} cache={avatars} safe={safe} /><div class="event-header"><div class="sender-line">
+    return <><MessageAvatar speaker={speaker()} /><div class="event-header"><div class="sender-line">
       <h3 class="event-label">{safe(speaker().name)}</h3>
       <time dateTime={props.entry.event.timestamp}>{time()}</time>
       <MessageLoading entry={props.entry} />
       <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
-      <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" title="Delivery unconfirmed" data-command-id={props.entry.localCommandId}>
-        <Icon name="info" /><span class="visually-hidden">Delivery unconfirmed</span>
+      <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" data-state="confirming" title="Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again." data-command-id={props.entry.localCommandId}>
+        Confirming delivery
       </span></Show>
     </div><Show when={props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
@@ -191,7 +180,6 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     </CompactNotice>;
   }
   function Message(props: EntryProps) {
-    let touch: { id: number; x: number; y: number } | null = null;
     const assistant = createMemo(() => props.entry.event.type === "assistant.message");
     const citations = createMemo(() => props.entry.event.data.citations);
     const sessionId = createMemo(() => props.entry.event.sessionId);
@@ -206,33 +194,15 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     return <article class={`event ${assistant() ? "assistant" : props.entry.isUserMessage ? "user" : "agent-message"}${notification() ? " compact-notification" : !showHeader() ? " continuation" : ""}${props.entry.activeAnchor ? " user-anchor-active" : ""}`}
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
       data-speaker={assistant() ? props.entry.event.data.agentId ? "subagent" : "copilot" : props.entry.isUserMessage ? "user" : "agent"}
-      data-user-message={props.entry.isUserMessage ? "true" : undefined}
-      onPointerDown={event => {
-        touch = event.isPrimary && ["touch", "pen"].includes(event.pointerType) ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
-      }}
-      onPointerMove={event => {
-        if (touch && event.pointerId === touch.id && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) touch = null;
-      }}
-      onPointerCancel={() => { touch = null; }}
-      onContextMenu={() => { touch = null; }}
-      onClick={event => {
-        const tapped = touch !== null;
-        touch = null;
-        if (!tapped || event.defaultPrevented || !(event.target instanceof Element) ||
-            event.target.closest("a[href],button,input,textarea,select,summary,[contenteditable=true]")) return;
-        const selection = getSelection();
-        if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
-        event.stopPropagation();
-        openContextMenu(event.target.closest<HTMLElement>(".math-formula") ?? event.currentTarget, { x: event.clientX, y: event.clientY });
-      }}>
+      data-user-message={props.entry.isUserMessage ? "true" : undefined}>
       <Show when={showHeader()}><Speaker entry={props.entry} /></Show>
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
-      <Show when={automatic()} fallback={<Show when={assistant()} fallback={
+      <Show when={messageControls()?.editing(props.entry.event)} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
         <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{rendered()}</pre>}>
           <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
         </Show>}><div class="markdown">{rendered()}</div></Show>}>
         {input => <Notice entry={props.entry} input={input()} timestamp={notification() ? props.entry.event.timestamp : undefined} />}
-      </Show>
+      </Show>}><InlineMessageEditor controller={messageControls()!} /></Show>
       <Show when={isRunningEntry(props.entry.key)}><span class="message-running"><RunningMark /></span></Show>
       <Show when={readState()?.state !== "loading" && readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
         <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
@@ -534,6 +504,6 @@ export function createRenderer(getSecret: () => string, notify: (message: string
     closeDialog(dialogId);
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  function dispose() { closeToolDialog(false); removeCloseHandler(); disposeDialog(); host.remove(); avatars.clear(); }
-  return { dispose, node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearAvatars: () => avatars.clear(), updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry };
+  function dispose() { closeToolDialog(false); removeCloseHandler(); disposeDialog(); host.remove(); clearMarkdown(); }
+  return { dispose, node, safe, copy, copyFormula, formulaFor, event, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, toolWidth, clearToolMeasurements, clearMarkdown, updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, setRunningEntry, isRunningEntry, setMessageControls };
 }

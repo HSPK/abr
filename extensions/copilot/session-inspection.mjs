@@ -126,7 +126,13 @@ export function projectInspection(kind, value, secrets = []) {
     });
   }
   const snapshot = { ...context, kind, total, truncated: shortened || rows.length < total, rows, ...(plan ? { plan } : {}), ...(notice ? { notice } : {}) };
-  while (Buffer.byteLength(JSON.stringify(snapshot)) > 96 * 1024 && rows.length) { rows.pop(); snapshot.truncated = true; }
+  let bytes = Buffer.byteLength(JSON.stringify(snapshot));
+  while (bytes > 96 * 1024 && rows.length) {
+    const row = rows.pop();
+    // JSON's false -> true transition removes one byte, alongside the row and its comma.
+    bytes -= Buffer.byteLength(JSON.stringify(row)) + Number(rows.length > 0) + Number(!snapshot.truncated);
+    snapshot.truncated = true;
+  }
   return snapshot;
 }
 

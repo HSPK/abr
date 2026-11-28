@@ -1,5 +1,5 @@
 import { ComposerLayout } from "../features/composer/layout.ts";
-import { ComposerResize } from "../features/composer/resize.ts";
+import { ResizeHandle } from "../shared/resize.ts";
 import { popupContains, type UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
 import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
@@ -19,12 +19,10 @@ export class WorkspaceLayout {
   declare mobile: MediaQueryList;
   declare resizeFrame: number | null;
   declare sidebarWidth: number | null;
-  declare sidebarFrame: number | null;
-  declare sidebarDrag: { id: number; x: number; width: number; previous: number | null } | null;
-  declare pendingSidebarWidth: number;
   declare lastSidebarWidth?: number;
   declare composer: ComposerLayout;
-  declare composerResize: ComposerResize;
+  declare composerResize: ResizeHandle;
+  declare sidebarResize: ResizeHandle;
   declare coordinateViewport: (change: () => void) => void;
   declare changingViewport: boolean;
   private composerFrame = 0;
@@ -34,60 +32,19 @@ export class WorkspaceLayout {
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.resizeFrame = null;
     this.sidebarWidth = null;
-    this.sidebarFrame = null;
-    this.sidebarDrag = null;
     this.composer = new ComposerLayout(ui.message);
     this.coordinateViewport = (change) => change();
     this.changingViewport = false;
-    this.composerResize = new ComposerResize({
-      grip: ui["composer-resize"], input: ui.message,
-      visibleInput: () => this.composer.visibleInput,
+    this.composerResize = new ResizeHandle(ui["composer-resize"], {
+      direction: "up", shiftStep: 40,
+      size: () => this.composer.visibleInput.getBoundingClientRect().height,
       limits: () => this.composerLimits(),
       preferred: () => this.composer.manualHeight,
       change: height => { this.composer.manualHeight = height; this.resizeComposer(); },
     });
-    const grip = ui["sidebar-resize"];
-    grip.addEventListener("pointerdown", (event) => {
-      if (!event.isPrimary || event.button !== 0) return;
-      event.preventDefault();
-      this.sidebarDrag = {
-        id: event.pointerId, x: event.clientX, width: ui["session-panel"].getBoundingClientRect().width,
-        previous: this.sidebarWidth,
-      };
-      this.pendingSidebarWidth = this.sidebarDrag.width;
-      grip.setPointerCapture(event.pointerId);
-      grip.focus({ preventScroll: true });
-      document.documentElement.classList.add("sidebar-resizing");
-    });
-    grip.addEventListener("pointermove", (event) => {
-      if (this.sidebarDrag?.id !== event.pointerId) return;
-      this.pendingSidebarWidth = this.sidebarDrag.width + event.clientX - this.sidebarDrag.x;
-      if (!this.sidebarFrame) this.sidebarFrame = requestAnimationFrame(() => {
-        this.sidebarFrame = null;
-        this.setSidebarWidth(this.pendingSidebarWidth);
-      });
-    });
-    grip.addEventListener("pointerup", (event) => {
-      if (this.sidebarDrag?.id !== event.pointerId) return;
-      this.pendingSidebarWidth = this.sidebarDrag.width + event.clientX - this.sidebarDrag.x;
-      this.finishSidebarResize();
-    });
-    grip.addEventListener("pointercancel", () => this.finishSidebarResize(true));
-    grip.addEventListener("lostpointercapture", () => this.finishSidebarResize(true));
-    grip.addEventListener("dblclick", () => this.setSidebarWidth(null));
-    grip.addEventListener("keydown", (event) => {
-      const { min, max } = this.sidebarLimits();
-      const current = Number(grip.getAttribute("aria-valuenow"));
-      const step = event.shiftKey ? 50 : 10;
-      if (event.key === "Escape" && this.sidebarDrag) this.finishSidebarResize(true);
-      else if (event.key === "ArrowLeft") this.setSidebarWidth(current - step);
-      else if (event.key === "ArrowRight") this.setSidebarWidth(current + step);
-      else if (event.key === "Home") this.setSidebarWidth(min);
-      else if (event.key === "End") this.setSidebarWidth(max);
-      else if (event.key === "Enter") this.setSidebarWidth(null);
-      else return;
-      event.preventDefault();
-      event.stopPropagation();
+    this.sidebarResize = new ResizeHandle(ui["sidebar-resize"], {
+      direction: "right", size: () => ui["session-panel"].getBoundingClientRect().width,
+      limits: () => this.sidebarLimits(), preferred: () => this.sidebarWidth, change: width => this.setSidebarWidth(width),
     });
     ui["filter-toggle"].addEventListener("click", () => this.setFilters(!this.filtersOpen));
     document.addEventListener("pointerdown", (event) => {
@@ -105,7 +62,7 @@ export class WorkspaceLayout {
     });
     this.mobile.addEventListener("change", () => {
       this.composerResize.cancel();
-      this.finishSidebarResize(true);
+      this.sidebarResize.cancel();
       this.setFilters(false, false);
       this.updateViewport();
     });
@@ -119,10 +76,8 @@ export class WorkspaceLayout {
     window.addEventListener("resize", resize);
     window.visualViewport?.addEventListener("resize", resize);
     window.visualViewport?.addEventListener("scroll", resize);
-    ui.message.addEventListener("input", () => this.resizeComposer());
-    const composerObserver = new ResizeObserver(() => {
-      if (!this.composerFrame) this.composerFrame = requestAnimationFrame(() => { this.composerFrame = 0; this.resizeComposer(); });
-    });
+    ui.message.addEventListener("input", () => this.requestComposerResize());
+    const composerObserver = new ResizeObserver(() => this.requestComposerResize());
     composerObserver.observe(ui["interaction-slot"]);
     composerObserver.observe(ui["message-form"]);
     this.updateViewport();
@@ -131,8 +86,7 @@ export class WorkspaceLayout {
   setFilters(open: boolean, restoreFocus = true) {
     const changed = this.filtersOpen !== open;
     setView("filtersOpen", open);
-    if (open) requestAnimationFrame(() => {
-      if (!this.filtersOpen) return;
+    if (open) {
       const panel = this.ui["registry-options"], anchor = this.ui["filter-toggle"].getBoundingClientRect();
       const viewport = window.visualViewport, left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
       const sidebar = this.ui["session-panel"].getBoundingClientRect();
@@ -142,19 +96,27 @@ export class WorkspaceLayout {
       panel.style.top = `${bottom + 8}px`;
       panel.style.left = `${Math.max(left + 8, Math.min(Math.max(sidebar.left + 8, anchor.right - panel.offsetWidth), left + (viewport?.width ?? innerWidth) - panel.offsetWidth - 8))}px`;
       if (changed && restoreFocus && !panel.contains(document.activeElement)) panel.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
-    });
+    }
     if (!open && changed && restoreFocus) this.ui["filter-toggle"].focus({ preventScroll: true });
   }
 
   get filtersOpen() { return view.filtersOpen; }
 
   close() {
+    cancelAnimationFrame(this.composerFrame);
+    this.composerFrame = 0;
     this.composerResize.cancel();
-    this.finishSidebarResize(true);
+    this.sidebarResize.cancel();
     this.setFilters(false, false);
   }
 
+  requestComposerResize() {
+    if (!this.composerFrame) this.composerFrame = requestAnimationFrame(() => this.resizeComposer());
+  }
+
   resizeComposer() {
+    cancelAnimationFrame(this.composerFrame);
+    this.composerFrame = 0;
     const { max: manualMax } = this.composerLimits();
     const style = getComputedStyle(this.composer.visibleInput);
     const fiveLines = Math.ceil(parseFloat(style.lineHeight) * 5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
@@ -215,21 +177,8 @@ export class WorkspaceLayout {
     grip.setAttribute("aria-valuetext", `${width} pixels`);
     if (width !== this.lastSidebarWidth) {
       this.lastSidebarWidth = width;
-      this.resizeComposer();
       document.dispatchEvent(new Event("abr:layout"));
     }
-  }
-
-  finishSidebarResize(cancel = false) {
-    if (!this.sidebarDrag) return;
-    const drag = this.sidebarDrag;
-    this.sidebarDrag = null;
-    if (this.sidebarFrame !== null) cancelAnimationFrame(this.sidebarFrame);
-    this.sidebarFrame = null;
-    document.documentElement.classList.remove("sidebar-resizing");
-    this.setSidebarWidth(cancel ? drag.previous : this.pendingSidebarWidth);
-    const grip = this.ui["sidebar-resize"];
-    if (grip.hasPointerCapture(drag.id)) grip.releasePointerCapture(drag.id);
   }
 
   updateViewport() {

@@ -40,10 +40,14 @@ export const sessionLaunchSettingsSchema = z.object({
   defaultLauncher: sessionLauncherKindSchema.optional(),
 }).strict();
 export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
+export const sessionLaunchSchema = z.object({
+  id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema, attach: z.string().min(1).max(8192),
+}).strict();
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("info") }).strict(),
   z.object({ operation: z.literal("session-capabilities") }).strict(),
   z.object({ operation: z.literal("session-recents") }).strict(),
+  z.object({ operation: z.literal("session-launch-info"), nativeSessionId: id }).strict(),
   z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema }).strict(),
   z.object({ operation: z.literal("herdr-sessions") }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
@@ -81,12 +85,11 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("herdr-sessions"),
     sessions: z.array(z.object({ name: herdrSessionSchema, running: z.boolean() }).strict()).max(256) }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
-  z.object({ operation: z.literal("session-open"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
-    attach: z.string().min(1).max(8192) }).strict(),
-  z.object({ operation: z.literal("session-fork"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
-    attach: z.string().min(1).max(8192) }).strict(),
-  z.object({ operation: z.literal("session-resume"), id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema,
-    attach: z.string().min(1).max(8192) }).strict(),
+  sessionLaunchSchema.extend({ operation: z.literal("session-open") }),
+  sessionLaunchSchema.extend({ operation: z.literal("session-fork") }),
+  sessionLaunchSchema.extend({ operation: z.literal("session-resume") }),
+  z.object({ operation: z.literal("session-launch-info"), nativeSessionId: id,
+    launch: sessionLaunchSchema.pick({ launcher: true, attach: true }).nullable() }).strict(),
   z.object({ operation: z.literal("session-recents"), sessions: z.array(recentSessionSchema).max(100), truncated: z.boolean() }).strict(),
   z.object({ operation: z.literal("info"), root: path, shell: path, hostname: z.string().max(512),
     platform: z.string().max(64), arch: z.string().max(64), uptimeSeconds: z.number().min(0), terminalLimit: z.number().int(),
@@ -133,5 +136,7 @@ export const workspaceResultSchema = z.object({
 }).strict();
 export type WorkspaceQuery = z.infer<typeof workspaceQuerySchema>;
 export type WorkspaceReply = z.infer<typeof workspaceReplySchema>;
+export type GitLineRange = Extract<WorkspaceReply, { operation: "git-lines" }>["lines"][number];
+export type GitStatusEntry = Extract<WorkspaceReply, { operation: "git-status" }>["entries"][number];
 export type WorkspaceResult = z.infer<typeof workspaceResultSchema>;
 export type WorkspaceCall = (machineId: string, query: WorkspaceQuery) => Promise<WorkspaceReply>;

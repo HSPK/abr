@@ -113,7 +113,7 @@ test("close rejects a stale menu generation and never resends an uncertain exit"
   await menu(page);
   await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
   await page.getByRole("dialog", { name: "Close session", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
-  await expect(page.locator("#toast")).toHaveText("Server unreachable");
+  await expect(page.locator("#toast")).toContainText("Close unconfirmed; check the session status. Nothing was resent.");
   await menu(page);
   await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeDisabled();
   expect(submissions).toBe(1);
@@ -159,6 +159,61 @@ test("close revalidates the target after confirmation opens", async ({ page, req
   await expect(page.locator("#toast")).toContainText("changed");
   expect((await control(request, "commands")).commands).toHaveLength(0);
   await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
+});
+test("close dismisses confirmation immediately while the receipt is delayed and never repeats", async ({ page, request }) => {
+  await setup(page, request);
+  let release, posted = false, submissions = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => {
+    submissions++; posted = true;
+    await gate;
+    await route.continue();
+  });
+  try {
+    await menu(page);
+    await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Close session", exact: true });
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect.poll(() => posted).toBe(true);
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("#toast")).toContainText("Requesting close");
+    await expect(page.locator("#toast")).toContainText("Documentation build");
+    await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
+    await menu(page);
+    await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeDisabled();
+    expect(submissions).toBe(1);
+    release();
+    await expect(page.locator("#toast")).toContainText(/Close (?:requested|command handled)/);
+  } finally { release(); }
+});
+test("close recovers a lost response from its receipt before the inventory refresh completes", async ({ page, request }) => {
+  await setup(page, request);
+  let release, submissions = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/commands", async route => {
+    submissions++;
+    await route.fetch();
+    await route.abort("failed");
+  });
+  await page.route("**/api/commands/*", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.result.status = "accepted";
+    await route.fulfill({ json: data });
+  });
+  try {
+    await menu(page);
+    await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+    await page.getByRole("dialog", { name: "Close session", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.locator("#toast")).toContainText("Close requested; CLI exit is not yet confirmed");
+    await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
+    expect(submissions).toBe(1);
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+  } finally { release(); }
 });
 test("recent session machine changes discard stale responses", async ({ page, request }) => {
   await setup(page, request);

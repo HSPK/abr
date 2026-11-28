@@ -6,9 +6,12 @@ const message = (sequence, key = `event:${sequence}`, extra = {}) => ({
   sequence, key, revision: "1", event: { id: key, type: "assistant.message", data: {} }, ...extra,
 });
 function fixture(context) {
-  const previous = globalThis.matchMedia;
-  const media = { matches: false, addEventListener(_type, listener) { this.change = listener; } };
+  const previous = { matchMedia: globalThis.matchMedia, getComputedStyle: globalThis.getComputedStyle, document: globalThis.document };
+  const media = { matches: false, addEventListener(_type, listener) { this.change = listener; },
+    removeEventListener(_type, listener) { if (this.change === listener) this.change = undefined; } };
   globalThis.matchMedia = () => media;
+  globalThis.document = { documentElement: {} };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: name => ({ "--motion-panel": "180ms", "--ease-out": "cubic-bezier(.2,.8,.2,1)" })[name] ?? "" });
   const arrival = new MessageArrival(), played = [];
   const list = { visible: true, following: true, interacting: false, mounted: new Set(), cache: new Map() };
   const update = (items, { enabled = true, ready = true, replacements = new Set() } = {}) => {
@@ -24,8 +27,10 @@ function fixture(context) {
   };
   context.after(() => {
     arrival.clear();
-    if (previous === undefined) delete globalThis.matchMedia;
-    else globalThis.matchMedia = previous;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
   });
   return { arrival, list, media, played, update };
 }
@@ -91,4 +96,15 @@ test("tool updates and large bursts cannot create unbounded entrance animations"
   assert.equal(f.played.length, 0);
   f.update(Array.from({ length: 60 }, (_, index) => message(index + 3)));
   assert.equal(f.played.length, 8);
+  f.update(Array.from({ length: 60 }, (_, index) => message(index + 63)));
+  assert.equal(f.played.length, 8);
+});
+
+test("clearing a panel releases its reduced-motion listener", context => {
+  const f = fixture(context);
+  f.update([message(1)]);
+  f.update([message(1), message(2)]);
+  assert.equal(typeof f.media.change, "function");
+  f.arrival.clear();
+  assert.equal(f.media.change, undefined);
 });

@@ -10,24 +10,26 @@ import { BoardPopover } from "./popover.tsx";
 export function BoardTabBar(props: {
   workspace: BoardWorkspace;
   add(id: string, type: BoardTabType, name: string): void;
-  rename(name: string): void; remove(): void;
+  rename(id: string, name: string): void; remove(id: string): void;
 }) {
-  const [editing, setEditing] = createSignal(false);
+  const [editing, setEditing] = createSignal<{ id: string; remove: boolean }>();
   const [type, setType] = createSignal<BoardTabType>("custom");
   const [name, setName] = createSignal("Custom");
   const [error, setError] = createSignal("");
-  function edit(rename = false) {
-    setEditing(rename); setError("");
+  function edit(mode: "create" | "rename" | "remove" = "create") {
+    setError("");
     const active = props.workspace.tabs.find(tab => tab.id === props.workspace.activeId)!;
-    setType(rename ? active.type : "custom");
-    setName(rename ? active.name : "Custom");
+    setEditing(mode === "create" ? undefined : { id: active.id, remove: mode === "remove" });
+    setType(mode === "create" ? "custom" : active.type);
+    setName(mode === "create" ? "Custom" : active.name);
     openDialog("board-tab-dialog");
   }
   function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (editing()?.remove) { props.remove(editing()!.id); closeDialog("board-tab-dialog"); return; }
     const parsed = boardTabNameSchema.safeParse(name());
     if (!parsed.success) { setError(parsed.error.issues[0].message); return; }
-    if (editing()) props.rename(parsed.data);
+    if (editing()) props.rename(editing()!.id, parsed.data);
     else {
       if (props.workspace.tabs.length >= MAX_BOARD_TABS) { setError(`Up to ${MAX_BOARD_TABS} board tabs can be saved.`); return; }
       let id: string;
@@ -48,30 +50,33 @@ export function BoardTabBar(props: {
       disabled={props.workspace.tabs.length >= MAX_BOARD_TABS} onClick={() => edit()}><Icon name="plus" /></Button>
     <BoardPopover label="Tab actions" icon="more" dismissOnAction>
       <div class="board-option-actions">
-        <Button class="button" onClick={() => edit(true)}>Rename tab</Button>
-        <Button class="button" disabled={props.workspace.activeId === "projects"} onClick={props.remove}>Remove tab</Button>
+        <Button class="button" onClick={() => edit("rename")}>Rename tab</Button>
+        <Show when={props.workspace.activeId !== "projects"}><Button class="button" onClick={() => edit("remove")}>Remove tab</Button></Show>
       </div>
     </BoardPopover>
-    <Modal id="board-tab-dialog" titleId="board-tab-title" title={editing() ? "Rename board tab" : "New board tab"} initialFocus="board-tab-name" class="board-tab-dialog">
+    <Modal id="board-tab-dialog" titleId="board-tab-title" title={editing()?.remove ? "Remove board tab" : editing() ? "Rename board tab" : "New board tab"}
+      initialFocus={editing()?.remove ? "board-tab-cancel" : "board-tab-name"} class="board-tab-dialog">
       <form class="board-tab-form" onSubmit={submit}>
-        <Show when={!editing()}>
-          <label for="board-tab-type">Type</label>
-          <SelectControl id="board-tab-type" label="Board tab type" value={type()}
-            options={boardTabTypes.map(value => ({ value, label: boardTabLabels[value] }))}
-            onChange={value => {
-              const next = boardTabTypes.find(type => type === value);
-              if (!next) return;
-              if (name() === boardTabLabels[type()]) setName(boardTabLabels[next]);
-              setType(next);
-            }} />
+        <Show when={!editing()?.remove} fallback={<p>Remove "{name()}" and its saved layout? Sessions and drafts stay unchanged.</p>}>
+          <Show when={!editing()}>
+            <label for="board-tab-type">Type</label>
+            <SelectControl id="board-tab-type" label="Board tab type" value={type()}
+              options={boardTabTypes.map(value => ({ value, label: boardTabLabels[value] }))}
+              onChange={value => {
+                const next = boardTabTypes.find(type => type === value);
+                if (!next) return;
+                if (name() === boardTabLabels[type()]) setName(boardTabLabels[next]);
+                setType(next);
+              }} />
+          </Show>
+          <label for="board-tab-name">Name</label>
+          <input id="board-tab-name" value={name()} maxLength={64} autocomplete="off" aria-invalid={Boolean(error())}
+            aria-describedby={error() ? "board-tab-error" : undefined} onInput={event => { setName(event.currentTarget.value); setError(""); }} />
         </Show>
-        <label for="board-tab-name">Name</label>
-        <input id="board-tab-name" value={name()} maxLength={64} autocomplete="off" aria-invalid={Boolean(error())}
-          aria-describedby={error() ? "board-tab-error" : undefined} onInput={event => { setName(event.currentTarget.value); setError(""); }} />
         <Show when={error()}><p id="board-tab-error" class="field-help" role="alert">{error()}</p></Show>
         <div class="board-tab-actions">
-          <Button class="button" type="button" onClick={() => closeDialog("board-tab-dialog")}>Cancel</Button>
-          <Button class="button secondary" type="submit">{editing() ? "Save tab" : "Create tab"}</Button>
+          <Button id="board-tab-cancel" class="button secondary" type="button" onClick={() => closeDialog("board-tab-dialog")}>Cancel</Button>
+          <Button class={editing()?.remove ? "button destructive" : "button primary"} type="submit">{editing()?.remove ? "Remove tab" : editing() ? "Save tab" : "Create tab"}</Button>
         </div>
       </form>
     </Modal>

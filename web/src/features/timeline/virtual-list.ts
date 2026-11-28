@@ -31,6 +31,7 @@ export interface VirtualListOptions<T extends VirtualItem> {
   canAnchor?: (item: T) => boolean;
   anchorElement?: (item: T, element: HTMLElement) => Element | null | undefined;
   onScroll?: (position: ScrollPosition) => void;
+  onScrollIntent?: () => void;
   onMount?: (item: T) => void;
   onLayout?: () => void;
   overscan?: number;
@@ -95,15 +96,13 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   scrollDirection?: Direction | null;
   measureFrame = 0;
   scrollFrame = 0;
-  private elasticEdge: "start" | "end" | null = null;
-  private elasticTimer: ReturnType<typeof setTimeout> | undefined;
+  private scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private touching = false;
   private lastUserScroll = -Infinity;
   private touchY: number | null = null;
-  private elasticLayout = false;
-  private settlingElastic = false;
-  private elasticItems: { items: T[]; follow: boolean; anchor?: ReadingAnchor | null } | null = null;
-  constructor({ viewport, empty, render, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onMount = () => {}, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start" }: VirtualListOptions<T>) {
+  private pendingItems: { items: T[]; follow: boolean; anchor?: ReadingAnchor | null } | null = null;
+  private readonly pendingMounts = new Map<string, T>();
+  constructor({ viewport, empty, render, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start" }: VirtualListOptions<T>) {
     if (!Number.isFinite(endPadding) || endPadding < 0) throw new TypeError("Invalid virtual list end padding");
     this.viewport = viewport;
     this.empty = empty;
@@ -200,17 +199,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         return;
       }
       if (performance.now() > this.suppressedUntil) this.lastUserScroll = performance.now();
-      this.scheduleElasticEnd();
-      if (this.deferElastic()) {
-        const top = this.clampedTop(), maximum = this.scrollMaximum();
-        const awayFromEdge = this.elasticEdge === "start" ? top > 2 : top < maximum - 2;
-        if (!this.outsideEdge() && awayFromEdge) this.elasticEdge = null;
-        else {
-          this.lastScrollTop = top;
-          this.scheduleElasticEnd();
-          return;
-        }
-      }
+      this.scheduleScrollEnd();
       if (this.pendingAnchor !== undefined || this.dimensionsChanged()) {
         if (this.pendingAnchor === undefined) this.pendingAnchor = this.lastAnchor;
         this.requestLayout(); return;
@@ -220,32 +209,17 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         if (delta !== 0) this.scrollDirection = delta < 0 ? "older" : "newer";
         this.following = this.scrollDirection !== "older" && this.atBottom();
       }
-      if (this.scrollFrame) return;
-      this.scrollFrame = requestAnimationFrame(() => {
-        this.scrollFrame = 0;
-        if (!this.canLayout() || this.deferElastic()) return;
-        const userScroll = performance.now() > this.suppressedUntil;
-        const direction = this.scrollDirection;
-        if (userScroll) this.following = direction !== "older" && this.atBottom();
-        this.draw();
-        this.lastScrollTop = this.scrollTop;
-        if (userScroll) this.onScroll({
-          top: this.scrollTop, bottom: this.distanceFromEnd,
-          following: this.following, direction,
-        });
-        else this.onLayout();
-      });
+      this.scheduleScroll();
     }, { passive: true });
     viewport.addEventListener("wheel", (event) => {
       if (!this.canLayout() || !event.deltaY) return;
       this.lastUserScroll = performance.now();
-      this.scheduleElasticEnd();
+      this.scheduleScrollEnd();
       this.suppressedUntil = 0;
       this.following = event.deltaY < 0 ? false : this.atBottom();
       this.scrollDirection = event.deltaY < 0 ? "older" : "newer";
-      if (this.deferElastic()) return;
-      this.onScroll({ top: this.scrollTop, bottom: this.distanceFromEnd,
-        following: this.following, direction: this.scrollDirection });
+      onScrollIntent();
+      this.scheduleScroll();
     }, { passive: true });
     viewport.addEventListener("touchstart", event => {
       this.lastUserScroll = performance.now();
@@ -266,15 +240,15 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       this.lastUserScroll = performance.now();
       this.touching = Boolean(event.touches?.length);
       this.touchY = event.touches?.[0]?.clientY ?? null;
-      if (!this.touching) this.scheduleElasticEnd();
+      if (!this.touching) this.scheduleScrollEnd();
     };
     viewport.addEventListener("touchend", touchEnd, { passive: true });
     viewport.addEventListener("touchcancel", touchEnd, { passive: true });
-    viewport.addEventListener("scrollend", () => this.finishElastic(), { passive: true });
+    viewport.addEventListener("scrollend", () => this.finishInteraction(), { passive: true });
     viewport.addEventListener("keydown", (event) => {
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
         this.lastUserScroll = performance.now();
-        this.finishElastic(true);
+        this.finishInteraction(true);
         this.suppressedUntil = 0;
       }
     });
@@ -284,63 +258,51 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.setVisible(false);
     this.clear();
     this.observer.disconnect();
-    clearTimeout(this.elasticTimer);
     cancelAnimationFrame(this.measureFrame);
     cancelAnimationFrame(this.scrollFrame);
+  }
+  private scheduleScroll() {
+    if (this.scrollFrame) return;
+    this.scrollFrame = requestAnimationFrame(() => {
+      this.scrollFrame = 0;
+      if (!this.canLayout()) return;
+      const userScroll = performance.now() > this.suppressedUntil;
+      const direction = this.scrollDirection;
+      if (userScroll) this.following = direction !== "older" && this.atBottom();
+      this.draw();
+      this.lastScrollTop = this.scrollTop;
+      if (userScroll) this.onScroll({
+        top: this.scrollTop, bottom: this.distanceFromEnd,
+        following: this.following, direction,
+      });
+      else this.onLayout();
+    });
   }
   private scrollMaximum() { return Math.max(0, this.viewport.scrollHeight - this.viewport.clientHeight); }
   get scrollTop() { return this.viewport.scrollTop + (this.origin === "end" ? this.scrollMaximum() : 0); }
   get distanceFromEnd() { return this.origin === "end" ? -this.viewport.scrollTop : this.totalHeight - this.scrollTop - this.viewport.clientHeight; }
   private clampedTop() { return Math.max(0, Math.min(this.scrollMaximum(), this.scrollTop)); }
-  private outsideEdge() {
-    const top = this.scrollTop;
-    return top < -1 ? "start" : top > this.scrollMaximum() + 1 ? "end" : null;
-  }
-  get overscrolling() { return this.elasticEdge !== null || this.outsideEdge() !== null; }
-  get interacting() { return this.touching || this.overscrolling || performance.now() - this.lastUserScroll < 120; }
-  // Native rubber-banding owns the offset and scroll extent until it settles.
-  private deferElastic() {
-    if (this.settlingElastic || !this.canLayout()) return false;
-    const edge = this.outsideEdge();
-    if (edge && !this.elasticEdge) {
-      this.elasticEdge = edge;
-      this.lastScrollTop = this.clampedTop();
-      this.lastAnchor = this.anchor(this.lastScrollTop);
-      this.scheduleElasticEnd();
-      this.onScroll({ top: this.lastScrollTop, bottom: Math.max(0, this.totalHeight - this.lastScrollTop - this.viewport.clientHeight),
-        following: this.following, direction: this.scrollDirection });
-    }
-    if (this.elasticEdge && !edge && !this.touching && !this.elasticTimer) this.scheduleElasticEnd();
-    return this.elasticEdge !== null;
-  }
-  private scheduleElasticEnd() {
-    clearTimeout(this.elasticTimer);
-    this.elasticTimer = setTimeout(() => {
-      this.elasticTimer = undefined;
-      this.finishElastic();
+  get interacting() { return this.touching || performance.now() - this.lastUserScroll < 120; }
+  private scheduleScrollEnd() {
+    clearTimeout(this.scrollIdleTimer);
+    this.scrollIdleTimer = setTimeout(() => {
+      this.scrollIdleTimer = undefined;
+      this.finishInteraction();
     }, 120);
   }
-  finishElastic(force = false) {
-    if (!this.elasticEdge && force) this.deferElastic();
-    if (!force && (this.touching || this.outsideEdge())) return;
+  finishInteraction(force = false) {
+    if (!force && this.touching) return;
     if (force) { this.touching = false; this.touchY = null; }
     this.lastUserScroll = -Infinity;
-    clearTimeout(this.elasticTimer);
-    this.elasticTimer = undefined;
-    const update = this.elasticItems, layout = this.elasticLayout;
-    const anchor = update?.anchor === undefined ? this.layoutAnchor() : update.anchor;
-    const follow = Boolean(update?.follow && this.following);
-    const changed = this.elasticEdge !== null || update !== null || layout;
-    this.elasticEdge = null;
-    this.elasticItems = null;
-    this.elasticLayout = false;
-    if (force && !changed) return;
-    this.settlingElastic = true;
-    try {
-      if (update) this.setItems(update.items, { follow, anchor });
-      else if (layout) this.refreshLayout();
-      else if (this.canLayout()) { this.draw(this.clampedTop()); this.onLayout(); }
-    } finally { this.settlingElastic = false; }
+    clearTimeout(this.scrollIdleTimer);
+    this.scrollIdleTimer = undefined;
+    const update = this.pendingItems;
+    this.pendingItems = null;
+    if (update) this.setItems(update.items, {
+      follow: update.follow && this.following,
+      anchor: update.anchor === undefined ? this.layoutAnchor() : update.anchor,
+    });
+    else if (!force && this.canLayout()) this.onLayout();
   }
   private get contentHeight() { return (this.prefix.at(-1) ?? 0) + (this.items.length ? this.endPadding : 0); }
   private get leadingSpace() { return this.origin === "end" && this.items.length ? Math.max(0, this.viewport.clientHeight - this.contentHeight) + this.startSlack : 0; }
@@ -369,7 +331,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (this.visible === next) return;
     if (!next) this.pendingAnchor = this.anchor();
     this.visible = next;
-    if (!next) { this.touching = false; this.touchY = null; this.finishElastic(true); }
+    if (!next) this.finishInteraction(true);
     cancelAnimationFrame(this.measureFrame);
     cancelAnimationFrame(this.scrollFrame);
     this.measureFrame = this.scrollFrame = 0;
@@ -398,7 +360,6 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       ...(inset === undefined ? {} : { inset }) };
   }
   requestLayout() {
-    if (this.deferElastic()) { this.elasticLayout = true; return; }
     if (!this.canLayout() || this.measureFrame) return;
     this.measureFrame = requestAnimationFrame(() => {
       this.measureFrame = 0;
@@ -407,7 +368,8 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   refreshLayout() {
     if (!this.canLayout()) return;
-    if (this.deferElastic()) { this.elasticLayout = true; return; }
+    cancelAnimationFrame(this.measureFrame);
+    this.measureFrame = 0;
     const anchor = this.layoutAnchor();
     this.rebuild();
     this.pendingAnchor = undefined;
@@ -436,13 +398,17 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     return true;
   }
   setItems(items: T[], options: { follow?: boolean; anchor?: ReadingAnchor | null } = {}) {
-    if (!this.settlingElastic && options.anchor !== undefined && this.interacting) this.finishElastic(true);
+    if (options.anchor !== undefined && this.interacting) this.finishInteraction(true);
     const { follow = false, anchor = this.layoutAnchor() } = options;
-    if (this.deferElastic() || !this.settlingElastic && this.interacting) {
-      this.elasticItems = { items, follow, anchor: options.anchor };
-      if (!this.touching && !this.elasticTimer) this.scheduleElasticEnd();
+    if (this.interacting) {
+      this.pendingItems = { items, follow, anchor: options.anchor };
+      if (!this.touching && !this.scrollIdleTimer) this.scheduleScrollEnd();
       return;
     }
+    this.pendingItems = null;
+    const remeasure = Boolean(this.measureFrame);
+    cancelAnimationFrame(this.measureFrame);
+    this.measureFrame = 0;
     this.items = items;
     this.viewport.dataset.totalItems = String(items.length);
     this.following = follow;
@@ -450,8 +416,35 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.pendingAnchor = anchor;
     if (!this.rebuild()) return;
     this.pendingAnchor = undefined;
-    this.draw(this.offset(anchor, follow), 0, false, anchor);
+    this.draw(this.offset(anchor, follow), 0, remeasure, anchor);
     this.onLayout();
+  }
+  reconcileKeys(replacements: ReadonlyMap<string, T>) {
+    if (!replacements.size) return;
+    const relocate = (anchor: ReadingAnchor | null | undefined) => anchor && replacements.has(anchor.key)
+      ? { ...anchor, key: replacements.get(anchor.key)!.key } : anchor;
+    this.pendingAnchor = relocate(this.pendingAnchor);
+    this.lastAnchor = relocate(this.lastAnchor) ?? null;
+    if (this.pendingItems) this.pendingItems.anchor = relocate(this.pendingItems.anchor);
+    this.items = this.items.map(item => {
+      const next = replacements.get(item.key);
+      if (!next) return item;
+      const index = this.positions.get(item.key);
+      this.positions.delete(item.key);
+      if (index !== undefined) this.positions.set(next.key, index);
+      const height = this.heights.get(item.key);
+      if (height !== undefined) { this.heights.delete(item.key); this.heights.set(next.key, height); }
+      const cached = this.cache.get(item.key);
+      if (cached && !this.cache.has(next.key)) {
+        this.cache.delete(item.key);
+        this.cache.set(next.key, cached);
+        cached.wrapper.dataset.virtualKey = next.key;
+        cached.revision = null;
+        if (this.mounted.delete(item.key)) this.mounted.add(next.key);
+      }
+      this.pendingMounts.delete(item.key);
+      return next;
+    });
   }
   offset(anchor: ReadingAnchor | null, follow: boolean) {
     const index = anchor ? this.positions.get(anchor.key) : undefined;
@@ -473,7 +466,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   scrollToSequence(sequence: number) {
     if (!this.canLayout()) return false;
-    this.finishElastic(true);
+    this.finishInteraction(true);
     if (this.pendingAnchor !== undefined) this.refreshLayout();
     let index = this.items.findIndex((item) => item.sequence === sequence || item.sequences?.includes(sequence));
     if (index < 0) index = this.items.findIndex((item) => item.sequence >= sequence);
@@ -486,7 +479,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   scrollToStart() {
     if (!this.canLayout()) return;
-    this.finishElastic(true);
+    this.finishInteraction(true);
     if (this.pendingAnchor !== undefined) this.refreshLayout();
     this.following = false;
     this.suppressedUntil = performance.now() + 80;
@@ -494,7 +487,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   reveal(key: string, { interrupt = true } = {}) {
     if (!this.canLayout() || !interrupt && this.interacting) return;
-    this.finishElastic(true);
+    this.finishInteraction(true);
     if (this.pendingAnchor !== undefined) this.refreshLayout();
     const index = this.positions.get(key);
     if (index === undefined) return;
@@ -523,7 +516,6 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   draw(scrollTop = this.scrollTop, pass = 0, remeasure = false, savedAnchor?: ReadingAnchor | null) {
     if (!this.canLayout()) return;
-    if (this.deferElastic()) { this.elasticLayout ||= remeasure; return; }
     if (this.pendingAnchor !== undefined) { this.refreshLayout(); return; }
     if (!remeasure && pass === 0 && savedAnchor === undefined && this.changedExtent) { this.refreshLayout(); return; }
     const focused = this.preserveFocus && this.rows.contains(document.activeElement) ? document.activeElement : null;
@@ -535,6 +527,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       }
       this.rows.replaceChildren();
       this.mounted.clear();
+      this.pendingMounts.clear();
       this.top.style.height = this.bottom.style.height = "0px";
       this.lastScrollMaximum = this.scrollMaximum();
       this.lastAnchor = null;
@@ -627,7 +620,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         this.cache.delete(item.key);
         this.cache.set(item.key, cached);
       }
-      if (changed || !this.mounted.has(item.key)) this.onMount(item);
+      if (changed || !this.mounted.has(item.key)) this.pendingMounts.set(item.key, item);
     });
     this.mounted = keep;
     this.restoreFocus(focused);
@@ -693,16 +686,18 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         if (this.heights.size <= 4000) break;
       }
     }
+    // Readers must see the final range and anchor, including any measurement passes.
+    const notifications = [...this.pendingMounts.values()];
+    this.pendingMounts.clear();
+    for (const item of notifications) if (this.mounted.has(item.key)) this.onMount(item);
   }
   invalidateItems() {
     for (const cached of this.cache.values()) cached.revision = null;
   }
   clear() {
-    clearTimeout(this.elasticTimer);
-    this.elasticTimer = undefined;
-    this.elasticEdge = null;
-    this.elasticItems = null;
-    this.elasticLayout = false;
+    clearTimeout(this.scrollIdleTimer);
+    this.scrollIdleTimer = undefined;
+    this.pendingItems = null;
     this.touching = false;
     this.lastUserScroll = -Infinity;
     this.touchY = null;
@@ -722,6 +717,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.cache.clear();
     this.cachedCost = 0;
     this.mounted.clear();
+    this.pendingMounts.clear();
     this.openItems.clear();
     this.heights.clear();
     this.pendingAnchor = undefined;

@@ -1,8 +1,9 @@
 import { createSignal, onCleanup, Show } from "solid-js";
-import DOMPurify from "dompurify";
 import { Icon } from "../../components/index.tsx";
 import { openContextMenu } from "../../shared/menu-trigger.ts";
 import { renderFormula } from "./math-render.ts";
+import { fitFormula } from "./math-layout.ts";
+import { FormulaCache, mountFormula, sanitizeFormula, type FormulaTemplate } from "./math-cache.ts";
 import type { Formula, FormulaFormat } from "./math-syntax.ts";
 import "katex/dist/katex.min.css";
 import "@fontsource/noto-sans-sc/chinese-simplified-400.css";
@@ -13,50 +14,17 @@ export function formulaFor(target: Element | null) {
   const element = target?.closest(".math-formula");
   return element ? formulas.get(element) : undefined;
 }
-function sanitized(markup: string, mathOnly = false) {
-  return DOMPurify.sanitize(markup, { RETURN_DOM_FRAGMENT: true,
-    USE_PROFILES: mathOnly ? { mathMl: true } : { html: true, mathMl: true, svg: true },
-    FORBID_TAGS: ["a", "img", "style", "annotation-xml"],
-    FORBID_ATTR: ["href", "src", "xlink:href"],
-  });
-}
 export async function exportFormula(formula: Formula, format: FormulaFormat): Promise<string> {
   if (format === "latex") return formula.latex;
   if (format === "markdown") return formula.display ? `$$\n${formula.latex}\n$$` : `$${formula.latex}$`;
-  const math = sanitized(await renderFormula(formula, "mathml"), true).querySelector("math");
+  const math = sanitizeFormula(await renderFormula(formula, "mathml"), true).querySelector("math");
   if (!math) throw new Error("Formula export did not produce MathML");
   if (format === "mathml") return math.outerHTML;
   const tag = formula.display ? "div" : "span";
   return `<${tag}>${math.outerHTML}</${tag}>`;
 }
 
-function fitFormula(content: HTMLElement) {
-  const bases = [...content.querySelectorAll<HTMLElement>(".katex-html > .katex-base")];
-  let container = content;
-  while (container.parentElement && ["inline", "contents"].includes(getComputedStyle(container).display)) container = container.parentElement;
-  let scale = 1;
-  let frame = 0;
-  const fit = () => {
-    frame = 0;
-    const style = getComputedStyle(container);
-    const available = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const widest = Math.max(0, ...bases.map(base => base.getBoundingClientRect().width)) / scale;
-    if (available <= 1 || !widest) return;
-    // Keep normal line breaks; shrink only when an indivisible expression cannot fit.
-    const next = Math.min(1, (available - 1) / widest);
-    if (Math.abs(next - scale) < 0.001) return;
-    scale = next;
-    content.style.setProperty("--math-scale", String(scale));
-  };
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
-  const observer = new ResizeObserver(schedule);
-  observer.observe(container);
-  for (const base of bases) observer.observe(base);
-  schedule();
-  return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-}
-
-export function MathFormula(props: { formula: Formula }) {
+export function MathFormula(props: { formula: Formula; cache: FormulaCache }) {
   let content!: HTMLSpanElement;
   let disposed = false;
   let disposeLayout: (() => void) | undefined;
@@ -71,26 +39,23 @@ export function MathFormula(props: { formula: Formula }) {
         event.stopPropagation(); openContextMenu(event.currentTarget);
       }}><Icon name="copy" /></button></Show>
   </span>;
-  void renderFormula(props.formula).then(markup => {
+  const show = (template: FormulaTemplate) => {
     if (disposed) return;
-    const fragment = sanitized(markup.replace(/\bstyle="([^"]*)"/g, 'data-abr-math-style="$1"'));
-    const styles = [...fragment.querySelectorAll("[data-abr-math-style]")].flatMap(element => {
-      if (!(element instanceof HTMLElement || element instanceof SVGElement)) return [];
-      const declaration = document.createElement("span").style;
-      declaration.cssText = element.getAttribute("data-abr-math-style") ?? "";
-      const properties = [...declaration].map(name => [name, declaration.getPropertyValue(name)] as const);
-      element.removeAttribute("data-abr-math-style");
-      return [{ element, properties }];
-    });
-    content.replaceChildren(fragment);
-    // Apply generated geometry via CSSOM; do not weaken the page's inline-style CSP.
-    for (const { element, properties } of styles) for (const [name, value] of properties) element.style.setProperty(name, value);
+    mountFormula(content, template);
     setStatus("");
     disposeLayout = fitFormula(content);
-  }).catch(() => {
+  };
+  const failed = () => {
     if (!disposed) setStatus("Formula unavailable; LaTeX can still be copied.");
-  }).finally(() => {
+  };
+  const ready = () => {
     if (!disposed && element instanceof HTMLElement) element.setAttribute("aria-busy", "false");
-  });
+  };
+  const cached = props.cache.get(props.formula);
+  if (cached) {
+    try { show(cached); }
+    catch { failed(); }
+    finally { ready(); }
+  } else void props.cache.read(props.formula).then(show).catch(failed).finally(ready);
   return element;
 }

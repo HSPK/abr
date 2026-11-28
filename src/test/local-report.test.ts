@@ -48,11 +48,13 @@ test("separate-origin file server returns original bytes, relative assets, range
   const content = "<!doctype html><h1>Original</h1><script src='./local.js'></script>\n" + " ".repeat(2 * 1024 * 1024);
   await writeFile(join(folder, "report.html"), content); await writeFile(join(folder, "local.js"), "window.report=true;");
   const workspace = await MachineWorkspace.create(root), token = "e".repeat(64), machineId = randomUUID();
+  const loginToken = "BrowserOnly-Token_".repeat(4), loginTokenFile = join(root, "browser-token");
+  await writeFile(loginTokenFile, loginToken, { mode: 0o600 });
   const session: Session = { id: `${machineId}:extension:one`, machineId, nativeSessionId: "one", adapter: "extension", generation: "one",
     cwd: folder, title: "Report session", activity: "idle", connected: true, updatedAt: new Date().toISOString(),
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false } };
   let legacy = false, pausedReads = 0, pauseRead: Promise<void> | undefined, readStarted: (() => void) | undefined;
-  const server = await startServer({ home: join(root, "home"), token, host: "127.0.0.1", port: 0, filePort: 0,
+  const server = await startServer({ home: join(root, "home"), token, loginTokenFile, host: "127.0.0.1", port: 0, filePort: 0,
     workspaceCall: async (id, query) => {
       assert.equal(id, machineId);
       if (legacy && query.operation === "file-capabilities") return { operation: query.operation, assets: true, search: false, lineWindows: true };
@@ -73,6 +75,17 @@ test("separate-origin file server returns original bytes, relative assets, range
     assert.equal(response.status, 200); assert.equal(response.headers.get("content-security-policy"), null);
     assert.equal(await response.text(), content);
   }
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: "POST", headers: { authorization: `Bearer ${loginToken}`, origin: base },
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const browserLink = await fetch(link("./report.html"), { headers: { cookie }, redirect: "manual" });
+  assert.equal(browserLink.status, 302);
+  const browserFile = await fetch(browserLink.headers.get("location")!, { headers: { cookie } });
+  assert.equal(browserFile.status, 200);
+  assert.equal(await browserFile.text(), content);
+  assert.equal((await fetch(served, { headers: { authorization: `Bearer ${loginToken}` } })).status, 401);
   const script = await fetch(new URL("./local.js", served), { headers });
   assert.match(script.headers.get("content-type")!, /javascript/); assert.equal(await script.text(), "window.report=true;");
   const head = await fetch(served, { method: "HEAD", headers }); assert.equal(head.headers.get("content-length"), String(Buffer.byteLength(content)));

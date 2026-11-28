@@ -14,28 +14,126 @@ async function login(page) {
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
 }
 
-test("network failure uses a short toast without a composer feedback panel or automatic resend", async ({ page, request }) => {
+test("typing batches composer measurements per frame while updating the draft immediately", async ({ page, request }) => {
+  await control(request, "reset");
+  await login(page);
+  const result = await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const input = document.getElementById("message");
+    const measure = document.querySelector(".composer-measure");
+    let reads = 0;
+    Object.defineProperty(measure, "scrollHeight", { configurable: true, get() {
+      reads++;
+      return Reflect.get(Element.prototype, "scrollHeight", this);
+    } });
+    for (let i = 0; i < 20; i++) {
+      input.value = `Draft ${i}\n`.repeat(4);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const immediate = { value: input.value, canSend: document.getElementById("message-form").dataset.canSend };
+    await new Promise(requestAnimationFrame);
+    delete measure.scrollHeight;
+    return { reads, immediate, height: input.getBoundingClientRect().height };
+  });
+  expect(result.reads).toBe(1);
+  expect(result.immediate).toEqual({ value: "Draft 19\n".repeat(4), canSend: "true" });
+  expect(result.height).toBeGreaterThan(80);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("a failed submission shows visible delivery text without declaring the healthy connection offline or resending", async ({ page, request }) => {
   await control(request, "reset");
   await login(page);
   let attempts = 0;
   await page.route("**/api/commands", route => { attempts++; return route.abort("connectionfailed"); });
   await page.locator("#message").fill("Network failure fixture");
   await page.locator("#message").press("Enter");
-  await expect(page.locator("#toast")).toHaveText("Server unreachable");
+  await expect(page.locator("#toast")).toHaveText("Delivery confirmation is delayed. Checking automatically; nothing was resent.");
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#command-feedback")).toBeHidden();
   await expect(page.locator(".local-message-status")).toHaveCount(0);
-  await expect(page.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
+  await expect(page.locator(".local-message-error .visually-hidden, .local-message-error .ui-icon")).toHaveCount(0);
+  await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
   expect(attempts).toBe(1);
 });
 
-test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send button", async ({ page, request }) => {
+test("storage failures are not network failures and receipt reads recover without a new submission", async ({ page, request }, info) => {
+  await control(request, "reset", { deferCommands: true });
+  await login(page);
+  let submissions = 0, reads = 0, readable = false;
+  await page.route("**/api/commands", async route => {
+    submissions++;
+    await route.fetch();
+    await route.fulfill({ status: 503, json: { code: "storage_unavailable", error: "Metadata persistence timed out." } });
+  });
+  await page.route("**/api/commands/*", async route => {
+    reads++;
+    if (!readable) {
+      await route.fulfill({ status: 503, json: { code: "storage_unavailable", error: "Metadata persistence timed out." } });
+      return;
+    }
+    const response = await route.fetch(), data = await response.json();
+    await route.fulfill({ response, json: { ...data, result: { ...data.result, status: "accepted" } } });
+  });
+  await page.locator("#message").fill("Keep this command identity while storage recovers");
+  await page.locator("#message").press("Enter");
+  await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
+  await expect(page.locator(".local-message-error")).toHaveAttribute("data-state", "confirming");
+  await expect(page.locator("#toast")).toContainText("server storage recovers");
+  await expect(page.locator("#toast")).not.toContainText("unreachable");
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+  await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
+  await page.screenshot({ path: info.outputPath("delivery-confirming-desktop.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".local-message-error")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("delivery-confirming-mobile.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator(".local-message-error")).toBeVisible();
+  readable = true;
+  await expect(page.locator(".local-message-error")).toHaveCount(0);
+  await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
+  expect(submissions).toBe(1);
+  expect((await control(request, "commands")).commands).toHaveLength(1);
+});
+
+test("a lost HTTP response recovers the existing receipt without resending or warning that delivery failed", async ({ page, request }) => {
+  await control(request, "reset");
+  await login(page);
+  await page.evaluate(() => {
+    window.__deliveryToasts = [];
+    new MutationObserver(() => window.__deliveryToasts.push(document.getElementById("toast").textContent))
+      .observe(document.getElementById("toast"), { childList: true, characterData: true, subtree: true });
+  });
+  let submissions = 0;
+  await page.route("**/api/commands", async route => {
+    submissions++;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await page.locator("#message").fill("Recover my existing receipt");
+  await page.locator("#message").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  await expect(page.locator(".local-message-status, .local-message-error")).toHaveCount(0);
+  await expect(page.locator("#toast")).not.toContainText("unreachable");
+  await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
+  expect(await page.evaluate(() => window.__deliveryToasts.some(text => /unreachable|unconfirmed/i.test(text)))).toBe(false);
+  expect(submissions).toBe(1);
+});
+
+test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send button", async ({ page, request }, info) => {
   await control(request, "reset");
   await login(page);
   await expect(page.locator("#send, #slash-toggle")).toHaveCount(0);
   await expect(page.locator("#message-form")).not.toContainText("/ Commands");
   const input = page.locator("#message");
   await expect(input).toHaveAttribute("placeholder", "Message Copilot...");
+  await expect(input).toHaveAttribute("enterkeyhint", "send");
   await expect(page.locator("#send-message")).toHaveCount(0);
   await input.fill("First line");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
@@ -43,6 +141,7 @@ test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send bu
   await input.press("l");
   await expect(input).toHaveValue("First line\nl");
   expect((await control(request, "commands")).commands).toHaveLength(0);
+  await page.screenshot({ path: info.outputPath("keyboard-send-composer.png"), animations: "disabled" });
   await input.press("Enter");
   await expect(input).toHaveValue("");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
@@ -286,7 +385,7 @@ test("a late receipt resolves an unconfirmed command without resubmission", asyn
   const { commands } = await control(request, "commands");
   await control(request, "command-result", { commandId: commands[0].id, status: "delivery_unknown", error: "Adapter receipt pending." });
   await expect(page.locator(".local-message-status")).toHaveCount(0);
-  await expect(page.locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
   await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 180000; });
   await control(request, "command-result", { commandId: commands[0].id, status: "completed", output: "Confirmed late completion." });
   await expect(page.locator("#command-feedback")).toHaveText("Confirmed late completion.");
@@ -300,6 +399,7 @@ test.describe("touch input", () => {
   test("slash completion and queue selection remain usable above the mobile composer", async ({ page, request }, info) => {
     await control(request, "reset");
     await login(page);
+    await expect(page.locator("#message")).toHaveAttribute("enterkeyhint", "send");
     await page.locator("#message").fill("/");
     await expect(page.locator("#slash-suggestions")).toBeVisible();
     const suggestion = page.getByRole("option", { name: /\/every/ });

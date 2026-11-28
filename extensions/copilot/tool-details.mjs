@@ -1,35 +1,58 @@
+const sensitive = /token|password|passwd|secret|authorization|cookie|private.?key|api.?key|connection.?string/i;
+const hidden = /^(reasoningText|reasoningBlocks|reasoningOpaque|encryptedContent)$/i;
+const authorization = /\b(Bearer|Basic)[ \t]+[^\s"'<>;,]+/gi;
+const privateKey = /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?(?:-----END(?: [A-Z0-9]+)* PRIVATE KEY-----|$)/g;
+const credential = /\b((?:[a-z][\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key))\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi;
+const highSurrogate = /[\uD800-\uDBFF]$/;
+const lowSurrogate = /^[\uDC00-\uDFFF]/;
+const privateRoles = new Set(["system", "developer"]);
+
+export function textSnapshot(value, secrets = [], limit = 65536) {
+  let lookahead = 512;
+  if (value.length > limit + lookahead) {
+    for (const secret of secrets) lookahead = Math.max(lookahead, secret.length);
+  }
+  const source = value.slice(0, limit + lookahead);
+  let clean = source;
+  // Redact before clipping so a credential crossing the limit cannot leak its prefix.
+  for (const secret of secrets) if (clean.includes(secret)) clean = clean.split(secret).join("[redacted]");
+  clean = clean
+    .replace(authorization, "$1 [redacted]")
+    .replace(privateKey, "[redacted private key]")
+    .replace(credential, "$1=[redacted]");
+  let text = clean.slice(0, limit);
+  const clipped = clean.length > text.length;
+  if (clipped && highSurrogate.test(text) && lowSurrogate.test(clean.slice(limit))) text = text.slice(0, -1);
+  return {
+    text,
+    truncated: value.length > source.length || clipped,
+    redacted: clean !== source,
+  };
+}
+
 export function detailSnapshot(value, secrets = [], options = {}) {
   const limit = Math.min(32768, Math.max(1, options.limit ?? 16384));
+  if (typeof value === "string") return textSnapshot(value, secrets, limit);
   const maxDepth = Math.min(12, Math.max(1, options.maxDepth ?? 6));
   const maxItems = Math.min(128, Math.max(1, options.maxItems ?? 40));
   let remaining = limit;
   let truncated = false;
   let redacted = false;
-  const sensitive = /token|password|passwd|secret|authorization|cookie|private.?key|api.?key|connection.?string/i;
-  const hidden = /^(reasoningText|reasoningBlocks|reasoningOpaque|encryptedContent)$/i;
-  const seen = new WeakSet();
-  const privateRoles = new Set(["system", "developer"]);
+  let seen;
 
   function clean(value, depth = 0) {
     if (remaining <= 0 || depth > maxDepth) { truncated = true; return "[truncated]"; }
     if (typeof value === "string") {
-      const source = value.slice(0, remaining + 512);
-      let result = source;
-      for (const secret of secrets) result = result.split(secret).join("[redacted]");
-      result = result
-        .replace(/\b(Bearer|Basic)[ \t]+[^\s"'<>;,]+/gi, "$1 [redacted]")
-        .replace(/-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?(?:-----END(?: [A-Z0-9]+)* PRIVATE KEY-----|$)/g, "[redacted private key]")
-        .replace(/\b((?:[a-z][\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key))\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]");
-      redacted ||= result !== source;
-      if (value.length > source.length || result.length > remaining) truncated = true;
-      result = result.slice(0, remaining);
-      remaining -= result.length;
-      return result;
+      const snapshot = textSnapshot(value, secrets, remaining);
+      truncated ||= snapshot.truncated;
+      redacted ||= snapshot.redacted;
+      remaining -= snapshot.text.length;
+      return snapshot.text;
     }
     if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return value;
     if (typeof value !== "object") return "[unsupported value]";
-    if (seen.has(value)) { truncated = true; return "[circular]"; }
-    seen.add(value);
+    if (seen?.has(value)) { truncated = true; return "[circular]"; }
+    (seen ??= new WeakSet()).add(value);
     if (Array.isArray(value)) {
       if (value.length > maxItems) truncated = true;
       const result = [];

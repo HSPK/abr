@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, setCompletionWatch } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -23,6 +23,52 @@ async function save(page) {
   await expect(page.locator("#annotation-dialog")).toHaveCount(0);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("desktop sidebar still highlights hover and keyboard focus without selecting", async ({ page }, info) => {
+  await login(page);
+  const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  await docs.hover();
+  await expect(docs).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(docs).toHaveAttribute("aria-pressed", "false");
+  await page.mouse.move(1300, 900);
+  await page.locator("#session-add").focus();
+  await page.keyboard.press("Tab");
+  await docs.focus();
+  expect(await docs.evaluate(element => element.matches(":focus-visible"))).toBe(true);
+  await expect(docs).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(docs).toHaveAttribute("aria-pressed", "false");
+  await page.screenshot({ path: info.outputPath("sidebar-keyboard-focus.png"), animations: "disabled" });
+});
+
+for (const width of [1440, 390]) test(`context menus omit notification controls and preserve existing preferences at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await setCompletionWatch(page, true);
+  await page.locator("#message").fill("Keep this draft while using context menus.");
+  let writes = 0;
+  page.on("request", request => {
+    if (request.method() === "PUT" && new URL(request.url()).pathname.endsWith("/annotations")) writes++;
+  });
+  const trigger = page.getByRole("button", { name: "Session actions", exact: true });
+  await trigger.click();
+  const actions = page.getByRole("menu", { name: "Actions" });
+  await expect(actions).toBeVisible();
+  await expect(actions.getByRole("menuitemcheckbox", { name: "Notify when finish", exact: true })).toHaveCount(0);
+  await expect(actions.getByRole("menuitem", { name: "Restart session", exact: true })).toBeDisabled();
+  await expect(actions.getByRole("menuitem", { name: "Mark as unread", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("session-menu.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await page.locator("#workspace-tabs").click({ button: "right", position: { x: 2, y: 2 } });
+  await expect(actions.getByRole("menuitem", { name: "Sessions", exact: true })).toBeVisible();
+  await expect(actions.getByRole("menuitem", { name: "Notifications", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("workspace-menu.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#message")).toHaveValue("Keep this draft while using context menus.");
+  expect((await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS].notifyWhenFinish).toBe(true);
+  expect(writes).toBe(0);
+  expect((await control(page.request, "commands")).commands).toHaveLength(0);
+});
 
 test("extension-only grouped chat list and vertical navigation replace the page header", async ({ page, request }) => {
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/services/payments-api" } });

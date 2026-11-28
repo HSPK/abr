@@ -118,6 +118,8 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toHaveText("256K");
   await choose(page);
   const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
+  await expect(page.locator(".model-context-options")).not.toContainText("Apply to change context.");
+  await expect(page.locator(".model-context-options")).not.toContainText("Pricing may vary");
   await expect(choices.getByRole("radio", { name: "Auto", exact: true })).toBeChecked();
   await expect(choices.getByRole("radio", { name: "256K", exact: true })).toBeVisible();
   const selector = choices.getByRole("radio", { name: "1M", exact: true });
@@ -125,6 +127,10 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   await expect(selector).toBeChecked();
   const chipRows = await choices.locator("label").evaluateAll(items => items.map(item => item.getBoundingClientRect().y));
   expect(new Set(chipRows).size).toBe(1);
+  const contextBox = await choices.boundingBox();
+  const applyBox = await page.getByRole("button", { name: "Use model", exact: true }).boundingBox();
+  expect(applyBox.x).toBeGreaterThanOrEqual(contextBox.x + contextBox.width);
+  expect(Math.abs(applyBox.y + applyBox.height / 2 - contextBox.y - contextBox.height / 2)).toBeLessThan(1);
   const box = await page.locator(".model-popover").boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -206,4 +212,79 @@ test("missing tier capacities never become invented numeric choices", async ({ p
   await expect(choices.getByRole("radio", { name: "Long", exact: true })).toBeVisible();
   await expect(choices).not.toContainText(/\d+[KM]/);
   expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+async function largeCatalog(request) {
+  const rows = [
+    { id: "gpt-fixture", name: "Fixture model" },
+    { id: "reasoning-target", name: "Reasoning model", supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      contextTiers: [{ id: "default", contextWindowTokens: 256000 }, { id: "long_context", contextWindowTokens: 1000000 }] },
+    ...Array.from({ length: 30 }, (_, index) => ({ id: `catalog-${index}`, name: `Catalog model ${index}` })),
+  ];
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
+}
+
+for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]]) {
+  test(`only models scroll while all effort settings remain visible at ${width}x${height}`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height });
+    await setup(page, request);
+    await largeCatalog(request);
+    await page.locator("#model-settings").click();
+    await page.getByRole("button", { name: "Reasoning model", exact: true }).click();
+    const options = page.locator(".model-options"), efforts = page.getByRole("radiogroup", { name: "Reasoning effort", exact: true });
+    await expect(efforts.getByRole("radio")).toHaveCount(6);
+    const before = await efforts.boundingBox();
+    const geometry = await page.locator(".reasoning-choices").evaluate(element => ({
+      height: element.clientHeight, content: element.scrollHeight, overflow: getComputedStyle(element).overflowY,
+    }));
+    expect(geometry.content).toBeLessThanOrEqual(geometry.height + 1);
+    expect(["auto", "scroll"]).not.toContain(geometry.overflow);
+    for (const radio of await efforts.getByRole("radio").all()) await expect(radio).toBeInViewport({ ratio: 1 });
+    await options.hover();
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => options.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    const after = await efforts.boundingBox();
+    expect(after).toEqual(before);
+    const panel = await page.locator(".model-popover").boundingBox();
+    expect(panel.y).toBeGreaterThanOrEqual(0);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(height);
+    await expect(page.getByRole("searchbox", { name: "Search models" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath("model-search-fixed-effort.png"), animations: "disabled" });
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+  });
+}
+
+test("model search matches names and IDs without changing selection, effort, context or drafts", async ({ page, request }) => {
+  await setup(page, request);
+  await largeCatalog(request);
+  await page.locator("#message").fill("Keep my unsent draft");
+  await page.locator("#input-mode").click();
+  await page.locator("#model-settings").click();
+  const search = page.getByRole("searchbox", { name: "Search models" });
+  await expect(search).toBeFocused();
+  await search.fill(" REASONING-TARGET ");
+  await expect(page.locator(".model-options .model-option")).toHaveCount(1);
+  await search.press("Enter");
+  await expect(page.getByRole("button", { name: "Reasoning model", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("radio", { name: "max", exact: true }).check();
+  await page.getByRole("radio", { name: "1M", exact: true }).check();
+  await search.fill("MODEL 29");
+  await expect(page.locator(".model-options .model-option")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Catalog model 29", exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "max", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "1M", exact: true })).toBeChecked();
+  await search.fill("no-such-model");
+  await expect(page.locator(".model-options")).toContainText("No matching models");
+  await search.press("Enter");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await search.fill("");
+  await expect(page.getByRole("button", { name: "Reasoning model", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await search.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  expect((await control(request, "commands")).commands[0].text).toBe("/model reasoning-target --reasoning max --context long_context");
+  await expect(page.locator("#message")).toHaveValue("Keep my unsent draft");
+  await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
 });

@@ -15,7 +15,7 @@ interface ConnectionOptions {
 }
 
 export class BrowserConnection {
-  private watched: string[] = [];
+  private watched = new Set<string>();
   private subscriptionTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSubscription: string | undefined;
   private acknowledged = new Set<string>();
@@ -53,21 +53,23 @@ export class BrowserConnection {
     this.sendSubscription();
   }
   watch(sessionIds: string[]) {
-    const watched = [...new Set(sessionIds)];
-    if (watched.length > 63) throw new RangeError("At most 63 additional session histories can be subscribed at once.");
-    if (watched.length === this.watched.length && watched.every(id => this.watched.includes(id))) return;
+    const watched = new Set(sessionIds);
+    if (watched.size > 63) throw new RangeError("At most 63 additional session histories can be subscribed at once.");
+    if (watched.size === this.watched.size && [...watched].every(id => this.watched.has(id))) return;
     this.watched = watched;
     if (!this.subscriptionTimer) this.subscriptionTimer = setTimeout(() => this.sendSubscription(), 20);
   }
   private subscriptionIds() {
-    return [...new Set([...this.watched, ...(this.sessionId ? [this.sessionId] : [])])];
+    const ids = new Set(this.watched);
+    if (this.sessionId) ids.add(this.sessionId);
+    return ids;
   }
   private sendSubscription() {
     clearTimeout(this.subscriptionTimer);
     this.subscriptionTimer = undefined;
     if (this.socket?.readyState !== WebSocket.OPEN) return;
-    const frame = JSON.stringify(this.watched.length
-      ? { type: "subscribe-many", sessionIds: this.subscriptionIds() }
+    const frame = JSON.stringify(this.watched.size
+      ? { type: "subscribe-many", sessionIds: [...this.subscriptionIds()] }
       : { type: "subscribe", sessionId: this.sessionId });
     if (frame === this.lastSubscription) return;
     this.socket.send(frame);
@@ -161,7 +163,7 @@ export class BrowserConnection {
         this.onReady();
         return;
       }
-      if (message?.type === "subscribed" && message.sessionId === this.sessionId && !this.watched.length) {
+      if (message?.type === "subscribed" && message.sessionId === this.sessionId && !this.watched.size) {
         this.acknowledged = new Set(this.sessionId ? [this.sessionId] : []);
         this.onChange({ events: true, sessions: false, commands: false });
         return;
@@ -169,10 +171,10 @@ export class BrowserConnection {
       if (message?.type === "subscribed" && (message.sessionId === null || typeof message.sessionId === "string")) return;
       if (message.type === "subscribed-many" && Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string")) {
         const ids = this.subscriptionIds();
-        if (!this.watched.length || message.sessionIds.length !== ids.length ||
-            new Set(message.sessionIds).size !== ids.length || !message.sessionIds.every(id => ids.includes(id))) return;
+        if (!this.watched.size || message.sessionIds.length !== ids.size ||
+            new Set(message.sessionIds).size !== ids.size || !message.sessionIds.every(id => ids.has(id))) return;
         const added = message.sessionIds.filter(id => !this.acknowledged.has(id));
-        this.acknowledged = new Set(ids);
+        this.acknowledged = ids;
         if (added.length) this.onChange({ events: true, sessionIds: added });
         return;
       }

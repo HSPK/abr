@@ -1,10 +1,11 @@
 .inventory-row-shell { position: relative; min-width: 0; }
 .inventory-action-space { flex: 0 0 24px; }
-.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity 140ms var(--ease-out), background-color 140ms var(--ease-out); }
+.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out); }
 .inventory-row-shell > .favorite-toggle { position: absolute; right: 27px; top: 8px; }
 .favorite-toggle .ui-icon { width: 15px; height: 15px; }
 .favorite-toggle[aria-pressed="true"] .ui-icon { fill: currentColor; }
-.favorite-toggle:hover, .favorite-toggle:focus-visible { color: var(--text); background: var(--surface); }
+.favorite-toggle:focus-visible { color: var(--text); background: var(--surface); }
+@media (hover: hover) and (pointer: fine) { .favorite-toggle:hover { color: var(--text); background: var(--surface); } }
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
 .favorite-toggle[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 .starred-scope .icon-star { fill: currentColor; }

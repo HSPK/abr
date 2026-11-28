@@ -17,7 +17,8 @@ const panel = (page, id = PAYMENTS) => page.locator(`.board-panel[data-session-i
 const historyRequest = request => /\/(?:events|bootstrap|sync)$/.test(new URL(request.url()).pathname);
 async function options(page) {
   const popup = page.getByRole("dialog", { name: "Board options", exact: true });
-  if (!await popup.isVisible()) await page.getByRole("button", { name: "Board options", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "Board options", exact: true });
+  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
   return popup;
 }
 async function boardAction(page, name) {
@@ -34,6 +35,28 @@ async function choose(page, id, label) {
   await page.getByRole("option", { name: label, exact: true }).click();
   await page.getByRole("button", { name: "Close Board options", exact: true }).click();
 }
+
+test("departing board options preserve newly focused controls and immediate reopening", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#boards-tab").click();
+  await options(page);
+  await page.evaluate(() => {
+    document.querySelector('button[aria-label="Close Board options"]').click();
+    document.querySelector(".board-search input").focus();
+  });
+  const search = page.getByRole("searchbox", { name: "Search board", exact: true });
+  await expect(page.locator(".board-options")).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await options(page);
+  await page.evaluate(() => {
+    document.querySelector('button[aria-label="Close Board options"]').click();
+    document.querySelector('button[aria-label="Board options"]').click();
+  });
+  await page.locator("#board-layout").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox", { name: "Board layout", exact: true })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Grid", exact: true })).toBeFocused();
+});
 
 for (const width of [1440, 390, 320]) test(`boards group sessions, keep stable responsive panels and preserve drafts at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });

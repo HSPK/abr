@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon } from "../../components/index.tsx";
 import { view } from "../../app/state.ts";
@@ -21,11 +21,11 @@ export function FilePreview(props: {
   const [busy, setBusy] = createSignal(false);
   const file = props.model.document;
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
-  createEffect(() => {
-    const current = file();
-    setMode(current && previewable() && !current.targetLine ? "preview" : "source");
+  createEffect(on(file, (current, previous) => {
+    if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
+    else if (current?.path !== previous?.path) setMode(current && previewable() && !current.targetLine ? "preview" : "source");
     setNotice("");
-  });
+  }));
   createEffect(() => {
     const current = file(), selectedMode = mode(), ready = frameReady(), active = props.active, dark = view.theme === "dark", root = props.model.root();
     controller?.abort(); controller = new AbortController();
@@ -61,7 +61,8 @@ export function FilePreview(props: {
         <Button class="button text-button" aria-pressed={mode() === "source"} onClick={() => setMode("source")}>Source</Button>
         <Button class="button text-button" aria-pressed={mode() === "preview"} onClick={() => setMode("preview")}>Preview</Button>
       </div></Show>
-      <Button class="button icon-button file-refresh-button" aria-label="Reload file" onClick={() => void props.model.open(current().path, current().targetLine, current().column)}><Icon name="refresh" /></Button>
+      <Button class="button icon-button file-refresh-button" aria-label="Reload file" aria-busy={props.model.opening()} disabled={props.model.opening()}
+        onClick={() => void props.model.open(current().path, current().targetLine, current().column)}><Icon name="refresh" /></Button>
       <Button class="button icon-button" aria-label="Close file preview" onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button>
     </>}</Show>
   </footer></Show>;

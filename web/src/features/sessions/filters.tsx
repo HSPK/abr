@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon } from "../../components/index.tsx";
 import { view } from "../../app/state.ts";
@@ -32,12 +32,12 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
           onChange={value => props.onChange("machine", value)} disabled={!view.filtersOpen}
           popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
       </div>
-      <div class="session-filter-field"><label for="tag-filter">Tag</label>
+      <Show when={view.registry.tags.length || view.registry.scopes.tag}><div class="session-filter-field"><label for="tag-filter">Tag</label>
         <SelectControl id="tag-filter" label="Filter by tag" value={view.registry.scopes.tag ?? ""}
           options={[{ value: "", label: "All tags" }, ...view.registry.tags.map(tag => ({ value: tag, label: tag }))]}
-          onChange={value => props.onChange("tag", value)} disabled={!view.filtersOpen || !view.registry.tags.length}
+          onChange={value => props.onChange("tag", value)} disabled={!view.filtersOpen}
           popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
-      </div>
+      </div></Show>
     </div>
     <Button id="reset-filters" class="button text-button compact" disabled={!view.registry.activeFilters}>Reset filters</Button>
   </section></Portal>;

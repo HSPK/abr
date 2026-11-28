@@ -8,6 +8,17 @@ import { UserNavigationCollector } from "./user-navigation.js";
 import type { NavigationEntry, UserOverview, UserWindow, UserWindowOptions } from "./navigation-protocol.js";
 
 interface Position extends RecordRange { ordinal: number; digest: string }
+/** Find the last indexed position at or before an ordinal or byte offset. */
+function positionBefore(positions: readonly Position[], value: number, key: "ordinal" | "offset") {
+  let low = 0, high = positions.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (positions[middle]![key] <= value) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
 interface Index {
   epoch: string; cursor: number; total: number; stride: number; positions: Position[];
   recent: { entry: NavigationEntry; position: RecordRange; digest: string }[];
@@ -37,16 +48,8 @@ export class NativeNavigationReader {
     if (!index || index.epoch !== epoch) return;
     const recent = index.recent.find(item => item.position.offset === range.offset);
     if (recent && (recent.position.length !== range.length || recent.digest !== digest)) throw new NativeRangeChanged("Indexed user message changed");
-    let low = 0, high = index.positions.length - 1;
-    while (low <= high) {
-      const middle = (low + high) >>> 1, position = index.positions[middle]!;
-      if (position.offset < range.offset) low = middle + 1;
-      else if (position.offset > range.offset) high = middle - 1;
-      else {
-        if (position.length !== range.length || position.digest !== digest) throw new NativeRangeChanged("Indexed user message changed");
-        return;
-      }
-    }
+    const position = index.positions[positionBefore(index.positions, range.offset, "offset")];
+    if (position?.offset === range.offset && (position.length !== range.length || position.digest !== digest)) throw new NativeRangeChanged("Indexed user message changed");
   }
   private async index(context: Context) {
     const key = context.session.id;
@@ -106,7 +109,8 @@ export class NativeNavigationReader {
       hasMore: false, entries: [], complete: false, scannedThrough: Math.min(index.cursor, context.end),
     };
     const limit = Math.min(64, options.limit ?? 48);
-    if (!options.q?.trim() && options.offset >= index.total - index.recent.length && options.offset <= index.total) {
+    const query = options.q?.trim().toLocaleLowerCase() ?? "";
+    if (!query && options.offset >= index.total - index.recent.length && options.offset <= index.total) {
       const entries = index.recent.slice(options.offset - (index.total - index.recent.length),
         options.offset - (index.total - index.recent.length) + limit).map(item => ({ ...item.entry }));
       return { total: index.total, matched: index.total, highWatermark: context.end, offset: options.offset,
@@ -115,14 +119,15 @@ export class NativeNavigationReader {
     const key = JSON.stringify([context.session.id, options]);
     let window = this.windows.get(key);
     if (!window || window.epoch !== context.epoch || window.done && window.total !== index.total) {
-      const start = options.q?.trim() ? undefined : index.positions.findLast(position => position.ordinal <= options.offset + 1);
+      const position = query ? 0 : Math.max(0, positionBefore(index.positions, options.offset + 1, "ordinal"));
+      const start = query ? undefined : index.positions[position];
       window = { epoch: context.epoch, total: index.total, end: context.end, cursor: start?.offset ?? 0,
-        ordinal: start ? start.ordinal - 1 : 0, matched: options.q?.trim() ? 0 : start ? start.ordinal - 1 : 0,
-        position: start ? index.positions.indexOf(start) : 0, entries: [], done: false };
+        ordinal: start ? start.ordinal - 1 : 0, matched: query ? 0 : start ? start.ordinal - 1 : 0,
+        position, entries: [], done: false };
       this.windows.set(key, window);
       while (this.windows.size > 8) this.windows.delete(this.windows.keys().next().value!);
     }
-    const target = window, query = options.q?.trim().toLocaleLowerCase() ?? "";
+    const target = window;
     if (!target.done && !target.work) {
       target.work = (async () => {
         const mapper = new NativeEventMapper(context.session.id, `native:${context.epoch}`, this.options.secrets);

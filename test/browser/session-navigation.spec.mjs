@@ -16,15 +16,15 @@ async function login(page) {
 const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`);
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-for (const width of [1440, 390]) test(`missing-directory siblings leave the list without retargeting at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390]) test(`isolated offline missing-directory sessions leave the list without retargeting at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
   await page.locator("#message").fill("Keep this exact session draft");
   await control(request, "session", { id: DOCS, patch: {
-    pid: 4201, cwd: "/workspace/services/payments-api", nativeDirectory: "present",
+    pid: 4201, nativeDirectory: "present",
   } });
   await control(request, "session", { id: PAYMENTS, patch: {
-    connected: false, activity: "unknown", nativeDirectory: "missing",
+    connected: false, activity: "unknown", nativeDirectory: "missing", processState: "present",
   } });
   await expect(card(page, PAYMENTS)).toHaveCount(0);
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
@@ -32,7 +32,7 @@ for (const width of [1440, 390]) test(`missing-directory siblings leave the list
   if (width < 600) await page.locator("#sessions-tab").click();
   await expect(card(page, DOCS)).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
-  await page.screenshot({ path: info.outputPath("missing-sibling-hidden.png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("stale-offline-hidden.png"), animations: "disabled" });
   await control(request, "session", { id: PAYMENTS, patch: { nativeDirectory: "present" } });
   await expect(card(page, PAYMENTS)).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("Keep this exact session draft");

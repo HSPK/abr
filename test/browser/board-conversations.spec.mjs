@@ -196,13 +196,13 @@ test("unconfirmed panel delivery is never resent; rejected input is restored onl
   });
   await input(page).fill("Do not replay");
   await input(page).press("Enter");
-  await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(history(page).locator(".local-message-error")).toHaveText("Confirming delivery");
   await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
   await expect(input(page)).toHaveValue("");
   await refreshHistory(page);
   await page.locator("#machines-tab").click();
   await page.locator("#boards-tab").click();
-  await expect(history(page).locator(".local-message-error")).toHaveText("Delivery unconfirmed");
+  await expect(history(page).locator(".local-message-error")).toHaveText("Confirming delivery");
   await expect(card(page).locator(".panel-feedback")).toHaveCount(0);
   expect(posts).toBe(1);
   await page.unroute("**/api/commands");

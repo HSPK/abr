@@ -25,6 +25,42 @@ async function terminalText(panel, text) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("a failed terminal close keeps the terminal and dismissal never retries it", async ({ page }) => {
+  await login(page);
+  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
+  await newMachineTab(page, "terminal");
+  const terminal = page.locator(".machine-terminal");
+  await expect(terminal).toHaveAttribute("data-terminal-ready", "true");
+  let closes = 0;
+  await page.route("**/workspace", route => {
+    if (route.request().postDataJSON().operation !== "terminal-close") return route.continue();
+    closes++;
+    return route.fulfill({ status: 503, json: { error: "Terminal close unavailable" } });
+  });
+  await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Close terminal?", exact: true });
+  await expect(dialog.locator(".dialog-target")).toContainText("dev-workstation");
+  await dialog.getByRole("button", { name: "Close terminal", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(terminal).toHaveAttribute("data-terminal-ready", "true");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(closes).toBe(1);
+  await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
+  const exit = await dialog.evaluate(element => {
+    const before = element.querySelector(".dialog-target").textContent;
+    element.querySelector("#keep-terminal").click();
+    element.querySelector(".destructive").click();
+    return { before, after: element.querySelector(".dialog-target").textContent };
+  });
+  expect(exit.after).toBe(exit.before);
+  expect(exit.after).toContain("dev-workstation");
+  await expect(dialog).toHaveCount(0);
+  expect(closes).toBe(1);
+  await expect(terminal).toHaveAttribute("data-terminal-ready", "true");
+});
+
 for (const width of [1440, 390, 320]) {
   test.describe(`machine workspace at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, isMobile: width < 820, hasTouch: width < 820 });
@@ -112,7 +148,8 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
   await expect(display.locator(".xterm-accessibility-tree")).toHaveCount(0);
   let terminalId;
   await expect.poll(async () => {
-    const read = await page.request.post(`/api/machines/${MACHINE}/workspace`, { data: { operation: "info" }, headers: { origin: "http://127.0.0.1:18789" } });
+    const read = await page.request.post(`/api/machines/${MACHINE}/workspace`, { data: { operation: "info" }, headers: { origin: new URL(page.url()).origin } });
+    expect(read.ok()).toBe(true);
     const data = await read.json();
     terminalId = data.terminals?.[0]?.id;
     return data.terminals?.length;
@@ -177,9 +214,16 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
   await page.keyboard.press("Enter");
   await terminalText(panel, "abr-reopened-terminal");
   await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
+  const close = page.getByRole("dialog", { name: "Close terminal?", exact: true });
+  await expect(close.getByRole("button", { name: "Keep open", exact: true })).toBeFocused();
+  await close.getByRole("button", { name: "Keep open", exact: true }).click();
+  await expect(panel).toHaveAttribute("data-terminal-ready", "true");
+  await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
+  await close.getByRole("button", { name: "Close terminal", exact: true }).click();
   await expect(panel).toHaveCount(0);
   await expect.poll(async () => {
-    const response = await page.request.post(`/api/machines/${MACHINE}/workspace`, { data: { operation: "info" }, headers: { origin: "http://127.0.0.1:18789" } });
+    const response = await page.request.post(`/api/machines/${MACHINE}/workspace`, { data: { operation: "info" }, headers: { origin: new URL(page.url()).origin } });
+    expect(response.ok()).toBe(true);
     return (await response.json()).terminals.length;
   }).toBe(0);
   expect(legacyRequests).toHaveLength(0);

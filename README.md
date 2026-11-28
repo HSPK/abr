@@ -27,6 +27,30 @@ abr init
 
 Without `npm link`, replace `abr` below with `node dist/cli.js`.
 Configuration is stored in `~/.config/abr` by default; set `ABR_HOME` to override it.
+To place only SQLite databases on a different disk, create a private
+`$ABR_HOME/storage.json` (default `~/.config/abr/storage.json`):
+
+```json
+{ "version": 1, "directory": "/datadisk/services/abr" }
+```
+
+Use directory mode `0700` and file mode `0600`. To safely migrate existing
+databases, stop both services and run `abr storage migrate /datadisk/services/abr`;
+this preserves the originals, verifies the copies and writes `storage.json`.
+Restart both services afterward. `ABR_STORAGE_HOME` can override
+this location with an absolute directory. Server, daemon and `storage compact`
+use the same setting; credentials, Teams state and extension settings stay in
+`ABR_HOME`. Changing the setting does not migrate existing databases: stop both
+services, preserve a consistent SQLite backup including committed WAL data,
+install it at the new location, and then restart. Check Teams delivery and
+independent terminals before stopping services. Keep an additional durable backup
+when the selected disk is local/ephemeral.
+
+Receipt queries use a bounded read-only WAL worker independently of the durable
+writer. Timestamp-only session observations are persisted at most once a minute;
+meaningful state changes still commit promptly. If confirmation is delayed, the
+browser keeps the submitted message and checks its existing receipt automatically.
+It never resends uncertain commands or treats receipt admission as task completion.
 
 ## Install the extension
 
@@ -57,6 +81,30 @@ abr token server
 Keep tokens private. The server is single-owner and grants access to its connected
 machines and sessions.
 
+To also sign in to the browser with an existing private token file:
+
+```sh
+abr server run --login-token-file /datadisk/services/token
+```
+
+For service restarts, set `"loginTokenFile": "/datadisk/services/token"` inside
+the existing `server` object in `$ABR_HOME/config.json`. Keep its other fields,
+especially `server.token` and the separate daemon token, unchanged. The command-line
+option overrides this setting. The file must be owned by the service user, have
+private permissions (`0600`), and contain one 32–1024 character ASCII bearer token
+(letters, digits, `-._~+/` and optional trailing `=` padding). A trailing newline
+is accepted; the file must not exceed 4096 bytes.
+
+Enter the file's **contents**, not its path, in the browser's token field. This
+additional token only exchanges for the existing HttpOnly browser cookie; it
+does not authorize CLI/API bearer requests or daemon connections. The original
+server token continues to work. Files are read at server startup, not per request.
+Restart the server after changing the file or configuration. Changing/removing
+the additional token invalidates its browser sessions without invalidating
+original-token sessions; rotating the original server token invalidates both.
+Missing, unreadable or invalid configured files prevent startup rather than
+silently disabling the additional login.
+
 ## Start the daemon
 
 In another terminal on the Copilot machine:
@@ -79,6 +127,10 @@ follows OS permissions. New background sessions default to tmux and `--yolo`.
 Choose **Herdr** in New/Fork session to select the default or an existing session,
 or create a named session; select or create a Space, and name the new tab. Existing session configuration and
 focus are preserved.
+New/Fork/Resume opens the session as soon as its extension registers, driven by
+live inventory updates rather than polling. Model and account details load after
+registration. Startup checks only the selected launcher; saved launch receipts
+are returned without repeating capability probes or starting another process.
 
 ## Connect to a different server
 
@@ -123,18 +175,38 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   Right-click a formula, or tap the formula/copy icon on mobile, to copy **LaTeX**,
   **Markdown**, **HTML** or **MathML**. HTML exports embed MathML without external
   stylesheets. Code stays literal, and **Copy message** retains the original text.
+- Sent images load from native history independently. Larger native images,
+  including edited images that grew after upload, are read in bounded chunks
+  (up to 16 MiB per image) without changing the original bytes. Refreshing or
+  reloading an image only reads history; it never resends the prompt.
 - Select a session in the browser to read history and send messages. Enter sends;
   Shift+Enter adds a newline. Stars, search and filters organize the session list.
+  Disconnected registrations whose native session directory is confirmed missing
+  are hidden from the browser list and `abr session list`, including stale entries
+  from shared runtimes. This only filters lists: stored metadata and exact-ID
+  `abr session info` lookups remain intact. Unreadable or unknown directory status
+  does not trigger this rule.
+  Timeline scroll updates and composer measurements are batched per animation
+  frame. Message lists and the message index stop at their boundaries without
+  overscroll bounce or scroll chaining, while preserving normal touch scrolling.
+  History pages already known to be pending load without the live-change
+  debounce; weighted caches remain bounded and preserve the reading anchor.
+  Searching and selecting sessions reuse unchanged inventory-wide views instead
+  of rebuilding boards, notifications and machine filters on every interaction.
+  Fresh inventory updates remain atomic, including aliases, stars and generations.
   Local file links open the original file in a new tab through port **7790**
   (`server run --file-port` to change it). Relative paths use the session's working
   directory; files stream without a file-size cap or HTML modification.
   When using HTTPS, also put the file port behind a TLS reverse proxy.
   Model selection loads the session's current catalog; use **Refresh models** to
-  retry or fetch changes. Existing sessions need the updated abr extension loaded.
+  retry or fetch changes. Search filters model names and IDs without changing
+  your selection; Enter selects a sole match and Arrow Down moves into the list.
+  Only the model list scrolls; Effort stays fully visible. Existing sessions need
+  the updated abr extension loaded.
   **Context length** uses compact option buttons such as **Auto**, **256K** and
   **1M**, populated from the model's advertised default and long-context tiers.
   Both native snake-case catalogs and SDK-normalized catalogs are supported.
-  Select a capacity and **Apply**;
+  Select a capacity and **Apply** on the same row;
   the composer and Usage show the runtime-reported active window, not a guessed
   model maximum. Capacities include the output budget without exceeding the
   reported model maximum. Hover a button for the exact token count; when complete
@@ -153,7 +225,9 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   Update extension files on each machine first; the reload command does not copy
   files between machines.
 - **Close session** confirms the target and warns that all sessions in its CLI
-  process will close. The extension sends SIGTERM to its still-bound parent CLI
+  process will close. After confirmation, the dialog dismisses immediately and
+  a target-named notification tracks the request without blocking other sessions.
+  The extension sends SIGTERM to its still-bound parent CLI
   process for normal shutdown, preserving saved history. It does not enqueue
   `/exit`, send a prompt, or use SIGKILL. CLI `session send <id> "/exit --all-sessions"` has the same
   process-wide scope. **Restart session** uses the native
@@ -165,12 +239,16 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   not process termination.
   Bare `/exit` from an older browser is rejected; refresh abr for the process-wide
   confirmation instead of silently expanding the operation's scope.
-- **Manage queued messages** beside Queue lets you edit or withdraw native queued
-  messages. For a sent user message, use its menu's **Edit message** or
-  **Withdraw from here**: after confirmation, native rewind removes that message
-  and later turns, without rolling back project files. Editing restores a draft;
-  it never resends automatically. Rewind requires an idle session with no queued
-  work. Update/reload the session's extension to enable these native controls.
+- For a sent user message, use its menu's **Edit message** or
+  **Rewind from here**. Edit opens an inline editor at the original message;
+  **Save and send** rewinds that message and later turns, then sends the edited
+  text once, only after native rewind is confirmed. Cancel or Escape changes
+  nothing. Your composer draft stays separate. Rewind executes directly, without
+  a confirmation dialog, and sends no prompt. Neither action rolls back project
+  files. Both require an idle session with no queued work. Uncertain outcomes
+  only offer receipt checks, never automatic retries; a failed follow-up send
+  keeps the edited text available to copy. Update/reload the session's extension
+  to enable these native controls.
 - **Boards** places independent session panels on the background canvas. Search
   and controls sit at the left, with board tabs directly after the search field.
   The default **Projects** tab groups panels by project. **New board tab** adds
@@ -239,8 +317,9 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   preserves in-flight read deduplication for the others.
   Opening or rearranging the board never sends a prompt or launches a session.
 - Settings provides PWA installation and notification permissions (HTTPS or localhost).
-  Enable **Notify when finish** in a session's menu for continuous Working → Idle
-  alerts while abr is open. Click a notification to open its session.
+  Configure completion watches with `abr session annotations <session> --notify on
+  --revision <revision>` for continuous Working → Idle alerts while abr is open.
+  Click a notification to open its session; context menus contain no notification controls.
 - Use `abr session list`, `abr session info <session>` or `abr session send
   <session> "message"` from the CLI. Session targets accept a native ID or unique
   full-ID match; ambiguous targets fail without sending anything.
@@ -314,6 +393,15 @@ operations and intentionally internal/browser-only endpoints.
 
 ### Command receipt storage recovery
 
+Server/daemon storage stalls can leave session browsing and the WebSocket healthy
+while command receipts are temporarily unavailable. The browser reports this
+separately from network failures and shows **Delivery unconfirmed** beside the
+message timestamp, not an icon. Lost submission responses trigger a read of the
+same command receipt; unavailable receipts are checked again with bounded
+backoff, without submitting another command or treating acceptance as completion.
+Metadata observations are briefly batched to reduce disk commits; commands still
+require durable claims before dispatch, and expired claims never dispatch later.
+
 The extension durably claims each command before entering Copilot. If receipt
 storage fails, that command remains rejected or unconfirmed; abr never retries
 it automatically. A failure no longer disables unrelated new commands: after
@@ -370,8 +458,42 @@ underfilled; slow scrolling reuses loaded messages, while fast scrolling can
 prefetch farther without moving the reading anchor. Cached sessions retain their
 scan boundaries, including pages without visible messages. Larger history and
 session inventory responses support gzip compression after credential redaction.
-Text UI assets also negotiate gzip, reducing initial downloads without changing
-authentication, security headers or cache invalidation.
+Text UI assets also negotiate gzip. Public scripts, styles and fonts revalidate
+with content-based ETags, so unchanged builds do not download again on refresh;
+HTML, the service worker and authenticated data remain uncached. Refresh prepares
+inventory alongside the cookie-session check, publishing nothing until sign-in
+and inventory validation succeed; a post-connect read catches changes before the
+notification stream was connected. Opening another session reads its history even
+while a previous session's command response is pending, without resending or
+retargeting that command. Switching keeps bounded snapshots using existing payload
+weights rather than serializing the conversation again.
+There is no multi-session history prefetch. Only the selected conversation and
+explicitly opened, visible panels read history. Already visited windows retain
+their twelve-session / 128 MiB bounded in-memory cache; unvisited sessions do not
+consume history requests or preview memory.
+The selected conversation has an independent, single-flight read scheduler:
+inventory, command submissions and receipt reads cannot block live updates.
+Notifications arriving during a read coalesce into a follow-up read, partial pages
+drain immediately, and switching sessions or generations cancels obsolete work.
+Entire responses are validated before committing cursors or messages. Continuous
+updates extend the current reading window without pulling the reader to the end;
+native message reconciliation preserves the local bubble's DOM and reading anchor.
+History read failures preserve the displayed conversation and retry read-only,
+without declaring a healthy browser connection offline.
+Reopening a cached session with a newer reply reads its current native tail
+instead of paging through the intervening backlog, preserving historical reading
+positions. Hidden views pause reads; sign-out clears the cache. Conversation bodies
+are never persisted in browser storage.
+Repeated Markdown uses a separate bounded, in-memory cache of sanitized templates
+(up to 512 entries / 16 MiB estimated). Each render creates fresh controls,
+citations and session-bound file links; sign-out clears these templates too.
+Formula sizing batches geometry reads before applying scale changes, avoiding
+per-formula layout flushes when reopening math-heavy conversations or resizing.
+Compiled formulas have their own bounded, in-memory sanitized-template cache
+(up to 512 entries / 16 MiB estimated), keyed by source and display mode.
+Cache hits render immediately without repeating compilation, sanitization or
+loading placeholders. Clones receive independent geometry through CSSOM, preserving
+the existing CSP; sign-out clears completed and pending cache entries.
 
 If both the native directory and session process are confirmed missing, abr
 explains that the recorded reply requires restoring that history; a receipt alone

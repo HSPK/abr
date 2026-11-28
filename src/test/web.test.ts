@@ -9,22 +9,28 @@ const shell = ["app/App.tsx", "components/session-dialogs.tsx", "pages/inventory
 const components = read("components/index.tsx");
 const app = ["app/controller.ts", "app/auth.ts", "app/events.ts", "app/commands.ts", "app/session-actions.ts", "shared/request.ts"].map(read).join("\n");
 const renderer = read("features/timeline/renderer.tsx");
+const markdown = read("features/timeline/markdown-cache.ts") + read("shared/markdown-fragment.ts");
 const css = read("styles/style.css");
 
 test("console assets retain strict same-origin CSP and no inline event handlers", () => {
   assert.match(html, /<script type="module" src="\/src\/app\/App\.tsx"><\/script>/);
   assert.doesNotMatch(html, /\bon\w+\s*=|\bstyle\s*=|<style\b/i);
   assert.doesNotMatch(html + css, /https?:\/\/|@import\b/i);
-  assert.doesNotMatch(app + renderer, /\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML|document\.write|\beval\s*\(|new Function/);
-  assert.match(renderer, /DOMPurify\.sanitize/);
-  assert.match(renderer, /RETURN_DOM_FRAGMENT: true/);
-  assert.match(renderer, /noopener noreferrer/);
+  assert.doesNotMatch(app + renderer + markdown, /\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML|document\.write|\beval\s*\(|new Function/);
+  assert.match(renderer, /markdownCache\.read\(/);
+  assert.match(markdown, /sanitizeMarkdownFragment\(html\)/);
+  assert.match(markdown, /DOMPurify\.sanitize/);
+  assert.match(markdown, /RETURN_DOM_FRAGMENT: true/);
+  assert.match(renderer, /secureMarkdownLinks\(/);
+  assert.match(markdown, /noopener noreferrer/);
 });
 
 test("bearer tokens are not persisted by JavaScript; authentication uses HttpOnly cookie endpoints", () => {
   assert.match(shell, /id="token"[^>]*type="password"[^>]*autocomplete="off"/);
   assert.doesNotMatch(app, /localStorage|sessionStorage|indexedDB|document\.cookie/);
-  assert.doesNotMatch(read("app/page-state.ts") + read("app/page-state-storage.ts"), /ui\.token|loginToken|document\.cookie|localStorage|indexedDB/);
+  assert.doesNotMatch(read("app/page-state.ts") + read("app/page-state-storage.ts"), /ui\.token|loginToken|document\.cookie|indexedDB/);
+  assert.match(read("app/page-state.ts"), /window\.localStorage, options\.notify, READING_STATE_KEY, readingStateSchema/);
+  assert.match(read("app/page-state-storage.ts"), /readingStateSchema = pageStateSchema\.pick\(/);
   assert.match(app, /redirect: "error"/);
   assert.doesNotMatch(app, /state\.token/);
   assert.match(app, /state\.authenticated = false/);

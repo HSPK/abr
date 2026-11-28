@@ -4,6 +4,19 @@ import { Outbox } from "../../web/src/features/timeline/outbox.ts";
 
 const session = { id: "s", generation: "g", activity: "running" };
 const prompt = id => ({ id, sessionId: "s", generation: "g", kind: "prompt", text: "Identical input" });
+test("submitted messages use the same authenticated avatar as native messages without borrowing another user's identity", () => {
+  const outbox = new Outbox();
+  const target = { ...session, adapter: "extension", user: { login: "octocat", displayName: "Octocat", host: "github.com" } };
+  outbox.add(prompt("one"), target);
+  const entry = outbox.project(target)[0];
+  assert.equal(entry.speaker.name, "Octocat");
+  assert.equal(entry.speaker.avatar, "/api/sessions/s/avatar?login=octocat");
+  assert.equal(outbox.project({ ...target, generation: "reconnected" })[0].speaker.avatar, entry.speaker.avatar);
+  const other = outbox.project({ ...target, user: { login: "another-user", host: "github.com" } })[0];
+  assert.equal(other.speaker.name, "Octocat");
+  assert.equal(other.speaker.avatar, undefined);
+  assert.equal(outbox.entries.get("one").command.generation, "g");
+});
 test("optimistic prompts reconcile by native identity, never text or another session", () => {
   const outbox = new Outbox();
   outbox.add(prompt("one"), session); outbox.add(prompt("two"), session);
@@ -34,6 +47,23 @@ test("outbox rejects excess memory and discards definitive rejections", () => {
   assert.equal(outbox.canAdd("more"), true);
 });
 
+test("unreadable receipts keep the original message and show confirmation until recovery", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session);
+  outbox.update("one", "queued");
+  const previous = outbox.project(session)[0];
+  outbox.deferConfirmation("one");
+  const delayed = outbox.project(session)[0];
+  assert.equal(delayed.localDeliveryUnconfirmed, true);
+  assert.equal(delayed.localStatus, undefined);
+  assert.equal(delayed.localCommandId, "one");
+  assert.equal(delayed.messageText, prompt("one").text);
+  assert.notEqual(delayed.revision, previous.revision);
+  outbox.update("one", "accepted", { messageId: "native-one" });
+  assert.equal(outbox.project(session)[0].localDeliveryUnconfirmed, false);
+  outbox.reconcile([{ sequence: 1, event: { id: "native-one", sessionId: "s", type: "user.message", data: { messageId: "native-one" } } }]);
+  assert.equal(outbox.entries.size, 0);
+});
 test("native queue changes update only the matching receipt identity and generation", () => {
   const outbox = new Outbox();
   outbox.add(prompt("one"), session); outbox.add(prompt("two"), session);
@@ -173,6 +203,10 @@ test("outgoing messages belong to their submission window, not its scroll-follow
   assert.equal(outbox.project(session, { epoch: "epoch", newest: 79 }).length, 0);
   assert.equal(outbox.project(session, { epoch: "rewritten", newest: 800 }).length, 0);
   assert.equal(outbox.project(session).length, 1);
+  assert.equal(outbox.awaitingNative(session, { epoch: "epoch", newest: 80 }), true);
+  assert.equal(outbox.awaitingNative(session, { epoch: "epoch", newest: 79 }), false);
+  assert.equal(outbox.awaitingNative(session, { epoch: "rewritten", newest: 800 }), false);
+  assert.equal(outbox.awaitingNative({ ...session, id: "other" }), false);
 });
 
 test("extension reconnection preserves a submitted message without retargeting its command", () => {

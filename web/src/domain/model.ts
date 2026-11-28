@@ -15,6 +15,7 @@ export const activityLabels = {
   waiting_permission: "Approval required", unknown: "Unknown",
 };
 export const sourceLabels = { extension: "Copilot SDK", tmux: "tmux", herdr: "herdr", process: "Process" };
+export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 export function needsAttention(session: Session) {
   return session.connected && (Boolean(session.pendingInteractions) || ["waiting_input", "waiting_permission"].includes(session.activity));
@@ -71,22 +72,28 @@ export function groupSessionProjects<T extends ProjectSession>(sessions: readonl
       group.fullPath = group.label.includes("/");
     });
   }
-  const projectName = (group: ProjectGroup<T>) => group.sessions[0]?.projectAlias || group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project";
+  const sortNames = new Map([...groups.values()].map(group =>
+    [group, group.sessions[0]?.projectAlias || group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project"]));
   return new Map([...groups].sort(([, left], [, right]) =>
     Number(starred.has(right.id)) - Number(starred.has(left.id)) ||
-    projectName(left).localeCompare(projectName(right), undefined, { numeric: true, sensitivity: "base" }) ||
+    compareNames(sortNames.get(left)!, sortNames.get(right)!) ||
     left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId)));
 }
 
 export function summarize(sessions: readonly Session[]) {
-  const connected = sessions.filter((session) => session.connected);
+  let connected = 0, working = 0, attention = 0, readOnly = 0;
+  const machines = new Set<string>();
+  for (const session of sessions) {
+    if (!session.connected) continue;
+    connected++;
+    working += Number(session.activity === "running" || session.activity === "waiting");
+    attention += Number(needsAttention(session));
+    readOnly += Number(!session.capabilities.prompt);
+    machines.add(session.machineId);
+  }
   return {
-    total: sessions.length, connected: connected.length,
-    working: connected.filter((session) => ["running", "waiting"].includes(session.activity)).length,
-    attention: sessions.filter(needsAttention).length,
-    offline: sessions.length - connected.length,
-    machines: new Set(connected.map((session) => session.machineId)).size,
-    readonly: connected.filter((session) => !session.capabilities.prompt).length,
+    total: sessions.length, connected, working, attention,
+    offline: sessions.length - connected, machines: machines.size, readonly: readOnly,
   };
 }
 
@@ -109,10 +116,6 @@ export function primarySessions<T extends Session>(sessions: readonly T[]) {
     }
   }
   return [...primary.values()].flatMap((group) => group.sessions).concat(separate);
-}
-
-export function groupMachines(sessions: readonly Session[], registry: readonly Machine[] = []) {
-  return groupPrimaryMachines(primarySessions(sessions), registry);
 }
 
 function groupPrimaryMachines(sessions: readonly Session[], registry: readonly Machine[]) {
@@ -174,16 +177,17 @@ export class SessionInventory<T extends Session = Session> {
   searchText: Map<Session, string>;
   constructor(sessions: readonly T[] = [], registry: readonly Machine[] = []) {
     const sorted = filterSessions(listedSessions(sessions));
-    const primary = new Set(primarySessions(sessions));
-    const primarySorted = sorted.filter((session) => primary.has(session));
+    const primary = sorted.some(session => session.adapter !== "extension")
+      ? new Set(primarySessions(sessions)) : undefined;
+    const primarySorted = !primary || primary.size === sorted.length ? sorted : sorted.filter(session => primary.has(session));
     this.all = { sessions: sorted, counts: summarize(sorted) };
-    this.primary = { sessions: primarySorted, counts: summarize(primarySorted) };
+    this.primary = primarySorted === sorted ? this.all : { sessions: primarySorted, counts: summarize(primarySorted) };
     this.machineGroups = groupPrimaryMachines(primarySorted, registry);
     this.onlineMachines = this.machineGroups.filter((machine) => machine.connected).length;
     this.sessionMachineCount = this.machineGroups.filter((machine) => machine.sessions > 0).length;
     this.machineById = new Map(this.machineGroups.map((machine) => [machine.id, machine]));
     this.machines = [...this.machineById.keys()].sort();
-    this.searchText = new Map(sessions.map((session) => [session,
+    this.searchText = new Map(sorted.map((session) => [session,
       sessionSearchText(session, this.machineById.get(session.machineId)?.hostname)]));
   }
 
@@ -197,11 +201,6 @@ export class SessionInventory<T extends Session = Session> {
 export function eventCategory(event: Pick<BridgeEvent, "type">) {
   if (event.type === "assistant.message" || event.type === "user.message") return "conversation";
   return "activity";
-}
-
-export function eventMatches(entry: TimelineItem, query = "") {
-  const content = entry.tool ? JSON.stringify(entry.tool) : typeof entry.messageText === "string" ? entry.messageText : JSON.stringify(entry.event);
-  return !query.trim() || content.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 export function findLiteralMatches(text: string, query: string) {
@@ -329,6 +328,12 @@ export function presentTimeline(items: readonly TimelineItem[], session?: Sessio
 }
 
 const agentLifecycle = new Set(["subagent.started", "subagent.completed", "subagent.failed"]);
+const agentMetadataFields = [
+  ["name", "agentName"], ["displayName", "agentDisplayName"], ["description", "agentDescription"],
+  ["parentId", "parentId"], ["model", "model"], ["agentType", "agentType"], ["executionMode", "executionMode"],
+  ["contextTier", "contextTier"], ["reasoningEffort", "reasoningEffort"], ["toolCallId", "toolCallId"],
+] as const;
+const agentBooleanFields = ["multiTurn", "resumable"] as const;
 const publicId = (value: unknown) => typeof value === "string" && value.trim().length > 0 && value.length <= 256 ? value : undefined;
 const agentScope = (event: BridgeEvent, merge = false) => JSON.stringify([event.sessionId, merge ? null : event.generation]);
 const agentKey = (event: BridgeEvent, merge = false) => JSON.stringify([
@@ -358,14 +363,9 @@ export class AgentDirectory {
         this.records.set(key, record);
       }
       const before = record.signature;
-      const fields = {
-        name: data.agentName, displayName: data.agentDisplayName, description: data.agentDescription,
-        parentId: data.parentId, model: data.model, agentType: data.agentType, executionMode: data.executionMode,
-        contextTier: data.contextTier, reasoningEffort: data.reasoningEffort,
-        ...(lifecycle ? { toolCallId: data.toolCallId } : {}),
-      };
-      for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
-        const value = fields[field];
+      for (const [field, source] of agentMetadataFields) {
+        if (field === "toolCallId" && !lifecycle) continue;
+        const value = data[source];
         if (typeof value === "string" && value && sequence >= (record.fields[field] ?? -1)) {
           const identifier = field === "parentId" || field === "toolCallId";
           if (identifier && !publicId(value)) continue;
@@ -373,7 +373,7 @@ export class AgentDirectory {
           record.fields[field] = sequence;
         }
       }
-      for (const field of ["multiTurn", "resumable"] as const) {
+      for (const field of agentBooleanFields) {
         if (typeof data[field] === "boolean" && sequence >= (record.fields[field] ?? -1)) {
           record[field] = data[field];
           record.fields[field] = sequence;
@@ -443,10 +443,13 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
     }
     if (event.type === "assistant.message" && ["analysis", "thinking", "reasoning"].includes(event.data.phase ?? "")) continue;
     if (event.type === "user.message" && !isUserMessage(event)) continue;
-    if ((event.type === "assistant.message" || event.type === "user.message") && !messageText(event.data).trim()) continue;
+    const text = event.type === "assistant.message" || event.type === "user.message" ? messageText(event.data) : undefined;
+    if (text !== undefined && !text.trim()) continue;
     const toolEvent = event.type === "tool.execution_start" || event.type === "tool.execution_complete";
     if (!toolEvent || typeof event.data.toolCallId !== "string") {
-      items.push({ ...entry, key: `event:${event.id}`, revision: event.id });
+      const item: TimelineItem = { ...entry, key: `event:${event.id}`, revision: event.id };
+      if (text !== undefined) item.messageText = text;
+      items.push(item);
       continue;
     }
     const key = `tool:${JSON.stringify([event.sessionId, mergeConnectionGenerations ? null : event.generation, event.data.agentId ?? "", event.data.toolCallId])}`;
@@ -504,38 +507,40 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
     if (!item.agentTask) continue;
     item.launchTool = launchTools.get(item.agentTask.key);
   }
-  type TurnGroup = { turn: number; agentId?: string; owner?: AgentRecord; messages: number[]; lastWork: number; completed: boolean };
-  const groups = new Map<string, TurnGroup>();
-  const memberships = new Map<string, TurnGroup>();
-  const currentGroups = new Set<TurnGroup>();
-  let turn = 0;
+  type TurnGroup = { agentId?: string; owner?: AgentRecord; lastMessage: number; lastWork: number; completed: boolean };
+  const groups: TurnGroup[] = [];
+  const memberships: TurnGroup[] = [];
+  const currentGroups = new Map<string | undefined, TurnGroup>();
   for (let index = 0; index < projected.length; index++) {
     const item = projected[index], event = item.event;
-    if (isUserMessage(event)) {
+    // Every retained user message passed the root-user filter above.
+    if (event.type === "user.message") {
+      for (const group of currentGroups.values()) if (!group.agentId) group.completed = true;
       currentGroups.clear();
-      turn++;
     }
-    const key = `${turn}:${event.data.agentId ?? "main"}`;
-    let group = groups.get(key);
-    if (!group) { group = { turn, agentId: event.data.agentId, owner: item.ownerAgent ?? item.agentTask, messages: [], lastWork: -1, completed: false }; groups.set(key, group); }
-    currentGroups.add(group);
+    let group = currentGroups.get(event.data.agentId);
+    if (!group) {
+      group = { agentId: event.data.agentId, owner: item.ownerAgent ?? item.agentTask, lastMessage: -1, lastWork: -1, completed: false };
+      currentGroups.set(event.data.agentId, group);
+      groups.push(group);
+    }
     if (item.tool) group.lastWork = index;
     if (event.type === "session.idle") {
       if (event.data.agentId) group.completed = true;
-      else for (const value of currentGroups) if (!value.agentId) value.completed = true;
+      else for (const value of currentGroups.values()) if (!value.agentId) value.completed = true;
     }
-    if (event.type === "assistant.message") { group.messages.push(index); memberships.set(item.key, group); }
+    if (event.type === "assistant.message") { group.lastMessage = index; memberships[index] = group; }
   }
-  for (const group of groups.values()) {
-    if ((!group.agentId && (group.turn < turn || sessionIdle)) || ["Completed", "Failed", "Cancelled"].includes(group.owner?.state ?? "")) group.completed = true;
+  for (const group of groups) {
+    if ((!group.agentId && sessionIdle) || ["Completed", "Failed", "Cancelled"].includes(group.owner?.state ?? "")) group.completed = true;
   }
   let previousSpeaker: string | undefined, hasSpeaker = false;
   return projected.map((item, index) => {
     const event = item.event;
     if (event.type === "user.message") {
-      const userMessage = isUserMessage(event);
       hasSpeaker = false;
-      return { ...item, messageText: messageText(event.data), isUserMessage: userMessage };
+      item.isUserMessage = true;
+      return item;
     }
     const work = item.tool || item.agentTask || event.type === "assistant.message";
     if (work) {
@@ -545,13 +550,14 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       previousSpeaker = speaker;
       hasSpeaker = true;
       if (item.tool || item.agentTask) return { ...item, showAssistantHeader };
-      const group = memberships.get(item.key)!;
+      const group = memberships[index]!;
       const explicit = event.data.phase ?? "";
-      const messagePhase = ["final", "response"].includes(explicit) ? "response"
+      item.messagePhase = ["final", "response"].includes(explicit) ? "response"
         : ["commentary", "progress"].includes(explicit) ? "progress"
-        : group.messages.at(-1) === index && group.completed && group.lastWork < index ? "response" : "progress";
-      return { ...item, messageText: messageText(event.data), showAssistantHeader, messagePhase,
-        revision: `${item.revision}:${showAssistantHeader}` };
+        : group.lastMessage === index && group.completed && group.lastWork < index ? "response" : "progress";
+      item.showAssistantHeader = showAssistantHeader;
+      item.revision = `${item.revision}:${showAssistantHeader}`;
+      return item;
     }
     return item;
   }).filter((item) => !lifecycleEvent(item.event)?.quiet);

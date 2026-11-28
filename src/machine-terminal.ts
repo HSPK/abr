@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import headless from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import type { IPty } from "node-pty";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import type { TerminalControl, TerminalSink } from "./machine-terminal-protocol.js";
 
 const HIGH = 256 * 1024;

@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import type { StoreAccess } from "./store-protocol.js";
 import { HistorySourceError, type HistoryRead } from "./history-source.js";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { validateTarget } from "./commands.js";
 import { TeamsClient, TeamsError, type TeamsTransport, type TeamsMessage } from "./teams-client.js";
 import { TeamsStateFile, type TeamsBinding, type TeamsState } from "./teams-state.js";
@@ -404,7 +404,7 @@ export class TeamsConnector implements TeamsService {
         sessionId: session.id, generation: session.generation,
         ...(message.text.trimStart().startsWith("/") ? { kind: "slash" as const, text: message.text } :
           { kind: "prompt" as const, text: message.text, mode: "immediate" as const }) };
-      if (await this.options.store.command(command.id)) {
+      if (await this.options.store.commandReceipt(command.id)) {
         await this.reply(connection, message, "This Teams message was already handled. It was not resent."); return;
       }
       validateTarget(this.options.store, command);
@@ -416,7 +416,7 @@ export class TeamsConnector implements TeamsService {
       const deadline = Date.now() + 32000;
       while (result.status === "queued" && Date.now() < deadline) {
         await delay(this.options.intervalMs ?? 500, undefined, { signal });
-        result = (await this.options.store.command(command.id))?.result ?? result;
+        result = (await this.options.store.commandReceipt(command.id))?.result ?? result;
       }
       signal.throwIfAborted();
       if (result.status === "rejected") { await this.reply(connection, message, result.error ?? "Copilot rejected this request."); return; }

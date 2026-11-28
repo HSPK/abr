@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { StoreAccess } from "./store-protocol.js";
+import { authorized } from "./transport.js";
 
 export const WEB_SESSION_COOKIE = "abr_session";
 export const WEB_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
@@ -23,16 +24,24 @@ export interface SameOriginResult {
 
 export class WebAuth {
   readonly credentialFingerprint: string;
+  private readonly credentials: ReadonlyArray<{ token: string; fingerprint: string }>;
 
-  constructor(private readonly token: string, private readonly store: StoreAccess) {
+  constructor(token: string, private readonly store: StoreAccess, loginToken?: string) {
     this.credentialFingerprint = credentialFingerprint(token);
+    this.credentials = [
+      { token, fingerprint: this.credentialFingerprint },
+      ...(loginToken !== undefined && loginToken !== token
+        ? [{ token: loginToken, fingerprint: credentialFingerprint(`${token}:${loginToken}`) }] : []),
+    ];
   }
 
   async createSession(request: IncomingMessage): Promise<AuthenticatedWebSession & { cookie: string }> {
     const sameOrigin = this.sameOrigin(request, false);
+    const credential = this.credentials.find(value => authorized(request, value.token));
+    if (!credential) throw new WebAuthError(401, "Invalid or missing bearer token");
     const secret = randomBytes(WEB_SESSION_SECRET_BYTES).toString("hex");
     const expiresAt = new Date(Date.now() + WEB_SESSION_MAX_AGE_SECONDS * 1000).toISOString();
-    await this.store.saveBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint, expiresAt);
+    await this.store.saveBrowserSession(hashWebSessionSecret(secret), credential.fingerprint, expiresAt);
     return { cookie: sessionCookie(secret, sameOrigin?.secure ?? isDirectTls(request)), expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
@@ -41,9 +50,12 @@ export class WebAuth {
     if (request.headers.origin !== undefined && !sameOrigin) throw new WebAuthError(403, "Cross-origin request denied");
     const secret = this.sessionSecret(request);
     if (!secret) throw new WebAuthError(401, "Invalid or missing browser session");
-    const session = this.store.validBrowserSession(hashWebSessionSecret(secret), this.credentialFingerprint);
-    if (!session) throw new WebAuthError(401, "Invalid or missing browser session");
-    return { expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
+    const hash = hashWebSessionSecret(secret);
+    for (const credential of this.credentials) {
+      const session = this.store.validBrowserSession(hash, credential.fingerprint);
+      if (session) return { expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
+    }
+    throw new WebAuthError(401, "Invalid or missing browser session");
   }
 
   async revoke(request: IncomingMessage): Promise<void> {
@@ -80,7 +92,7 @@ export class WebAuth {
   }
 
   redactJson(serialized: string): string {
-    return redactCredential(serialized, this.token);
+    return this.credentials.reduce((value, credential) => redactCredential(value, credential.token), serialized);
   }
 
   private sessionSecret(request: IncomingMessage): string | undefined {

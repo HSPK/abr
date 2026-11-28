@@ -8,6 +8,7 @@ export class MessageArrival {
   private pending = new Map<string, number>();
   private animations = new Set<Animation>();
   private motion?: MediaQueryList;
+  private readonly motionChanged = () => { if (this.motion?.matches) this.stop(); };
 
   prepare(items: readonly TimelineItem[], ready: boolean, enabled: boolean, replacements: ReadonlySet<string>) {
     if (!ready) return;
@@ -34,19 +35,26 @@ export class MessageArrival {
     if (!this.pending.size) return;
     if (!this.motion) {
       this.motion = matchMedia("(prefers-reduced-motion: reduce)");
-      this.motion.addEventListener("change", () => { if (this.motion?.matches) this.stop(); });
+      this.motion.addEventListener("change", this.motionChanged);
     }
     if (this.motion.matches) { this.stop(); return; }
+    const style = getComputedStyle(document.documentElement);
+    const raw = style.getPropertyValue("--motion-panel").trim(), easing = style.getPropertyValue("--ease-out").trim();
+    const duration = raw.endsWith("ms") ? parseFloat(raw) : raw.endsWith("s") ? parseFloat(raw) * 1000 : NaN;
+    if (!Number.isFinite(duration) || duration <= 0 || !easing) {
+      console.warn("Message entrance skipped: shared motion tokens are unavailable.");
+      this.stop(); return;
+    }
     for (const [key, expires] of this.pending) {
       if (expires <= performance.now()) { this.pending.delete(key); continue; }
       if (!list.mounted.has(key)) continue;
       this.pending.delete(key);
       const wrapper = list.cache.get(key)?.wrapper;
-      if (!wrapper) continue;
+      if (!wrapper || this.animations.size >= 8) continue;
       const animation = wrapper.animate([
         { opacity: .16 },
         { opacity: 1 },
-      ], { id: "message-arrival", duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      ], { id: "message-arrival", duration, easing });
       this.animations.add(animation);
       void animation.finished.then(() => this.animations.delete(animation), () => this.animations.delete(animation));
     }
@@ -59,6 +67,8 @@ export class MessageArrival {
   }
   clear() {
     this.stop();
+    this.motion?.removeEventListener("change", this.motionChanged);
+    this.motion = undefined;
     this.initialized = false;
     this.newest = 0;
     this.outgoing.clear();

@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import type { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { parser, type Token } from "stream-json/parser.js";
-import { textSnapshot } from "../extensions/copilot/event-data.mjs";
+import { textSnapshot } from "../extensions/copilot/tool-details.mjs";
 
 export const NATIVE_JSON_BUFFER_BYTES = 256 * 1024;
 export const NATIVE_JSON_CHUNK_BYTES = 8 * 1024;
@@ -41,7 +41,11 @@ type Mode = "discard" | "root" | "data" | "scalar" | "detail" | "redacted" | "re
   "tag" | "identifier" | "phase" | "private-type" | "attachments" | "attachment" | "binary";
 type CitationMode = "citations" | "citation-sources" | "citation-source" | "citation-spans" | "citation-span" | "citation-refs" | "citation-ref" | "citation-value";
 interface Slot { mode: Mode | CitationMode; limit: number; contentDepth: number; detailDepth: number; attachmentIndex?: number }
-export interface NativeBinaryRead { maxChars: number; attachmentIndex?: number }
+export interface NativeBinaryRead {
+  maxChars: number;
+  attachmentIndex?: number;
+  consume?: (chunk: string, reset: boolean) => void;
+}
 interface TextInfo { prefix: string; length: number; attachments: number; hasText: boolean }
 interface Built {
   value: unknown;
@@ -194,6 +198,7 @@ class NativeRecordBuilder {
         const scalar = this.scalar;
         if (!scalar) throw new SyntaxError("Invalid native JSON scalar");
         scalar.length += token.value.length;
+        if (scalar.slot.mode === "binary" && scalar.kind === "string") this.binary?.consume?.(token.value, false);
         if (scalar.kind === "key" && this.frames.at(-1)?.slot.mode === "detail") {
           const next = (scalar.keyTail ?? "") + token.value;
           scalar.sensitiveKey ||= sensitiveDetail.test(next);
@@ -288,6 +293,11 @@ class NativeRecordBuilder {
     const key = parent.key;
     const mode = parent.slot.mode;
     const scalar = (limit = 4096, next: Mode | CitationMode = "scalar"): Slot => ({ ...discard(), mode: next, limit });
+    const binary = (): Slot => {
+      this.binary!.consume?.("", true);
+      if (object(parent.value)) delete parent.value[key];
+      return scalar(this.binary!.maxChars, "binary");
+    };
     if (mode === "discard" || mode === "redacted" || parent.keyLength > 256) return discard();
     if (mode === "content") {
       if (parent.kind === "array") return parent.slot.contentDepth >= 4 ? discard() :
@@ -300,7 +310,7 @@ class NativeRecordBuilder {
     if (mode === "attachments") return parent.kind === "array" && parent.count < 16
       ? { ...scalar(0, "attachment"), attachmentIndex: parent.count } : discard();
     if (mode === "attachment") {
-      if (key === "data") return this.binary && this.binary.attachmentIndex === parent.slot.attachmentIndex ? scalar(this.binary.maxChars, "binary") : discard();
+      if (key === "data") return this.binary && this.binary.attachmentIndex === parent.slot.attachmentIndex ? binary() : discard();
       return ["type", "mimeType", "displayName", "assetId", "byteLength", "omittedReason"].includes(key) ? scalar(256) : discard();
     }
     if (mode === "scalar" || mode === "binary" || mode === "tag" || mode === "identifier" || mode === "phase" || mode === "private-type") return discard();
@@ -312,7 +322,7 @@ class NativeRecordBuilder {
     }
     if (mode === "data") {
       if (!dataFields.has(key)) return discard();
-      if (key === "data") return this.binary && this.binary.attachmentIndex === undefined ? scalar(this.binary.maxChars, "binary") : discard();
+      if (key === "data") return this.binary && this.binary.attachmentIndex === undefined ? binary() : discard();
       if (key === "citations") {
         this.citationChars = 0;
         if (object(parent.value)) delete parent.value.citations;
@@ -561,6 +571,13 @@ export class NativeRecordDecoder {
       }
     }
     this.peakRetained = this.bytes;
+    if (this.build && this.binary?.consume && object(event) && object(event.data)) {
+      const target = this.binary.attachmentIndex === undefined ? event.data :
+        Array.isArray(event.data.attachments) ? event.data.attachments[this.binary.attachmentIndex] : undefined;
+      if (object(target) && Object.hasOwn(target, "data")) {
+        this.binary.consume(typeof target.data === "string" ? target.data : "", true);
+      }
+    }
     return this.build ? { event } : undefined;
   }
 

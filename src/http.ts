@@ -1,22 +1,23 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { gzip } from "node:zlib";
 import { promisify } from "node:util";
-import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult, type TerminalContent, type ToolDetails } from "./protocol.js";
+import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult } from "./protocol.js";
+import { HttpError } from "./service.js";
 import { authorized } from "./transport.js";
 import type { StoreAccess } from "./store-protocol.js";
-import { favoriteMutationSchema, projectKey } from "./favorites.js";
+import { favoriteMutationSchema } from "./favorites.js";
 import { inventoryAliasSchema } from "./inventory-aliases.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
-import { HistorySourceError, type HistoryQuery, type HistoryRead } from "./history-source.js";
-import { historyBinding, historySession, validateHistoryReply } from "./history-rpc.js";
-import type { InteractionRead } from "./interaction-rpc.js";
+import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "./history-source.js";
+import { validateHistoryReply } from "./history-rpc.js";
+import type { InteractionRead, InspectionRead } from "./session-read-rpc.js";
 import { interactionSnapshotSchema } from "./interaction-protocol.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceCall } from "./machine-workspace-protocol.js";
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
-import type { InspectionRead } from "./session-inspection-rpc.js";
+import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
 import { inspectionKindSchema, inspectionSnapshotSchema } from "./session-inspection-protocol.js";
 import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, teamsAccountIdSchema, connectionsSchema, type TeamsService, type TeamsAccounts } from "./teams-protocol.js";
 import { connectionDeliverySchema } from "./connection-delivery.js";
@@ -25,8 +26,43 @@ import { PersistenceError } from "./store-persistence.js";
 import { reportRequestSchema } from "./local-report-protocol.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "./session-extension-protocol.js";
 
-export class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+const assets: Record<string, { file: string; type: string }> = {
+  "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
+  "/manifest.webmanifest": { file: "../web/manifest.webmanifest", type: "application/manifest+json" },
+  "/sw.js": { file: "./web/sw.js", type: "text/javascript; charset=utf-8" },
+  "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
+  "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
+  "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
+  "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
+  "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
+  "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
+  "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
+  "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
+  "/assets/source-view.js": { file: "./web/assets/source-view.js", type: "text/javascript; charset=utf-8" },
+  "/assets/katex.js": { file: "./web/assets/katex.js", type: "text/javascript; charset=utf-8" },
+  "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff2", type: "font/woff2" },
+  "/assets/noto-sans-sc-chinese-simplified-400-normal.woff": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff", type: "font/woff" },
+  "/assets/index.css": { file: "./web/assets/index.css", type: "text/css; charset=utf-8" },
+  "/assets/copilot.svg": { file: "../web/assets/copilot.svg", type: "image/svg+xml" },
+  "/assets/abr.svg": { file: "../web/assets/abr.svg", type: "image/svg+xml" },
+  "/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
+  "/assets/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
+  "/assets/abr-favicon.png": { file: "../web/assets/abr-favicon.png", type: "image/png" },
+  "/assets/abr-pinned.svg": { file: "../web/assets/abr-pinned.svg", type: "image/svg+xml" },
+  "/fonts/plex-sans-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-sans-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-sans-600.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-mono-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-mono-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", type: "font/woff2" },
+  "/fonts/noto-sans-sc-nav.ttf": { file: "../web/assets/noto-sans-sc-nav.ttf", type: "font/ttf" },
+};
+for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular",
+  "Main-Bold", "Main-BoldItalic", "Main-Italic", "Main-Regular", "Math-BoldItalic", "Math-Italic",
+  "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular",
+  "Size1-Regular", "Size2-Regular", "Size3-Regular", "Size4-Regular", "Typewriter-Regular"]) {
+  for (const format of ["woff2", "woff", "ttf"]) {
+    assets[`/assets/KaTeX_${name}.${format}`] = { file: `./web/assets/KaTeX_${name}.${format}`, type: `font/${format}` };
+  }
 }
 
 const gzipAsync = promisify(gzip);
@@ -87,26 +123,21 @@ export interface HttpOptions {
   interactionRead?: InteractionRead;
   inspectionRead?: InspectionRead;
   workspaceCall?: WorkspaceCall;
-  terminal?: (sessionId: string, generation: string) => Promise<TerminalContent>;
   web?: boolean;
+  webAuth?: WebAuth;
   name: string;
 }
-export interface ToolDetailsResponse {
-  tool: ToolDetails | null;
-  status: "found" | "missing" | "unavailable";
-  error?: string;
-}
-
 export function createHttpService(options: HttpOptions): Server {
   const avatars = new GitHubAvatars();
   let avatarCallers = 0;
   let extensionReloadBatches = 0;
-  const webAuth = options.web ? new WebAuth(options.token, options.store) : undefined;
+  const webAuth = options.web ? options.webAuth ?? new WebAuth(options.token, options.store) : undefined;
   const redact = webAuth ? (serialized: string) => webAuth.redactJson(serialized) : undefined;
   const server = createServer((request, response) => {
     void handle(request, response).catch((error: unknown) => {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
+      else if (error instanceof PersistenceError && error.status === 503) json(response, error.status, { error: error.message, code: "storage_unavailable" }, redact);
       else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError) json(response, error.status, { error: error.message }, redact);
       else {
         console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
@@ -141,48 +172,8 @@ export function createHttpService(options: HttpOptions): Server {
       json(response, 200, { status: "ok", service: options.name, version: "0.1.0", persistence: options.store.persistenceStatus() }, redact);
       return;
     }
-    const assets: Record<string, { file: string; type: string }> = {
-      "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
-      "/manifest.webmanifest": { file: "../web/manifest.webmanifest", type: "application/manifest+json" },
-      "/sw.js": { file: "./web/sw.js", type: "text/javascript; charset=utf-8" },
-      "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
-      "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
-      "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
-      "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
-      "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
-      "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
-      "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
-      "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
-      "/assets/source-view.js": { file: "./web/assets/source-view.js", type: "text/javascript; charset=utf-8" },
-      "/assets/katex.js": { file: "./web/assets/katex.js", type: "text/javascript; charset=utf-8" },
-      "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff2", type: "font/woff2" },
-      "/assets/noto-sans-sc-chinese-simplified-400-normal.woff": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff", type: "font/woff" },
-      "/assets/index.css": { file: "./web/assets/index.css", type: "text/css; charset=utf-8" },
-      "/assets/copilot.svg": { file: "../web/assets/copilot.svg", type: "image/svg+xml" },
-      "/assets/abr.svg": { file: "../web/assets/abr.svg", type: "image/svg+xml" },
-      "/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
-      "/assets/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
-      "/assets/abr-favicon.png": { file: "../web/assets/abr-favicon.png", type: "image/png" },
-      "/assets/abr-pinned.svg": { file: "../web/assets/abr-pinned.svg", type: "image/svg+xml" },
-      "/fonts/plex-sans-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2", type: "font/woff2" },
-      "/fonts/plex-sans-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2", type: "font/woff2" },
-      "/fonts/plex-sans-600.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2", type: "font/woff2" },
-      "/fonts/plex-mono-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", type: "font/woff2" },
-      "/fonts/plex-mono-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", type: "font/woff2" },
-      "/fonts/noto-sans-sc-nav.ttf": { file: "../web/assets/noto-sans-sc-nav.ttf", type: "font/ttf" },
-    };
-    if (url.pathname.startsWith("/assets/KaTeX_")) {
-      for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular",
-        "Main-Bold", "Main-BoldItalic", "Main-Italic", "Main-Regular", "Math-BoldItalic", "Math-Italic",
-        "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular",
-        "Size1-Regular", "Size2-Regular", "Size3-Regular", "Size4-Regular", "Typewriter-Regular"]) {
-        for (const format of ["woff2", "woff", "ttf"]) {
-          assets[`/assets/KaTeX_${name}.${format}`] = { file: `./web/assets/KaTeX_${name}.${format}`, type: `font/${format}` };
-        }
-      }
-    }
-    const asset = assets[url.pathname];
-    if (options.web && request.method === "GET" && asset) {
+    const asset = options.web && request.method === "GET" ? assets[url.pathname] : undefined;
+    if (asset) {
       let content = await readFile(new URL(asset.file, import.meta.url));
       const styleNonce = url.pathname === "/" ? randomBytes(18).toString("base64") : undefined;
       if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
@@ -191,17 +182,26 @@ export function createHttpService(options: HttpOptions): Server {
         : url.pathname === "/file-preview-surface"
           ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
           : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-      return sendResponse(response, 200, content, {
+      const cacheable = url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || url.pathname === "/favicon.ico";
+      const etag = cacheable ? `W/"${createHash("sha256").update(content).digest("hex")}"` : undefined;
+      const headers = {
         "content-type": asset.type,
-        "cache-control": "no-store",
+        "cache-control": cacheable ? "public, no-cache" : "no-store",
         "content-security-policy": policy,
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
-      }, asset.type.startsWith("text/") ? request : undefined);
+        ...(etag ? { etag } : {}),
+        ...(asset.type.startsWith("text/") ? { vary: "Accept-Encoding" } : {}),
+      };
+      if (etag && request.headers["if-none-match"]?.split(",").some(value =>
+        value.trim() === "*" || value.trim().replace(/^W\//, "") === etag.slice(2))) {
+        response.writeHead(304, headers);
+        response.end();
+        return;
+      }
+      return sendResponse(response, 200, content, headers, asset.type.startsWith("text/") ? request : undefined);
     }
     if (webAuth && url.pathname === "/api/auth/login" && request.method === "POST") {
-      webAuth.sameOrigin(request, false);
-      if (!authorized(request, options.token)) throw new HttpError(401, "Invalid or missing bearer token");
       const session = await webAuth.createSession(request);
       response.setHeader("set-cookie", session.cookie);
       json(response, 200, { authenticated: true, expiresAt: session.expiresAt, pageStateScope: session.pageStateScope }, redact);
@@ -236,9 +236,8 @@ export function createHttpService(options: HttpOptions): Server {
       if (!parsed.success) throw new HttpError(400, "Invalid alias: use a single-line name up to 128 characters and a revision");
       const { target } = parsed.data;
       const known = target.kind === "machine"
-        ? options.store.machines().some(machine => machine.id === target.machineId)
-        : options.store.sessions().some(session => session.adapter === "extension" &&
-          projectKey(session.machineId, session.cwd) === projectKey(target.machineId, target.cwd));
+        ? options.store.hasMachine(target.machineId)
+        : options.store.hasProject(target.machineId, target.cwd);
       if (!known) throw new HttpError(404, "Alias target is no longer available");
       const alias = await options.store.setAlias(parsed.data);
       if (!alias) throw new HttpError(409, "Alias changed. Reload it before saving again.");
@@ -249,8 +248,8 @@ export function createHttpService(options: HttpOptions): Server {
       const parsed = favoriteMutationSchema.safeParse(await body(request, 128 * 1024));
       if (!parsed.success) throw new HttpError(400, "Invalid favorite target");
       const { target, starred } = parsed.data;
-      if (starred && !options.store.sessions().some(session => session.adapter === "extension" && (target.kind === "session"
-        ? session.id === target.sessionId : projectKey(session.machineId, session.cwd) === projectKey(target.machineId, target.cwd)))) {
+      if (starred && !(target.kind === "session"
+        ? options.store.getSession(target.sessionId)?.adapter === "extension" : options.store.hasProject(target.machineId, target.cwd))) {
         throw new HttpError(404, "Favorite target is no longer available");
       }
       await options.store.setFavorite(target, starred);
@@ -328,7 +327,7 @@ export function createHttpService(options: HttpOptions): Server {
     if (request.method === "POST" && workspace?.[1]) {
       webAuth?.sameOrigin(request, false);
       const machineId = decodeSegment(workspace[1], "machine identifier");
-      if (!options.store.machines().some(machine => machine.id === machineId)) throw new HttpError(404, "Machine not found");
+      if (!options.store.hasMachine(machineId)) throw new HttpError(404, "Machine not found");
       const parsed = workspaceQuerySchema.safeParse(await body(request));
       if (!parsed.success) throw new HttpError(400, "Invalid machine workspace request");
       try {
@@ -387,8 +386,10 @@ export function createHttpService(options: HttpOptions): Server {
       if (index > 15) throw new HttpError(400, "Invalid image index");
       const sequence = parseSequence(url.searchParams.get("sequence"), "sequence", 1);
       const before = url.searchParams.has("before") ? parseSequence(url.searchParams.get("before"), "before", 0) : undefined;
+      const offset = url.searchParams.has("offset") ? parseSequence(url.searchParams.get("offset"), "offset", 0) : undefined;
+      if (offset !== undefined && offset >= MAX_HISTORY_IMAGE_TOTAL_BYTES) throw new HttpError(400, "Invalid image offset");
       json(response, 200, await readHistory(id, { operation: "image", eventId, sequence, index,
-        ...(before === undefined ? {} : { before }) }, url), redact);
+        ...(before === undefined ? {} : { before }), ...(offset === undefined ? {} : { offset }) }, url), redact);
       return;
     }
     const eventDetail = /^\/api\/sessions\/([^/]+)\/events\/([^/]+)$/.exec(url.pathname);
@@ -630,7 +631,9 @@ export function createHttpService(options: HttpOptions): Server {
     }
     const commandMatch = /^\/api\/commands\/([a-f0-9-]+)$/.exec(url.pathname);
     if (request.method === "GET" && commandMatch?.[1]) {
-      const command = await options.store.command(commandMatch[1]);
+      const command = await (request.headers["x-abr-receipt-only"] === "1"
+        ? options.store.commandReceipt(commandMatch[1])
+        : options.store.command(commandMatch[1]));
       if (!command) throw new HttpError(404, "Command not found");
       json(response, 200, command, redact);
       return;
@@ -638,19 +641,6 @@ export function createHttpService(options: HttpOptions): Server {
     throw new HttpError(404, "Not found");
   }
   return server;
-}
-
-export function listen(server: Server, host: string, port: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const error = (failure: Error) => reject(failure);
-    server.once("error", error);
-    server.listen(port, host, () => { server.off("error", error); resolve(); });
-  });
-}
-
-export function closeServer(server: Server): Promise<void> {
-  server.closeIdleConnections();
-  return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 }
 
 function decodeSegment(value: string, label: string): string {

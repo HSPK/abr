@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename } from "node:path";
 import { z } from "zod";
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import { herdrSessionSchema, herdrWorkspaceIdSchema as workspaceId, type HerdrTarget } from "./machine-workspace-protocol.js";
 import { managerWrapper, shellQuote } from "./session-launch-profiles.js";
 

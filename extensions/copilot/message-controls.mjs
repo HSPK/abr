@@ -23,7 +23,11 @@ export function projectMessageControls(value, secrets) {
       editable: !text.truncated && !text.redacted,
       ...(typeof item.messageId === "string" && item.messageId.length <= 256 ? { messageId: item.messageId } : {}) };
   });
-  while (Buffer.byteLength(JSON.stringify(rows)) > 80 * 1024) rows.pop();
+  let bytes = Buffer.byteLength(JSON.stringify(rows));
+  while (bytes > 80 * 1024) {
+    const row = rows.pop();
+    bytes -= Buffer.byteLength(JSON.stringify(row)) + Number(rows.length > 0);
+  }
   return { kind: "messages", rows, total: messages.length, truncated: messages.length > rows.length,
     ...(value.historyVersion ? { historyVersion: value.historyVersion } : {}) };
 }

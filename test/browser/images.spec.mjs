@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { INPUT_CAPABILITIES } from "./fixtures.mjs";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
+import { imageToken, MAX_HISTORY_IMAGE_BYTES } from "../../extensions/copilot/message-images.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -31,10 +32,101 @@ async function choose(page, buffer) {
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
 }
+
+for (const width of [1440, 390]) test(`queued image receipt polling never downloads the input payload at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await setup(page, request, true);
+  await choose(page, await png(page));
+  const receipt = page.waitForResponse(response => response.request().method() === "GET" &&
+    new URL(response.url()).pathname.startsWith("/api/commands/"));
+  await page.locator("#message-rich").press("Enter");
+  const response = await receipt, body = await response.json();
+  expect(response.ok()).toBe(true);
+  expect((await response.request().allHeaders())["x-abr-receipt-only"]).toBe("1");
+  const commands = (await control(request, "commands")).commands;
+  expect(commands).toHaveLength(1);
+  expect(body.command.id).toBe(commands[0].id);
+  expect(body.result.status).toBe("queued");
+  expect(body).not.toHaveProperty("pendingCommand");
+  await expect(page.locator('.event.user[data-entry-key^="outgoing:"] .message-picture img')).toHaveJSProperty("naturalWidth", 100);
+  await page.screenshot({ path: info.outputPath("queued-image-receipt.png"), animations: "disabled" });
+});
+
+for (const width of [1440, 390]) test(`repeated native image references retain one usable URL at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await setup(page, request);
+  const buffer = await png(page), gate = Promise.withResolvers();
+  let reads = 0;
+  await page.route("**/api/sessions/**/images/**", async route => {
+    reads++;
+    if (reads <= 2) await gate.promise;
+    await route.continue();
+  });
+  await page.locator("#message").fill("Keep this draft while images load");
+  try {
+    await control(request, "events", { type: "user.message", data: {
+      content: Array.from({ length: 4 }, () => imageToken("reused.png")).join("\n"),
+      messageId: "repeated-image", attachments: [{ type: "blob", displayName: "reused.png", mimeType: "image/png", data: buffer.toString("base64") }],
+    } });
+    await expect.poll(() => reads).toBe(2);
+  } finally { gate.resolve(); }
+  const images = page.locator("#events .message-picture img");
+  await expect(images).toHaveCount(4);
+  for (const image of await images.all()) await expect(image).toHaveJSProperty("naturalWidth", 100);
+  const sources = await images.evaluateAll(images => [...new Set(images.map(image => image.src))]);
+  expect(sources).toHaveLength(1);
+  const opened = page.waitForEvent("popup");
+  await page.locator("#events .message-picture a").first().click();
+  const popup = await opened;
+  await expect(popup.locator("img")).toHaveJSProperty("naturalWidth", 100);
+  await popup.close();
+  expect(reads).toBe(2);
+  await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
+  await expect(page.locator("#message")).toHaveValue("Keep this draft while images load");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("reused-native-images.png"), animations: "disabled" });
+});
+
+for (const width of [1440, 390]) test(`both sent images remain visible when native PNG grows beyond one reply at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await setup(page, request);
+  const buffer = await png(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles(["first.png", "second.png"].map(name => ({ name, mimeType: "image/png", buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(2);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const command = (await control(request, "commands")).commands[0], imageReads = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.includes("/images/")) imageReads.push({ path: url.pathname, offset: url.searchParams.get("offset"), method: request.method() });
+  });
+  const large = Buffer.concat([buffer, Buffer.alloc(480078 - buffer.length)]).toString("base64");
+  await control(request, "events", { type: "user.message", data: {
+    content: command.text, messageId: `native-${command.id}`, attachments: command.attachments.map((image, index) => ({
+      type: "blob", displayName: image.name, mimeType: image.mimeType, data: index === 1 ? large : image.data,
+    })),
+  } });
+  await expect(page.locator(`[data-entry-key="outgoing:${command.id}"]`)).toHaveCount(0);
+  const images = page.locator("#events .message-picture img");
+  await expect(images).toHaveCount(2);
+  for (const image of await images.all()) await expect(image).toHaveJSProperty("naturalWidth", 100);
+  await page.reload();
+  await expect(images).toHaveCount(2);
+  for (const image of await images.all()) await expect(image).toHaveJSProperty("naturalWidth", 100);
+  expect(imageReads.some(read => read.path.endsWith("/1") && read.offset === String(MAX_HISTORY_IMAGE_BYTES))).toBe(true);
+  expect(imageReads.every(read => read.method === "GET")).toBe(true);
+  await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
+  expect((await control(request, "commands")).commands).toHaveLength(1);
+});
 for (const width of [1440, 390, 320]) test(`image picker compresses, previews and sends image-only Queue at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await setup(page, request);
   await choose(page, await png(page, 3000));
+  await expect(page.locator("#message-rich")).toHaveAttribute("enterkeyhint", "send");
   const plus = await page.getByRole("button", { name: "Add images", exact: true }).boundingBox();
   const queue = await page.locator("#input-mode").boundingBox();
   expect(plus.x + plus.width).toBeLessThanOrEqual(queue.x + 1);

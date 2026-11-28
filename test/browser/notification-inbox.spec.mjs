@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, setCompletionWatch } from "./fixtures.mjs";
 import { expectDividerCentered } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
@@ -13,11 +13,6 @@ async function login(page) {
   await page.locator("#connect").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
-}
-async function watchCompletion(page) {
-  await page.getByRole("button", { name: "Session actions", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Notify when finish", exact: true }).click();
-  await expect(page.locator("#toast")).toContainText("Finish notifications enabled in abr.");
 }
 async function checkOverflow(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -39,7 +34,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await control(request, "session", { id: DOCS, patch: { activity: "waiting_input", title: "Review the training comparison report" } });
     await login(page);
     await page.locator("#message").fill("Keep the Payments draft.");
-    await watchCompletion(page);
+    await setCompletionWatch(page, true);
     await page.locator("#notifications-tab").click();
     await expect(page.locator(".notification-row")).toHaveCount(1);
     await expect(page.locator(".notifications-summary")).toHaveText("1 pending");
@@ -154,7 +149,7 @@ test("long attention and completion lists share one scroll surface instead of sp
     id: `${MACHINE}:extension:extra-${index}`, patch: { activity: "waiting_permission" },
   });
   await login(page);
-  await watchCompletion(page);
+  await setCompletionWatch(page, true);
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
   await page.locator("#notifications-tab").click();
   await expect(page.locator(".notification-row")).toHaveCount(25);

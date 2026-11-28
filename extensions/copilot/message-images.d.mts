@@ -1,5 +1,6 @@
 export const MAX_HISTORY_IMAGE_BYTES: number;
 export const MAX_HISTORY_IMAGE_BASE64: number;
+export const MAX_HISTORY_IMAGE_TOTAL_BYTES: number;
 export const historyImageTypes: readonly string[];
 export interface MessageImage { index: number; mimeType: string; name: string }
 export function messageImages(data: unknown): MessageImage[];

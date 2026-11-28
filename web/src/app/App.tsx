@@ -1,4 +1,4 @@
-import { For, Show, getOwner, onMount, runWithOwner } from "solid-js";
+import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
 import { BrandMark, Button, Icon, Notice, SessionList } from "../components/index.tsx";
 import { InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
@@ -13,11 +13,12 @@ import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionsPage } from "../features/connections/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
 import { BoardsPage } from "../features/boards/page.tsx";
-import { MessageControlsButton, MessageControlsDialog } from "../features/messages/panel.tsx";
+import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
-import { NewSessionDialog } from "../features/sessions/create.tsx";
+import { NewSessionDialog, openNewSessionDialog } from "../features/sessions/create.tsx";
 import { RecentSessionsDialog } from "../features/sessions/recents.tsx";
-import { SessionToolsToggle, SessionToolsPanel } from "../features/session-tools/panel.tsx";
+import { SessionToolsToggle, SessionToolsPanel, SessionPanelChoice } from "../features/session-tools/panel.tsx";
+import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
 import { ImagePicker } from "../features/composer/images.tsx";
 import { imageView } from "../features/composer/images.ts";
@@ -32,6 +33,7 @@ import "../features/sessions/favorites.css";
 
 export function App() {
   let actions: ApplicationActions;
+  const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
   const owner = getOwner();
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(); })));
   const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "contextFor" | "contextAction"> = {
@@ -48,10 +50,10 @@ export function App() {
   return <>
     <a class="skip-link" href="#main">Skip to workspace</a>
     <main id="main">
-      <section id="auth-restore" class="auth-restore" aria-label="Restoring workspace" aria-busy={view.auth.busy}
+      <section id="auth-restore" class="auth-restore" aria-label="Connecting" aria-busy={view.auth.busy}
         hidden={view.signedIn || view.auth.required}>
         <BrandMark />
-        <p role="status">{view.auth.restoreLabel}</p>
+        <p role="status">Connecting</p>
         <p class="auth-restore-error" role="alert" hidden={!view.notices["auth-error"]}>{view.notices["auth-error"]}</p>
       </section>
       <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden={view.signedIn || !view.auth.required}>
@@ -93,12 +95,13 @@ export function App() {
               <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>
-          <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Session browser" tabIndex="-1" hidden={view.page !== "sessions"}>
+          <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Session browser" tabIndex="-1"
+            hidden={view.page !== "sessions"} loading={view.page === "sessions" && Boolean(view.refreshing)}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
                 title="Filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
               <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
-                onClick={() => openDialog("new-session-dialog")}><Icon name="plus" /></Button>
+                onClick={openNewSessionDialog}><Icon name="plus" /></Button>
               <Button id="session-recents" class="button icon-button" aria-label="Recent sessions" title="Recent sessions"
                 onClick={() => openDialog("recent-sessions-dialog")}><Icon name="clock" /></Button>
               <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
@@ -140,16 +143,23 @@ export function App() {
           <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
             <div id="choose-session" class="empty-workspace" hidden={view.selected}>
-              <Button class="button text-button" onClick={() => actions.showSessions()}>Browse sessions</Button>
+              <Show when={view.compact || view.sidebarCollapsed} fallback={<p>Select a session from the sidebar.</p>}>
+                <Button class="button text-button" onClick={() => actions.showSessions()}>Browse sessions</Button>
+              </Show>
             </div>
             <div id="selected-workspace" class="selected-workspace" hidden={!view.selected}>
-              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)}><div id="conversation-column" class="conversation-column">
+              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel}><div id="conversation-column" class="conversation-column">
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="conversation-heading">
                     <div class="conversation-identity">
-                      <h1 title={`${view.target.path ?? ""}\n${view.target.status ?? ""}`}>{view.target.title}</h1>
-                      <span class="conversation-status"><span aria-hidden="true">|</span>
-                        <span role="status" aria-label="Session status">{view.target.status}</span>
+                      <h1 title={`${view.target.path ?? ""}\n${view.target.status ?? ""}`}><Show when={sessionToolsView.singlePanel} fallback={view.target.title}>
+                        <SessionPanelChoice actions={() => actions} id="message-panel-choice" />
+                      </Show></h1>
+                      <span class="conversation-status" title={view.target.status}>
+                        <Show when={sessionToolsView.singlePanel} fallback={<span aria-hidden="true">|</span>}>
+                          <span class="session-indicator" data-state={view.target.statusState} aria-hidden="true" />
+                        </Show>
+                        <span role="status" aria-label="Session status" classList={{ "visually-hidden": sessionToolsView.singlePanel }}>{view.target.status}</span>
                       </span>
                     </div>
                     <div class="history-status-slot">
@@ -161,7 +171,7 @@ export function App() {
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <section id="history-state" class="history-state" aria-label="Conversation status">
-                    <div class="history-first-message" role="status"><Icon name="messages" /><p>Type Your First Message</p></div>
+                    <div class="history-first-message" role="status"><Icon name="messages" /><p>Send a message to start</p></div>
                     <Notice id="session-notice" class="history-session-status" />
                     <div id="history-source-notice" class="history-source-notice" role="status" hidden>
                       <p id="history-source-message" />
@@ -179,6 +189,7 @@ export function App() {
                   <InteractionPanel respond={(item, response) => actions.respondToInteraction(item, response)} refresh={() => actions.refreshInteractions()} />
                 </div>
                 <aside id="composer-feedback" class="composer-feedback" aria-label="Input feedback">
+                  <MessageRecovery actions={() => actions} />
                   <Show when={view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
                   <p id="input-help" class="field-help" role="status" hidden />
                   <Notice id="draft-notice" /><Notice id="composer-target" />
@@ -194,10 +205,10 @@ export function App() {
                   <div id="composer-resize" class="composer-resize" role="separator" aria-label="Resize message input"
                     aria-orientation="horizontal" aria-controls="message" aria-valuemin="44" aria-valuemax="420" aria-valuenow="44" tabIndex={0} />
                   <label for="message" class="visually-hidden">Instruction</label>
-                  <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message Copilot..." hidden={imageView.items.length > 0}
+                  <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message Copilot..." enterkeyhint="send" hidden={imageView.items.length > 0}
                     readOnly={view.controls.readOnly} onPaste={event => actions.images.paste(event)} aria-describedby="draft-notice input-help character-count"
                     aria-controls="slash-suggestions" aria-expanded="false" aria-keyshortcuts="Enter Shift+Enter Control+Enter Meta+Enter" autocomplete="off" />
-                    <div id="message-rich" class="rich-message" role="textbox" aria-label="Instruction" aria-multiline="true"
+                    <div id="message-rich" class="rich-message" role="textbox" aria-label="Instruction" aria-multiline="true" enterkeyhint="send"
                       contentEditable={!view.controls.readOnly} hidden={!imageView.items.length}
                       aria-describedby="draft-notice character-count" spellcheck={false} />
                   </div>
@@ -205,7 +216,6 @@ export function App() {
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
                     <Button id="input-mode" class="button queue-control queue-button" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help">Queue</Button>
-                    <MessageControlsButton actions={() => actions} />
                     <Button id="input-mode-reset" class="button text-button compact" hidden>Reset mode</Button>
                     <ComposerMetadata actions={() => actions} />
                     <SessionToolsToggle actions={() => actions} />
@@ -225,11 +235,10 @@ export function App() {
       </ContextSurface>
     </main>
     <SessionDialogs actions={() => actions} />
-    <MessageControlsDialog actions={() => actions} />
     <GlobalSearch actions={() => actions} />
     <NewSessionDialog actions={() => actions} />
     <RecentSessionsDialog actions={() => actions} />
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.toast}>{view.toast}</div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.signedIn || !view.toast}>{toastText()}</div>
     <div class="global-notices">
       <div id="signout-notice" class="notice signout-notice" role="alert" hidden={!view.notices["signout-notice"]}><p>Sign out could not be confirmed. This browser may still be signed in.</p><Button id="signout-retry" class="button secondary" disabled={view.auth.busy}>{view.auth.signingOut ? "Signing out…" : "Retry sign out"}</Button></div></div>
     <aside id="user-message-preview" class="user-message-preview" role="tooltip" hidden><time id="user-preview-time" /><div id="user-preview-text" /></aside>

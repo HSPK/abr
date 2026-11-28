@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "../avatar.js";
 import { BridgeStore } from "../store.js";
-import { closeServer, createHttpService, listen } from "../http.js";
+import { createHttpService } from "../http.js";
+import { closeServer, listen } from "../service.js";
 import type { Session } from "../protocol.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");

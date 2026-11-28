@@ -26,81 +26,59 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
   return draft;
 }
 export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
-export interface PendingCommand {
-  origin?: "panel";
-  command: ComposerCommand;
+export interface PendingCommand<T extends ComposerCommand = ComposerCommand> {
+  origin?: "panel" | "message-edit";
+  readonly command: Readonly<T>;
+  readonly inputBytes: number;
   status: Result["status"] | "sending";
   clearedVersion?: number;
   preserveDraft?: boolean;
 }
-export function modelChangePending(state: RuntimeState, target: SessionTarget | null | undefined) {
-  return Boolean(target && [...state.pendingCommands.values()].some(record => record.preserveDraft &&
-    (record.status === "sending" || record.status === "queued") &&
-    record.command.sessionId === target.id && record.command.generation === target.generation));
-}
-export interface RuntimeState {
-  authenticated: boolean;
-  authRequired: boolean;
-  restoring: boolean;
-  authBusy: boolean;
-  signingOut: boolean;
-  epoch: number;
-  authenticating: boolean;
-  online: boolean;
-  sessions: NamedSession[];
-  nativeSessions: Session[];
-  machineRegistry: Machine[];
-  annotations: Record<string, SessionAnnotations>;
-  completionNotices: import("../domain/completion-notifications.ts").CompletionNotice[];
-  connectionMessage: string;
-  socketStatus: ConnectionStatus;
-  selection: Selection | null;
-  revision: number;
-  inputVersion: number;
-  drafts: Map<string, Draft>;
-  readResponses: Map<string, string>;
-  manualUnread: Set<string>;
-  recentSessions: string[];
-  forceSessions: boolean;
-  syncEvents: boolean;
-  syncCommands: boolean;
-  timer: ReturnType<typeof setTimeout> | null;
-  restoreTimer?: ReturnType<typeof setTimeout>;
-  syncPromise: Promise<void> | null;
-  syncController: AbortController | null;
-  manualRefresh: "" | "queued" | "active";
-  syncQueued: boolean;
-  sending: boolean;
-  controllers: Set<AbortController>;
-  pendingCommands: Map<string, PendingCommand>;
-  feedbackCommandId: string | null;
-  canSend: boolean;
-  visibleSessions: number;
-  status: SessionFilter;
-  starredOnly: boolean;
-  machineFilter: string;
-  tagFilter: string;
-  inventory: SessionInventory;
-  confirmation: SessionTarget | null;
-  sidebarOpen: boolean;
-  sidebarCollapsed: boolean;
-  page: Page;
-  visibleMachines: number;
-  viewVisible: boolean;
+
+/** Measure the immutable payload once; receipt status and draft metadata stay mutable. */
+export function pendingCommand<T extends ComposerCommand>(command: T, options: Pick<PendingCommand, "origin" | "preserveDraft"> = {}): PendingCommand<T> {
+  if (command.kind === "prompt" && command.attachments) {
+    for (const image of command.attachments) Object.freeze(image);
+    Object.freeze(command.attachments);
+  }
+  return { command: Object.freeze(command), inputBytes: JSON.stringify(command).length * 2, status: "sending", ...options };
 }
 
-export function createRuntimeState(): RuntimeState {
+/** Sum the bounded command count without encoding existing text or image data again. */
+export function pendingInputBytes(pending: ReadonlyMap<string, PendingCommand>, candidate: PendingCommand) {
+  let bytes = candidate.inputBytes;
+  for (const record of pending.values()) bytes += record.inputBytes;
+  return bytes;
+}
+
+export function modelChangePending(state: RuntimeState, target: SessionTarget | null | undefined) {
+  if (!target) return false;
+  for (const record of state.pendingCommands.values()) if (record.preserveDraft &&
+      (record.status === "sending" || record.status === "queued") &&
+      record.command.sessionId === target.id && record.command.generation === target.generation) return true;
+  return false;
+}
+export type RuntimeState = ReturnType<typeof createRuntimeState> & { restoreTimer?: ReturnType<typeof setTimeout> };
+
+/** Infer mutable state from its defaults, widening empty and nullable values. */
+export function createRuntimeState() {
   return {
     authenticated: false, authRequired: false, restoring: true, authBusy: false, signingOut: false, epoch: 0,
-    authenticating: false, online: false, sessions: [], nativeSessions: [], machineRegistry: [], annotations: {}, completionNotices: [],
-    connectionMessage: "Checking saved session", socketStatus: { state: "disconnected", latencyMs: null },
-    selection: null, revision: 0, inputVersion: 0, drafts: new Map(), readResponses: new Map(), manualUnread: new Set(), recentSessions: [], forceSessions: true, syncEvents: false,
-    syncCommands: false, timer: null, syncPromise: null, syncController: null, manualRefresh: "",
-    syncQueued: false, sending: false, controllers: new Set(), pendingCommands: new Map(),
-    feedbackCommandId: null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all", starredOnly: false,
-    machineFilter: "all", tagFilter: "",
-    inventory: new SessionInventory(), confirmation: null, sidebarOpen: false, sidebarCollapsed: false,
-    page: "sessions", visibleMachines: SESSION_PAGE_SIZE,
+    authenticating: false, online: false, sessions: [] as NamedSession[], nativeSessions: [] as Session[],
+    machineRegistry: [] as Machine[], annotations: {} as Record<string, SessionAnnotations>,
+    completionNotices: [] as import("../domain/completion-notifications.ts").CompletionNotice[],
+    connectionMessage: "Connecting", socketStatus: { state: "disconnected", latencyMs: null } as ConnectionStatus,
+    selection: null as Selection | null, revision: 0, inputVersion: 0,
+    drafts: new Map<string, Draft>(), readResponses: new Map<string, string>(), manualUnread: new Set<string>(),
+    recentSessions: [] as string[], forceSessions: true, syncCommands: false,
+    timer: null as ReturnType<typeof setTimeout> | null,
+    syncPromise: null as Promise<void> | null, syncController: null as AbortController | null,
+    manualRefresh: "" as "" | "queued" | "active", syncQueued: false, sending: false,
+    controllers: new Set<AbortController>(), pendingCommands: new Map<string, PendingCommand>(),
+    feedbackCommandId: null as string | null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all" as SessionFilter,
+    starredOnly: false, machineFilter: "all", tagFilter: "",
+    inventory: new SessionInventory(), confirmation: null as SessionTarget | null, sidebarOpen: false, sidebarCollapsed: false,
+    page: "sessions" as Page, visibleMachines: SESSION_PAGE_SIZE,
     viewVisible: document.visibilityState === "visible",
   };
 }

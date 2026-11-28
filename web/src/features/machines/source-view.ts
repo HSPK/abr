@@ -10,6 +10,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { yaml } from "@codemirror/lang-yaml";
 import { classHighlighter } from "@lezer/highlight";
 import type { OpenFile } from "./file-workspace.ts";
+import { gitLineStatus } from "./file-model.ts";
 
 class GitMarker extends GutterMarker {
   constructor(readonly status: "added" | "modified" | "deleted") { super(); }
@@ -76,14 +77,13 @@ export function createSourceView(host: HTMLElement) {
   });
   return {
     update(file: OpenFile) {
-      const statuses = new Map<number, "added" | "modified" | "deleted">();
-      for (const range of file.gitLines ?? []) for (let line = range.start; line <= range.end; line++) statuses.set(line, range.status);
+      const ranges = file.gitLines ?? [];
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: file.content },
         effects: [
           lineNumberConfig.reconfigure(lineNumbers({ formatNumber: value => String(value + file.startLine - 1) })),
           gitConfig.reconfigure(gutter({
             class: "cm-git-gutter",
-            lineMarker: (_view, line) => markers[statuses.get(_view.state.doc.lineAt(line.from).number + file.startLine - 1)!] ?? null,
+            lineMarker: (_view, line) => markers[gitLineStatus(ranges, _view.state.doc.lineAt(line.from).number + file.startLine - 1)!] ?? null,
           })),
           languageConfig.reconfigure(language(file.path)),
         ] });

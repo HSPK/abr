@@ -14,9 +14,11 @@ interface AuthOptions {
   controls: () => void;
   notice: (id: string, message?: string) => void;
   connection: (message: string) => void;
+  prepare?: () => () => void;
 }
 
-export function createAuth({ state, ui, request, activate, disconnect, renderAuth, controls, notice, connection }: AuthOptions) {
+export function createAuth({ state, ui, request, activate, disconnect, renderAuth, controls, notice, connection, prepare }: AuthOptions) {
+  let restoringEpoch: number | undefined;
   function activateSession(data: unknown) {
     if (!object(data) || data.authenticated !== true || typeof data.expiresAt !== "string" ||
         !Number.isFinite(Date.parse(data.expiresAt)) || typeof data.pageStateScope !== "string" || !/^[a-f0-9]{64}$/.test(data.pageStateScope)) {
@@ -31,14 +33,19 @@ export function createAuth({ state, ui, request, activate, disconnect, renderAut
     activate(data.pageStateScope);
   }
   async function restoreSession() {
-    if (state.authenticated || state.authBusy) return;
+    if (state.authenticated || state.authBusy || restoringEpoch === state.epoch) return;
     const epoch = state.epoch;
+    restoringEpoch = epoch;
+    clearTimeout(state.restoreTimer);
     state.restoring = true;
     renderAuth();
+    const discard = prepare?.();
     try {
       const data = await request("/api/auth/session", { authorized: false });
       if (epoch === state.epoch) activateSession(data);
+      else discard?.();
     } catch (error) {
+      discard?.();
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") disconnect();
       else {
@@ -49,7 +56,10 @@ export function createAuth({ state, ui, request, activate, disconnect, renderAut
           state.restoreTimer = setTimeout(() => void restoreSession(), 5000);
         }
       }
-    } finally { if (epoch === state.epoch) { state.restoring = false; renderAuth(); } }
+    } finally {
+      if (restoringEpoch === epoch) restoringEpoch = undefined;
+      if (epoch === state.epoch) { state.restoring = false; renderAuth(); }
+    }
   }
   async function signIn() {
     if (state.authBusy || state.authenticating || state.restoring) return;

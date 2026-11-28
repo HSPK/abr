@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PAGE_STATE_KEY, PageStateStorage } from "../../web/src/app/page-state-storage.ts";
+import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState } from "../../web/src/app/page-state-storage.ts";
 import { defaultBoardPreferences } from "../../web/src/features/boards/preferences.ts";
 import { defaultBoardWorkspace, addBoardTab } from "../../web/src/features/boards/tabs.ts";
 
@@ -20,7 +20,7 @@ function fixture() {
     setItem: (key, value) => entries.set(key, value),
     removeItem: key => entries.delete(key),
   };
-  return { entries, warnings, storage, state: new PageStateStorage(() => storage, message => warnings.push(message)) };
+  return { entries, warnings, storage, state: new PageStateStorage(() => storage, message => warnings.push(message), PAGE_STATE_KEY, pageStateSchema) };
 }
 test("private page state round trips with exact generation and is discarded for another login scope", () => {
   const f = fixture(), value = snapshot();
@@ -30,6 +30,56 @@ test("private page state round trips with exact generation and is discarded for 
   assert.equal(f.entries.size, 0);
   f.state.write(value); f.state.clear();
   assert.equal(f.entries.size, 0);
+});
+test("durable reading metadata survives a new tab without retaining its private draft or conversation body", () => {
+  const tab = fixture(), durable = fixture(), saved = snapshot();
+  const progress = new PageStateStorage(() => durable.storage, message => durable.warnings.push(message), READING_STATE_KEY, readingStateSchema);
+  const reading = { id: saved.selection.id, generation: saved.selection.generation,
+    epoch: "native:fixture", sequence: 42, key: "event:fixture", offset: -12, eventId: "fixture" };
+  const value = { version: 1, scope: saved.scope, selection: saved.selection, reading, readResponses: [["session", "reply-42"]], manualUnread: [] };
+  tab.state.write(saved);
+  progress.write(value);
+  const newTab = fixture();
+  assert.equal(newTab.state.read(saved.scope), null);
+  const reopened = new PageStateStorage(() => durable.storage, message => durable.warnings.push(message), READING_STATE_KEY, readingStateSchema);
+  assert.deepEqual(reopened.read(saved.scope), value);
+  assert.doesNotMatch(durable.entries.get(READING_STATE_KEY), /Keep private draft|"drafts"|"content"/);
+  assert.equal(reopened.read("b".repeat(64)), null);
+  assert.equal(tab.state.read(saved.scope).drafts[0].text, "Keep private draft");
+  assert.deepEqual(durable.warnings, []);
+});
+test("read-marker deltas preserve another tab's newer response and explicit unread changes", () => {
+  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
+    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"] };
+  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [] };
+  const incoming = { ...base, readResponses: [["first", "reply-1"], ["second", "reply-2"]], manualUnread: ["first", "fourth"] };
+  const merged = mergeReadingState(base, stored, incoming);
+  assert.deepEqual(merged.readResponses, [["first", "reply-2"], ["second", "reply-2"], ["third", "reply-3"]]);
+  assert.deepEqual(merged.manualUnread, ["fourth"]);
+  assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);
+});
+test("shared reading storage can be saved again after another tab removes its cached entry", () => {
+  const shared = fixture();
+  const progress = new PageStateStorage(() => shared.storage, message => shared.warnings.push(message), READING_STATE_KEY, readingStateSchema);
+  const value = { version: 1, scope: snapshot().scope, selection: snapshot().selection, reading: null,
+    readResponses: [["session", "reply-42"]], manualUnread: [] };
+  progress.write(value);
+  shared.entries.delete(READING_STATE_KEY);
+  assert.equal(progress.read(value.scope), null);
+  progress.write(value);
+  assert.deepEqual(progress.read(value.scope), value);
+  assert.deepEqual(shared.warnings, []);
+});
+test("read-marker pruning cannot remove another tab's newer value and merged metadata remains bounded", () => {
+  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
+    readResponses: [["old", "reply-1"]], manualUnread: [] };
+  const stored = { ...base, readResponses: [["old", "reply-2"], ...Array.from({ length: 511 }, (_, i) => [`session-${i}`, "reply"])] };
+  const incoming = { ...base, readResponses: [] };
+  assert.equal(mergeReadingState(base, stored, incoming).readResponses[0][1], "reply-2");
+  const merged = mergeReadingState(base, stored, { ...incoming, readResponses: [["new", "reply-3"]] });
+  assert.equal(merged.readResponses.length, 512);
+  assert.deepEqual(merged.readResponses.at(-1), ["new", "reply-3"]);
+  assert.equal(readingStateSchema.safeParse(merged).success, true);
 });
 test("malformed or oversized state fails explicitly and never leaves an older saved draft behind", () => {
   const f = fixture();
@@ -43,6 +93,21 @@ test("malformed or oversized state fails explicitly and never leaves an older sa
   })) });
   assert.equal(f.entries.size, 0);
   assert.match(f.warnings.at(-1), /too large/);
+});
+test("small page snapshots normalize mobile rubber-band offsets without losing drafts", () => {
+  const f = fixture(), value = { ...snapshot(), sidebarScroll: -12.5, machineScroll: -48 };
+  assert.ok(JSON.stringify(value).length < 2048);
+  f.state.write(value);
+  assert.deepEqual(f.state.read(value.scope), { ...value, sidebarScroll: 0, machineScroll: 0 });
+  assert.deepEqual(f.warnings, []);
+});
+test("invalid small snapshots identify fields without exposing draft text or claiming a size failure", () => {
+  const f = fixture(), value = { ...snapshot(), composerHeight: NaN };
+  f.state.write(snapshot());
+  f.state.write(value);
+  assert.equal(f.entries.size, 0, "an older draft must not be restored as the current draft");
+  assert.match(f.warnings.at(-1), /invalid.*composerHeight/i);
+  assert.doesNotMatch(f.warnings.at(-1), /too large|Keep private draft/);
 });
 test("quota failure clears the prior snapshot and reports loss of refresh persistence", () => {
   const f = fixture();

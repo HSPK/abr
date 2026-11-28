@@ -1,4 +1,5 @@
-import { agentFields, eventData, metadata, taskCompletionMessage, textSnapshot } from "../extensions/copilot/event-data.mjs";
+import { agentFields, eventData, metadata, taskCompletionMessage } from "../extensions/copilot/event-data.mjs";
+import { textSnapshot } from "../extensions/copilot/tool-details.mjs";
 import { publicEvent } from "./event-public.js";
 import type { BridgeEvent } from "./protocol.js";
 import type { NativeMessageInfo } from "./native-json.js";

@@ -131,6 +131,8 @@ test("mounting many panels batches subscriptions and only newly acknowledged tar
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(socket.sent.length, 1);
   const ids = socket.sent[0].sessionIds;
+  socket.message({ type: "subscribed-many", sessionIds: [...ids.slice(1), ids[1]] });
+  assert.deepEqual(f.changes, [], "Duplicate acknowledgements cannot hide a missing subscription");
   socket.message({ type: "subscribed-many", sessionIds: ids });
   assert.deepEqual(f.changes.splice(0), [{ events: true, sessionIds: ids }]);
   f.connection.watch(ids.slice(1));

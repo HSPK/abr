@@ -51,7 +51,7 @@ export class ConnectionsController {
       this.retain(status => known.has(status.accountId) || Boolean(status.accountId && this.row(status.accountId).busy));
       this.store[1]("sessions", reconcile(sessions.filter(session => session.connected && session.capabilities.prompt && session.capabilities.read)
         .map(session => ({ id: session.id, generation: session.generation, title: session.title,
-          machine: session.machineName || this.context.state.machineRegistry.find(machine => machine.id === session.machineId)?.hostname || session.machineId }))));
+          machine: session.machineName || this.context.state.inventory.machineById.get(session.machineId)?.hostname || session.machineId }))));
     });
   }
   private retain(keep: (status: TeamsStatus) => boolean) {

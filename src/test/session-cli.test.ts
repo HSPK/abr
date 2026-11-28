@@ -167,3 +167,26 @@ test("removed CLI entrypoints fail and bare command groups show help instead of 
     });
   }
 });
+
+test("server run accepts a browser-only login token file and fails explicitly for invalid configured files", async context => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-login-cli-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const config = await initialize(home);
+  await writeFile(join(home, "config.json"), JSON.stringify({
+    ...config, server: { ...config.server, loginTokenFile: join(home, "missing-browser-token") },
+  }));
+  const cli = async (...args: string[]) => (await execute(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, ABR_HOME: home }, timeout: 5000,
+  })).stdout;
+  assert.match(await cli("server", "run", "--help"), /--login-token-file <path>/);
+  assert.doesNotMatch(await cli("daemon", "run", "--help"), /--login-token-file/);
+  await assert.rejects(cli("server", "run"), /missing-browser-token/);
+  const path = join(home, "invalid-token"), invalid = "invalid-private-fixture-value";
+  await writeFile(path, invalid, { mode: 0o600 });
+  await assert.rejects(cli("server", "run", "--login-token-file", path), error => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /one 32-1024 character ASCII bearer token/);
+    assert.ok(!error.message.includes(invalid));
+    return true;
+  });
+});

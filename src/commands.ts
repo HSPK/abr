@@ -1,4 +1,4 @@
-import { HttpError } from "./http.js";
+import { HttpError } from "./service.js";
 import type { Command, CommandResult, Session } from "./protocol.js";
 import { commandFingerprint, type BridgeStore } from "./store.js";
 import type { StoreAccess } from "./store-protocol.js";
@@ -13,18 +13,19 @@ export function commandResult(command: Command, status: CommandResult["status"],
   };
 }
 
-export function existingCommand(store: BridgeStore, command: Command): CommandResult | undefined {
-  const existing = store.command(command.id);
+/** Validate the same canonical replay fingerprint for synchronous and worker reads. */
+function checkedReceipt(existing: ReturnType<BridgeStore["commandReceipt"]>, command: Command): CommandResult | undefined {
   if (!existing) return undefined;
   if (existing.fingerprint !== commandFingerprint(command)) throw new HttpError(409, "Command ID was already used with different content");
   return existing.result;
 }
 
+export function existingCommand(store: BridgeStore, command: Command): CommandResult | undefined {
+  return checkedReceipt(store.commandReceipt(command.id), command);
+}
+
 export async function existingCommandAsync(store: StoreAccess, command: Command): Promise<CommandResult | undefined> {
-  const existing = await store.command(command.id);
-  if (!existing) return undefined;
-  if (existing.fingerprint !== commandFingerprint(command)) throw new HttpError(409, "Command ID was already used with different content");
-  return existing.result;
+  return checkedReceipt(await store.commandReceipt(command.id), command);
 }
 
 export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingPayloadBytes">, command: Command): Session {

@@ -9,18 +9,33 @@ function target(value: unknown): value is Target {
 }
 const seen = new Set<string>(), blocked = new Set<string>();
 let queue = Promise.resolve(), pending = 0;
+worker.addEventListener("install", event => event.waitUntil(worker.skipWaiting()));
 worker.addEventListener("activate", event => event.waitUntil(worker.clients.claim()));
 worker.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
-  if (event.request.mode !== "navigate" || url.origin !== worker.location.origin || url.pathname !== "/") return;
-  event.respondWith(fetch(event.request).catch(() => new Response(
-    '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>abr — Offline</title>' +
-    '<style>body{font:16px system-ui;margin:12vh auto;max-width:32rem;padding:24px;color-scheme:light dark}a{color:inherit}</style>' +
-    '<h1>abr is offline</h1><p>Reconnect to the server to load your sessions. Conversations are not cached offline.</p><a href="/">Retry</a>',
-    { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } },
-  )));
+  if (event.request.method !== "GET" || event.request.mode !== "navigate" || url.origin !== worker.location.origin || url.pathname !== "/") return;
+  event.respondWith((async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await fetch(event.request);
+        if (![502, 503, 504].includes(response.status)) return response;
+        console.warn(`[abr PWA] navigation unavailable: HTTP ${response.status}`);
+        await response.body?.cancel();
+      } catch (error) {
+        if (event.request.signal.aborted) throw error;
+        console.warn("[abr PWA] navigation unavailable", error instanceof Error ? error.name : "network error");
+      }
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+    return new Response(
+      '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5"><title>abr — Connecting</title>' +
+      '<style>body{font:16px system-ui;margin:12vh auto;max-width:32rem;padding:24px;color-scheme:light dark}a{color:inherit}</style>' +
+      '<h1>Connecting to abr</h1><p role="status">Server unavailable. Retrying automatically.</p><p>Conversations are not cached offline.</p><a href="/">Retry now</a>',
+      { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } },
+    );
+  })());
 });
 worker.addEventListener("message", event => {
   const data: unknown = event.data, source = event.source;

@@ -6,7 +6,6 @@ import type { InputComposer } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import type { BrowserConnection, SyncChange } from "../shared/connection.ts";
-import type { Command } from "../../../src/protocol.ts";
 interface EventContext {
   state: RuntimeState;
   ui: UIElements;
@@ -28,21 +27,44 @@ interface EventContext {
   setPage: (page: Page, focus?: boolean) => void;
   setSidebar: (open: boolean) => void;
   showSessions: () => void;
-  selectSession: (id: string) => void;
-  openInspector: () => void;
   storeDraft: () => void;
   sendCommand: (kind: ComposerCommand["kind"], expected?: SessionTarget) => Promise<void>;
   confirmedTarget: () => NamedSession | null;
-  connection: (message: string, tone?: string) => void;
-  disconnect: (message?: string) => void;
+  connection: (message: string) => void;
+  onPresence: (visible: boolean) => void;
   restoreSession: () => Promise<void>;
   suspend: () => void;
   closeSettings: () => void;
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, showSessions, selectSession, openInspector, storeDraft, sendCommand, confirmedTarget, connection, disconnect, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, manualRefresh, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession } = context;
   let themeRevision = 0;
+  let activationFrame: number | null = null;
+  function suspend() {
+    if (activationFrame !== null) cancelAnimationFrame(activationFrame);
+    activationFrame = null;
+    browserConnection.setActive(false);
+    context.onPresence(false);
+  }
+  function activate() {
+    if (document.visibilityState !== "visible" || activationFrame !== null) return;
+    activationFrame = requestAnimationFrame(() => {
+      activationFrame = null;
+      if (document.visibilityState !== "visible") return;
+      layout.updateViewport();
+      context.onPresence(true);
+      browserConnection.setActive(true);
+      if (state.authenticated) {
+        browserConnection.start();
+        browserConnection.probe();
+        requestSync({ sessions: true, events: true, commands: true }, 0);
+      }
+    });
+  }
+  browserConnection.setActive(document.visibilityState === "visible");
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" ? activate() : suspend());
+  window.addEventListener("focus", activate);
   function updateFilters() { state.visibleSessions = SESSION_PAGE_SIZE; renderSessions(); }
   ui["auth-form"].addEventListener("submit", (event) => {
     event.preventDefault();
@@ -199,15 +221,15 @@ export function bindEvents(context: EventContext) {
   window.addEventListener("offline", () => {
     if (!state.authenticated) return;
     browserConnection.stop();
-    state.online = false; connection("Offline", "bad");
+    state.online = false; connection("Offline");
     controls();
   });
   window.addEventListener("online", () => {
     if (state.authenticated) { browserConnection.start(); requestSync({ sessions: true, events: true, commands: true }, 0); }
     else { clearTimeout(state.restoreTimer); void restoreSession(); }
   });
-  window.addEventListener("pagehide", () => context.suspend());
-  window.addEventListener("pageshow", (event) => { if (event.persisted) void restoreSession(); });
+  window.addEventListener("pagehide", () => { suspend(); context.suspend(); });
+  window.addEventListener("pageshow", (event) => { activate(); if (event.persisted) void restoreSession(); });
 
   return { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt };
 }

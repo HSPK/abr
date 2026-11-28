@@ -9,7 +9,7 @@ async function harness(page) {
   await page.evaluate(async () => {
     const { VirtualList } = await import("/test-harness.js");
     const { createRenderer } = await import("/test-harness.js");
-    const render = createRenderer(() => "", () => {});
+    const render = createRenderer(() => {});
     const viewport = document.querySelector("#flow-viewport");
     viewport.style.cssText = "flex:none;width:520px;height:240px;overflow:auto;padding:16px";
     const items = Array.from({ length: 2000 }, (_, index) => ({

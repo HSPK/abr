@@ -15,10 +15,12 @@ import { BridgeStore } from "../../dist/store.js";
 import { HistorySourceError } from "../../dist/history-source.js";
 import { UserNavigationCollector } from "../../dist/user-navigation.js";
 import { MachineWorkspace } from "../../dist/machine-workspace.js";
-import { HttpError } from "../../dist/http.js";
+import { HttpError } from "../../dist/service.js";
 import { TeamsError } from "../../dist/teams-client.js";
-import { imageInfo } from "../../extensions/copilot/image-input.mjs";
-import { sessions, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS, SAVED_SESSION } from "./fixtures.mjs";
+import { NativeImageBytes } from "../../dist/native-image-bytes.js";
+import { sessions, TEST_TOKEN, TEST_LOGIN_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS, SAVED_SESSION, CONTROL_URL } from "./fixtures.mjs";
+
+const fixtureOrigin = `http://127.0.0.1:${process.env.ABR_BROWSER_PORT ?? 18789}`;
 
 const harnessBuild = await build({
   configFile: false, plugins: [solid()], logLevel: "error",
@@ -32,6 +34,8 @@ const harness = (Array.isArray(harnessBuild) ? harnessBuild.flatMap(result => re
   .find(item => item.type === "chunk");
 if (!harness) throw new Error("Browser harness did not produce JavaScript");
 const home = await mkdtemp(join(tmpdir(), "abr-browser-"));
+const loginTokenFile = join(home, "browser-login-token");
+await writeFile(loginTokenFile, `${TEST_LOGIN_TOKEN}\n`, { mode: 0o600 });
 let journal = new BridgeStore(":memory:");
 let historyEpoch = randomUUID();
 let teamsError = "";
@@ -66,6 +70,11 @@ const inspectionReads = [];
 const imagePayloads = new Map();
 const machineWorkspaces = new Map();
 const launchSettings = new Map();
+const launchRecords = new Map();
+function rememberLaunch(machineId, reply) {
+  launchRecords.set(`${machineId}:${reply.nativeSessionId}`, { launcher: reply.launcher, attach: reply.attach });
+  return reply;
+}
 for (const id of [MACHINE, OTHER_MACHINE]) {
   const root = join(home, `workspace-${id}`);
   await mkdir(join(root, "src"), { recursive: true });
@@ -109,7 +118,7 @@ fetch('./data.json').then(response=>response.json()).then(data=>document.getElem
     "fetch('/data.json').then(r=>r.json()).then(data=>document.getElementById('root-data').textContent=data.label);</script>" +
     "<!--" + "large report ".repeat(200000) + "--><p id='large-tail'>End of large original file</p>");
 }
-const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TEST_TOKEN, home, teamsTransport, teamsIntervalMs: 20,
+const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).port), filePort: 0, token: TEST_TOKEN, loginTokenFile, home, teamsTransport, teamsIntervalMs: 20,
   teamsAccountRead: async () => teamsAccounts.map((account, index) => ({
     tenant: OTHER_MACHINE, subscription: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, ...account,
   })), historyRead: async (session, query) => {
@@ -142,9 +151,9 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
   } else if (query.operation === "image") {
     const image = imagePayloads.get(query.eventId)?.[query.index];
     if (!image?.data) throw new HistorySourceError("Image is unavailable", 404);
-    const info = imageInfo(Buffer.from(image.data, "base64"));
-    if (!info) throw new HistorySourceError("Image is unavailable", 404);
-    data = { status: "ready", data: image.data, mimeType: image.mimeType, width: info.width, height: info.height };
+    const bytes = new NativeImageBytes(query.offset ?? 0);
+    bytes.consume(image.data, true);
+    data = bytes.finish(image.mimeType);
   } else if (query.operation === "tool-details") {
     const result = journal.toolDetails(session.id, query.toolCallId, { ...(query.agentId ? { agentId: query.agentId } : {}) });
     data = { status: result.status, tool: result.stored?.tool ?? null };
@@ -224,8 +233,8 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
       const directory = await workspace.run({ operation: "directory", path: query.cwd });
       putSession({ ...sessions().find(session => session.id === PAYMENTS), id: `${id}:extension:${query.id}`, machineId: id,
         nativeSessionId: query.id, generation: "created-session", title: "New Copilot session", cwd: directory.path, activity: "idle" });
-      return { operation: query.operation, id: query.id, nativeSessionId: query.id, cwd: directory.path, launcher: query.launcher,
-        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` };
+      return rememberLaunch(id, { operation: query.operation, id: query.id, nativeSessionId: query.id, cwd: directory.path, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` });
     }
     if (query.operation === "session-fork") {
       const source = service.store.getSession(query.source.sessionId);
@@ -234,8 +243,8 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
       }
       const nativeSessionId = randomUUID();
       putSession({ ...source, id: `${id}:extension:${nativeSessionId}`, nativeSessionId, generation: "forked-session", title: "Forked Copilot session", activity: "idle" });
-      return { operation: query.operation, id: query.id, nativeSessionId, cwd: source.cwd, launcher: query.launcher,
-        attach: query.launcher === "herdr" ? `herdr --session abr-${nativeSessionId}` : `tmux -L abr-${nativeSessionId} attach-session` };
+      return rememberLaunch(id, { operation: query.operation, id: query.id, nativeSessionId, cwd: source.cwd, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${nativeSessionId}` : `tmux -L abr-${nativeSessionId} attach-session` });
     }
     if (query.operation === "session-recents") return { operation: query.operation, truncated: false, sessions: [
       { nativeSessionId: SAVED_SESSION, title: id === MACHINE ? "Saved native conversation" : "Other machine conversation",
@@ -248,9 +257,11 @@ const serviceOptions = { host: "127.0.0.1", port: 18789, filePort: 0, token: TES
       const directory = await workspace.run({ operation: "directory", path: query.cwd });
       putSession({ ...sessions().find(session => session.id === PAYMENTS), id: `${id}:extension:${SAVED_SESSION}`, machineId: id,
         nativeSessionId: SAVED_SESSION, generation: "resumed-session", title: "Saved native conversation", cwd: directory.path, activity: "idle" });
-      return { operation: query.operation, id: query.id, nativeSessionId: SAVED_SESSION, cwd: directory.path, launcher: query.launcher,
-        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` };
+      return rememberLaunch(id, { operation: query.operation, id: query.id, nativeSessionId: SAVED_SESSION, cwd: directory.path, launcher: query.launcher,
+        attach: query.launcher === "herdr" ? `herdr --session abr-${query.id}` : `tmux -L abr-${query.id} attach-session` });
     }
+    if (query.operation === "session-launch-info") return { operation: query.operation, nativeSessionId: query.nativeSessionId,
+      launch: launchRecords.get(`${id}:${query.nativeSessionId}`) ?? null };
     return workspace.run(query);
   },
 };
@@ -279,7 +290,7 @@ let eventBatch = null;
 const batchSessions = new Map();
 function bindJournal() {
   journal.onChange(change => {
-    if (change.type === "events") service.store.notifyHistory(change.sessionId);
+    if (change.type === "events") service.store.notifyHistoryChanged(change.sessionId);
   });
 }
 bindJournal();
@@ -290,7 +301,7 @@ function putSession(session) {
 }
 
 async function connectMachine(machineId, hostname, inventory = []) {
-  const socket = new WebSocket("ws://127.0.0.1:18789/bridge/daemon", { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
+  const socket = new WebSocket(`${fixtureOrigin.replace("http:", "ws:")}/bridge/daemon`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   await once(socket, "open");
   const registered = once(socket, "message");
   socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory,
@@ -340,7 +351,7 @@ async function connectMachine(machineId, hostname, inventory = []) {
         for (const session of service.store.sessions()) journal.putSession(session);
         journal.addEvents(retained.map(entry => entry.event));
         putSession({ ...service.store.getSession(command.sessionId), lastResponse: undefined });
-        service.store.notifyHistory(command.sessionId);
+        service.store.notifyHistoryChanged(command.sessionId);
       } else if (snapshot) {
         snapshot.rows = command.action === "withdraw" ? snapshot.rows.filter(row => row.id !== command.targetId)
           : snapshot.rows.map(row => row.id === command.targetId ? { ...row, text: command.text } : row);
@@ -401,9 +412,10 @@ function event(id, type, content, extra = {}, timestamp = new Date().toISOString
 
 async function reset(options = {}) {
   launchSettings.clear();
+  launchRecords.clear();
   const teamsHeaders = { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json" };
-  const { teamsConnections = [] } = await (await fetch("http://127.0.0.1:18789/api/sessions", { headers: teamsHeaders })).json();
-  for (const teams of teamsConnections) if (teams.sessionId) await fetch("http://127.0.0.1:18789/api/teams", { method: "POST", headers: teamsHeaders,
+  const { teamsConnections = [] } = await (await fetch(`${fixtureOrigin}/api/sessions`, { headers: teamsHeaders })).json();
+  for (const teams of teamsConnections) if (teams.sessionId) await fetch(`${fixtureOrigin}/api/teams`, { method: "POST", headers: teamsHeaders,
     body: JSON.stringify({ action: "disconnect", sessionId: teams.sessionId, id: randomUUID(), expectedRevision: teams.revision, accountId: teams.accountId }) });
   teamsError = ""; teamsInbox = []; teamsSends.length = 0;
   teamsErrors.clear();
@@ -598,7 +610,7 @@ const control = createServer((request, response) => {
         else teamsError = body.error;
       }
       if (body.message) {
-        const accountId = body.accountId ?? (await (await fetch("http://127.0.0.1:18789/api/teams",
+        const accountId = body.accountId ?? (await (await fetch(`${fixtureOrigin}/api/teams`,
           { headers: { authorization: `Bearer ${TEST_TOKEN}` } })).json()).accountId;
         if (!accountId) throw new Error("Choose a connected fixture Teams account");
         teamsInbox.push({ ...body.message, accountId });
@@ -659,7 +671,7 @@ const control = createServer((request, response) => {
         event(id, "user.message", "Request from rewritten native history");
         event(id, "assistant.message", "Reply from rewritten native history");
       }
-      if (body.notify !== false) service.store.notifyHistory(id);
+      if (body.notify !== false) service.store.notifyHistoryChanged(id);
     } else if (request.url === "/terminal") {
       if (typeof body.id !== "string" || typeof body.content !== "string") throw new Error("Invalid fixture terminal content");
       terminalContents.set(body.id, body.content);
@@ -676,7 +688,7 @@ const control = createServer((request, response) => {
     response.end(JSON.stringify({ error: String(error) }));
   });
 });
-await new Promise((resolve) => control.listen(18790, "127.0.0.1", resolve));
+await new Promise((resolve) => control.listen(Number(new URL(CONTROL_URL).port), "127.0.0.1", resolve));
 let stopping = false;
 async function stop() {
   if (stopping) return;

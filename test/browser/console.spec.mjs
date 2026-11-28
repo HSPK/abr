@@ -25,6 +25,51 @@ async function openOptions(page, id) {
 
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const reducedMotion of ["no-preference", "reduce"]) test(`model popovers reverse and clean up without changing draft geometry with ${reducedMotion}`, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion });
+  await login(page);
+  await select(page);
+  await page.locator("#message").fill("Keep this draft through repeated toggles");
+  const geometry = await page.locator("#message-form").boundingBox();
+  await page.locator("#model-settings").click();
+  await expect(page.locator("#composer-details")).toBeVisible();
+  const reversed = await page.evaluate(async () => {
+    const trigger = document.getElementById("model-settings");
+    trigger.click();
+    const closing = document.getElementById("composer-details");
+    const pointer = closing ? getComputedStyle(closing).pointerEvents : "none";
+    await new Promise(requestAnimationFrame);
+    trigger.click();
+    await new Promise(requestAnimationFrame);
+    return { pointer, reopened: document.querySelectorAll("#composer-details[data-expanded]").length };
+  });
+
+  expect(reversed.pointer).toBe("none");
+  expect(reversed.reopened).toBe(1);
+  await expect(page.locator("#composer-details")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#composer-details")).toHaveCount(0);
+  await expect(page.locator("#model-settings")).toBeFocused();
+  await expect(page.locator("#message")).toHaveValue("Keep this draft through repeated toggles");
+  expect(await page.locator("#message-form").boundingBox()).toEqual(geometry);
+});
+
+test("a departing dialog never takes focus from a newly opened model picker", async ({ page }) => {
+  await login(page);
+  await select(page);
+  await page.getByRole("button", { name: "Session actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
+  await expect(page.locator("#inspector-dialog")).toBeVisible();
+  await page.evaluate(() => {
+    document.getElementById("inspector-close").click();
+    document.getElementById("model-settings").click();
+  });
+  const search = page.getByRole("searchbox", { name: "Search models", exact: true });
+  await expect(search).toBeFocused();
+  await expect(page.locator("#inspector-dialog")).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
 for (const width of [1440, 320]) {
   test(`live session reordering preserves keyboard focus and the selected draft at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 844 });

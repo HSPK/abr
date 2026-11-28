@@ -78,6 +78,9 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
         min={size.min} max={size.max()} preferred={preferred()} change={setPreferred}
         disabled={view.compact || view.page !== "notifications" || !view.signedIn} />
     </div>
-    <section id="notification-detail" class="notification-detail" aria-label="Notification details" />
+    <section id="notification-detail" class="notification-detail" aria-label="Notification details">
+      <p class="empty-copy">{view.notifications.sessions.length || view.notifications.completed.length
+        ? "Select a notification to open its session." : "You're all caught up"}</p>
+    </section>
   </section>;
 }
