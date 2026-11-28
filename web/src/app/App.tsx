@@ -88,10 +88,7 @@ export function App() {
             </div>
             <div class="system-bar">
               <span id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}`}
-                title={view.connection.label} aria-label={view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
-              <Button id="refresh" class="button icon-button" title={`Refresh ${view.page}`}
-                aria-label={view.refreshing === "queued" ? "Refresh queued" : view.refreshing ? `Refreshing ${view.page}` : `Refresh ${view.page}`}
-                aria-busy={Boolean(view.refreshing)} disabled={Boolean(view.refreshing) || !view.signedIn}><Icon name="refresh" /></Button>
+                hidden={view.connection.connected} title={view.connection.label} aria-label={view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
               <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>

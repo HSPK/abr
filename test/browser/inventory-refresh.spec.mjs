@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { refreshWorkspace } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -37,12 +38,9 @@ for (const width of [1440, 390]) {
           await route.fulfill({ response });
         });
         try {
-          const button = page.locator("#refresh");
-          await button.click();
+          await refreshWorkspace(page);
           await expect.poll(() => calls).toBe(1);
-          await expect(button).toHaveAttribute("aria-label", `Refreshing ${surface}`);
-          await expect(button).toHaveAttribute("aria-busy", "true");
-          await expect(button).toBeDisabled();
+          await expect(page.locator("#refresh")).toHaveCount(0);
           await expect(page.locator("#machine-refresh")).toHaveCount(0);
           await expect(panel).toHaveAttribute("aria-busy", "true");
           const loading = panel.getByRole("status", { name: "Refreshing list", exact: true });
@@ -61,8 +59,6 @@ for (const width of [1440, 390]) {
           expect(await row.boundingBox()).toEqual(before);
           await page.screenshot({ path: info.outputPath("pending-refresh.png"), fullPage: true });
           release();
-          await expect(button).toHaveAttribute("aria-busy", "false");
-          await expect(button).toBeEnabled();
           await expect(panel).toHaveAttribute("aria-busy", "false");
           await expect(loading).toHaveCount(0);
           expect(calls).toBe(1);
@@ -84,13 +80,13 @@ test("server inventory invalidations during a manual refresh are not suppressed"
     await route.fulfill({ response });
   });
   try {
-    await page.locator("#refresh").click();
+    await refreshWorkspace(page);
     await expect.poll(() => calls).toBe(1);
     await control(request, "session", { id: PAYMENTS, patch: { title: "Changed during refresh" } });
     release();
     await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("Changed during refresh");
     expect(calls).toBeGreaterThanOrEqual(2);
-    await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "false");
     await expect(page.locator("#message")).toHaveValue("Keep this draft during refresh.");
   } finally { release(); }
 });
@@ -115,11 +111,11 @@ test("manual refresh completes independently of blocked history work", async ({ 
   try {
     await control(request, "events", { prefix: "New native event" });
     await expect.poll(() => historyCalls).toBeGreaterThan(0);
-    await page.locator("#refresh").click();
+    await refreshWorkspace(page);
     await expect.poll(() => inventoryCalls).toBe(1);
-    await expect(page.locator("#refresh")).toHaveAttribute("aria-label", "Refreshing sessions");
+    await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "true");
     inventoryRelease();
-    await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "false");
   } finally { historyRelease(); inventoryRelease(); }
 });
 
@@ -133,16 +129,14 @@ test("failed inventory reads release manual state and reduced-motion keeps nonan
     await route.fulfill({ status: 503, json: { error: "Synthetic inventory failure" } });
   });
   try {
-    await page.locator("#refresh").click();
-    await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "true");
-    await expect(page.locator("#refresh svg")).toHaveCSS("animation-name", "none");
+    await refreshWorkspace(page);
+    await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "true");
     const loading = page.locator("#session-panel .list-loading");
     await expect(loading).toBeVisible();
     expect(await loading.evaluate(element => getComputedStyle(element, "::before").animationName)).toBe("none");
     release();
     await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
-    await expect(page.locator("#refresh")).toBeEnabled();
-    await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "false");
     await expect(page.locator("#message")).toHaveValue("Keep this draft during refresh.");
   } finally { release(); await page.unroute("**/api/sessions"); }
 });
@@ -176,8 +170,8 @@ test("local connection reload shares centered feedback and releases it on failur
 test("expired authentication clears pending refresh without leaving a stale spinner", async ({ page }) => {
   await login(page);
   await page.route("**/api/sessions", route => route.fulfill({ status: 401, json: { error: "Synthetic expiry" } }));
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await expect(page.locator("#auth-screen")).toBeVisible();
-  await expect(page.locator("#refresh")).toHaveAttribute("aria-busy", "false");
-  await expect(page.locator("#refresh")).toBeDisabled();
+  await expect(page.locator("#session-panel")).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator("#refresh")).toHaveCount(0);
 });

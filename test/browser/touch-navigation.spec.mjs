@@ -10,8 +10,8 @@ async function control(request, action, data = {}) {
 async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
-  await page.locator("#connect").tap();
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).tap();
+  await page.locator("#connect").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
@@ -59,32 +59,44 @@ for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highli
   await page.screenshot({ path: info.outputPath("sidebar-selected.png"), animations: "disabled" });
 });
 
-test("reconnecting is yellow without a banner and recovery preserves the draft", async ({ page }, info) => {
-  let transport, allow = true;
-  const waiting = [];
-  await page.routeWebSocket("**/bridge/browser", socket => {
-    transport = socket;
-    if (allow) socket.connectToServer();
-    else waiting.push(socket);
+for (const width of [1440, 390, 320]) test.describe(`connection status at ${width}px`, () => {
+  test.use({ viewport: { width, height: 844 }, isMobile: width < 820, hasTouch: width < 820, colorScheme: width === 320 ? "dark" : "light" });
+  test("healthy status is hidden, reconnecting is yellow, and recovery preserves the draft", async ({ page }, info) => {
+    let transport, allow = true;
+    const waiting = [];
+    await page.routeWebSocket("**/bridge/browser", socket => {
+      transport = socket;
+      if (allow) socket.connectToServer();
+      else waiting.push(socket);
+    });
+    await login(page);
+    const status = page.locator("#connection-status");
+    await expect(status).toHaveClass(/connected/);
+    await expect(status).toBeHidden();
+    await expect(page.locator("#refresh")).toHaveCount(0);
+    await page.locator("#message").fill("Keep my reconnecting draft");
+    const before = await page.locator("#conversation-view").boundingBox();
+    const settings = await page.locator("#workspace-menu-toggle").boundingBox();
+    await page.screenshot({ path: info.outputPath("healthy-navigation.png"), animations: "disabled" });
+    allow = false;
+    transport.close({ code: 1012, reason: "Synthetic restart" });
+    await expect(status).toHaveClass("connection-dot reconnecting");
+    await expect(status).toBeVisible();
+    await expect(status.locator(".connection-light")).toHaveCSS("background-color", width === 320 ? "rgb(250, 204, 21)" : "rgb(202, 138, 4)");
+    await expect(page.locator("#connection-notice")).toHaveCount(0);
+    await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+    expect(await page.locator("#conversation-view").boundingBox()).toEqual(before);
+    expect(await page.locator("#workspace-menu-toggle").boundingBox()).toEqual(settings);
+    await page.screenshot({ path: info.outputPath("reconnecting-navigation.png"), animations: "disabled" });
+    await expect.poll(() => waiting.length).toBeGreaterThan(0);
+    allow = true;
+    for (const socket of waiting) socket.close({ code: 1012, reason: "Recovery allowed" });
+    await expect(status).toHaveClass("connection-dot connected");
+    await expect(status).toBeHidden();
+    await expect(page.locator("#message")).toHaveValue("Keep my reconnecting draft");
+    await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+    expect(await page.locator("#workspace-menu-toggle").boundingBox()).toEqual(settings);
   });
-  await login(page);
-  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
-  await page.locator("#message").fill("Keep my reconnecting draft");
-  const before = await page.locator("#conversation-view").boundingBox();
-  allow = false;
-  transport.close({ code: 1012, reason: "Synthetic restart" });
-  await expect(page.locator("#connection-status")).toHaveClass("connection-dot reconnecting");
-  await expect(page.locator("#connection-status .connection-light")).toHaveCSS("background-color", "rgb(202, 138, 4)");
-  await expect(page.locator("#connection-notice")).toHaveCount(0);
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-  expect(await page.locator("#conversation-view").boundingBox()).toEqual(before);
-  await page.screenshot({ path: info.outputPath("reconnecting-dot-mobile.png"), animations: "disabled" });
-  await expect.poll(() => waiting.length).toBeGreaterThan(0);
-  allow = true;
-  for (const socket of waiting) socket.close({ code: 1012, reason: "Recovery allowed" });
-  await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
-  await expect(page.locator("#message")).toHaveValue("Keep my reconnecting draft");
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
 });
 
 for (const width of [390, 320]) test(`header actions toggle and keep drafts while the list has no extra session buttons at ${width}px`, async ({ page, request }, info) => {

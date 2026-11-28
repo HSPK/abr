@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { chooseMachineStatus, openWorkspaceControls, openMachine } from "./panels.mjs";
+import { chooseMachineStatus, openWorkspaceControls, openMachine, refreshWorkspace } from "./panels.mjs";
 import { TEST_TOKEN, CONTROL_URL, MACHINE, OTHER_MACHINE, PAYMENTS, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 
 const EMPTY_MACHINE = "33333333-3333-4333-8333-333333333333";
@@ -77,7 +77,7 @@ for (const width of [1920, 900, 390, 320]) {
       await expect(row.locator(".machine-name")).toHaveText("build-runner");
       await chooseMachineStatus(page, "offline");
       await expect(page.locator(".machine-row")).toHaveCount(1);
-      await page.locator("#refresh").click();
+      await refreshWorkspace(page);
       await expect(row.locator(".machine-count")).toHaveCount(0);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
@@ -132,7 +132,7 @@ test("old daemons have explicit missing names and machine inventory does not acc
     await route.fulfill({ response, json: data });
   });
   await page.locator("#machines-tab").click();
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await expect(page.locator("#connection-status")).toHaveAttribute("title", /incompatible response/);
   await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
   await expect(page.locator("#message")).toHaveValue("Preserve draft on invalid inventory.");

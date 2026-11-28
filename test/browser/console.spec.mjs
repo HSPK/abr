@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex, openWorkspaceControls } from "./panels.mjs";
+import { openUserIndex, openWorkspaceControls, refreshWorkspace } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -311,7 +311,7 @@ test("a tool completion updates its open dialog without duplicating or expanding
     type: "tool.execution_start",
     data: { toolCallId: "live-call", toolName: "view", arguments: '{"path":"src/server.ts"}', detailsCaptured: true },
   });
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   const tool = page.locator('.tool-call[data-tool-call-id="live-call"]');
   await expect(tool).toHaveAttribute("data-tool-status", "Running");
   await tool.locator(".tool-badge").click();
@@ -555,7 +555,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
   expect(focus.width).toBe(0);
   expect(focus.shadow).toBe("none");
   await control(request, "session", { id: PAYMENTS, patch: { title: "A long session title that must not consume additional heading rows ".repeat(6) } });
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toContainText("A long session title");
   await page.setViewportSize({ width: 390, height: 844 });
   const compact = await inspect();
@@ -713,9 +713,8 @@ test("the connection dot reports actual websocket round-trip latency and theme i
   page.on("websocket", (socket) => sockets.push(socket.url()));
   await login(page);
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
-  await page.locator("#connection-status").hover();
-  await expect(page.locator("#connection-info")).toBeVisible();
-  await expect(page.locator("#connection-info")).toHaveText(/WebSocket latency: \d+ ms/);
+  await expect(page.locator("#connection-status")).toBeHidden();
+  await expect(page.locator("#connection-status")).toHaveAttribute("title", /WebSocket latency: \d+ ms/);
   expect(sockets.some((url) => url.endsWith("/bridge/browser"))).toBeTruthy();
   expect((await page.locator("#theme-toggle").innerText()).trim()).toBe("");
   await page.locator("#theme-toggle").click();

@@ -758,7 +758,7 @@ export function startApplication(): ApplicationActions {
   }, { defer: true }));
   const { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls,
-    renderSessions, renderMachines, setMachineStatus, signIn, signOut, manualRefresh, requestSync,
+    renderSessions, renderMachines, setMachineStatus, signIn, signOut, requestSync,
     setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,

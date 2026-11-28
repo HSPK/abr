@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { refreshWorkspace } from "./panels.mjs";
 
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +35,7 @@ test("projects start collapsed without history reads; expansion survives refresh
   await expect(page.locator(".board-section")).toHaveCount(3);
   await expect(page.locator(".board-section-heading [aria-expanded=true]")).toHaveCount(0);
   await expect(page.locator(".board-panel, .board-lanes")).toHaveCount(0);
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await page.waitForTimeout(150);
   expect(reads).toHaveLength(0);
   expect(subscriptions.at(-1)).toEqual({ type: "subscribe", sessionId: null });
@@ -56,7 +57,7 @@ test("projects start collapsed without history reads; expansion survives refresh
   await expect(docsGroup(page)).toHaveAttribute("aria-expanded", "false");
   const count = reads.length;
   await control(request, "events", { id: DOCS, prefix: "Written while collapsed" });
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await page.waitForTimeout(150);
   expect(reads).toHaveLength(count);
   await docsGroup(page).click();
@@ -82,7 +83,7 @@ test("collapsed projects unsubscribe, ignore reconnect and generation changes, t
   await control(request, "session", { id: DOCS, patch: { generation: "generation-2" } });
   await control(request, "machine", { id: MACHINE, connected: false });
   await control(request, "machine", { id: MACHINE, connected: true });
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await page.waitForTimeout(150);
   expect(reads).toHaveLength(count);
   await docsGroup(page).click();

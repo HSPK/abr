@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { refreshWorkspace } from "./panels.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
@@ -224,7 +225,7 @@ test("mobile panel switches retain the reading anchor and pause hidden history r
   page.on("request", request => { if (/\/(?:bootstrap|sync|events|user-messages|user-overview)(?:\/|$)/.test(new URL(request.url()).pathname)) historyRequests.push(request.url()); });
   await page.locator("#sessions-tab").click();
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/sessions" && response.ok());
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await refreshed;
   await page.locator("#sessions-tab").click();
   expect(historyRequests).toEqual([]);

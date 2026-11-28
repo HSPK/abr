@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects, savedBoardPreferences } from "./fixtures.mjs";
+import { refreshWorkspace } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -122,7 +123,7 @@ test("boards lazily read only visible panels, cap concurrency and stop hidden re
   })).toBe(true);
   await boardAction(page, "Collapse all cards");
   const collapsedReads = reads.length;
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await page.waitForTimeout(150);
   expect(reads.length).toBe(collapsedReads);
   await boardAction(page, "Restore all cards");
@@ -146,7 +147,7 @@ test("native histories recover on retry and reconnect; generation changes discar
   await cardAction(page, docs, "Refresh history");
   await expect(docs.getByRole("log")).toContainText("Documentation build is complete");
   await control(request, "events", { id: DOCS, prefix: "Updated board reply" });
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await expect(docs.getByRole("log")).toContainText("Updated board reply");
   await control(request, "machine", { id: MACHINE, connected: false });
   await expect(docs.locator(".board-panel-meta")).toContainText("Offline");

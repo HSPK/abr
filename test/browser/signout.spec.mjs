@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { openUserIndex, refreshWorkspace } from "./panels.mjs";
 
 async function login(page) {
   await page.goto("/");
@@ -74,7 +74,7 @@ test("reconnecting stays in the dot while a failed sign-out remains explicit", a
   await login(page);
   await page.route("**/api/sessions", route => route.abort("failed"));
   await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
   await page.locator("#machines-tab").click();
   await page.route("**/api/auth/logout", route => route.abort("failed"));

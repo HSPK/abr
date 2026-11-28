@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls, openMachine, chooseSessionFilter } from "./panels.mjs";
+import { openWorkspaceControls, openMachine, chooseSessionFilter, refreshWorkspace } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -174,7 +174,7 @@ test("a removed machine clears stale scope and active-filter indicators", async 
   await page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true }).click();
   await expect(page.locator("#machine-scope")).toBeVisible();
   removeOther = true;
-  await page.locator("#refresh").click();
+  await refreshWorkspace(page);
   await page.keyboard.press("Escape");
   await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#machine-scope")).toBeHidden();
