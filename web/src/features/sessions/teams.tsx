@@ -220,7 +220,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
               checked={Boolean(account.id && state().selectedAccountId === account.id)}
               disabled={!account.id || account.type !== "user" || state().busy || state().accountsLoading}
               onChange={() => { if (account.id) props.controller.selectAccount(account.id); }} />
-            <Icon name={account.type === "user" ? "agents" : "machines"} />
+            <Icon name={account.type === "user" ? "user" : "machines"} />
             <span class="teams-account-name" title={account.name}>{account.name}</span>
             <span class="teams-account-type">{account.type === "user" ? "User" : account.type === "service" ? "Service" : "Unknown"}</span>
             <Show when={account.current}><span class="teams-account-current">Current</span></Show>

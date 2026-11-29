@@ -3,16 +3,15 @@ export type RunningMarkStyle = "dots" | "beacon" | "arc" | "shimmer";
 export interface RunningMarkOption {
   id: RunningMarkStyle;
   label: string;
-  description: string;
 }
 
 export const DEFAULT_RUNNING_MARK_STYLE: RunningMarkStyle = "dots";
 
 export const RUNNING_MARK_OPTIONS: readonly RunningMarkOption[] = [
-  { id: "dots", label: "Fluid dots", description: "Soft staggered pulse wave" },
-  { id: "beacon", label: "Beacon", description: "Calm dot with gentle halo" },
-  { id: "arc", label: "Hairline arc", description: "Minimal thin-stroke orbit" },
-  { id: "shimmer", label: "Shimmer", description: "Micro dot with gliding elapsed glow" },
+  { id: "dots", label: "Fluid dots" },
+  { id: "beacon", label: "Beacon" },
+  { id: "arc", label: "Hairline arc" },
+  { id: "shimmer", label: "Shimmer" },
 ];
 
 const STORAGE_KEY = "abr.running-mark-style.v1";

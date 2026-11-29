@@ -175,9 +175,7 @@
   color: var(--text);
 }
 .running-style-check .ui-icon { width: 13px; height: 13px; stroke-width: 2.2; }
-.running-style-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.running-style-meta strong { font-size: 12.5px; line-height: 1.35; font-weight: 500; color: var(--text); }
-.running-style-meta span { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.running-style-label { font-size: 12.5px; line-height: 1.35; font-weight: 500; color: var(--text); }
 @media (hover: hover) and (pointer: fine) {
   .running-style-option:hover { border-color: color-mix(in srgb, var(--text) 28%, var(--line)); background: color-mix(in srgb, var(--hover) 45%, var(--panel)); }
   .running-style-option[aria-pressed="true"]:hover { background: var(--panel); border-color: color-mix(in srgb, var(--text) 48%, var(--line)); }

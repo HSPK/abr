@@ -42,7 +42,6 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Theme</strong>
-                  <p class="settings-desc">Choose light or dark mode for this browser.</p>
                 </div>
                 <div class="settings-row-control">
                   <Button
@@ -60,7 +59,6 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <div class="settings-row settings-row-stack">
                 <div class="settings-row-copy">
                   <strong>Running indicator</strong>
-                  <p class="settings-desc">Motion style shown while Copilot or a subagent is working.</p>
                 </div>
                 <div class="running-style-grid" role="group" aria-label="Running indicator style">
                   <For each={RUNNING_MARK_OPTIONS}>
@@ -87,10 +85,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                               </span>
                             </Show>
                           </div>
-                          <span class="running-style-meta">
-                            <strong>{option.label}</strong>
-                            <span>{option.description}</span>
-                          </span>
+                          <strong class="running-style-label">{option.label}</strong>
                         </button>
                       );
                     }}
@@ -129,10 +124,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                     <span class="settings-dot" data-state={worker().state} aria-hidden="true" />
                     <span>Background alerts: <strong>{worker().label}</strong></span>
                   </div>
-                  <p class="settings-desc">
-                    Completion watches configured through the CLI can show system alerts and appear in Notifications.
-                    Keep abr open; closing every tab/app stops monitoring. Notifications contain session titles, not replies.
-                  </p>
+                  <p class="settings-desc">Keep abr open for background alerts.</p>
                   <p class="notice danger settings-alert" role="alert" hidden={!pwaView.error}>{pwaView.error}</p>
                 </div>
               </div>
@@ -145,13 +137,9 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Install abr</strong>
-                  <p class="settings-desc">
-                    {pwaView.installed
-                      ? "abr is installed on this device."
-                      : !pwaView.secure
-                        ? "Open abr over HTTPS or localhost to install it."
-                        : "Add abr as an app window. A server connection is required; conversations are not cached offline."}
-                  </p>
+                  <Show when={!pwaView.installed && !pwaView.secure}>
+                    <p class="settings-desc">Requires HTTPS or localhost.</p>
+                  </Show>
                 </div>
                 <div class="settings-row-control">
                   <Button
@@ -199,7 +187,6 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Browser session</strong>
-                  <p class="settings-desc">Revoke this browser&rsquo;s authenticated session cookie.</p>
                 </div>
                 <div class="settings-row-control">
                   <Button id="disconnect" class="button secondary settings-action" disabled={view.auth.busy}>
