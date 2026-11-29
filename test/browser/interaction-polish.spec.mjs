@@ -124,10 +124,17 @@ for (const width of [1440, 844, 390, 320]) {
 
 test("the running mark follows only the live tail and real session activity", async ({ page, request }, info) => {
   await login(page);
-  await expect(page.locator(".event.assistant .running-mark")).toHaveCount(1);
+  const row = page.locator(".running-row");
+  await expect(row).toHaveCount(1);
+  await expect(row.locator(".running-mark")).toHaveCount(1);
+  await expect(row.locator(".running-elapsed")).toHaveText(/^(?:\d+h \d+m )?(?:\d+m )?\d+s$/);
+  await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
+  const initialStartedAt = await row.getAttribute("data-started-at");
   expect(await page.locator(".running-mark > span").first().evaluate(element => element.getAnimations().some(animation => animation.playState === "running"))).toBe(true);
   await control(request, "events", { type: "tool.execution_start", data: { toolCallId: "live-pulse", toolName: "bash" } });
-  await expect(page.locator('[data-tool-call-id="live-pulse"] .running-mark')).toHaveCount(1);
+  await expect(page.locator('[data-tool-call-id="live-pulse"] .running-mark')).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("data-started-at", initialStartedAt);
   await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("running-tool.png") });
   await page.locator("#workspace-menu-toggle").click();
@@ -138,12 +145,13 @@ test("the running mark follows only the live tail and real session activity", as
   await expect(page.locator(".running-mark > span").first()).toHaveCSS("animation-name", "none");
   for (const patch of [{ activity: "idle" }, { activity: "waiting_permission" }, { activity: "running", connected: false }]) {
     await control(request, "session", { id: PAYMENTS, patch });
+    await expect(page.locator(".running-row")).toHaveCount(0);
     await expect(page.locator(".running-mark")).toHaveCount(0);
   }
   await control(request, "session", { id: PAYMENTS, patch: { activity: "running", connected: true } });
-  await expect(page.locator(".running-mark")).toHaveCount(1);
+  await expect(page.locator(".running-row")).toHaveCount(1);
   await page.locator("#machines-tab").click();
-  await expect(page.locator(".running-mark")).toHaveCount(0);
+  await expect(page.locator(".running-row")).toHaveCount(0);
 });
 
 test("sidebar resize hover stays inside the panel corner curves", async ({ page }, info) => {

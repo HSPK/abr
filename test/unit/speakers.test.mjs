@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { projectTimeline, presentTimeline, messageSpeaker, currentModelName } from "../../web/src/domain/model.ts";
+import {
+  projectTimeline,
+  presentTimeline,
+  messageSpeaker,
+  currentModelName,
+  resolveModelProvider,
+  resolveModelDisplayName,
+  activeTurnStartedAt,
+} from "../../web/src/domain/model.ts";
+import { formatElapsedHMS } from "../../web/src/shared/format.ts";
 
 const entry = (sequence, type, data) => ({
   sequence, event: { id: `event-${sequence}`, sessionId: "s", generation: "g", timestamp: new Date(sequence * 1000).toISOString(), type, data },
@@ -17,7 +26,9 @@ test("tool-first assistant turns have one sender header before their capsules", 
   assert.deepEqual(rows.map((row) => row.speakerHeader ? "header" : row.tool ? "tool" : row.event.type), ["user.message", "header", "tool", "assistant.message"]);
   assert.equal(rows[0].speaker.name, "Alice");
   assert.equal(rows[0].speaker.avatar, "/api/sessions/s/avatar?login=alice");
-  assert.equal(rows[1].speaker.name, "Copilot");
+  assert.equal(rows[1].speaker.name, "model-a");
+  assert.equal(rows[1].speaker.model, "model-a");
+  assert.equal(rows[1].speaker.provider, "copilot");
   assert.equal(rows[3].showAssistantHeader, false);
 });
 
@@ -43,17 +54,23 @@ test("pending full messages share their sender timestamp row without adding rows
   assert.ok(failed.every(row => !row.messageLoading));
 });
 
-test("model changes and missing historical models do not label or split sender groups", () => {
+test("model changes split sender groups and label speakers while missing historical models fall back to Copilot", () => {
   const rows = presentTimeline(projectTimeline([
     entry(1, "tool.execution_start", { toolCallId: "call", toolName: "view", model: "old-model" }),
     entry(2, "assistant.message", { content: "New model reply.", model: "new-model" }),
   ]), { model: "new-model", modelName: "New model" });
-  assert.equal(rows[0].speaker.name, "Copilot");
-  assert.equal(rows[2].showAssistantHeader, false);
+  assert.deepEqual(rows.map((row) => row.speakerHeader ? "header" : row.tool ? "tool" : row.event.type), ["header", "tool", "assistant.message"]);
+  assert.equal(rows[0].speaker.name, "old-model");
+  assert.equal(rows[0].speaker.model, "old-model");
+  assert.equal(rows[2].showAssistantHeader, true);
+  assert.equal(rows[2].speaker.name, "New model");
+  assert.equal(rows[2].speaker.model, "new-model");
   assert.equal(rows[1].event.data.model, "old-model");
   assert.equal(rows[2].event.data.model, "new-model");
   const missing = messageSpeaker(entry(3, "assistant.message", { content: "Old uncaptured reply" }), { model: "current-model" });
   assert.equal(missing.name, "Copilot");
+  assert.equal(missing.provider, "copilot");
+  assert.equal(missing.model, undefined);
 });
 
 test("hidden agent instructions still provide identity for tools and replies", () => {
@@ -129,4 +146,74 @@ test("recorded user identity wins and non-public GitHub hosts do not produce ava
   const speaker = messageSpeaker(item, { id: "s", user: { login: "current", host: "github.com" } });
   assert.equal(speaker.name, "Historical user");
   assert.equal(speaker.avatar, undefined);
+});
+
+test("resolveModelProvider identifies known providers with model ID priority and copilot fallback", () => {
+  assert.equal(resolveModelProvider("gpt-5.3-codex"), "openai");
+  assert.equal(resolveModelProvider("gpt-fixture"), "openai");
+  assert.equal(resolveModelProvider("o3-mini"), "openai");
+  assert.equal(resolveModelProvider("o4"), "openai");
+  assert.equal(resolveModelProvider("openai/chatgpt-4o"), "openai");
+  assert.equal(resolveModelProvider("gemini-4-neon"), "gemini");
+  assert.equal(resolveModelProvider("google/gemini-2.5-pro"), "gemini");
+  assert.equal(resolveModelProvider("claude-sonnet-4"), "claude");
+  assert.equal(resolveModelProvider("anthropic-sonnet"), "claude");
+  assert.equal(resolveModelProvider("grok-4.6"), "grok");
+  assert.equal(resolveModelProvider("xai-beta"), "grok");
+  assert.equal(resolveModelProvider("custom-id", "Claude Opus"), "claude");
+  assert.equal(resolveModelProvider("gemini-4-neon", "OpenAI Wrapper"), "gemini");
+  assert.equal(resolveModelProvider("unknown-model"), "copilot");
+  assert.equal(resolveModelProvider(undefined, undefined), "copilot");
+  const speaker = messageSpeaker(entry(1, "assistant.message", { content: "Hi", model: "claude-sonnet-4" }), {
+    models: [{ id: "claude-sonnet-4", name: "Claude Sonnet 4" }],
+  });
+  assert.equal(speaker.name, "Claude Sonnet 4");
+  assert.equal(speaker.provider, "claude");
+});
+
+test("resolveModelDisplayName resolves explicit names, catalog matches, and raw IDs", () => {
+  const catalog = [{ id: "gpt-5.3-codex", name: "GPT-5.3 Codex" }, { id: "blank", name: "   " }];
+  assert.equal(resolveModelDisplayName("gpt-5.3-codex", "Custom Name", catalog), "Custom Name");
+  assert.equal(resolveModelDisplayName("gpt-5.3-codex", undefined, catalog), "GPT-5.3 Codex");
+  assert.equal(resolveModelDisplayName("blank", undefined, catalog), "blank");
+  assert.equal(resolveModelDisplayName("unlisted-model", undefined, catalog), "unlisted-model");
+  assert.equal(resolveModelDisplayName("  ", "  ", catalog), undefined);
+});
+
+test("formatElapsedHMS formats elapsed milliseconds as compact human durations", () => {
+  assert.equal(formatElapsedHMS(0), "0s");
+  assert.equal(formatElapsedHMS(999), "0s");
+  assert.equal(formatElapsedHMS(32_000), "32s");
+  assert.equal(formatElapsedHMS(65_000), "1m 5s");
+  assert.equal(formatElapsedHMS((2 * 3600 + 15 * 60 + 30) * 1000), "2h 15m 30s");
+  assert.equal(formatElapsedHMS((3 * 3600 + 32 * 60 + 32) * 1000), "3h 32m 32s");
+  assert.equal(formatElapsedHMS(100 * 3600 * 1000), "100h 0m 0s");
+  assert.equal(formatElapsedHMS(-1), "");
+  assert.equal(formatElapsedHMS(Number.NaN), "");
+  assert.equal(formatElapsedHMS(Number.POSITIVE_INFINITY), "");
+  assert.equal(formatElapsedHMS(undefined), "");
+});
+
+test("activeTurnStartedAt tracks stable root turn start across tools, subagents, and window boundaries", () => {
+  assert.equal(activeTurnStartedAt([]), undefined);
+  const runningTurn = [
+    entry(1, "user.message", { content: "First turn" }),
+    entry(2, "assistant.message", { content: "Done first" }),
+    entry(3, "session.idle", {}),
+    entry(10, "user.message", { content: "Second turn" }),
+    entry(11, "session.title_changed", { title: "Renamed" }),
+    entry(12, "tool.execution_start", { toolCallId: "t1", toolName: "bash" }),
+    entry(13, "subagent.started", { agentId: "child", toolCallId: "t1" }),
+    entry(14, "assistant.message", { agentId: "child", content: "Child progress" }),
+    entry(15, "session.idle", { agentId: "child" }),
+    entry(16, "assistant.message", { content: "Root progress" }),
+  ];
+  assert.equal(activeTurnStartedAt(runningTurn), new Date(10_000).toISOString());
+  assert.equal(activeTurnStartedAt([...runningTurn, entry(17, "session.idle", {}), entry(18, "session.model_change", { model: "gpt-5" })]), undefined);
+  const truncatedWindow = [
+    entry(5, "session.idle", {}),
+    entry(12, "tool.execution_start", { toolCallId: "t1", toolName: "view" }),
+    entry(15, "assistant.message", { content: "Still going" }),
+  ];
+  assert.equal(activeTurnStartedAt(truncatedWindow), new Date(12_000).toISOString());
 });

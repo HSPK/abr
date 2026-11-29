@@ -108,6 +108,51 @@ test("explicit navigation accounts for the leading space of a short bottom-align
   expect(Math.abs(result.restored - result.initial)).toBeLessThan(1);
 });
 
+test("bottom-origin fractional heights do not ratchet bottom slack or break following on horizontal gestures", async ({ page }) => {
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const { VirtualList } = await import("/test-harness.js");
+    const viewport = document.createElement("div");
+    viewport.style.cssText = "position:fixed;width:300px;height:240px;overflow:auto;overflow-anchor:none";
+    document.body.append(viewport);
+    const list = new VirtualList({ viewport, origin: "end", endPadding: 24, estimate: () => 40, render: item => {
+      const row = document.createElement("div");
+      row.style.height = "40.3px";
+      row.textContent = item.key;
+      return row;
+    } });
+    const items = Array.from({ length: 30 }, (_, sequence) => ({ sequence, key: `row-${sequence}`, revision: "1" }));
+    list.setItems(items, { follow: true });
+    // Horizontal wheel with slight vertical drift must not disable following or grow bottom spacer.
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaX: 40, deltaY: -4 }));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const followingAfterWheel = list.following;
+    const spacerInitial = parseFloat(list.bottom.style.height);
+    // Even if following is false at scrollTop=0 with fractional totalHeight, repeated draws must not ratchet bottom spacer.
+    list.following = false;
+    for (let i = 0; i < 15; i++) {
+      list.draw(list.scrollTop, 0, false, undefined, "keep");
+      list.refreshLayout();
+    }
+    const spacerAfterDraws = parseFloat(list.bottom.style.height);
+    // Intentional navigation slack near the end stays preserved and does not ratchet on repeated draws.
+    list.scrollToSequence(29);
+    const spacerAfterJump = parseFloat(list.bottom.style.height);
+    for (let i = 0; i < 10; i++) {
+      list.draw(list.scrollTop, 0, false, undefined, "keep");
+      list.refreshLayout();
+    }
+    const spacerAfterJumpDraws = parseFloat(list.bottom.style.height);
+    list.clear();
+    viewport.remove();
+    return { followingAfterWheel, spacerInitial, spacerAfterDraws, spacerAfterJump, spacerAfterJumpDraws };
+  });
+  expect(result.followingAfterWheel).toBe(true);
+  expect(result.spacerAfterDraws).toBe(result.spacerInitial);
+  expect(result.spacerAfterJump).toBeGreaterThan(100);
+  expect(result.spacerAfterJumpDraws).toBe(result.spacerAfterJump);
+});
+
 for (const width of [1440, 390]) test(`initial loading and an aged session restore start at the bottom at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await control(request, "reset", { smoothHistory: 60, longMessages: true });

@@ -67,6 +67,13 @@ for (const width of [1440, 390]) test(`context menus omit notification controls 
       bubbles: true, cancelable: true,
     })))).toBe(false);
   }
+  for (const selector of [".conversation-heading", "#session-panel .sidebar-toolbar"]) {
+    const target = page.locator(selector);
+    if (await target.isVisible()) {
+      await target.click({ button: "right", position: { x: 4, y: 4 } });
+      await expect(actions).toHaveCount(0);
+    }
+  }
   await page.locator("#boards-tab").focus();
   await page.keyboard.press("Shift+F10");
   await expect(actions).toHaveCount(0);

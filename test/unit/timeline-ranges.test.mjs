@@ -111,3 +111,26 @@ test("a missing virtual anchor cannot reuse an offset beyond a replacement windo
   assert.equal(VirtualList.prototype.offset.call(list, { key: "kept", offset: 24000 }, false), 300,
     "A shortened native message cannot retain an offset beyond its measured row");
 });
+
+test("bottom-origin spacer updates ignore subpixel scrollHeight overshoot without losing explicit slack", () => {
+  const list = Object.assign(Object.create(VirtualList.prototype), {
+    origin: "end", following: false, startSlack: 0, endSlack: 0, endPadding: 24, layoutHeight: 706,
+    items: [{}], viewport: { clientHeight: 706 }, prefix: [0, 7439.814375],
+    top: { style: { height: "" } }, bottom: { style: { height: "" } },
+  });
+  const maximum = list.totalHeight - list.layoutHeight;
+  // Subpixel scrollHeight rounding (ceil -> +0.185625px) must not inflate bottom spacer.
+  for (let i = 0; i < 5; i++) {
+    list.endSlack = VirtualList.prototype.updateSpacers.call(list, 0, 1, Math.ceil(maximum), "keep");
+    assert.equal(list.bottom.style.height, "24px");
+    list.endSlack = VirtualList.prototype.updateSpacers.call(list, 0, 1, Math.ceil(maximum), "layout");
+    assert.equal(list.bottom.style.height, "24px");
+  }
+  // Explicit navigation slack is applied and remains stable under subpixel overshoot, then shrinks as user scrolls up.
+  list.endSlack = VirtualList.prototype.updateSpacers.call(list, 0, 1, maximum + 200, "explicit");
+  assert.equal(list.bottom.style.height, "224px");
+  list.endSlack = VirtualList.prototype.updateSpacers.call(list, 0, 1, maximum + 201.2, "keep");
+  assert.equal(list.bottom.style.height, "224px");
+  list.endSlack = VirtualList.prototype.updateSpacers.call(list, 0, 1, maximum + 80, "keep");
+  assert.equal(list.bottom.style.height, "104px");
+});

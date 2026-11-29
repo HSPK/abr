@@ -24,11 +24,11 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1200 });
     await start(page, request);
     await expect(page.locator(".event.user .event-label")).toHaveText(["Fixture User", "Fixture User"]);
-    await expect(page.locator(".speaker-row .event-label")).toHaveText("Copilot");
+    await expect(page.locator(".speaker-row .event-label")).toHaveText("Fixture model");
     await expect(page.locator(".event.assistant .event-header")).toHaveCount(1);
-    await expect(page.locator(".event.assistant .event-label")).toHaveText("Copilot");
+    await expect(page.locator(".event.assistant .event-label")).toHaveText("Fixture model");
     await expect(page.locator("#composer-model")).toHaveText("Fixture model");
-    await expect(page.locator(".copilot-avatar-icon")).toHaveCount(2);
+    await expect(page.locator('.copilot-avatar-icon[data-model-provider="openai"]')).toHaveCount(2);
     await expect(page.locator(".message-avatar img")).toHaveCount(0);
     const geometry = await page.locator("#events").evaluate((viewport) => {
       const user = viewport.querySelector(".event.user"), header = viewport.querySelector(".speaker-row");
@@ -303,9 +303,13 @@ for (const width of [1440, 390]) {
     await page.route("**/api/sessions", async (route) => {
       const response = await route.fetch();
       const data = await response.json();
-      const session = data.sessions.find((item) => item.id === DOCS);
-      delete session.model;
-      delete session.modelName;
+      if (Array.isArray(data?.sessions)) {
+        const session = data.sessions.find((item) => item.id === DOCS);
+        if (session) {
+          delete session.model;
+          delete session.modelName;
+        }
+      }
       await route.fulfill({ response, json: data });
     });
     await start(page, request);
@@ -326,7 +330,7 @@ for (const width of [1440, 390]) {
     expect(update.ok()).toBe(true);
     await expect(model).toHaveText(longName);
     await expect(page.locator("#events")).not.toContainText(longName);
-    await expect(page.locator(".speaker-row .event-label")).toHaveText("Copilot");
+    await expect(page.locator(".speaker-row .event-label")).toHaveText("Fixture model");
     expect(await geometry()).toEqual(before);
     expect(await page.evaluate(() => window.__senderHeader === document.querySelector(".speaker-row"))).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -352,3 +356,21 @@ for (const width of [1440, 390]) {
     await expect(model).toHaveText("Model");
   });
 }
+
+test("assistant speaker headers display provider brand icons, readable model names, and split on model switch", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await start(page, request);
+  await request.post(`${CONTROL_URL}/events`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    data: { type: "assistant.message", data: { content: "Gemini analysis reply", model: "gemini-2.5-pro", modelName: "Gemini 2.5 Pro", phase: "final" } },
+  });
+  await request.post(`${CONTROL_URL}/events`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    data: { type: "assistant.message", data: { content: "Claude summary reply", model: "claude-sonnet-4.5", modelName: "Claude Sonnet 4.5", phase: "final" } },
+  });
+  await expect(page.locator(".event.assistant .event-label")).toHaveText(["Fixture model", "Gemini 2.5 Pro", "Claude Sonnet 4.5"]);
+  await expect(page.locator('.event.assistant .copilot-avatar-icon[data-model-provider="openai"]')).toHaveCount(1);
+  await expect(page.locator('.event.assistant .copilot-avatar-icon[data-model-provider="gemini"]')).toHaveCount(1);
+  await expect(page.locator('.event.assistant .copilot-avatar-icon[data-model-provider="claude"]')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath("model-brand-headers.png"), animations: "disabled" });
+});

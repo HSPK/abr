@@ -307,9 +307,11 @@ for (const width of [1440, 390]) test(`accepted idle prompts stay visible until 
     await control(request, "events", { type: "user.message", data: { content: text, messageId: `native-${command.id}` } });
     await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
-    await expect(page.locator(".running-mark")).toHaveCount(0);
+    await expect(page.locator(".running-row .running-mark")).toHaveCount(1);
+    await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
     await control(request, "events", { type: "assistant.message", data: { content: "This is the new reply.", phase: "commentary" } });
-    await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(1);
+    await expect(page.locator(".running-row .running-mark")).toHaveCount(1);
+    await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(0);
     await expect(page.locator(".event.assistant").filter({ hasText: "Retry strategy" }).locator(".running-mark")).toHaveCount(0);
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
     expect(await page.evaluate(() => window.__sentCounts.every(count => count === 1))).toBe(true);

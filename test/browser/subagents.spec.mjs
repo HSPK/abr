@@ -15,118 +15,151 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { subagents: true }); });
 
-test("subagents use name-only capsules with metadata and state independent of the launch tool", async ({ page, request }, info) => {
+const ELAPSED_RE = /^(?:\d+h \d+m )?(?:\d+m )?\d+s$/;
+
+test("subagents render borderless single-line rows, open directly to prompt + conversation history, and show details in a header popover", async ({ page, request }, info) => {
   const detailRequests = [];
   page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
   await login(page);
   const task = page.locator(".subagent-task");
-  const badge = task.locator(".tool-badge");
+  const row = task.locator(".subagent-row-button");
   await expect(task).toHaveCount(1);
-  await expect(task).toHaveClass(/tool-call/);
-  await expect(task).toHaveText("API reviewer");
   await expect(task).toHaveAttribute("data-agent-status", "Working");
+  await expect(task).toHaveAttribute("data-progress", "running");
   expect(await task.getAttribute("data-tool-call-id")).toBeNull();
-  await expect(task.locator(".badge, .subagent-context, .agent-label")).toHaveCount(0);
-  await expect(badge.locator("strong.tool-name")).toHaveText("API reviewer");
-  await expect(badge).toHaveAttribute("aria-haspopup", "dialog");
-  await expect(badge).toHaveAttribute("aria-expanded", "false");
-  const childMessage = page.locator('.event[data-speaker="subagent"]');
-  await expect(childMessage.locator(".event-label")).toHaveCount(0);
-  await expect(page.locator('.speaker-row[data-agent-id="review-worker"] .event-label')).toHaveText("API reviewer");
-  await expect(page.locator(".event.agent-message")).toHaveCount(0);
-  await expect(page.locator('.speaker-row[data-agent-id="review-worker"] .agent-label')).toHaveCount(0);
-  expect(await page.locator('.speaker-row[data-agent-id="review-worker"]').evaluate((row) => {
-    const center = (selector) => { const rect = row.querySelector(selector).getBoundingClientRect(); return rect.top + rect.height / 2; };
-    return [center(".event-label") - center(".message-avatar"), center("time") - center(".message-avatar")];
-  })).toEqual([0, 0]);
+  await expect(row.locator(".subagent-icon")).toHaveCount(1);
+  await expect(row.locator(".subagent-name")).toHaveText("API reviewer");
+  await expect(row.locator(".subagent-progress")).toHaveText("Checking query behavior.");
+  await expect(row.locator(".subagent-elapsed")).toHaveText(ELAPSED_RE);
+  expect(await row.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");
+  expect(await row.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).fontFamily)).toBe(
+    await page.evaluate(() => getComputedStyle(document.body).fontFamily),
+  );
+  // Child events and subagent prompts stay collapsed out of the main conversation stream.
+  await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
+  await expect(page.locator('.speaker-row[data-agent-id="review-worker"]')).toHaveCount(0);
+  await expect(page.locator('.tool-call[data-tool-call-id="child-view"]')).toHaveCount(0);
   await expect(page.locator(".event.user")).toHaveCount(1);
   await expect(page.locator("#events")).not.toContainText("Inspect the database adapter.");
   await expect(page.locator("#events")).not.toContainText("Agent input");
-  await expect(page.locator('.tool-call[data-tool-call-id="child-view"] .tool-badge')).toHaveText("view");
-  await expect(page.locator(".tool-agent-mark")).toHaveCount(0);
-  await expect(page.locator("#events .tool-badge")).toHaveText(["task", "API reviewer", "view"]);
+  await expect(page.locator("#events .tool-badge")).toHaveText(["task"]);
   const rootTool = page.locator('.tool-call[data-tool-call-id="launch-review"]');
   await expect(rootTool).toHaveCount(1);
   await expect(rootTool).toHaveAttribute("data-tool-status", "Completed");
-  await expect(task).toHaveAttribute("data-tool-color", await rootTool.getAttribute("data-tool-color"));
-  await page.evaluate(async () => { await document.fonts.ready; });
-  await expect.poll(async () => {
-    const launch = await rootTool.locator(".tool-badge").boundingBox();
-    const agent = await badge.boundingBox();
-    return Math.abs(launch.y - agent.y) < 1 && agent.x >= launch.x + launch.width;
-  }).toBe(true);
-  await badge.hover();
+  await row.hover();
   await expect(page.locator("#tool-preview")).toHaveCount(0);
   expect(detailRequests).toHaveLength(0);
-  const before = await page.locator("#events").evaluate((element) => ({ height: element.scrollHeight, top: element.scrollTop }));
-  await badge.evaluate((element) => { element.dataset.preserved = "true"; });
-  await badge.click();
-  await expect(badge).toHaveAttribute("aria-expanded", "true");
-  await expect(rootTool.locator(".tool-badge")).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator("#tool-preview")).toBeHidden();
-  await expect(page.locator("#tool-dialog")).toHaveAttribute("data-agent-id", "review-worker");
-  await expect(page.locator("#tool-dialog-title")).toHaveText("API reviewer");
-  await expect(page.locator("#tool-dialog .agent-details")).toContainText("Review data access and API behavior");
-  await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Working");
-  await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Completed");
+
+  // Clicking the subagent row opens the Agents panel directly to its conversation history (no inline tag chips or description).
+  await row.evaluate((element) => { element.dataset.preserved = "true"; });
+  await row.click();
+  const panel = page.locator("#session-tools-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAccessibleName("Agents");
+  await expect(panel.locator(".subagent-detail-title h3")).toHaveText("API reviewer");
+  await expect(panel.locator(".subagent-detail-elapsed")).toHaveText(ELAPSED_RE);
+  await expect(panel.locator(".subagent-detail-meta")).toHaveCount(0);
+  await expect(panel.locator(".subagent-detail-chips")).toHaveCount(0);
+  await expect(panel.locator(".subagent-detail-desc")).toHaveCount(0);
+  const subagentStream = panel.locator(".subagent-events");
+  await expect(subagentStream.locator(".event.user .event-label")).toHaveText(["Prompt"]);
+  await expect(subagentStream.locator(".event.user")).toContainText("Inspect the database adapter.");
+  await expect(subagentStream.locator(".speaker-row .event-label")).toHaveText(["fixture-worker"]);
+  await expect(subagentStream.locator(".tool-call .tool-name")).toHaveText(["view"]);
+  await expect(subagentStream.locator(".event.assistant .markdown")).toContainText("Checking query behavior.");
+  await expect(subagentStream.locator(".running-row")).toHaveCount(1);
+  expect(detailRequests).toHaveLength(0);
+  await page.screenshot({ path: info.outputPath("subagent-panel-desktop.png"), animations: "disabled" });
+
+  // Details button in the header opens a popup with status, description, metadata, and "View launch call".
+  await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
+  const popover = page.locator(".subagent-details-popover");
+  await expect(popover).toBeVisible();
+  await expect(popover.locator(".subagent-meta-status")).toHaveText("Working");
+  await expect(popover.locator(".subagent-detail-desc")).toContainText("Review data access and API behavior");
+  await page.screenshot({ path: info.outputPath("subagent-details-popover.png"), animations: "disabled" });
+  await popover.locator(".subagent-launch-button").click();
+  await expect(page.locator("#tool-dialog")).toBeVisible();
   expect(detailRequests).toHaveLength(0);
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Background agent launched");
   expect(detailRequests).toHaveLength(1);
-  expect(await page.locator("#events").evaluate((element) => ({ height: element.scrollHeight, top: element.scrollTop }))).toEqual(before);
-  await page.screenshot({ path: info.outputPath("subagent-task-dialog.png") });
-  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.locator("#tool-dialog-close").click();
+  await expect(page.locator("#tool-dialog")).toBeHidden();
+
+  // Clicking a child tool inside the Agents panel also opens #tool-dialog on demand.
+  await subagentStream.locator(".tool-call .tool-badge").first().click();
+  await expect(page.locator("#tool-dialog")).toBeVisible();
+  await expect(page.locator("#tool-dialog-title")).toHaveText("view");
+  await page.locator("#tool-dialog-close").click();
+
+  // Live subagent completion updates both the timeline row and the open detail view.
   await control(request, "events", { type: "subagent.completed", data: {
     agentId: "review-worker", toolCallId: "launch-review", agentName: "general-purpose", agentDisplayName: "API reviewer", durationMs: 1234,
   } });
-  await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Completed");
-  await expect(task).toHaveText("API reviewer");
-  await expect(badge).toHaveAttribute("data-preserved", "true");
-  await expect(badge).toHaveAttribute("aria-expanded", "true");
-  await expect(rootTool.locator(".tool-badge")).toHaveAttribute("aria-expanded", "false");
-  expect(detailRequests).toHaveLength(1);
-  await page.locator("#tool-dialog-close").click();
-  await expect(badge).toBeFocused();
-  await expect(badge).toHaveAttribute("aria-expanded", "false");
-  await expect(task).toHaveCount(1);
   await expect(task).toHaveAttribute("data-agent-status", "Completed");
-  await badge.hover();
-  await expect(page.locator("#tool-preview")).toHaveCount(0);
-  expect(detailRequests).toHaveLength(1);
-  await badge.press("Enter");
-  await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Completed");
-  expect(detailRequests).toHaveLength(1);
+  await expect(task).toHaveAttribute("data-progress", "completed");
+  await expect(row.locator(".subagent-elapsed")).toHaveText("1s");
+  await expect(row).toHaveAttribute("data-preserved", "true");
+  await expect(panel.locator(".subagent-detail-elapsed")).toHaveText("1s");
+  await expect(subagentStream.locator(".running-row")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
+  await expect(page.locator(".subagent-details-popover .subagent-meta-status")).toHaveText("Completed");
   await page.keyboard.press("Escape");
-  await expect(badge).toBeFocused();
-  await page.locator("#sessions-tab").hover();
-  await page.screenshot({ path: info.outputPath("named-subagent-timeline.png") });
+
+  // Back button navigates to the Agents list; Escape closes the panel.
+  await page.getByRole("button", { name: "Back to all agents", exact: true }).click();
+  await expect(panel.locator(".agent-list-row").filter({ hasText: "API reviewer" })).toHaveCount(1);
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#theme-toggle").click();
+  await page.keyboard.press("Escape");
+  await panel.locator(".agent-list-row").filter({ hasText: "API reviewer" }).click();
+  await expect(panel.locator(".subagent-detail")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("subagent-panel-dark.png"), animations: "disabled" });
 });
 
 for (const width of [1440, 390]) {
-  test(`subagent names identify tools and responses without internal instructions at ${width}px`, async ({ page, request }, info) => {
-    await page.setViewportSize({ width, height: 1200 });
+  test(`subagent child activity updates live progress and stays inside the Agents panel at ${width}px`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width, height: 900 });
     await login(page);
-    await control(request, "events", { type: "assistant.message", prefix: "Final child reply", data: {
+    await control(request, "events", { type: "tool.execution_start", data: {
+      agentId: "review-worker", toolCallId: "child-grep", toolName: "grep",
+    } });
+    const row = page.locator('.subagent-task[data-agent-id="review-worker"] .subagent-row-button');
+    await expect(row.locator(".subagent-progress")).toHaveText("grep");
+    await control(request, "events", { type: "tool.execution_complete", data: {
+      agentId: "review-worker", toolCallId: "child-grep", success: true,
+    } });
+    await control(request, "events", { type: "tool.execution_start", data: {
+      agentId: "review-worker", toolCallId: "child-glob", toolName: "glob",
+    } });
+    await control(request, "events", { type: "tool.execution_complete", data: {
+      agentId: "review-worker", toolCallId: "child-glob", success: true,
+    } });
+    await control(request, "events", { type: "assistant.message", prefix: "**Final child reply** with `inline_code`", data: {
       agentId: "review-worker", agentName: "general-purpose", agentDisplayName: "API reviewer", phase: "final",
     } });
-    await expect(page.locator('.event[data-speaker="subagent"] .event-label')).toHaveText("API reviewer");
-    await expect(page.locator(".event.agent-message")).toHaveCount(0);
-    await expect(page.locator('.speaker-row[data-agent-id="review-worker"] .event-label')).toHaveText("API reviewer");
-    await expect(page.locator("#events .agent-label")).toHaveCount(0);
-    await page.evaluate(async () => { await document.fonts.ready; });
-    const headings = await page.locator("#events .event-header").evaluateAll((headers) => headers.map((header) => {
-      const name = header.querySelector(".event-label"), time = header.querySelector("time");
-      const avatar = header.parentElement.querySelector(".message-avatar");
-      const center = (element) => { const rect = element.getBoundingClientRect(); return rect.top + rect.height / 2; };
-      return { sameLine: name.parentElement === time.parentElement, adjacent: name.nextElementSibling === time,
-        nameOffset: center(name) - center(avatar), timeOffset: center(time) - center(avatar) };
-    }));
-    expect(headings.length).toBeGreaterThan(3);
-    expect(headings.every((heading) => heading.sameLine && heading.adjacent && heading.nameOffset === 0 && heading.timeOffset === 0)).toBe(true);
+    await expect(row.locator(".subagent-progress")).toContainText("**Final child reply**");
+    await expect(page.locator("#events .event.assistant").filter({ hasText: "Final child reply" })).toHaveCount(0);
+    await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.mouse.move(0, 0);
-    await expect(page.locator("#tool-preview")).toBeHidden();
-    await page.screenshot({ path: info.outputPath("consistent-subagent-headings.png") });
+    await row.click();
+    const panel = page.locator("#session-tools-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".subagent-detail-title h3")).toHaveText("API reviewer");
+    const stream = panel.locator(".subagent-events");
+    await expect(stream.locator(".event.assistant .markdown strong").last()).toHaveText("Final child reply");
+    await expect(stream.locator(".event.assistant .markdown code").last()).toHaveText("inline_code");
+    await expect(stream.locator(".tool-call .tool-name")).toHaveText(["view", "grep", "glob"]);
+    // Consecutive tool calls pack inline horizontally just like the main conversation.
+    const packedInline = await stream.locator(".virtual-inline .tool-call").evaluateAll((elements) => {
+      const grep = elements.find((el) => el.dataset.toolCallId === "child-grep")?.getBoundingClientRect();
+      const glob = elements.find((el) => el.dataset.toolCallId === "child-glob")?.getBoundingClientRect();
+      return Boolean(grep && glob && Math.abs(grep.top - glob.top) <= 2 && glob.left > grep.left);
+    });
+    expect(packedInline).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`subagent-detail-${width}.png`), animations: "disabled" });
   });
 }
 
@@ -166,23 +199,30 @@ for (const launch of ["unknown", "ambiguous"]) {
     } });
     await login(page);
     const task = page.locator('.subagent-task[data-agent-id="unmapped-worker"]');
-    const badge = task.locator(".tool-badge");
-    await expect(task).toHaveText("Independent reviewer");
-    await badge.hover();
+    const row = task.locator(".subagent-row-button");
+    await expect(row.locator(".subagent-name")).toHaveText("Independent reviewer");
+    await expect(row.locator(".subagent-progress")).toHaveText("Standalone observed subagent");
+    await row.hover();
     await expect(page.locator("#tool-preview")).toHaveCount(0);
-    await badge.click();
-    await expect(page.locator("#tool-dialog")).toHaveAttribute("data-agent-id", "unmapped-worker");
-    await expect(page.locator("#tool-dialog-title")).toHaveText("Independent reviewer");
-    await expect(page.locator("#tool-dialog .agent-details")).toContainText("Standalone observed subagent");
-    await expect(page.locator("#tool-dialog .agent-invocation-note")).toContainText("could not be matched");
-    await expect(page.locator("#tool-dialog .tool-body")).toHaveCount(0);
+    await row.click();
+    const panel = page.locator("#session-tools-panel");
+    await expect(panel.locator(".subagent-detail-title h3")).toHaveText("Independent reviewer");
+    await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
+    const popover = page.locator(".subagent-details-popover");
+    await expect(popover.locator(".subagent-detail-desc")).toContainText("Standalone observed subagent");
+    await expect(popover.locator(".subagent-launch-button")).toHaveCount(0);
     expect(detailRequests).toHaveLength(0);
     await page.keyboard.press("Escape");
-    await expect(badge).toBeFocused();
+    await expect(popover).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(panel.locator(".agent-list-row").filter({ hasText: "Independent reviewer" })).toHaveCount(1);
+    await expect(panel.locator(".agent-list-row").filter({ hasText: "API reviewer" })).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
   });
 }
 
-test("a reused capsule opens its latest metadata and newly associated launch", async ({ page, request }) => {
+test("a reused subagent row updates its metadata and newly associated launch without XSS", async ({ page, request }) => {
   const detailRequests = [];
   page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
   await control(request, "events", { type: "subagent.started", data: {
@@ -190,11 +230,12 @@ test("a reused capsule opens its latest metadata and newly associated launch", a
   } });
   await login(page);
   const task = page.locator('.subagent-task[data-agent-id="late-worker"]');
-  const badge = task.locator(".tool-badge");
-  await badge.evaluate((element) => { element.dataset.preserved = "true"; });
-  await badge.click();
-  await expect(page.locator("#tool-dialog .agent-invocation-note")).toBeVisible();
-  await page.keyboard.press("Escape");
+  const row = task.locator(".subagent-row-button");
+  await row.evaluate((element) => { element.dataset.preserved = "true"; });
+  await row.click();
+  const panel = page.locator("#session-tools-panel");
+  await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
+  await expect(page.locator(".subagent-details-popover .subagent-launch-button")).toHaveCount(0);
   await control(request, "events", { type: "tool.execution_start", data: {
     toolCallId: "late-launch", toolName: "task", arguments: "Launch the late reviewer", detailsCaptured: true,
   } });
@@ -204,77 +245,132 @@ test("a reused capsule opens its latest metadata and newly associated launch", a
   await control(request, "events", { type: "subagent.selected", data: {
     agentId: "late-worker", agentDisplayName: "Database <reviewer>", agentDescription: "Review <b>query safety</b>",
   } });
-  await expect(badge).toHaveText("Database <reviewer>");
-  await expect(badge).toHaveAttribute("data-preserved", "true");
-  await expect(badge.locator("reviewer")).toHaveCount(0);
+  await expect(row.locator(".subagent-name")).toHaveText("Database <reviewer>");
+  await expect(row).toHaveAttribute("data-preserved", "true");
+  await expect(row.locator("reviewer")).toHaveCount(0);
   expect(detailRequests).toHaveLength(0);
-  await badge.click();
-  await expect(page.locator("#tool-dialog-title")).toHaveText("Database <reviewer>");
-  await expect(page.locator("#tool-dialog .agent-details")).toContainText("Review <b>query safety</b>");
-  await expect(page.locator("#tool-dialog .agent-details b")).toHaveCount(0);
-  await expect(page.locator("#tool-dialog .agent-details .badge")).toHaveText("Working");
-  await expect(page.locator("#tool-dialog .tool-status")).toHaveText("Completed");
+  await expect(panel.locator(".subagent-detail-title h3")).toHaveText("Database <reviewer>");
+  const popover = page.locator(".subagent-details-popover");
+  await expect(popover.locator(".subagent-detail-desc")).toContainText("Review <b>query safety</b>");
+  await expect(popover.locator(".subagent-detail-desc b")).toHaveCount(0);
+  await expect(popover.locator(".subagent-meta-status")).toHaveText("Working");
+  await popover.locator(".subagent-launch-button").click();
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("The late reviewer is running");
   expect(detailRequests).toHaveLength(1);
 });
 
-test("focusing working subagents does not create clocks, tooltips or detail reads", async ({ page }) => {
+test("focusing working subagents does not create tooltips or detail reads", async ({ page }) => {
   const detailRequests = [];
   page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
   await login(page);
-  const badge = page.locator(".subagent-task .tool-badge");
+  const row = page.locator(".subagent-task .subagent-row-button");
   await page.keyboard.press("Tab");
-  await badge.focus();
+  await row.focus();
   await expect(page.locator("#tool-preview")).toHaveCount(0);
-  expect(await badge.getAttribute("aria-describedby")).toBeNull();
+  expect(await row.getAttribute("aria-describedby")).toBeNull();
   expect(detailRequests).toHaveLength(0);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#tool-preview")).toHaveCount(0);
 });
 
-for (const { state, type, data } of [
-  { state: "Failed", type: "subagent.failed", data: { durationMs: 4321, error: "Child review failed" } },
-  { state: "Cancelled", type: "subagent.completed", data: { durationMs: 0, cancelled: true } },
-  { state: "Completed", type: "subagent.completed", data: {} },
+for (const { state, progress, expectedElapsed, type, data } of [
+  { state: "Failed", progress: "failed", expectedElapsed: "4s", type: "subagent.failed", data: { durationMs: 4321, error: "Child review failed" } },
+  { state: "Cancelled", progress: "pending", expectedElapsed: "0s", type: "subagent.completed", data: { durationMs: 0, cancelled: true } },
+  { state: "Completed", progress: "completed", expectedElapsed: null, type: "subagent.completed", data: {} },
 ]) {
   test(`${state.toLowerCase()} subagents update without hover overlays or detail reads`, async ({ page, request }) => {
     const detailRequests = [];
     page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
     await login(page);
     const task = page.locator(".subagent-task");
-    const badge = task.locator(".tool-badge");
-    const color = await task.getAttribute("data-tool-color");
-    await badge.hover();
+    const row = task.locator(".subagent-row-button");
+    await row.hover();
     await expect(page.locator("#tool-preview")).toHaveCount(0);
     await control(request, "events", { type, data: { agentId: "review-worker", toolCallId: "launch-review", ...data } });
     await expect(task).toHaveAttribute("data-agent-status", state);
-    await expect(task).toHaveText("API reviewer");
-    await expect(task).toHaveAttribute("data-tool-color", color);
+    await expect(task).toHaveAttribute("data-progress", progress);
+    await expect(row.locator(".subagent-name")).toHaveText("API reviewer");
+    if (expectedElapsed) await expect(row.locator(".subagent-elapsed")).toHaveText(expectedElapsed);
     await expect(page.locator("#tool-preview")).toHaveCount(0);
     expect(detailRequests).toHaveLength(0);
   });
 }
 
-test("subagent capsules wrap with tools without prefixes or duplicate launch identities", async ({ page, request }) => {
+test("multiple subagent rows stack cleanly as single lines without overflow", async ({ page, request }) => {
   for (let index = 1; index <= 12; index++) {
-    await control(request, "events", { type: "subagent.started", data: { agentId: `review-${index}`, agentDisplayName: `Reviewer ${index}` } });
+    await control(request, "events", { type: "subagent.started", data: { agentId: `review-${index}`, agentDisplayName: `Reviewer ${index}`, agentDescription: `Inspect task ${index}` } });
   }
   await login(page);
   await expect(page.locator(".subagent-task")).toHaveCount(13);
   await page.evaluate(async () => { await document.fonts.ready; });
-  const rows = () => page.locator('.subagent-task[data-agent-id^="review-"]:not([data-agent-id="review-worker"]) .tool-badge')
-    .evaluateAll((badges) => new Set(badges.map((badge) => Math.round(badge.getBoundingClientRect().top))).size);
-  const wideRows = await rows();
-  expect(wideRows).toBeLessThan(12);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(rows).toBeGreaterThan(wideRows);
-  await expect(page.locator(".subagent-task")).toHaveCount(13);
-  await expect(page.locator("#events .tool-call[data-tool-call-id]")).toHaveCount(2);
-  await expect(page.locator(".tool-agent-mark")).toHaveCount(0);
-  expect(await page.locator(".subagent-task").evaluateAll((tasks) => tasks.every((task) => {
-    const badge = task.querySelector(".tool-badge");
-    return badge.childElementCount === 1 && badge.firstElementChild.matches("strong.tool-name") && task.textContent === badge.textContent;
-  }))).toBe(true);
-  expect(await page.locator("#events").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rowMetrics = await page.locator(".subagent-task .subagent-row-button").evaluateAll((buttons) => {
+      const tops = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      const singleLine = buttons.every((button) => button.getBoundingClientRect().height <= 36);
+      return { uniqueRows: tops.size, count: buttons.length, singleLine };
+    });
+    expect(rowMetrics.uniqueRows).toBe(rowMetrics.count);
+    expect(rowMetrics.singleLine).toBe(true);
+    expect(await page.locator("#events").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
 });
+
+test("mobile single-panel Agents view streams live activity and opens tool dialogs", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.locator(".subagent-row-button").first().click();
+  const panel = page.locator("#session-tools-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".subagent-detail-title h3")).toHaveText("API reviewer");
+
+  // Live child activity continues updating while the mobile Agents panel covers the timeline.
+  await control(request, "events", {
+    type: "tool.execution_start",
+    data: { agentId: "review-worker", parentToolCallId: "launch-review", toolCallId: "mobile-bash", toolName: "bash", status: "running" },
+  });
+  await control(request, "events", {
+    type: "assistant.message",
+    data: { agentId: "review-worker", parentToolCallId: "launch-review", content: "Streaming live on mobile." },
+  });
+  await expect(panel.locator(".subagent-events .tool-call .tool-name")).toHaveText(["view", "bash"]);
+  await expect(panel.locator(".subagent-events .event.assistant .markdown").last()).toContainText("Streaming live on mobile.");
+
+  // Launch call (via header details popover) and child tool buttons open #tool-dialog cleanly in single-panel mode.
+  await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
+  await page.locator(".subagent-details-popover .subagent-launch-button").click();
+  await expect(page.locator("#tool-dialog")).toBeVisible();
+  await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
+  await expect(page.locator('#tool-dialog [data-tool-field="arguments"] pre')).toContainText("Review API changes");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tool-dialog")).toBeHidden();
+
+  await panel.locator(".subagent-events .tool-call .tool-badge").first().click();
+  await expect(page.locator("#tool-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tool-dialog")).toBeHidden();
+});
+
+test("running row stays accurate when activity changes while timeline is hidden", async ({ page, request }) => {
+  await login(page);
+  await expect(page.locator(".running-row")).toHaveCount(1);
+  await expect(page.locator(".running-row")).not.toHaveAttribute("aria-live", "polite");
+  await expect(page.locator(".running-elapsed")).toHaveAttribute("role", "timer");
+  await expect(page.locator(".running-elapsed")).toHaveAttribute("aria-live", "off");
+
+  // Transition running -> idle while on another page, then return.
+  await page.locator("#machines-tab").click();
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator(".running-row")).toHaveCount(0);
+  await expect(page.locator(".running-row-host")).toHaveCount(0);
+
+  // Transition idle -> running while on another page, then return.
+  await page.locator("#machines-tab").click();
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator(".running-row")).toHaveCount(1);
+  await expect(page.locator(".running-elapsed")).toHaveText(ELAPSED_RE);
+});
+

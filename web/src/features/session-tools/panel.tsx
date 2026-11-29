@@ -8,7 +8,9 @@ import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionToolsView, inspectionForPanel } from "./controller.ts";
 import { formatDuration } from "../../shared/format.ts";
+import { AgentsPanel } from "./agents-panel.tsx";
 import { SessionFiles } from "./files.tsx";
+import { subagentSnapshot } from "./subagent-store.ts";
 import "./panel.css";
 
 const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
@@ -17,6 +19,12 @@ const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", 
   { id: "memory", label: "Memory", icon: "memory" }, { id: "skills", label: "Skills", icon: "skills" }] as const;
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "";
 const panelTitle = () => view.sessionPanel ? panels.find(panel => panel.id === view.sessionPanel)?.label ?? "" : view.target.title ?? "Messages";
+function hasObservedAgents() {
+  const snapshot = subagentSnapshot();
+  if (!snapshot?.agents.length) return false;
+  const sessionId = sessionToolsView.binding.split("\0")[0];
+  return !sessionId || snapshot.sessionId === sessionId;
+}
 export function SessionToolsToggle(props: { actions: () => ApplicationActions }) {
   return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools" title="Session tools"
     hidden={sessionToolsView.singlePanel} disabled={!view.selected} data-active={Boolean(view.sessionPanel)} aria-expanded={Boolean(view.sessionPanel)}
@@ -35,7 +43,9 @@ export function SessionPanelChoice(props: { actions: () => ApplicationActions; i
       document.getElementById(view.sessionPanel ? "session-tools-choice" : "message-panel-choice")?.focus({ preventScroll: true });
     }}>
       <For each={panels.filter(panel => panel.id
-        ? panel.id === "files" || sessionToolsView.available.some(kind => kind === inspectionForPanel(panel.id))
+        ? panel.id === "files"
+          || (panel.id === "agents" && (sessionToolsView.available.includes("tasks") || hasObservedAgents() || view.sessionPanel === "agents"))
+          || sessionToolsView.available.some(kind => kind === inspectionForPanel(panel.id))
         : sessionToolsView.singlePanel)}>{panel =>
         <DropdownMenu.Item class="context-item" onSelect={() => {
           props.actions().closeComposerPanel();
@@ -59,10 +69,16 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   const kind = () => inspectionForPanel(view.sessionPanel);
   const slot = () => { const selected = kind(); return selected ? sessionToolsView.slots[selected] : undefined; };
   const available = () => { const selected = kind(); return selected !== "" && sessionToolsView.available.includes(selected); };
-  const status = () => view.sessionPanel === "memory" || view.sessionPanel === "files" ? "" : !sessionToolsView.online ? "Offline" : !available() ? "Unavailable"
-    : slot()?.error || (!slot()?.data && slot()?.loading ? "Loading…" : "");
+  const agentDetailOpen = () => view.sessionPanel === "agents" && Boolean(sessionToolsView.selectedAgent);
+  const status = () => {
+    if (view.sessionPanel === "memory" || view.sessionPanel === "files") return "";
+    if (view.sessionPanel === "agents" && hasObservedAgents()) return "";
+    return !sessionToolsView.online ? "Offline" : !available() ? "Unavailable"
+      : slot()?.error || (!slot()?.data && slot()?.loading ? "Loading…" : "");
+  };
   const notice = () => { const data = slot()?.data; return data?.kind === "lsp" ? data.notice : undefined; };
   createEffect(() => { view.sessionPanel; sessionToolsView.binding; setQuery(""); setSearchOpen(false); });
+  createEffect(() => { if (agentDetailOpen()) { setQuery(""); setSearchOpen(false); } });
   function toggleSearch() {
     const open = !searchOpen();
     setSearchOpen(open);
@@ -118,12 +134,20 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   return <Show when={view.sessionPanel}>
     <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1}
       onKeyDown={event => { if (!event.defaultPrevented && event.key === "Escape") {
+        if (document.querySelector(".subagent-details-popover")) return;
         event.preventDefault(); event.stopPropagation();
-        if (searchOpen()) toggleSearch(); else props.actions().sessionTools.setPanel("");
+        if (searchOpen()) toggleSearch();
+        else if (agentDetailOpen()) {
+          props.actions().sessionTools.selectAgent(null);
+          queueMicrotask(() => {
+            const panel = document.getElementById("session-tools-panel");
+            if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+          });
+        } else props.actions().sessionTools.setPanel("");
       } }}>
       <header class="session-tools-heading"><h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
         <div class="session-tools-actions">
-          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory"}
+          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
           <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"} disabled={!available() || !sessionToolsView.online || slot()?.loading}
             aria-busy={Boolean(slot()?.loading)}
@@ -133,14 +157,17 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
       </header>
       <Show when={status()}><p class="session-tools-status" role="status">{status()}</p></Show>
       <Show when={notice()}><p class="session-tools-status" role="alert">{notice()}</p></Show>
-      <Show when={searchOpen()}><div id="session-tools-searchbar">
+      <Show when={searchOpen() && !agentDetailOpen()}><div id="session-tools-searchbar">
         <InventoryToolbar searchId="session-tools-search" label={`Search ${panelTitle()}`} icon={<Icon name="search" />} value={query()}
           onInput={event => setQuery(event.currentTarget.value)} />
       </div></Show>
       <Show when={view.sessionPanel === "files" && sessionToolsView.binding} keyed>{binding =>
         <SessionFiles actions={props.actions} binding={binding} />
       }</Show>
-      <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files"}>
+      <Show when={view.sessionPanel === "agents"}>
+        <AgentsPanel query={query()} actions={props.actions} />
+      </Show>
+      <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files" || view.sessionPanel === "agents"}>
         <Show when={available()} fallback={<p class="empty-copy">{view.sessionPanel === "memory"
           ? "This Copilot SDK does not expose memory entries yet."
           : "This session does not expose this panel. Update the CLI or reload the updated abr extension."}</p>}>

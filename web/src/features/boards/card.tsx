@@ -26,11 +26,11 @@ export function BoardPanel(props: {
   onMount(() => {
     const markRead = () => {
       const actions = props.actions(), target = actions.contextFor(panel);
-      if (target.kind !== "session" || !target.unread || target.generation !== props.session.generation) return;
+      if (target?.kind !== "session" || !target.unread || target.generation !== props.session.generation) return;
       // Let the clicked control finish before unread grouping can move this panel.
       queueMicrotask(() => {
         const current = actions.contextFor(panel);
-        if (current.kind === "session" && current.generation === target.generation) actions.contextAction("mark-read", target);
+        if (current?.kind === "session" && current.generation === target.generation) actions.contextAction("mark-read", target);
       });
     };
     panel.addEventListener("click", markRead, true);

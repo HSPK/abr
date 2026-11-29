@@ -1,19 +1,107 @@
-import { projectTimeline, presentTimeline, type TimelineItem } from "../../domain/model.ts";
+import { activeTurnStartedAt, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 
+export function publishAgentsSnapshot(
+  t: TimelineController,
+  entries?: readonly TimelineEntry[],
+  projected?: readonly TimelineItem[],
+) {
+  if (!t.onAgentsChange) return;
+  if (!t.session || !entries) {
+    if (!t.agentsSignature) return;
+    t.agentsSignature = "";
+    t.onAgentsChange({
+      sessionId: "",
+      generation: "",
+      session: null,
+      mergeConnectionGenerations: false,
+      sessionIdle: false,
+      agents: [],
+      launchTools: new Map(),
+      entries: [],
+      revision: ++t.agentsRevision,
+    });
+    return;
+  }
+  const merge = t.session.adapter === "extension";
+  const sessionIdle = t.session.activity === "idle";
+  const updatesKey = t.toolUpdates.size
+    ? [...t.toolUpdates.values()].map(entry => `${entry.sequence}:${entry.event.id}`).join(",")
+    : "";
+  const signature = JSON.stringify([
+    t.session.id,
+    t.session.generation,
+    t.session.model ?? "",
+    t.session.modelName ?? "",
+    t.session.models?.length ?? 0,
+    merge,
+    sessionIdle,
+    t.agents.version,
+    t.window.version,
+    t.fullEventsVersion,
+    updatesKey,
+    entries.length,
+    entries[0]?.sequence ?? null,
+    entries.at(-1)?.sequence ?? null,
+  ]);
+  if (signature === t.agentsSignature) return;
+  t.agentsSignature = signature;
+  const scope = JSON.stringify([t.session.id, merge ? null : t.session.generation]);
+  const agents = [...t.agents.records.values()]
+    .filter(record => record.scope === scope)
+    .sort((left, right) => (left.startSequence ?? left.stateSequence) - (right.startSequence ?? right.stateSequence) || left.key.localeCompare(right.key))
+    .map(record => ({ ...record }));
+  const launchTools = new Map<string, TimelineItem>();
+  if (projected) {
+    for (const item of projected) {
+      if (item.agentTask && item.launchTool) launchTools.set(item.agentTask.key, item.launchTool);
+    }
+  }
+  t.onAgentsChange({
+    sessionId: t.session.id,
+    generation: t.session.generation,
+    session: { ...t.session },
+    mergeConnectionGenerations: merge,
+    sessionIdle,
+    agents,
+    launchTools,
+    entries: [...entries],
+    revision: ++t.agentsRevision,
+  });
+}
+
+function timelineEntries(t: TimelineController): readonly TimelineEntry[] {
+  if (t.toolUpdates.size) {
+    const calls = new Set<string>();
+    for (const item of t.window.entries) if (item.event.data.toolCallId) calls.add(t.callKey(item.event));
+    for (const key of t.toolUpdates.keys()) if (!calls.has(key)) t.toolUpdates.delete(key);
+  }
+  return t.toolUpdates.size
+    ? [...t.window.entries, ...t.toolUpdates.values()].sort((a, b) => a.sequence - b.sequence)
+    : t.window.entries;
+}
+
 export function paint(this: TimelineController, follow: boolean, anchor?: ReadingAnchor | null) {
   this.projectionDirty = true;
-  if (!this.visible || this.publication.defer(follow, anchor)) return;
-  if (this.toolUpdates.size) {
-    const calls = new Set<string>();
-    for (const item of this.window.entries) if (item.event.data.toolCallId) calls.add(this.callKey(item.event));
-    for (const key of this.toolUpdates.keys()) if (!calls.has(key)) this.toolUpdates.delete(key);
+  if (!this.visible) {
+    if (this.panelActive && this.session) {
+      const entries = timelineEntries(this);
+      const projected = projectTimeline(entries, {
+        mergeConnectionGenerations: this.session.adapter === "extension",
+        sessionIdle: this.session.activity === "idle",
+        agents: this.agents,
+      }).map(item => this.decorate(item));
+      this.publishAgents(entries, projected);
+      this.refreshToolDialog();
+    }
+    return;
   }
-  const entries = this.toolUpdates.size
-    ? [...this.window.entries, ...this.toolUpdates.values()].sort((a, b) => a.sequence - b.sequence) : this.window.entries;
+  if (this.publication.defer(follow, anchor)) return;
+  const entries = timelineEntries(this);
   const projected = projectTimeline(entries, { mergeConnectionGenerations: this.session?.adapter === "extension",
     sessionIdle: this.session?.activity === "idle", agents: this.agents }).map(item => this.decorate(item));
+  this.publishAgents(entries, projected);
   const outgoingWindow = this.mainTail ? undefined : { epoch: this.historyEpoch, newest: this.window.newest };
 
   let publishCount = projected.length;
@@ -43,8 +131,18 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const tail = items.at(-1);
   const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
     (this.live.newest === null || this.window.newest >= this.live.newest);
-  this.render.setRunningEntry(liveTail && !this.outbox.awaitingNative(this.session) && tail &&
-    (tail.tool || tail.agentTask || tail.event.type === "assistant.message") ? tail.key : null);
+  const showRunning = Boolean(this.render.isRunning?.()) && liveTail && !this.outbox.awaitingNative(this.session) && Boolean(tail);
+  this.render.setRunningEntry(showRunning && tail ? tail.key : null);
+  if (showRunning && tail) {
+    const startedAt = activeTurnStartedAt(entries) ?? tail.event.timestamp;
+    items.push({
+      key: "running:turn",
+      revision: `running:${startedAt}`,
+      sequence: tail.sequence,
+      event: tail.event,
+      runningRow: { startedAt },
+    });
+  }
   items.push(...this.outbox.project(this.session, outgoingWindow));
   this.messageArrival.prepare(items, this.windowReady,
     follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);

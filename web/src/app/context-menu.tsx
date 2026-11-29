@@ -73,12 +73,13 @@ export function ContextSurface(props: ContextSurfaceProps) {
     const touchMessage = target?.closest(".events") && input !== "mouse" &&
       ("pointerType" in event || event.isTrusted);
     const native = !view.signedIn || tabBar || touchMessage || target?.closest(nativeControls);
-    setDisabled(Boolean(native));
+    const next = native ? null : props.actions.contextFor(target);
+    setDisabled(Boolean(native || !next));
     if (tabBar && event.type === "contextmenu") event.preventDefault();
-    if (native) return;
+    if (native || !next) { setContext(null); return; }
     restoreFocus = true;
     opener = target?.closest<HTMLElement>("button,[tabindex]") ?? document.getElementById("events");
-    setContext(props.actions.contextFor(target));
+    setContext(next);
   }
   function run(action: ContextAction) {
     const captured = context();
@@ -111,6 +112,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         if (!(event.target instanceof Element)) return;
         if (event.target.closest(tabBars)) { event.preventDefault(); return; }
         if (event.target.closest(nativeControls)) return;
+        if (!props.actions.contextFor(event.target)) return;
         event.preventDefault();
         const rect = event.target.getBoundingClientRect();
         event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: rect.left + 12, clientY: rect.top + 16 }));
@@ -174,11 +176,6 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={context()?.kind === "machine"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="edit" />Set machine alias</ContextMenu.Item>
-        </Show>
-        <Show when={context()?.kind === "workspace"}>
-          <ContextMenu.Item class="context-item" onSelect={() => run("sessions")}><Icon name="messages" />Sessions</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("machines")}><Icon name="machines" />Machines</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("refresh")}><Icon name="refresh" />Refresh</ContextMenu.Item>
         </Show>
       </ContextMenu.Content>
     </ContextMenu.Portal>

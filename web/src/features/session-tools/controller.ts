@@ -6,6 +6,7 @@ import { view, setView, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { isRecord } from "../../shared/guards.ts";
+import type { AgentSelectionTarget } from "./subagent-store.ts";
 
 interface Slot { data: InspectionSnapshot | null; loading: boolean; error: string; updatedAt: number }
 const slot = (): Slot => ({ data: null, loading: false, error: "", updatedAt: 0 });
@@ -17,6 +18,8 @@ export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | ""
 }
 export const [sessionToolsView, setTools] = createStore({
   binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
+  selectedAgent: null as AgentSelectionTarget | null,
+  models: [] as readonly { id: string; name: string }[],
   slots: slots(),
 });
 export class SessionToolsController {
@@ -52,9 +55,11 @@ export class SessionToolsController {
     setTools({ binding, machineId: session?.machineId ?? "", root: session?.cwd ?? "" });
     setTools("online", Boolean(session?.connected && ready));
     setTools("available", reconcile(session?.capabilities.inspection ?? []));
+    setTools("models", reconcile((session?.models ?? []).map(({ id, name }) => ({ id, name })), { key: "id" }));
     this.sync();
   }
   setPanel(kind: SessionPanelKind) {
+    if (kind !== "agents") setTools("selectedAgent", null);
     if (kind || view.sessionPanel) this.lastPanel = kind || view.sessionPanel;
     this.layout.changeViewport(() => { setView("sessionPanel", kind); this.layout.resizeComposer(); });
     document.dispatchEvent(new Event("abr:layout"));
@@ -62,6 +67,23 @@ export class SessionToolsController {
       const id = sessionToolsView.singlePanel ? kind ? "session-tools-choice" : "message-panel-choice" : "session-tools-toggle";
       document.getElementById(id)?.focus({ preventScroll: true });
     });
+  }
+  openAgent(target: AgentSelectionTarget) {
+    setTools("selectedAgent", target);
+    this.setPanel("agents");
+    queueMicrotask(() => {
+      const focusTarget = document.querySelector<HTMLElement>("#session-tools-panel .subagent-back")
+        ?? document.getElementById("session-tools-panel");
+      focusTarget?.focus({ preventScroll: true });
+    });
+    const tasksSlot = sessionToolsView.slots.tasks;
+    if (sessionToolsView.online && sessionToolsView.available.includes("tasks") &&
+      (!tasksSlot.data || Date.now() - tasksSlot.updatedAt >= 5000)) {
+      this.refresh("tasks");
+    }
+  }
+  selectAgent(target: AgentSelectionTarget | null) {
+    setTools("selectedAgent", target);
   }
   togglePanel() {
     const preferred = inspectionForPanel(this.lastPanel);
@@ -146,6 +168,6 @@ export class SessionToolsController {
     for (const controller of this.pending.values()) controller.abort();
     this.pending.clear(); this.nextRead.clear(); this.failures.clear();
     this.session = null; this.ready = false;
-    setTools({ binding: "", machineId: "", root: "", available: [], online: false, slots: slots() });
+    setTools({ binding: "", machineId: "", root: "", available: [], online: false, selectedAgent: null, models: [], slots: slots() });
   }
 }

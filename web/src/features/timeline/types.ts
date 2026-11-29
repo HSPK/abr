@@ -1,5 +1,5 @@
 import type {
-  TimelineEntry, TimelineItem, BridgeEvent, ToolView, UserMessageItem,
+  TimelineEntry, TimelineItem, TimelineAgentsSnapshot, BridgeEvent, ToolView, UserMessageItem,
 } from "../../domain/model.ts";
 
 export interface TimelineUI {
@@ -32,9 +32,11 @@ export interface MarkerActions {
   hide: () => void;
 }
 export interface TimelineRenderer {
+  isRunning: () => boolean;
   setRunningEntry: (key: string | null) => void;
   isRunningEntry: (key: string) => boolean;
   event: (item: TimelineItem, existing: HTMLElement | null) => HTMLElement;
+  setEventActive?: (element: HTMLElement | null, active: boolean) => void;
   disposeEvent: (element: HTMLElement) => void;
   toolWidth: (name: string) => number;
   anchorElement: (item: TimelineItem, element: HTMLElement) => Element | null | undefined;
@@ -57,6 +59,7 @@ export interface TimelineOptions {
   onChange?: () => void;
   onLoadingChange?: () => void;
   onHistoryReset?: () => void;
+  onAgentsChange?: (snapshot: TimelineAgentsSnapshot) => void;
   navigation?: boolean;
   outbox?: import("./outbox.ts").Outbox;
 }

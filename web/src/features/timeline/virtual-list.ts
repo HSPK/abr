@@ -33,6 +33,7 @@ export interface VirtualListOptions<T extends VirtualItem> {
   onScroll?: (position: ScrollPosition) => void;
   onScrollIntent?: () => void;
   onMount?: (item: T) => void;
+  onItemActive?: (element: HTMLElement, active: boolean) => void;
   onLayout?: () => void;
   overscan?: number;
   maximum?: number;
@@ -51,6 +52,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   estimate: NonNullable<VirtualListOptions<T>["estimate"]>;
   onScroll: NonNullable<VirtualListOptions<T>["onScroll"]>;
   onMount: NonNullable<VirtualListOptions<T>["onMount"]>;
+  onItemActive?: VirtualListOptions<T>["onItemActive"];
   onLayout: NonNullable<VirtualListOptions<T>["onLayout"]>;
   overscan: number;
   maximum: number;
@@ -93,16 +95,19 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   private lastNativeScrollTop = 0;
   private lastScrollMaximum = 0;
   private startSlack = 0;
+  private endSlack = 0;
   scrollDirection?: Direction | null;
   measureFrame = 0;
   scrollFrame = 0;
   private scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private touching = false;
   private lastUserScroll = -Infinity;
+  private touchX: number | null = null;
   private touchY: number | null = null;
+  private touchAxis: "horizontal" | "vertical" | null = null;
   private pendingItems: { items: T[]; follow: boolean; anchor?: ReadingAnchor | null } | null = null;
   private readonly pendingMounts = new Map<string, T>();
-  constructor({ viewport, empty, render, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start" }: VirtualListOptions<T>) {
+  constructor({ viewport, empty, render, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onItemActive, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start" }: VirtualListOptions<T>) {
     if (!Number.isFinite(endPadding) || endPadding < 0) throw new TypeError("Invalid virtual list end padding");
     this.viewport = viewport;
     this.empty = empty;
@@ -111,6 +116,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.estimate = estimate;
     this.onScroll = onScroll;
     this.onMount = onMount;
+    this.onItemActive = onItemActive;
     this.onLayout = onLayout;
     this.overscan = overscan;
     this.maximum = maximum;
@@ -213,6 +219,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     }, { passive: true });
     viewport.addEventListener("wheel", (event) => {
       if (!this.canLayout() || !event.deltaY) return;
+      if (Math.abs(event.deltaX || 0) > Math.abs(event.deltaY)) return;
       this.lastUserScroll = performance.now();
       this.scheduleScrollEnd();
       this.suppressedUntil = 0;
@@ -224,22 +231,39 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     viewport.addEventListener("touchstart", event => {
       this.lastUserScroll = performance.now();
       this.touching = true;
+      this.touchX = event.touches?.[0]?.clientX ?? null;
       this.touchY = event.touches?.[0]?.clientY ?? null;
+      this.touchAxis = null;
     }, { passive: true });
     viewport.addEventListener("touchmove", event => {
       if (!this.canLayout()) return;
+      const touch = event.touches?.[0];
+      const x = touch?.clientX, y = touch?.clientY;
+      if (x !== undefined && y !== undefined && this.touchX !== null && this.touchY !== null) {
+        const dx = x - this.touchX, dy = y - this.touchY;
+        if (this.touchAxis === null && (dx !== 0 || dy !== 0)) {
+          this.touchAxis = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
+        }
+        if (this.touchAxis === "horizontal") {
+          this.touchX = x;
+          this.touchY = y;
+          return;
+        }
+      }
       this.suppressedUntil = 0;
-      const y = event.touches?.[0]?.clientY;
       if (y !== undefined && this.touchY !== null && y !== this.touchY) {
         this.scrollDirection = y > this.touchY ? "older" : "newer";
         this.following = this.scrollDirection === "newer" && this.atBottom();
       } else if (y === undefined) this.following = false;
+      this.touchX = x ?? null;
       this.touchY = y ?? null;
     }, { passive: true });
     const touchEnd = (event: TouchEvent) => {
       this.lastUserScroll = performance.now();
       this.touching = Boolean(event.touches?.length);
+      this.touchX = event.touches?.[0]?.clientX ?? null;
       this.touchY = event.touches?.[0]?.clientY ?? null;
+      this.touchAxis = null;
       if (!this.touching) this.scheduleScrollEnd();
     };
     viewport.addEventListener("touchend", touchEnd, { passive: true });
@@ -269,7 +293,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       const userScroll = performance.now() > this.suppressedUntil;
       const direction = this.scrollDirection;
       if (userScroll) this.following = direction !== "older" && this.atBottom();
-      this.draw();
+      this.draw(this.scrollTop, 0, false, undefined, "keep");
       this.lastScrollTop = this.scrollTop;
       if (userScroll) this.onScroll({
         top: this.scrollTop, bottom: this.distanceFromEnd,
@@ -292,7 +316,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   }
   finishInteraction(force = false) {
     if (!force && this.touching) return;
-    if (force) { this.touching = false; this.touchY = null; }
+    if (force) { this.touching = false; this.touchX = null; this.touchY = null; this.touchAxis = null; }
     this.lastUserScroll = -Infinity;
     clearTimeout(this.scrollIdleTimer);
     this.scrollIdleTimer = undefined;
@@ -331,6 +355,12 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (this.visible === next) return;
     if (!next) this.pendingAnchor = this.anchor();
     this.visible = next;
+    if (this.onItemActive) {
+      for (const key of this.mounted) {
+        const element = this.cache.get(key)?.element;
+        if (element) this.onItemActive(element, next);
+      }
+    }
     if (!next) this.finishInteraction(true);
     cancelAnimationFrame(this.measureFrame);
     cancelAnimationFrame(this.scrollFrame);
@@ -474,7 +504,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.following = false;
     this.suppressedUntil = performance.now() + 150;
     const row = this.itemRows[index];
-    this.draw(this.leadingSpace + this.prefix[row] + this.layoutRows[row].gap, 0, false, { key: this.items[index].key, offset: 0 });
+    this.draw(this.leadingSpace + this.prefix[row] + this.layoutRows[row].gap, 0, false, { key: this.items[index].key, offset: 0 }, "explicit");
     return true;
   }
   scrollToStart() {
@@ -500,21 +530,30 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.suppressedUntil = performance.now() + 80;
     this.draw(target);
   }
-  updateSpacers(firstRow: number, lastRow: number, scrollTop: number) {
-    // Preserve the existing blank space below a short reading window when older content is prepended.
+  private resolveEndSlack(scrollTop: number, slackMode: "keep" | "layout" | "explicit") {
+    if (this.following) return 0;
     const maximum = this.origin === "end" ? Math.max(0, this.totalHeight - this.layoutHeight) : this.totalHeight - this.layoutHeight;
-    const slack = this.following ? 0 : Math.min(this.layoutHeight, Math.max(0, scrollTop - maximum));
+    const rawSlack = Math.min(this.layoutHeight, Math.max(0, scrollTop - maximum));
+    if (slackMode === "explicit") return rawSlack;
+    // Subpixel scrollHeight/Math.ceil rounding can exceed maximum by <=2px and must not grow bottom slack.
+    if (slackMode === "keep") return Math.min(this.endSlack, rawSlack);
+    return rawSlack > this.endSlack + 2 ? rawSlack : Math.min(this.endSlack, rawSlack);
+  }
+  updateSpacers(firstRow: number, lastRow: number, scrollTop: number, slackMode: "keep" | "layout" | "explicit" = "layout") {
+    // Preserve the existing blank space below a short reading window when older content is prepended.
+    const slack = this.resolveEndSlack(scrollTop, slackMode);
     const top = `${this.leadingSpace + this.prefix[firstRow]}px`;
     // Rounding down the scroll extent can repeatedly clamp a subpixel reading anchor.
     const bottom = `${Math.ceil(Math.max(0, this.contentHeight - this.prefix[lastRow]) + slack)}px`;
     if (this.top.style.height !== top) this.top.style.height = top;
     if (this.bottom.style.height !== bottom) this.bottom.style.height = bottom;
+    return slack;
   }
   restoreFocus(focused: Element | null) {
     if (!focused || document.activeElement === focused) return;
     (this.rows.contains(focused) && focused instanceof HTMLElement ? focused : this.viewport).focus({ preventScroll: true });
   }
-  draw(scrollTop = this.scrollTop, pass = 0, remeasure = false, savedAnchor?: ReadingAnchor | null) {
+  draw(scrollTop = this.scrollTop, pass = 0, remeasure = false, savedAnchor?: ReadingAnchor | null, slackMode: "keep" | "layout" | "explicit" = "layout") {
     if (!this.canLayout()) return;
     if (this.pendingAnchor !== undefined) { this.refreshLayout(); return; }
     if (!remeasure && pass === 0 && savedAnchor === undefined && this.changedExtent) { this.refreshLayout(); return; }
@@ -522,12 +561,14 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (this.empty) this.empty.hidden = this.items.length > 0;
     if (!this.items.length) {
       for (const key of this.mounted) {
-        const wrapper = this.cache.get(key)?.wrapper;
-        if (wrapper) this.observer.unobserve(wrapper);
+        const cached = this.cache.get(key);
+        if (cached?.wrapper) this.observer.unobserve(cached.wrapper);
+        if (cached?.element) this.onItemActive?.(cached.element, false);
       }
       this.rows.replaceChildren();
       this.mounted.clear();
       this.pendingMounts.clear();
+      this.endSlack = 0;
       this.top.style.height = this.bottom.style.height = "0px";
       this.lastScrollMaximum = this.scrollMaximum();
       this.lastAnchor = null;
@@ -555,6 +596,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         if (cached) {
           if (cached.observed) this.observer.unobserve(cached.wrapper);
           cached.observed = false;
+          if (cached.element) this.onItemActive?.(cached.element, false);
           cached.wrapper.remove();
           this.cache.delete(key);
           this.cache.set(key, cached);
@@ -620,13 +662,16 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         this.cache.delete(item.key);
         this.cache.set(item.key, cached);
       }
-      if (changed || !this.mounted.has(item.key)) this.pendingMounts.set(item.key, item);
+      if (changed || !this.mounted.has(item.key)) {
+        if (cached.element) this.onItemActive?.(cached.element, this.visible);
+        this.pendingMounts.set(item.key, item);
+      }
     });
     this.mounted = keep;
     this.restoreFocus(focused);
     this.viewport.dataset.renderedItems = String(keep.size);
     this.viewport.dataset.renderedRows = String(lastRow - firstRow);
-    this.updateSpacers(firstRow, lastRow, scrollTop);
+    this.updateSpacers(firstRow, lastRow, scrollTop, slackMode);
     let firstChanged = this.layoutRows.length;
     for (const { cached, item, key, row } of measure) {
       const rect = cached.wrapper.getBoundingClientRect();
@@ -646,12 +691,12 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     }
     if (firstChanged < this.layoutRows.length) {
       for (let row = firstChanged; row < this.layoutRows.length; row++) this.prefix[row + 1] = this.prefix[row] + this.layoutRows[row].height;
-      if (pass < 2) { this.draw(this.offset(anchor, this.following), pass + 1, false, anchor); return; }
+      if (pass < 2) { this.draw(this.offset(anchor, this.following), pass + 1, false, anchor, slackMode); return; }
       scrollTop = this.offset(anchor, this.following);
       this.requestLayout();
     }
     if (anchor?.inset !== undefined && !this.following) scrollTop = this.offset(anchor, false);
-    this.updateSpacers(firstRow, lastRow, scrollTop);
+    this.endSlack = this.updateSpacers(firstRow, lastRow, scrollTop, slackMode);
     // Commit spacers before adjusting the anchor; redundant scrollTop writes interrupt touch momentum.
     const nativeTop = this.origin === "end" ? (this.following ? 0 : scrollTop - this.scrollMaximum()) : scrollTop;
     if (Math.abs(this.viewport.scrollTop - nativeTop) > 1) {
@@ -700,7 +745,11 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.pendingItems = null;
     this.touching = false;
     this.lastUserScroll = -Infinity;
+    this.touchX = null;
     this.touchY = null;
+    this.touchAxis = null;
+    this.startSlack = 0;
+    this.endSlack = 0;
     cancelAnimationFrame(this.measureFrame);
     cancelAnimationFrame(this.scrollFrame);
     this.measureFrame = this.scrollFrame = 0;

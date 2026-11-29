@@ -188,3 +188,76 @@ for (const width of [1440, 390, 320]) test.describe(`wide tables at ${width}px`,
     await page.screenshot({ path: info.outputPath("wide-table-scrolled.png"), fullPage: true });
   });
 });
+
+for (const width of [1440, 390]) test.describe(`horizontal table scroll stability at ${width}px`, () => {
+  test.use({ viewport: { width, height: 844 }, isMobile: width < 820, hasTouch: width < 820 });
+  test("horizontal table scrolling with slight vertical drift does not scroll messages upward", async ({ page, context, request }) => {
+    const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { smoothHistory: 40 } });
+    expect(reset.ok()).toBe(true);
+    const headings = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"].map(value => `Column ${value} wide header`);
+    const values = headings.map(value => `${value} cell value`);
+    const tableMd = `| ${headings.join(" | ")} |\n| ${headings.map(() => "---").join(" | ")} |\n| ${values.join(" | ")} |\n| ${values.join(" | ")} |`;
+    const append = await request.post(`${CONTROL_URL}/events`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { prefix: `Summary\n\n${tableMd}\n\n` } });
+    expect(append.ok()).toBe(true);
+    await login(page);
+    const table = page.locator(".markdown-table table").last();
+    await expect(table).toBeVisible();
+    await expect.poll(() => page.locator("#events").evaluate(element => Math.abs(element.scrollTop))).toBeLessThan(1);
+    const before = await page.evaluate(() => {
+      const events = document.getElementById("events");
+      const spacer = events.firstElementChild;
+      const tbl = [...document.querySelectorAll(".markdown-table table")].at(-1);
+      return {
+        scrollTop: events.scrollTop,
+        scrollHeight: events.scrollHeight,
+        bottomSpacer: parseFloat(getComputedStyle(spacer).height),
+        tableY: tbl.getBoundingClientRect().y,
+        overflowY: tbl.scrollHeight - tbl.clientHeight,
+      };
+    });
+    expect(before.overflowY).toBeLessThanOrEqual(1);
+    if (width < 820) {
+      const box = await table.boundingBox(), touch = await context.newCDPSession(page);
+      const x = box.x + box.width * 0.85, y = box.y + box.height / 2;
+      try {
+        for (let swipe = 0; swipe < 3; swipe++) {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          for (let step = 1; step <= 8; step++) {
+            await touch.send("Input.dispatchTouchEvent", {
+              type: "touchMove",
+              touchPoints: [{ x: x - box.width * 0.5 * step / 8, y: y + step * 1.5 }],
+            });
+            await page.waitForTimeout(16);
+          }
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await page.waitForTimeout(80);
+        }
+      } finally { await touch.detach(); }
+    } else {
+      const box = await table.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 20; i++) {
+        await page.mouse.wheel(40, -4);
+        await page.waitForTimeout(20);
+      }
+      await page.waitForTimeout(120);
+    }
+    const after = await page.evaluate(() => {
+      const events = document.getElementById("events");
+      const spacer = events.firstElementChild;
+      const tbl = [...document.querySelectorAll(".markdown-table table")].at(-1);
+      return {
+        scrollLeft: tbl.scrollLeft,
+        scrollTop: events.scrollTop,
+        scrollHeight: events.scrollHeight,
+        bottomSpacer: parseFloat(getComputedStyle(spacer).height),
+        tableY: tbl.getBoundingClientRect().y,
+      };
+    });
+    expect(after.scrollLeft).toBeGreaterThan(0);
+    expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThan(1);
+    expect(after.bottomSpacer).toBe(before.bottomSpacer);
+    expect(after.scrollHeight).toBe(before.scrollHeight);
+    expect(Math.abs(after.tableY - before.tableY)).toBeLessThan(1);
+  });
+});

@@ -1,13 +1,15 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
 import { listedSessions } from "../../../src/sessions/session-visibility.ts";
 import { projectKey } from "../../../src/protocol/favorites.ts";
+import { resolveModelProvider, resolveModelDisplayName, type ModelProvider } from "./model-identity.ts";
 import type {
   Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput, ProjectGroup, ProjectSession,
   BridgeEvent, TimelineEntry, TimelineItem, ToolView, ConversationItem, Speaker, AgentRecord,
 } from "./types.ts";
 export type * from "./types.ts";
 export type SessionRecord = Session;
-export { messageText, isUserMessage };
+export { messageText, isUserMessage, resolveModelProvider, resolveModelDisplayName };
+export type { ModelProvider };
 
 export const SESSION_PAGE_SIZE = 100;
 export const activityLabels = {
@@ -230,15 +232,17 @@ export function mergeToolView(tool: ToolView, details?: ToolView): ToolView {
 }
 
 export function conversationGap(item: ConversationItem, previous?: ConversationItem) {
-  const capsule = Boolean(item.tool || item.agentTask);
-  if (!capsule) return 0;
-  const previousCapsule = Boolean(previous?.tool || previous?.agentTask);
-  return previousCapsule ? 6 : previous?.speakerHeader ? 6 : 0;
+  if (item.runningRow) return previous?.tool || previous?.agentTask ? 6 : previous ? 4 : 0;
+  if (item.agentTask) return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
+  if (item.tool) return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
+  return 0;
 }
 
 export function conversationAfter(item: ConversationItem, next?: ConversationItem) {
   if (next?.isUserMessage && !item.isUserMessage) return 12;
-  if (!(item.tool || item.agentTask) || next?.tool || next?.agentTask) return 0;
+  if (item.runningRow) return 0;
+  if (!(item.tool || item.agentTask)) return 0;
+  if (next?.tool || next?.agentTask || next?.runningRow) return 0;
   const continuation = !next?.speakerHeader && next?.event?.type === "assistant.message" && next.showAssistantHeader === false;
   return continuation || !next ? 8 : 0;
 }
@@ -288,31 +292,53 @@ export function lifecycleEvent(event: BridgeEvent) {
   }
 }
 
-export function messageSpeaker(item: TimelineItem, session?: Session | null): Speaker {
-  const human = item.isUserMessage === true;
+export function messageSpeaker(item: TimelineItem, session?: Session | null, options: { preferModelSpeaker?: boolean } = {}): Speaker {
+  if (item.isUserMessage === true) {
+    if (publicId(item.event.data.agentId)) {
+      return { name: "Prompt", kind: "user", avatar: undefined, agentId: item.event.data.agentId };
+    }
+    const user = item.event.data.user ?? session?.user;
+    const name = senderText(user?.displayName) || senderText(user?.login) || "Unknown user";
+    const avatar = user?.host === "github.com" && typeof user.login === "string" &&
+      /^[a-z\d](?:[a-z\d-]{0,38})$/i.test(user.login) && session?.user?.login === user.login
+      ? `/api/sessions/${encodeURIComponent(session.id)}/avatar?login=${encodeURIComponent(user.login)}` : undefined;
+    return { name, kind: "user", avatar, agentId: item.event.data.agentId };
+  }
   const source = item.agentTask ? item.launchTool : item;
   const data = source?.event.data ?? {};
-  const user = human ? item.event.data.user ?? session?.user : undefined;
-  const name = human ? senderText(user?.displayName) || senderText(user?.login) || "Unknown user"
-    : source?.ownerAgent?.label || "Copilot";
-  const avatar = human && user?.host === "github.com" && typeof user.login === "string" &&
-    /^[a-z\d](?:[a-z\d-]{0,38})$/i.test(user.login) && session?.user?.login === user.login
-    ? `/api/sessions/${encodeURIComponent(session.id)}/avatar?login=${encodeURIComponent(user.login)}` : undefined;
-  return { name, kind: human ? "user" : "copilot", avatar, agentId: data.agentId };
+  const owner = source?.ownerAgent;
+  const model = owner ? senderText(data.model) ?? senderText(owner.model) : senderText(data.model) ?? senderText(item.speakerModel);
+  const explicitModelName = senderText(data.modelName);
+  const resolvedName = resolveModelDisplayName(model, explicitModelName, session?.models);
+  const sessionModelName = model && senderText(session?.model) === model ? senderText(session?.modelName) : undefined;
+  const modelName = explicitModelName ? resolvedName
+    : resolvedName && resolvedName !== model ? resolvedName
+    : sessionModelName ?? resolvedName;
+  const provider = resolveModelProvider(model, modelName);
+  const name = owner ? (options.preferModelSpeaker && modelName ? modelName : owner.label) : modelName || "Copilot";
+  return {
+    name,
+    kind: "copilot",
+    avatar: undefined,
+    agentId: data.agentId,
+    ...(model ? { model } : {}),
+    ...(modelName ? { modelName } : {}),
+    provider,
+  };
 }
 
-export function presentTimeline(items: readonly TimelineItem[], session?: Session | null): TimelineItem[] {
+export function presentTimeline(items: readonly TimelineItem[], session?: Session | null, options: { preferModelSpeaker?: boolean } = {}): TimelineItem[] {
   const rows: TimelineItem[] = [];
   let header: TimelineItem | undefined;
   for (const item of items) {
     if (item.showAssistantHeader && (item.tool || item.agentTask)) {
-      const speaker = messageSpeaker(item, session);
+      const speaker = messageSpeaker(item, session, options);
       header = { key: `speaker:${item.key}`, revision: `${item.revision}:${JSON.stringify(speaker)}`,
         sequence: item.sequence, event: item.event, speaker, speakerHeader: true };
       rows.push(header);
     }
     if (item.event.type === "user.message" || (item.event.type === "assistant.message" && item.showAssistantHeader)) {
-      const speaker = messageSpeaker(item, session);
+      const speaker = messageSpeaker(item, session, options);
       header = { ...item, speaker, revision: `${item.revision}:${JSON.stringify(speaker)}` };
       rows.push(header);
     } else rows.push(item);
@@ -388,12 +414,41 @@ export class AgentDirectory {
         record.stateSequence = sequence;
         if (event.type === "subagent.started") {
           delete record.endedAt; delete record.durationMs; delete record.error;
-        } else record.endedAt = event.timestamp;
+        } else {
+          record.endedAt = event.timestamp;
+          delete record.activeToolCallId;
+        }
         if (typeof data.durationMs === "number" && Number.isFinite(data.durationMs) && data.durationMs >= 0) record.durationMs = data.durationMs;
         if (typeof data.error === "string") record.error = data.error.slice(0, 4096);
       }
+      if (publicId(data.agentId)) {
+        if (event.type === "tool.execution_start" && sequence >= (record.activitySequence ?? -1)) {
+          const toolName = senderText(data.toolName) ?? senderText(data.mcpToolName);
+          if (toolName) {
+            record.currentActivity = toolName;
+            record.activitySequence = sequence;
+            record.activeToolCallId = publicId(data.toolCallId);
+          }
+        } else if (event.type === "tool.execution_complete" && sequence >= (record.activitySequence ?? -1)) {
+          const callId = publicId(data.toolCallId);
+          if (callId && record.activeToolCallId === callId) {
+            delete record.activeToolCallId;
+            delete record.currentActivity;
+            record.activitySequence = sequence;
+          } else if (callId && !record.activeToolCallId) {
+            record.activitySequence = sequence;
+          }
+        } else if (event.type === "assistant.message" && !["analysis", "thinking", "reasoning"].includes(data.phase ?? "") && sequence >= (record.activitySequence ?? -1)) {
+          const firstLine = messageText(data).split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 120);
+          if (firstLine) {
+            record.currentActivity = firstLine;
+            record.activitySequence = sequence;
+            delete record.activeToolCallId;
+          }
+        }
+      }
       record.label = record.displayName || record.name || (record.id ? `Subagent ${record.id.slice(0, 8)}` : "Subagent");
-      record.signature = JSON.stringify([record.label, record.description, record.state, record.parentId, record.toolCallId, record.model, record.agentType, record.executionMode, record.contextTier, record.reasoningEffort, record.multiTurn, record.resumable, record.startedAt, record.endedAt, record.durationMs, record.error]);
+      record.signature = JSON.stringify([record.label, record.description, record.state, record.parentId, record.toolCallId, record.model, record.agentType, record.executionMode, record.contextTier, record.reasoningEffort, record.multiTurn, record.resumable, record.startedAt, record.endedAt, record.durationMs, record.error, record.currentActivity]);
       if (record.signature !== before) { record.version = ++this.version; changed = true; }
       this.records.delete(key);
       this.records.set(key, record);
@@ -421,8 +476,14 @@ export class AgentDirectory {
   }
 }
 
-export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnectionGenerations = false, sessionIdle = false, agents }: {
-  mergeConnectionGenerations?: boolean; sessionIdle?: boolean; agents?: AgentDirectory;
+function isSubagentUserMessage(event: BridgeEvent) {
+  if (event.type !== "user.message" || event.data?.isAutopilotContinuation === true) return false;
+  const source = event.data?.source;
+  return typeof source !== "string" || !source.startsWith("skill-");
+}
+
+export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnectionGenerations = false, sessionIdle = false, agents, collapseSubagentChildren = true, defaultOwner, includeAgentUserMessages = false }: {
+  mergeConnectionGenerations?: boolean; sessionIdle?: boolean; agents?: AgentDirectory; collapseSubagentChildren?: boolean; defaultOwner?: AgentRecord; includeAgentUserMessages?: boolean;
 } = {}): TimelineItem[] {
   const directory = agents ?? new AgentDirectory();
   directory.observe(entries, mergeConnectionGenerations);
@@ -442,7 +503,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       continue;
     }
     if (event.type === "assistant.message" && ["analysis", "thinking", "reasoning"].includes(event.data.phase ?? "")) continue;
-    if (event.type === "user.message" && !isUserMessage(event)) continue;
+    if (event.type === "user.message" && !(includeAgentUserMessages ? isSubagentUserMessage(event) : isUserMessage(event))) continue;
     const text = event.type === "assistant.message" || event.type === "user.message" ? messageText(event.data) : undefined;
     if (text !== undefined && !text.trim()) continue;
     const toolEvent = event.type === "tool.execution_start" || event.type === "tool.execution_complete";
@@ -495,7 +556,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
   const launchTools = new Map<string, TimelineItem>();
   for (const item of projected) {
     if (item.tool) item.toolRevision = item.revision;
-    item.ownerAgent = item.agentTask ? undefined : directory.owner(item.event, mergeConnectionGenerations);
+    item.ownerAgent = item.agentTask ? undefined : directory.owner(item.event, mergeConnectionGenerations) ?? defaultOwner;
     if (item.ownerAgent) item.revision += `:agent-${item.ownerAgent.version}`;
     if (item.tool?.toolCallId && directory.launchIds.has(item.tool.toolCallId)) {
       const key = JSON.stringify([agentScope(item.event, mergeConnectionGenerations), item.tool.toolCallId]);
@@ -534,33 +595,135 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
   for (const group of groups) {
     if ((!group.agentId && sessionIdle) || ["Completed", "Failed", "Cancelled"].includes(group.owner?.state ?? "")) group.completed = true;
   }
+  const collapsedAgentKeys = new Set<string>();
+  const collapsedLaunchCalls = new Set<string>();
+  if (collapseSubagentChildren) {
+    for (const item of projected) {
+      if (!item.agentTask) continue;
+      collapsedAgentKeys.add(item.agentTask.key);
+      if (item.agentTask.toolCallId) {
+        collapsedLaunchCalls.add(JSON.stringify([item.agentTask.scope, item.agentTask.toolCallId]));
+      }
+    }
+  }
+  const isCollapsedChild = (item: TimelineItem) => {
+    if (!collapseSubagentChildren || item.agentTask) return false;
+    if (item.ownerAgent && collapsedAgentKeys.has(item.ownerAgent.key)) return true;
+    const parentCallId = !publicId(item.event.data.agentId) ? publicId(item.event.data.parentToolCallId) : undefined;
+    return Boolean(parentCallId && collapsedLaunchCalls.has(JSON.stringify([agentScope(item.event, mergeConnectionGenerations), parentCallId])));
+  };
   let previousSpeaker: string | undefined, hasSpeaker = false;
-  return projected.map((item, index) => {
+  const result: TimelineItem[] = [];
+  for (let index = 0; index < projected.length; index++) {
+    const item = projected[index];
+    if (isCollapsedChild(item)) continue;
     const event = item.event;
     if (event.type === "user.message") {
       hasSpeaker = false;
       item.isUserMessage = true;
-      return item;
+      result.push(item);
+      continue;
     }
     const work = item.tool || item.agentTask || event.type === "assistant.message";
     if (work) {
       const source = item.agentTask ? item.launchTool : item;
-      const speaker = source?.event.data.agentId;
+      const ownerId = source?.event.data.agentId ?? source?.ownerAgent?.id;
+      const explicitModel = senderText(source?.event.data.model);
+      let speakerModel = explicitModel;
+      let speaker: string;
+      if (ownerId) {
+        speaker = `agent:${ownerId}`;
+      } else if (explicitModel) {
+        speaker = `root:${explicitModel}`;
+      } else if (hasSpeaker && previousSpeaker?.startsWith("root:")) {
+        speaker = previousSpeaker;
+        speakerModel = previousSpeaker.slice("root:".length) || undefined;
+      } else {
+        for (let lookahead = index + 1; lookahead < projected.length; lookahead++) {
+          const candidate = projected[lookahead];
+          if (isCollapsedChild(candidate)) continue;
+          if (candidate.event.type === "user.message") break;
+          if (!(candidate.tool || candidate.agentTask || candidate.event.type === "assistant.message")) continue;
+          const candidateSource = candidate.agentTask ? candidate.launchTool : candidate;
+          if (candidateSource?.event.data.agentId ?? candidateSource?.ownerAgent?.id) continue;
+          const nextModel = senderText(candidateSource?.event.data.model);
+          if (nextModel) { speakerModel = nextModel; break; }
+        }
+        speaker = `root:${speakerModel ?? ""}`;
+      }
       const showAssistantHeader = !hasSpeaker || previousSpeaker !== speaker;
       previousSpeaker = speaker;
       hasSpeaker = true;
-      if (item.tool || item.agentTask) return { ...item, showAssistantHeader };
+      if (item.tool || item.agentTask) {
+        result.push({ ...item, showAssistantHeader, ...(speakerModel && !explicitModel ? { speakerModel } : {}) });
+        continue;
+      }
       const group = memberships[index]!;
       const explicit = event.data.phase ?? "";
       item.messagePhase = ["final", "response"].includes(explicit) ? "response"
         : ["commentary", "progress"].includes(explicit) ? "progress"
         : group.lastMessage === index && group.completed && group.lastWork < index ? "response" : "progress";
       item.showAssistantHeader = showAssistantHeader;
+      if (speakerModel && !explicitModel) item.speakerModel = speakerModel;
       item.revision = `${item.revision}:${showAssistantHeader}`;
-      return item;
+      result.push(item);
+      continue;
     }
-    return item;
-  }).filter((item) => !lifecycleEvent(item.event)?.quiet);
+    if (!lifecycleEvent(event)?.quiet) result.push(item);
+  }
+  return result;
+}
+
+export function projectSubagentTimeline(
+  entries: readonly TimelineEntry[],
+  agent: Pick<AgentRecord, "id" | "toolCallId">,
+  options: { mergeConnectionGenerations?: boolean; sessionIdle?: boolean; agents?: AgentDirectory } = {},
+): TimelineItem[] {
+  const agentId = publicId(agent.id);
+  const toolCallId = publicId(agent.toolCallId);
+  if (!agentId && !toolCallId) return [];
+  const filtered = entries.filter(({ event }) => {
+    const eventAgentId = publicId(event.data.agentId);
+    if (event.type.startsWith("subagent.")) {
+      return Boolean(agentId) && publicId(event.data.parentId) === agentId && eventAgentId !== agentId;
+    }
+    if (agentId && eventAgentId === agentId) return true;
+    return !eventAgentId && Boolean(toolCallId) && publicId(event.data.parentToolCallId) === toolCallId;
+  });
+  let defaultOwner: AgentRecord | undefined;
+  if (options.agents) {
+    for (const record of options.agents.records.values()) {
+      if ((agentId && record.id === agentId) || (!agentId && toolCallId && record.toolCallId === toolCallId)) {
+        defaultOwner = record;
+        break;
+      }
+    }
+  }
+  return projectTimeline(filtered, { ...options, collapseSubagentChildren: false, defaultOwner, includeAgentUserMessages: true });
+}
+
+const ignoredTurnEvents = new Set(["terminal.snapshot", "session.title_changed", "session.model_change", "session.start"]);
+
+export function activeTurnStartedAt(entries: readonly TimelineEntry[]): string | undefined {
+  let earliestWorkTimestamp: string | undefined;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const { event } = entries[index];
+    if (ignoredTurnEvents.has(event.type)) continue;
+    if (event.type === "subagent.started") {
+      if (!publicId(event.data.parentId) && event.timestamp) earliestWorkTimestamp = event.timestamp;
+      continue;
+    }
+    if (publicId(event.data.agentId) || publicId(event.data.parentToolCallId)) continue;
+    if (event.type === "user.message") {
+      if (isUserMessage(event)) return event.timestamp || earliestWorkTimestamp;
+      continue;
+    }
+    if (event.type === "session.idle") return earliestWorkTimestamp;
+    if (event.type === "assistant.message" || event.type === "tool.execution_start" || event.type === "tool.execution_complete") {
+      if (event.timestamp) earliestWorkTimestamp = event.timestamp;
+    }
+  }
+  return earliestWorkTimestamp;
 }
 
 export function readablePath(path: string) {

@@ -5,8 +5,7 @@ export type ContextTarget = ContextBase & (
   | { kind: "machine"; machineId: string }
   | { kind: "message"; text: string; code?: string | null; formula?: import("../features/timeline/math-syntax.ts").Formula; target?: import("../features/messages/controller.ts").MessageTarget }
   | { kind: "tool"; key?: string; text?: string | null; revision: number }
-  | { kind: "workspace" }
 );
 export type ContextAction = `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
-  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "sessions" | "machines" |
-  "refresh" | "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "teams" | "project-alias" | "machine-alias";
+  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" |
+  "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "teams" | "project-alias" | "machine-alias";

@@ -1,49 +1,66 @@
 <div align="center">
   <img src="web/assets/abr-app-192.png" width="64" height="64" alt="abr logo" />
   <h1>abr — Agent Bridge</h1>
-  <p><strong>Mission control for GitHub Copilot CLI across all your machines.</strong></p>
+  <p><strong>Mission control for coding agents across all your machines.</strong></p>
   <p>
-    Non-invasive web console, multi-session boards, mobile PWA, Teams bridge, and scriptable CLI —
-    powered by the official Copilot extension, never terminal scraping.
+    One fast web console, multi-session boards, mobile PWA, Microsoft Teams bridge, and scriptable CLI
+    for managing local and remote coding-agent sessions—without terminal-tab chaos.
   </p>
   <p>
     <a href="#highlights">Highlights</a> ·
+    <a href="#agents--roadmap">Agents &amp; Roadmap</a> ·
     <a href="#quick-start">Quick Start</a> ·
-    <a href="#architecture">Architecture</a> ·
+    <a href="#multi-machine--remote-setup">Multi-Machine</a> ·
     <a href="#cli-reference">CLI</a> ·
-    <a href="docs/cli-api-coverage.md">API Coverage</a> ·
-    <a href="#development">Development</a>
+    <a href="#configuration--operations">Operations</a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Node.js-%E2%89%A522.13-339933?logo=node.js&logoColor=white" alt="Node.js >= 22.13" />
-    <img src="https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/UI-SolidJS_%2B_Vite-2C4F7C?logo=solid&logoColor=white" alt="SolidJS + Vite" />
-    <img src="https://img.shields.io/badge/Copilot-Official_Extension-171717?logo=github&logoColor=white" alt="Official Copilot Extension" />
+    <img src="https://img.shields.io/badge/Clients-Web_%C2%B7_PWA_%C2%B7_CLI_%C2%B7_Teams-171717" alt="Web, PWA, CLI, Teams" />
+    <img src="https://img.shields.io/badge/Agents-Copilot_CLI_%C2%B7_ACP_(Planned)-2C4F7C" alt="Copilot CLI and Planned ACP Support" />
   </p>
 </div>
 
 ---
 
-Running Copilot CLI across laptops, dev servers, and remote boxes quickly turns into terminal-tab chaos. **abr** brings every live session into one fast workspace and CLI—keeping Copilot's native history on disk as the single source of truth, without modifying Copilot.
+Running coding agents across laptops, dev servers, and remote boxes quickly turns into a wall of disconnected terminals. **abr** brings every session into a single workspace you can watch, steer, and script from desktop, phone, CLI, or Teams—while keeping your agents running natively on their own machines.
 
 ## Highlights
 
 | Capability | What you get |
 | --- | --- |
-| **Zero-patch native bridge** | Joins sessions through Copilot's official extension API and reads native history directly—no transcript mirroring or PTY hacks. |
-| **Multi-machine control plane** | Run one lightweight daemon per machine and connect them to a single server to manage local and remote hosts together. |
-| **Multi-session Boards** | Watch and message multiple agents side-by-side on customizable tabs (Projects, Machines, Status, Starred, Custom) with inline approvals. |
-| **Rich conversation UI** | Virtualized timelines, on-demand tool inspection, LaTeX/KaTeX math copy, image prompts, inline edit/rewind, and live model/context switching. |
-| **Background launch & native fork** | Create, natively fork, resume, restart, and close background sessions via **tmux** or **Herdr**—event-driven, with no startup polling. |
-| **Remote files & terminals** | Browse, search, preview, and download files across machines, plus open independent web terminals on an isolated file origin (`:7790`). |
-| **Durable, no-resend delivery** | Exact session-generation + UUID claims before Copilot execution. Uncertain deliveries verify read-only and never silently resend. |
-| **CLI parity & Teams bridge** | Scriptable `--json` CLI for sessions, history, launches, files, and terminals, plus a crash-resilient server-side Microsoft Teams connector. |
+| **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view—browse sessions by project, machine, status, or starred tabs. |
+| **Multi-session Boards** | Monitor and reply to multiple agents side-by-side on customizable boards, including inline permission approvals and activity status. |
+| **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
+| **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
+| **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine, and open standalone web terminals when you need a shell. |
+| **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
+| **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward sessions to Microsoft Teams. |
+
+## Agents & Roadmap
+
+**abr** is built as a multi-agent workspace across machines, with agent backends added incrementally:
+
+| Agent | Integration | Status |
+| --- | --- | --- |
+| **GitHub Copilot CLI** | Official Copilot extension | **Supported now** |
+| **Claude Code (`cc`)** | Agent Client Protocol (ACP) | **Planned** |
+| **OpenAI Codex (`codex`)** | Agent Client Protocol (ACP) | **Planned** |
+| **Pi (`pi`)** | Agent Client Protocol (ACP) | **Planned** |
+
+### Why Copilot CLI Extension Mode Has Extra Advantages
+
+ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same boards, mobile UI, CLI, and Teams bridge.
+
+For **GitHub Copilot CLI**, `abr` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
+- **Live coexistence with your terminal:** Attach to interactive Copilot sessions you already started in your own terminal—switch seamlessly between terminal and browser/CLI without restarting or taking over the session.
+- **Native session continuity:** Reads Copilot's native on-disk history directly without duplicating transcripts, and supports native fork, model/context switching, interactive prompts, and in-place extension reloads.
 
 ## Quick Start
 
-**Requirements:** **Node.js 22.13+**, and Copilot CLI with official extension support on each session host (a server-only host does not need Copilot).
+**Requirements:** **Node.js 22.13+** (and Copilot CLI with extension support on each machine where you run Copilot sessions; a standalone server host does not need Copilot).
 
-### 1. Build and initialize
+### 1. Install and initialize
 
 ```sh
 git clone https://github.com/HSPK/abr.git
@@ -54,9 +71,9 @@ npm link
 abr init
 ```
 
-> Without `npm link`, invoke `node dist/cli.js` in place of `abr`.
+> Without `npm link`, run `node dist/cli.js` instead of `abr`.
 
-### 2. Install the Copilot extension
+### 2. Install the Copilot CLI extension
 
 On each machine running Copilot CLI:
 
@@ -65,70 +82,50 @@ abr ext install
 abr ext status
 ```
 
-Start a new Copilot session—or reload extensions in existing sessions. Pass `--project` for project-scoped installation.
+Start a new Copilot session (or reload extensions in an existing session). Use `--project` if you prefer project-scoped installation.
 
 ### 3. Start the server and daemon
 
 ```sh
-# Terminal 1 — Control-plane server (:7789, isolated file origin :7790)
+# Terminal 1 — Web/API server (default :7789, isolated file preview origin :7790)
 abr server run
 
-# Terminal 2 — Local machine daemon (:7788)
-# Add --workspace-root to enable file browsing, web terminals, and background launches
+# Terminal 2 — Machine daemon
+# Pass --workspace-root to enable remote file browsing, terminals, and background launches
 abr daemon run --workspace-root ~/projects
 ```
 
 ### 4. Sign in
 
-Print your server token and open `http://127.0.0.1:7789/`:
+Print your server token and open the web console at `http://127.0.0.1:7789/`:
 
 ```sh
 abr token server
 abr web --open
 ```
 
-## Architecture
-
-```text
-┌─────────────────────────────┐      WebSocket (local)       ┌──────────────────┐
-│  Copilot CLI                │ ───────────────────────────▶ │  abr daemon      │
-│  + official abr extension   │                              │  (:7788)         │
-│  (native history on disk)   │ ◀── durable claims / RPC ─── │  files · PTYs    │
-└─────────────────────────────┘                              └────────┬─────────┘
-                                                                      │ HTTPS / WS
-                                                                      ▼
-┌─────────────────────────────┐   HttpOnly cookie / Bearer   ┌──────────────────┐
-│  Browser · PWA · Mobile     │ ◀──────────────────────────▶ │  abr server      │
-│  abr CLI · Microsoft Teams  │                              │  (:7789 / :7790) │
-└─────────────────────────────┘                              └──────────────────┘
-```
-
-- **Authoritative native history** — SQLite stores only bounded metadata, favorites, annotations, and command receipts in an off-loop WAL worker.
-- **Exact-target safety** — Every command binds to `machineId + adapter + nativeSessionId + generation`; inventory updates never retarget prompts or permissions.
-- **Single-owner security** — Separate server/daemon tokens (`0700`/`0600`), opaque `HttpOnly` cookies, same-origin checks, sanitized Markdown, and an isolated file port.
-
 ## Multi-Machine & Remote Setup
 
-One `abr server` can coordinate daemons across any number of machines.
+One `abr server` can connect daemons across any number of machines.
 
-**On the server host** (place behind TLS such as [`deploy/nginx.conf.example`](deploy/nginx.conf.example) for remote browsers, CLI clients, and file port `7790`):
+**On your server host** (put behind HTTPS/TLS such as [`deploy/nginx.conf.example`](deploy/nginx.conf.example) for remote browsers, CLI clients, and file port `7790`):
 
 ```sh
 abr server run --host 0.0.0.0 --port 7789 --allow-remote
 ```
 
-**On each remote Copilot machine**, save the server's token (`abr token server` on the server host) into a `0600` file and connect:
+**On each remote machine**, save the server token (`abr token server` on the server host) to a `0600` file and start the daemon:
 
 ```sh
 chmod 600 ~/.config/abr/server.token
 abr daemon run --server https://abr.example.com --token-file ~/.config/abr/server.token
 ```
 
-> Tokens travel in `Authorization: Bearer`, never in URLs. Explicit `http://` daemon upstreams also work on trusted private networks, though HTTPS is recommended.
+> Credentials are sent via `Authorization: Bearer` headers, never in URLs. On trusted private networks, explicit `http://` daemon connections are also supported, though HTTPS is recommended.
 
 ## CLI Reference
 
-All resource commands support `--json`, `--server <url>`, `--token-file <path>`, and `--local` (Teams is server-only). Session targets resolve by native ID or unique full-ID match; ambiguous targets fail safely without dispatching.
+Every resource command supports `--json`, `--server <url>`, `--token-file <path>`, and `--local` (Teams is server-only). Sessions can be targeted by native ID or any unique ID match; ambiguous targets fail without dispatching.
 
 <details open>
 <summary><strong>Sessions, messaging &amp; inspection</strong></summary>
@@ -150,7 +147,7 @@ abr session receipt <command-uuid> --json
 </details>
 
 <details>
-<summary><strong>Background launches &amp; native forks (tmux / Herdr)</strong></summary>
+<summary><strong>Background launches &amp; forks (tmux / Herdr)</strong></summary>
 
 ```sh
 abr session launch capabilities <machine>
@@ -172,7 +169,7 @@ abr session create <machine> --launcher herdr --herdr-session "" \
 </details>
 
 <details>
-<summary><strong>Machine files, search &amp; independent terminals</strong></summary>
+<summary><strong>Remote files, search &amp; terminals</strong></summary>
 
 ```sh
 abr machine list
@@ -189,118 +186,75 @@ abr machine terminal close <machine> <terminal-uuid>
 </details>
 
 <details>
-<summary><strong>Extension rollouts, Teams &amp; service control</strong></summary>
+<summary><strong>Extension updates, Teams &amp; services</strong></summary>
 
 ```sh
-# Update extension files on each machine, then reload idle sessions in place
+# Update the Copilot extension on each machine, then reload idle sessions in place
 abr ext update
 abr session extension reload --all --machine <machine>
 
-# Server-side Microsoft Teams connector
+# Microsoft Teams bridge
 abr conn teams accounts
 abr conn teams connect <session> --account <account-id>
 abr conn teams status --account <account-id>
 abr conn teams disconnect --account <account-id>
 
-# Manage existing systemd user units (status / start / stop / restart)
+# Control installed systemd user services (status / start / stop / restart)
 abr server restart
 abr daemon status
 ```
 
 </details>
 
-See [`docs/cli-api-coverage.md`](docs/cli-api-coverage.md) for the complete API/CLI capability matrix and batch extension reload details.
+For the full list of CLI commands and options, see [`docs/cli-api-coverage.md`](docs/cli-api-coverage.md).
 
-## Operations & Configuration
+## Configuration & Operations
 
-Config and credentials live in `$ABR_HOME` (`~/.config/abr`, mode `0700`/`0600`). Copilot and its daemon must share any custom `ABR_HOME` or `COPILOT_HOME`.
+Config and credentials are stored under `$ABR_HOME` (default `~/.config/abr`, modes `0700`/`0600`). If you set a custom `ABR_HOME` or `COPILOT_HOME`, use the same value for both the agent and its daemon.
 
 <details>
 <summary><strong>Additional browser login token file</strong></summary>
 
-To allow browser sign-in with an existing private token file (in addition to the default server token):
+Allow browser sign-in with an extra private token file alongside the default server token:
 
 ```sh
 abr server run --login-token-file /path/to/token
 ```
 
-Or persist `"loginTokenFile": "/path/to/token"` inside the `server` block of `$ABR_HOME/config.json`.
+Or add `"loginTokenFile": "/path/to/token"` under `"server"` in `$ABR_HOME/config.json`.
 
-- File must be owned by the service user, mode `0600`, <=4096 bytes, containing one 32–1024 char ASCII token.
-- Enter the file's **contents** (not path) in the browser. It only exchanges for an `HttpOnly` browser cookie and never grants CLI/API bearer or daemon access.
-- Read at server startup; missing or invalid configured files fail fast rather than silently disabling auth.
+- Must be owned by the service user, mode `0600`, <=4096 bytes, containing a single 32–1024 char ASCII token.
+- Paste the file's **contents** (not its path) into the browser sign-in form. It grants browser login only—never CLI/API bearer or daemon access.
+- Validated on startup; a missing or invalid configured file fails fast instead of weakening auth.
 
 </details>
 
 <details>
-<summary><strong>Dedicated disk for SQLite databases &amp; compaction</strong></summary>
+<summary><strong>Moving data to a dedicated disk &amp; compaction</strong></summary>
 
-Move SQLite metadata off the config volume while keeping credentials in `ABR_HOME`:
+Move `abr`'s local data directory off the config volume while keeping credentials in `$ABR_HOME`:
 
 ```sh
-# Stop server and daemon first, then migrate safely (originals are preserved)
+# Stop server and daemon first; original files are kept untouched
 abr storage migrate /datadisk/services/abr
 
-# Compact metadata databases (explicit, read-safe; never touches Copilot files)
+# Compact abr metadata databases (never modifies agent history files)
 abr storage compact
 ```
 
-This writes `$ABR_HOME/storage.json` (`{ "version": 1, "directory": "/datadisk/services/abr" }`). You can also override with `ABR_STORAGE_HOME`. Always check active Teams connections and open web terminals before stopping services.
+You can also override the data directory via `ABR_STORAGE_HOME`. Check active Teams connections and open web terminals before restarting services.
 
 </details>
 
 <details>
-<summary><strong>Delivery, recovery &amp; UI behavior notes</strong></summary>
+<summary><strong>Everyday usage notes</strong></summary>
 
-- **No silent resends:** `queued`, `accepted`, and task completion are distinct states. Unconfirmed commands trigger read-only receipt checks—never automatic retries.
-- **Read-only history recovery:** Opening, refreshing, or reconnecting a session rereads Copilot's native history automatically with bounded backoff and strict generation/epoch checks.
-- **Close & rewind safety:** Closing a session sends `SIGTERM` to its verified parent CLI process (preserving saved history, process-wide). Editing or rewinding a message requires an idle session and never rolls back workspace files.
-- **Touch & desktop ergonomics:** Right-click a message on desktop or double-tap its text on touch screens for actions (long-press keeps native text selection).
+- **No silent resends:** If delivery status is uncertain, `abr` checks status read-only and never automatically resends your prompt.
+- **Closing &amp; rewinding:** Closing a session cleanly stops its CLI process while preserving saved history. Editing or rewinding a message requires an idle session and does not roll back workspace files.
+- **Desktop &amp; mobile gestures:** Right-click a message on desktop or double-tap message text on touch screens for actions (long-press stays native text selection).
 
 </details>
 
-## Development
+---
 
-TypeScript backend, SolidJS / Vite / Kobalte frontend, and a host-loaded JavaScript extension.
-
-| Command | Purpose |
-| --- | --- |
-| `npm run check` | Strict server/test/web type-checking and architecture boundaries |
-| `npm run check:structure` | Verify stable entrypoints, shared UI boundaries, and `<=800`-line frontend files |
-| `npm run build` | Build server, Solid/Vite web bundle, terminal renderer, and PWA worker |
-| `npm run build:test` | Compile `test/backend/` into `dist/test/` |
-| `npm test` | Full build + Node backend and unit test suites |
-| `npm run test:browser` | Isolated single-worker Playwright fixtures (`:18789`/`:18790`) |
-| `npm run dev:web` | Vite frontend dev server (set `ABR_DEV_SERVER` to target an existing API server) |
-
-### Project Structure
-
-```text
-abr/
-├── extensions/copilot/   # Official host-loaded Copilot CLI extension
-├── src/
-│   ├── cli.ts, client.ts, daemon.ts, server.ts, protocol.ts   # Stable entrypoints
-│   ├── cli/              # CLI commands, formatting, service helpers
-│   ├── protocol/         # Cross-runtime Zod contracts
-│   ├── http/             # Auth cookies, routes, WebSocket sync, avatars
-│   ├── storage/          # WAL SQLite worker, bounded caches, maintenance
-│   ├── history/          # Streaming native history, navigation, images, RPC
-│   ├── sessions/         # Extension install, commands, tmux/Herdr launch & fork
-│   ├── workspace/        # Remote files, search, Git, PTYs, isolated file origin
-│   ├── teams/            # Server-side Microsoft Teams connector
-│   └── shared/           # Config, transport, version utilities
-├── web/src/
-│   ├── app/              # App shell, state, delivery, global context menu
-│   ├── components/       # Feature-independent UI primitives & shared form CSS
-│   ├── domain/           # Inventory & timeline projections
-│   ├── features/         # Boards, sessions, timeline, composer, machines, notifications, settings
-│   └── shared/           # Non-visual transport, lifecycle, DOM utilities
-└── test/
-    ├── backend/          # Compiled TypeScript service/integration tests (→ dist/test/)
-    ├── unit/             # Source-level model & architecture unit tests
-    └── browser/          # Playwright end-to-end fixture suites
-```
-
-After code changes, rebuild and restart affected services. Extension updates require `abr ext update` and a session reload (`abr session extension reload --all` for idle sessions).
-
-See [`.github/copilot-instructions.md`](.github/copilot-instructions.md) for contributor conventions and invariants. Third-party asset licenses are in `web/assets/`.
+<sub>Interested in contributing? See <a href=".github/copilot-instructions.md"><code>.github/copilot-instructions.md</code></a> for development commands, architecture notes, and testing conventions. Third-party asset licenses live in <code>web/assets/</code>.</sub>

@@ -4,7 +4,7 @@ import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord } from "../shared/guards.ts";
 import type { SyncChange } from "../shared/connection.ts";
-import type { RuntimeState, SessionTarget, NamedSession, Page, PendingCommand } from "./runtime-state.ts";
+import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { createRenderer } from "../features/timeline/renderer.tsx";
 import type { ContextTarget, ContextAction } from "./context-types.ts";
@@ -47,15 +47,13 @@ interface SessionActionsContext {
   selectSession: (id: string) => void;
   openInspector: (id?: string) => void;
   openSessionFiles: (id: string) => void;
-  showSessions: () => void;
-  setPage: (page: Page, focus?: boolean) => void;
   manualRefresh: (change: SyncChange) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
   updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, openInspector, openSessionFiles, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, persist } = context;
   let modelTarget: SessionTarget | null = null;
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
@@ -183,7 +181,7 @@ export function createSessionActions(context: SessionActionsContext) {
     } finally { if (annotationEdit === edit) setView("editor", "busy", false); }
   }
 
-  function contextFor(target: Element | null): ContextTarget {
+  function contextFor(target: Element | null): ContextTarget | null {
     const base: { epoch: number; selection?: string } = { epoch: state.epoch };
     const selection = getSelection();
     if (target && selection?.rangeCount && selection.containsNode(target, true)) base.selection = selection.toString();
@@ -210,7 +208,7 @@ export function createSessionActions(context: SessionActionsContext) {
     }
     const tool = target?.closest<HTMLElement>(".tool-call");
     if (tool) return { ...base, kind: "tool", key: tool.dataset.entryKey, text: tool.querySelector(".tool-name")?.textContent, revision: state.revision };
-    return { ...base, kind: "workspace" };
+    return null;
   }
 
   function contextAction(action: ContextAction, context: ContextTarget) {
@@ -254,9 +252,6 @@ export function createSessionActions(context: SessionActionsContext) {
       rebuildInventory(); renderSessions(); renderMachines(); renderTarget();
       persist();
     }
-    else if (action === "sessions") showSessions();
-    else if (action === "machines") setPage("machines");
-    else if (action === "refresh") manualRefresh({ sessions: true, events: true, commands: true });
     else if (action === "tool-details" && context.kind === "tool") {
       const trigger = context.key && context.revision === state.revision && document.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(context.key)}"] .tool-badge`);
       if (trigger) trigger.click();

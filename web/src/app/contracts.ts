@@ -32,7 +32,7 @@ export interface ApplicationActions {
   setMachineStatus(status: string | undefined): void;
   machineRequest(id: string, query: WorkspaceQuery, signal?: AbortSignal): Promise<WorkspaceReply>;
   showSessions(): void;
-  contextFor(target: Element | null): ContextTarget;
+  contextFor(target: Element | null): ContextTarget | null;
   contextAction(action: ContextAction, context: ContextTarget): void;
   showSelectedMenu(anchor: HTMLElement): void;
   saveAnnotations(event: Event): Promise<void>;

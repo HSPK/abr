@@ -1,7 +1,6 @@
 import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { createRenderer } from "../features/timeline/renderer.tsx";
-import { view, setView, resetView, updateRows, openDialog, closeDialog, onDialogClose } from "./state.ts";
-import { dialogOpen } from "./state.ts";
+import { view, setView, resetView, updateRows, closeDialog, dialogOpen } from "./state.ts";
 import { BrowserConnection } from "../shared/connection.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
@@ -31,6 +30,7 @@ import { createAuth } from "./auth.ts";
 import { InventoryRequest } from "./inventory-request.ts";
 import { bindSidebarPreview } from "./sidebar-preview.ts";
 import { SessionToolsController, sessionToolsView } from "../features/session-tools/controller.ts";
+import { setSubagentConversationHost, setSubagentSnapshot } from "../features/session-tools/subagent-store.ts";
 import { MessageImageReader } from "../features/timeline/message-image-cache.ts";
 import { avatars } from "../features/timeline/avatar-cache.ts";
 import { createGlobalSearchActions } from "../features/global-search/actions.ts";
@@ -41,6 +41,7 @@ import { BrowserPwa } from "../features/pwa/platform.ts";
 import { CompletionNotifications } from "../features/notifications/controller.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createApplicationPanels } from "./panels.ts";
+import { createInspectorController } from "./inspector.ts";
 export type { ApplicationActions } from "./contracts.ts";
 
 export function startApplication(): ApplicationActions {
@@ -61,10 +62,6 @@ export function startApplication(): ApplicationActions {
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  let inspectorCopyVersion = 0;
-  let inspectorCopyBinding = "";
-  let inspectorId: string | null = null;
-  let inspectorOpener: HTMLElement | null = null;
   const layout = new WorkspaceLayout(ui);
   let pageState: PageState | undefined;
   const interactions = new InteractionController({ request, onError: error => {
@@ -81,6 +78,15 @@ export function startApplication(): ApplicationActions {
     onToolOpen: (item, force) => timeline.openTool(item, force),
     onToolRead: (item, force) => timeline.openTool(item, force, true),
     onToolClose: () => timeline.closeTool(),
+    onAgentOpen: (item) => {
+      closeComposerPanel();
+      sessionTools.openAgent({
+        key: item.agentTask?.key,
+        id: item.agentTask?.id,
+        toolCallId: item.agentTask?.toolCallId,
+        label: item.agentTask?.label,
+      });
+    },
     onMessageRetry: (item) => timeline.messageRecovery.load(item),
   });
   const { safe } = render;
@@ -97,6 +103,7 @@ export function startApplication(): ApplicationActions {
   const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
   const timeline = new TimelineController({
     ui, request, render, notify, onChange: () => { controls(); pageState?.schedule(); },
+    onAgentsChange: snapshot => setSubagentSnapshot(snapshot),
     onHistoryReset: () => historyReader.request(),
     onError: (error, { handledLocally = false } = {}) => {
       if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
@@ -104,10 +111,22 @@ export function startApplication(): ApplicationActions {
       else if (!handledLocally) notice("action-error", error instanceof RequestFailure ? failureMessage(error) : "Conversation data could not be loaded. Retry the operation.");
     },
   });
+  setSubagentConversationHost({
+    openTool: (item) => {
+      render.openToolDialog(item, document.activeElement instanceof HTMLElement ? document.activeElement : null, item.key);
+    },
+    renderEvent: (item, existing) => render.event(item, existing),
+    disposeEvent: (element) => render.disposeEvent(element),
+    setEventActive: (element, active) => render.setEventActive(element, active),
+    toolWidth: (name) => render.toolWidth(name),
+    anchorElement: (item, element) => render.anchorElement(item, element),
+    decorate: (item) => timeline.decorate(item),
+    onMount: (item) => { if (timeline.visible || timeline.panelActive) timeline.messageRecovery.ensureItem(item); },
+  });
   const historyReader = new ActiveReader({
     current: () => {
       const session = currentSession();
-      return conversationVisible() && session?.capabilities.read ? session : null;
+      return sessionHistoryActive() && session?.capabilities.read ? session : null;
     },
     read: (session, signal) => timeline.sync(session, signal),
     more: () => timeline.moreSync && !timeline.reading.pending,
@@ -149,9 +168,12 @@ export function startApplication(): ApplicationActions {
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => panels.command(record, result),
   });
+  const inspector = createInspectorController({
+    state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
+  });
   const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
-    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, showSessions, setPage, manualRefresh, submitModel, updateCommand, openInspector,
+    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     persist: () => pageState?.schedule(),
   });
@@ -330,77 +352,28 @@ export function startApplication(): ApplicationActions {
     ui["workspace-menu-toggle"].focus({ preventScroll: true });
   }
 
-  function openInspector(id?: string) {
-    id ??= state.selection?.id;
-    if (!id || !state.sessions.some(session => session.id === id)) { notify("This session is no longer available."); return; }
-    inspectorOpener = ui["session-actions-toggle"];
-    inspectorId = id;
-    resetInspectorCopy();
-    renderInspector();
-    setSidebar(false);
-    layout.close();
-    openDialog("inspector-dialog");
-    ui["session-inspector"].scrollTop = 0;
-    ui["inspector-close"].focus();
-  }
-
-  function inspectedSession() { return state.sessions.find(session => session.id === inspectorId); }
-  function inspectorCopyIdentity(session = inspectedSession()) {
-    return JSON.stringify([inspectorId, session?.generation, session?.cwd]);
-  }
-  function renderInspector() {
-    const session = inspectedSession();
-    const binding = inspectorCopyIdentity(session);
-    if (binding !== inspectorCopyBinding) { inspectorCopyBinding = binding; resetInspectorCopy(); }
-    setView("inspector", {
-      id: inspectorId ?? undefined, title: safe(session?.title || inspectorId || "Unavailable"),
-      source: session ? sourceLabels[session.adapter] : "Unavailable", status: session ? sessionStatus(session).label : "Unavailable",
-      machine: safe(session ? machineLabel(session.machineId) : "Unavailable"),
-      machineId: session?.machineId, nativeSessionId: session?.adapter === "extension" ? session.nativeSessionId : undefined,
-      path: safe(session?.cwd || "No workspace path"), hasPath: Boolean(session?.cwd?.trim()),
-      pid: session?.pid ? `PID ${session.pid}` : "PID unavailable",
-      capability: session ? Object.entries(session.capabilities).filter(([key, enabled]) => ["read", "prompt", "interrupt"].includes(key) && enabled).map(([key]) => key).join(" · ") : "Unavailable",
-      generation: session?.generation ?? "Unavailable",
-      extensionVersion: session?.extensionVersion ?? "Not reported",
-    });
-  }
-
-  function resetInspectorCopy() {
-    inspectorCopyVersion++;
-    notice("session-copy-feedback");
-    notice("workspace-copy-feedback");
-    notice("launch-copy-feedback");
-  }
-
-  function copyInspectorField(field: "workspace" | "session" | "launch", attach?: string) {
-    const session = inspectedSession();
-    const value = field === "session" ? inspectorId : field === "launch" ? attach : session?.cwd;
-    const feedback = `${field}-copy-feedback`;
-    if (!value) {
-      notice(feedback, field === "session" ? "No session is selected." : "Workspace path is unavailable.");
-      return;
-    }
-    resetInspectorCopy();
-    const version = inspectorCopyVersion;
-    const binding = inspectorCopyIdentity(session);
-    void render.copy(value, field === "session" ? "Session ID copied" : field === "launch" ? "Attach command copied" : "Workspace path copied", message => {
-      if (!dialogOpen("inspector-dialog") || version !== inspectorCopyVersion || binding !== inspectorCopyIdentity()) return;
-      notice(feedback, message);
-    });
-  }
-
   function conversationVisible() {
     return state.authenticated && state.viewVisible && state.page === "sessions" && Boolean(state.selection) &&
       (!sessionToolsView.singlePanel || !view.sessionPanel);
   }
+  function agentsPanelVisible() {
+    return state.authenticated && state.viewVisible && state.page === "sessions" && Boolean(state.selection) &&
+      view.sessionPanel === "agents";
+  }
+  function sessionHistoryActive() {
+    return conversationVisible() || agentsPanelVisible();
+  }
   function updateReaders() {
     const session = currentSession();
     const visible = conversationVisible();
-    browserConnection.subscribe(visible && session?.capabilities.read ? session.id : null);
+    const active = sessionHistoryActive();
+    const agentsOpen = agentsPanelVisible();
+    browserConnection.subscribe(active && session?.capabilities.read ? session.id : null);
     timeline.setVisible(visible && Boolean(session?.capabilities.read), {
-      retainInteraction: state.authenticated && !state.viewVisible && state.page === "sessions",
+      retainInteraction: (state.authenticated && !state.viewVisible && state.page === "sessions") || agentsOpen,
+      panelActive: agentsOpen && Boolean(session?.capabilities.read),
     });
-    if (!visible || !session?.capabilities.read) historyReader.clear();
+    if (!active || !session?.capabilities.read) historyReader.clear();
   }
 
   function controls() {
@@ -435,7 +408,7 @@ export function startApplication(): ApplicationActions {
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
       modelEnabled: ready && !changingModel && Boolean(session?.capabilities.prompt) && state.pendingCommands.size < MAX_PENDING_COMMANDS,
     });
-    if (activityChanged && timeline.visible) timeline.schedulePaint();
+    if (activityChanged) timeline.schedulePaint();
     if (state.confirmation) {
       notice("interrupt-error", canInterrupt ? "" : "The session or connection changed. Close this dialog and reopen Stop.");
     }
@@ -502,7 +475,7 @@ export function startApplication(): ApplicationActions {
 
   function renderTarget() {
     const session = currentSession();
-    if (dialogOpen("inspector-dialog")) renderInspector();
+    if (dialogOpen("inspector-dialog")) inspector.render();
     setView("selected", Boolean(state.selection));
     if (!state.selection) { controls(); updateReaders(); return; }
     input.configure(draftKey(state.selection), inputOptions(session));
@@ -719,11 +692,12 @@ export function startApplication(): ApplicationActions {
     messageImages.clear();
     interactions.clear();
     sessionTools.clear();
+    setSubagentSnapshot(null);
     input.close();
     state.pendingCommands.clear();
     state.feedbackCommandId = null;
     state.sidebarCollapsed = false;
-    inspectorId = null;
+    inspector.clear();
     state.visibleMachines = SESSION_PAGE_SIZE;
     timeline.clear();
     avatars.clear();
@@ -751,23 +725,22 @@ export function startApplication(): ApplicationActions {
     ui.token.focus();
   }
 
-  createEffect(on(() => sessionToolsView.singlePanel && Boolean(view.sessionPanel), (hidden, wasHidden) => {
-    if (hidden === wasHidden) return;
-    updateReaders();
-    if (conversationVisible()) { markCurrentResponseRead(); historyReader.request(); }
-  }, { defer: true }));
+  createEffect(on(
+    () => [sessionToolsView.singlePanel && Boolean(view.sessionPanel), view.sessionPanel === "agents"] as const,
+    ([hidden, agents], previous) => {
+      if (previous && hidden === previous[0] && agents === previous[1]) return;
+      updateReaders();
+      if (conversationVisible()) markCurrentResponseRead();
+      if (sessionHistoryActive()) historyReader.request();
+    },
+    { defer: true },
+  ));
   const { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, requestSync,
     setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
-  });
-  onDialogClose("inspector-dialog", () => {
-    resetInspectorCopy();
-    if (!state.authenticated) return;
-    const target = inspectorOpener?.isConnected && !inspectorOpener.closest("[inert]") && inspectorOpener.getClientRects().length ? inspectorOpener : ui["sessions-tab"];
-    target.focus({ preventScroll: true });
   });
   bindSidebarPreview(ui, () => setSidebar(state.sidebarOpen));
   setSidebar(false);
@@ -780,6 +753,6 @@ export function startApplication(): ApplicationActions {
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
     ...createGlobalSearchActions({ state, timeline, request, ui, currentSession }),
-    messageControls, teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField, cancelInterrupt, confirmInterrupt,
+    messageControls, teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField: inspector.copyField, cancelInterrupt, confirmInterrupt,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

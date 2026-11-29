@@ -40,6 +40,12 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(page.locator("#settings-page")).toContainText("Keep abr open");
   await expect(page.locator("#notification-permission")).toContainText("granted");
   await expect(page.locator("#install-app")).toBeVisible();
+  await expect(page.locator(".running-style-option")).toHaveCount(4);
+  if (width === 1440) {
+    await page.screenshot({ path: info.outputPath("settings-panel-light.png"), animations: "disabled" });
+  }
+  await page.locator('.running-style-option[data-running-option="arc"]').click();
+  await expect(page.locator('.running-style-option[data-running-option="arc"]')).toHaveAttribute("aria-pressed", "true");
   await page.locator("#theme-toggle").click();
   await page.screenshot({ path: info.outputPath("settings-panel.png"), animations: "disabled" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -47,6 +53,11 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(page.locator("#settings-page")).toBeHidden();
   await expect(page.locator("#message")).toHaveValue("Preserve my draft");
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  await expect(page.locator(".running-row")).toHaveAttribute("data-running-style", "arc");
+  if (width === 1440) {
+    await page.reload();
+    await expect(page.locator(".running-row")).toHaveAttribute("data-running-style", "arc");
+  }
   await page.screenshot({ path: info.outputPath("workspace-after-settings.png"), animations: "disabled" });
 });
 

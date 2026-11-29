@@ -68,6 +68,7 @@ export class NativeEventMapper {
         !Number.isFinite(Date.parse(raw.timestamp))) throw new Error("Invalid native public event identity");
     if (source.parentToolCallId !== undefined) data.parentToolCallId = source.parentToolCallId;
     if (raw.type === "session.model_change" && root) this.rootModel = model(source.newModel);
+    else if (root && model(source.model)) this.rootModel = model(source.model);
     if (typeof agent === "string") {
       if (["subagent.started", "subagent.configured", "session.model_change"].includes(raw.type)) {
         const context = { ...this.agents.get(agent), ...metadata(data, agentFields, this.secrets) };

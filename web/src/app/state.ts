@@ -2,6 +2,7 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { BoardSession } from "../features/boards/model.ts";
 import { defaultBoardWorkspace, type BoardWorkspace } from "../features/boards/tabs.ts";
+import { readRunningMarkStyle, writeRunningMarkStyle, type RunningMarkStyle } from "../shared/running-style.ts";
 
 export type WorkspacePage = "notifications" | "sessions" | "boards" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
@@ -120,6 +121,7 @@ export interface UIState {
   refreshing: string;
   notices: Record<string, string>;
   theme: "light" | "dark";
+  runningMarkStyle: RunningMarkStyle;
   selected: boolean;
   target: TargetView;
   inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string };
@@ -162,6 +164,7 @@ function initialView(): UIState { return {
   refreshing: "",
   notices: {},
   theme: "light",
+  runningMarkStyle: typeof window === "undefined" ? "dots" : readRunningMarkStyle(),
   selected: false,
   target: {},
   inspector: {},
@@ -183,8 +186,13 @@ export function onDialogClose(id: string, handler: () => void) {
     setView("dialogs", produce(dialogs => { delete dialogs[id]; }));
   };
 }
+export function setRunningMarkStyle(style: RunningMarkStyle) {
+  setView("runningMarkStyle", style);
+  writeRunningMarkStyle(style);
+}
+
 export function resetView() {
-  setView(reconcile({ ...initialView(), theme: view.theme, compact: view.compact }));
+  setView(reconcile({ ...initialView(), theme: view.theme, runningMarkStyle: view.runningMarkStyle, compact: view.compact }));
 }
 
 type RowUpdate =

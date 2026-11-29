@@ -50,14 +50,20 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   await open(page, "Agents");
   await expect(page.locator("#session-tools-panel")).toContainText("Reviewer payments");
   await expect(page.locator("#session-tools-panel")).not.toContainText("Build frontend");
-  await page.locator("#session-tools-panel summary").click();
+  await page.locator("#session-tools-panel .agent-list-row").first().click();
+  await expect(page.locator("#session-tools-panel .subagent-detail")).toBeVisible();
+  await expect(page.locator("#session-tools-panel .subagent-detail-title h3")).toHaveText("Reviewer payments");
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", total: 1, truncated: false,
     rows: [{ id: "agent-1", type: "agent", displayName: "Reviewer payments", status: "completed", description: "Review recorded metadata." }] } });
   await page.getByRole("button", { name: "Refresh session tools", exact: true }).click();
-  await expect(page.locator("#session-tools-panel details")).toHaveAttribute("open", "");
-  await expect(page.locator("#session-tools-panel details")).toHaveAttribute("data-progress", "completed");
-  await expect(page.locator("#session-tools-panel .session-tool-dot")).toHaveAccessibleName("completed");
-  await expect(page.locator("#session-tools-panel")).not.toContainText("completed");
+  await expect(page.locator("#session-tools-panel .subagent-detail")).toBeVisible();
+  await expect(page.locator("#session-tools-panel .subagent-detail .subagent-header-icon")).toHaveAttribute("data-progress", "completed");
+  await expect(page.locator("#session-tools-panel .subagent-detail .subagent-header-icon")).toHaveAccessibleName("Completed");
+  await page.locator("#session-tools-panel").getByRole("button", { name: "Subagent details", exact: true }).click();
+  await expect(page.locator(".subagent-details-popover .subagent-meta-status")).toHaveText("Completed");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back to all agents", exact: true }).click();
+  await expect(page.locator("#session-tools-panel .agent-list-row")).toHaveCount(1);
   await open(page, "Scheduled tasks");
   await expect(page.locator("#session-tools-panel")).toContainText("Schedule #3");
   await page.getByRole("button", { name: "Close session tools", exact: true }).click();

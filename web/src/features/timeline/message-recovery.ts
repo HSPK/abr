@@ -70,6 +70,13 @@ export class MessageRecovery {
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
     else this.load(item);
   }
+  ensureItem(item: TimelineItem) {
+    if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    const cached = this.timeline.fullEvents.get(item.event.id);
+    if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
+    if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
+    else this.load(item);
+  }
   refresh() {
     this.refreshMessages();
     this.timeline.updateLoading();
@@ -96,7 +103,8 @@ export class MessageRecovery {
 
   private read(id: string, item?: TimelineItem) {
     const t = this.timeline;
-    if (!t.visible || !t.session || t.sourcePending || t.pendingDetails.has(`event:${id}`)) return;
+    const activeView = item ? (t.visible || t.panelActive) : t.visible;
+    if (!activeView || !t.session || t.sourcePending || t.pendingDetails.has(`event:${id}`)) return;
     const version = t.version, generation = t.session.generation;
     const cached = t.fullEvents.peek(id);
     const recorded = !item && cached?.event && Number.isSafeInteger(cached.sequence) ? cached : undefined;
@@ -105,6 +113,7 @@ export class MessageRecovery {
       (item || t.session?.lastResponse?.id === id));
     const loading = { loading: true, failures };
     t.fullEvents.set(id, loading);
+    t.fullEventsVersion++;
     t.schedulePaint();
     t.queueDetail(`event:${id}`, async () => {
       try {
@@ -123,6 +132,7 @@ export class MessageRecovery {
           if (result.event.data[key] === undefined && item.event.data[key] !== undefined) result.event.data[key] = item.event.data[key];
         }
         t.fullEvents.set(id, result);
+        t.fullEventsVersion++;
         if (!item) {
           if (t.window.entries.some(entry => entry.event.id === id)) { this.resolvedReply = id; return; }
           if (!t.visible || this.obsolete(result.sequence!) || !t.mainTail || !t.list.following || t.activeSequence !== null ||
@@ -148,6 +158,7 @@ export class MessageRecovery {
           ? "Recorded message not found in native history. Reads will retry automatically; no input was resent."
           : "Recorded message could not be read yet. Retrying history only; no input was resent.";
         t.fullEvents.set(id, { error: message, failures: failures + 1, retryAt, sourceMissing: lost });
+        t.fullEventsVersion++;
         if (retryAt !== undefined) this.wake(retryAt);
         t.onError(error, { handledLocally: true });
         if (!item && current()) {
@@ -158,7 +169,7 @@ export class MessageRecovery {
           t.ui["history-source-notice"].hidden = false;
         }
       } finally {
-        if (!current() && t.fullEvents.peek(id) === loading) t.fullEvents.delete(id);
+        if (!current() && t.fullEvents.peek(id) === loading) { t.fullEvents.delete(id); t.fullEventsVersion++; }
         if (current()) t.schedulePaint();
         t.updateLoading();
       }

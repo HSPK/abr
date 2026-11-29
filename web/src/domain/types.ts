@@ -1,4 +1,6 @@
 import type { Session as ProtocolSession, Machine as ProtocolMachine } from "../../../src/protocol.ts";
+import type { ModelProvider } from "./model-identity.ts";
+export type { ModelProvider };
 
 export type Session = ProtocolSession & {
   nativeTitle?: string;
@@ -91,6 +93,9 @@ export interface Speaker {
   kind: "user" | "copilot";
   avatar?: string;
   agentId?: string;
+  model?: string;
+  modelName?: string;
+  provider?: ModelProvider;
 }
 export interface AgentRecord {
   key: string;
@@ -119,6 +124,9 @@ export interface AgentRecord {
   endedAt?: string;
   durationMs?: number;
   error?: string;
+  currentActivity?: string;
+  activitySequence?: number;
+  activeToolCallId?: string;
 }
 export interface ToolView extends EventData {
   status?: string;
@@ -140,6 +148,7 @@ export interface TimelineItem extends TimelineEntry {
   spawnedAgents?: AgentRecord[];
   launchTool?: TimelineItem;
   speaker?: Speaker;
+  speakerModel?: string;
   speakerHeader?: boolean;
   showAssistantHeader?: boolean;
   isUserMessage?: boolean;
@@ -152,11 +161,13 @@ export interface TimelineItem extends TimelineEntry {
   sourceRevision?: string;
   highlightRevision?: string;
   activeAnchor?: boolean;
+  runningRow?: { startedAt: string; forceShow?: boolean };
 }
 export interface ConversationItem {
   isUserMessage?: boolean;
   tool?: unknown;
   agentTask?: unknown;
+  runningRow?: unknown;
   speakerHeader?: boolean;
   showAssistantHeader?: boolean;
   event?: { type: string };
@@ -172,4 +183,15 @@ export interface UserMessage {
 export interface UserMessageItem extends UserMessage {
   key: string;
   revision: string;
+}
+export interface TimelineAgentsSnapshot {
+  sessionId: string;
+  generation: string;
+  session: Session | null;
+  mergeConnectionGenerations: boolean;
+  sessionIdle: boolean;
+  agents: AgentRecord[];
+  launchTools: Map<string, TimelineItem>;
+  entries: TimelineEntry[];
+  revision: number;
 }
