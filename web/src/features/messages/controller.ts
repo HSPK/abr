@@ -1,7 +1,7 @@
 import { createEffect } from "solid-js";
 import { createStore } from "solid-js/store";
 import type { BridgeEvent, Command, CommandResult } from "../../../../src/protocol.ts";
-import { inspectionSnapshotSchema } from "../../../../src/session-inspection-protocol.ts";
+import { inspectionSnapshotSchema } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { RuntimeState, SessionTarget } from "../../app/runtime-state.ts";
 import type { createTargetedSubmit } from "../../app/targeted-commands.ts";
 import type { TimelineController } from "../timeline/controller.ts";

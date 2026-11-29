@@ -1,5 +1,5 @@
 import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, setView } from "../../app/state.ts";
 import { tokenCount } from "../../app/usage.ts";

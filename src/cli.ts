@@ -3,21 +3,21 @@ import { Command as CliCommand } from "commander";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setToolDetailCapture, storageHome } from "./config.js";
-import type { RunningService } from "./service.js";
+import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setToolDetailCapture, storageHome } from "./shared/config.js";
+import type { RunningService } from "./shared/service.js";
 import { AbrClient } from "./client.js";
 import { errorMessage } from "./protocol.js";
-import { installExtension, extensionStatus, removeExtension } from "./extension.js";
-import { registerServiceCommands } from "./service-cli.js";
-import { version } from "./version.js";
-import { registerSessionCommands } from "./session-cli.js";
-import { registerConnectionCommands } from "./connection-cli.js";
-import { formatBytes, printFields, printJson } from "./cli-output.js";
-import { plainTerminalText } from "./terminal-text.js";
-import { registerMachineCommands } from "./machine-cli.js";
-import { registerSessionLaunchCommands } from "./session-launch-cli.js";
-import { registerSessionToolsCommands } from "./session-tools-cli.js";
-import { registerSessionExtensionCommands } from "./session-extension-cli.js";
+import { installExtension, extensionStatus, removeExtension } from "./sessions/extension.js";
+import { registerServiceCommands } from "./cli/service-cli.js";
+import { version } from "./shared/version.js";
+import { registerSessionCommands } from "./cli/session-cli.js";
+import { registerConnectionCommands } from "./cli/connection-cli.js";
+import { formatBytes, printFields, printJson } from "./cli/cli-output.js";
+import { plainTerminalText } from "./shared/terminal-text.js";
+import { registerMachineCommands } from "./cli/machine-cli.js";
+import { registerSessionLaunchCommands } from "./cli/session-launch-cli.js";
+import { registerSessionToolsCommands } from "./cli/session-tools-cli.js";
+import { registerSessionExtensionCommands } from "./cli/session-extension-cli.js";
 
 const program = new CliCommand().name("abr").description("Agent Bridge")
   .version(version).showHelpAfterError();
@@ -40,7 +40,7 @@ const storage = program.command("storage").description("Storage");
 storage.command("migrate").argument("<directory>", "Absolute database destination")
   .description("Move offline databases without deleting the originals").option("--json", "Output JSON")
   .action(async (directory: string, options: { json?: boolean }) => {
-    const { migrateStorage } = await import("./storage-maintenance.js");
+    const { migrateStorage } = await import("./storage/storage-maintenance.js");
     const result = await migrateStorage(configHome(), directory);
     if (options.json) printJson(result);
     else printFields("Storage", [["Directory", result.directory], ["Databases", result.databases.join(", ") || "already configured"]],
@@ -49,7 +49,7 @@ storage.command("migrate").argument("<directory>", "Absolute database destinatio
 storage.command("compact").description("Compact bridge storage").option("--json", "Output JSON")
   .option("--drop-history", "Delete obsolete abr history copies")
   .action(async (options: { dropHistory?: boolean; json?: boolean }) => {
-    const { compactStorage } = await import("./storage-maintenance.js");
+    const { compactStorage } = await import("./storage/storage-maintenance.js");
     const databases = await compactStorage(configHome(), { dropHistory: options.dropHistory === true });
     if (options.json) printJson({ databases, copilotFilesModified: false });
     else printFields("Storage", [

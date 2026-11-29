@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { TerminalConnection } from "./terminal-connection.ts";
 import { TerminalSurfaceBridge } from "./terminal-surface-bridge.ts";

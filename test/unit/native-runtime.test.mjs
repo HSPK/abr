@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { eventData } from "../../extensions/copilot/event-data.mjs";
 import { startBridge } from "../../extensions/copilot/runtime.mjs";
-import { initialize, setToolDetailCapture } from "../../dist/config.js";
+import { initialize, setToolDetailCapture } from "../../dist/shared/config.js";
 
 async function until(read, ready = Boolean) {
   for (let attempt = 0; attempt < 300; attempt++) {

@@ -1,4 +1,4 @@
-import type { Config } from "../../src/config.js";
+import type { Config } from "../../src/shared/config.js";
 import type { Registration } from "../../src/protocol.js";
 import type { InteractionRpc } from "./interactions.mjs";
 

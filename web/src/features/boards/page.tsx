@@ -3,7 +3,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { Tabs } from "@kobalte/core/tabs";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { boardSections, type BoardLane } from "./model.ts";
 import { boardGroupCollapsed, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
 import { activeBoardTab, addBoardTab, removeBoardTab, boardTabPreferences } from "./tabs.ts";

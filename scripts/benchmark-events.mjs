@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { BridgeStore } from "../dist/store.js";
+import { BridgeStore } from "../dist/storage/store.js";
 
 const eventCount = numberArg("--events", 100000);
 const samples = numberArg("--samples", 80);

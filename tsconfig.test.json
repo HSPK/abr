@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "test/backend",
+    "outDir": "dist/test",
+    "composite": false,
+    "incremental": false,
+    "declaration": false
+  },
+  "references": [{ "path": "./tsconfig.json" }],
+  "include": ["test/backend/**/*.ts"]
+}

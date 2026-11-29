@@ -2,21 +2,21 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { hostname } from "node:os";
 import WebSocket, { WebSocketServer } from "ws";
-import { RuntimeStore } from "./runtime-store.js";
-import { createHttpService } from "./http.js";
-import { InteractionProxy, InspectionProxy } from "./session-read-rpc.js";
-import type { InteractionReadRequest } from "./interaction-protocol.js";
-import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./commands.js";
-import { loadExtensionSettings, requirePrivate } from "./config.js";
-import { PersistenceError } from "./store-persistence.js";
-import { NativeHistoryReader } from "./native-history.js";
-import { directoryCheckCandidates, registeredProcessState } from "./session-visibility.js";
-import { responseAfterEvent } from "./session-response.js";
-import { MachineWorkspace } from "./machine-workspace.js";
-import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history-source.js";
-import { BoundedHistoryReader } from "./history-rpc.js";
-import { authorized, parseWire, sendWire, websocketUrl } from "./transport.js";
-import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./service.js";
+import { RuntimeStore } from "./storage/runtime-store.js";
+import { createHttpService } from "./http/http.js";
+import { InteractionProxy, InspectionProxy } from "./sessions/session-read-rpc.js";
+import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
+import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
+import { PersistenceError } from "./storage/store-persistence.js";
+import { NativeHistoryReader } from "./history/native-history.js";
+import { directoryCheckCandidates, registeredProcessState } from "./sessions/session-visibility.js";
+import { responseAfterEvent } from "./sessions/session-response.js";
+import { MachineWorkspace } from "./workspace/machine-workspace.js";
+import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history/history-source.js";
+import { BoundedHistoryReader } from "./history/history-rpc.js";
+import { authorized, parseWire, sendWire, websocketUrl } from "./shared/transport.js";
+import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
 import {
   activitySchema, errorMessage, sessionKey, type BridgeEvent, type Command, type CommandResult,
   type HistoryReadRequest, type Session, type TerminalReadRequest,
@@ -478,7 +478,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             });
         } else if (message.type === "machine-terminal-control") {
           if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Terminal stream target mismatch");
-          const send = (event: import("./machine-terminal-protocol.js").TerminalEvent) =>
+          const send = (event: import("./protocol/machine-terminal-protocol.js").TerminalEvent) =>
             !stopping && socket === upstream && sendWire(socket, { type: "machine-terminal-output",
               machineId: options.machineId, channelId: message.channelId, event });
           if (!workspace) send({ type: "error", message: "Machine workspace is not enabled" });
@@ -570,5 +570,5 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   };
 }
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
-import { SessionLauncher } from "./session-launcher.js";
-import type { InspectionRequest } from "./session-inspection-protocol.js";
+import { SessionLauncher } from "./sessions/session-launcher.js";
+import type { InspectionRequest } from "./protocol/session-inspection-protocol.js";

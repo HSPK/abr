@@ -1,11 +1,11 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow, InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view } from "../../app/state.ts";
-import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
-import { TEAMS_BOT_PACKAGE } from "../../../../src/teams-protocol.ts";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
+import { TEAMS_BOT_PACKAGE } from "../../../../src/protocol/teams-protocol.ts";
 import type { ConnectionsController } from "./controller.ts";
 import "./connections.css";
 

@@ -1,6 +1,6 @@
 import { sessionSchema, machineSchema, sessionAnnotationsSchema } from "../../../src/protocol.ts";
 import type { Session, Machine, SessionAnnotations } from "../../../src/protocol.ts";
-import { workspaceReplySchema } from "../../../src/machine-workspace-protocol.ts";
+import { workspaceReplySchema } from "../../../src/protocol/machine-workspace-protocol.ts";
 import { RequestFailure, failureMessage, type Request } from "../shared/request.ts";
 import type { ApplicationActions } from "./contracts.ts";
 

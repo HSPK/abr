@@ -1,5 +1,5 @@
 import { Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { cancelled } from "./history-validation.ts";

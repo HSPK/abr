@@ -1,6 +1,6 @@
 import { For, Show, createSignal } from "solid-js";
 import { Tabs } from "@kobalte/core/tabs";
-import { Button, Icon, Modal } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { closeDialog, openDialog } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
@@ -55,23 +55,27 @@ export function BoardTabBar(props: {
       </div>
     </BoardPopover>
     <Modal id="board-tab-dialog" titleId="board-tab-title" title={editing()?.remove ? "Remove board tab" : editing() ? "Rename board tab" : "New board tab"}
-      initialFocus={editing()?.remove ? "board-tab-cancel" : "board-tab-name"} class="board-tab-dialog">
-      <form class="board-tab-form" onSubmit={submit}>
+      initialFocus={editing()?.remove ? "board-tab-cancel" : "board-tab-name"} class="board-tab-dialog form-dialog">
+      <form class="board-tab-form modal-form" onSubmit={submit}>
         <Show when={!editing()?.remove} fallback={<p>Remove "{name()}" and its saved layout? Sessions and drafts stay unchanged.</p>}>
           <Show when={!editing()}>
-            <label for="board-tab-type">Type</label>
-            <SelectControl id="board-tab-type" label="Board tab type" value={type()}
-              options={boardTabTypes.map(value => ({ value, label: boardTabLabels[value] }))}
-              onChange={value => {
-                const next = boardTabTypes.find(type => type === value);
-                if (!next) return;
-                if (name() === boardTabLabels[type()]) setName(boardTabLabels[next]);
-                setType(next);
-              }} />
+            <div class="board-tab-field">
+              <label for="board-tab-type">Type</label>
+              <SelectControl id="board-tab-type" label="Board tab type" value={type()}
+                options={boardTabTypes.map(value => ({ value, label: boardTabLabels[value] }))}
+                onChange={value => {
+                  const next = boardTabTypes.find(type => type === value);
+                  if (!next) return;
+                  if (name() === boardTabLabels[type()]) setName(boardTabLabels[next]);
+                  setType(next);
+                }} />
+            </div>
           </Show>
-          <label for="board-tab-name">Name</label>
-          <input id="board-tab-name" value={name()} maxLength={64} autocomplete="off" aria-invalid={Boolean(error())}
-            aria-describedby={error() ? "board-tab-error" : undefined} onInput={event => { setName(event.currentTarget.value); setError(""); }} />
+          <div class="board-tab-field">
+            <label for="board-tab-name">Name</label>
+            <input id="board-tab-name" value={name()} maxLength={64} autocomplete="off" aria-invalid={Boolean(error())}
+              aria-describedby={error() ? "board-tab-error" : undefined} onInput={event => { setName(event.currentTarget.value); setError(""); }} />
+          </div>
         </Show>
         <Show when={error()}><p id="board-tab-error" class="field-help" role="alert">{error()}</p></Show>
         <div class="board-tab-actions">

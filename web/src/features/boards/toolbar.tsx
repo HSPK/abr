@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { boardStates, boardStateLabels, type BoardPreferences } from "./preferences.ts";
 import { BoardPopover } from "./popover.tsx";

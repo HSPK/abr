@@ -1,10 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
-import { Button, Icon, Modal } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { closeDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
-import type { RecentSession } from "../../../../src/machine-workspace-protocol.ts";
+import type { RecentSession } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { machineError } from "../machines/types.ts";
 import { openResumeDialog } from "./create.tsx";
 import "./recents.css";

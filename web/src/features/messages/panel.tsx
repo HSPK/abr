@@ -1,7 +1,7 @@
 import { Show, createEffect, onCleanup, onMount } from "solid-js";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view } from "../../app/state.ts";
-import { Button } from "../../components/index.tsx";
+import { Button } from "../../components/index.ts";
 import type { MessageControls } from "./controller.ts";
 import "./style.css";
 

@@ -59,11 +59,19 @@ for (const width of [1440, 390]) test(`context menus omit notification controls 
   await page.screenshot({ path: info.outputPath("session-menu.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
-  await page.locator("#workspace-tabs").click({ button: "right", position: { x: 2, y: 2 } });
-  await expect(actions.getByRole("menuitem", { name: "Sessions", exact: true })).toBeVisible();
-  await expect(actions.getByRole("menuitem", { name: "Notifications", exact: true })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath("workspace-menu.png"), animations: "disabled" });
-  await page.keyboard.press("Escape");
+  for (const selector of ["#workspace-tabs", "#boards-tab svg", "#workspace-menu-toggle"]) {
+    const target = page.locator(selector);
+    await target.click({ button: "right", position: { x: 2, y: 2 } });
+    await expect(actions).toHaveCount(0);
+    expect(await target.evaluate(element => element.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true,
+    })))).toBe(false);
+  }
+  await page.locator("#boards-tab").focus();
+  await page.keyboard.press("Shift+F10");
+  await expect(actions).toHaveCount(0);
+  await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "false");
+  await page.screenshot({ path: info.outputPath("tabs-without-menu.png"), animations: "disabled" });
   await expect(page.locator("#message")).toHaveValue("Keep this draft while using context menus.");
   expect((await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS].notifyWhenFinish).toBe(true);
   expect(writes).toBe(0);
@@ -186,6 +194,9 @@ test("message context menus copy public content and code while input fields keep
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page);
   await expect(page.locator(".event.assistant")).toBeVisible();
+  await page.locator(".event.assistant .markdown p").first().dblclick();
+  await expect(page.getByRole("menu", { name: "Actions" })).toHaveCount(0);
+  expect(await page.evaluate(() => getSelection()?.toString().length)).toBeGreaterThan(0);
   await page.locator(".event.assistant .markdown p").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy message", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("## Retry strategy");
@@ -228,6 +239,26 @@ for (const touch of [false, true]) {
       await page.locator("#machines-tab").click();
       await expect(actions).toHaveCount(0);
       await expect(page.locator("#machines-page")).toBeVisible();
+    });
+
+    test("switching from the panel menu to session actions does not restore stale focus", async ({ page }) => {
+      await login(page);
+      if (!touch) await page.getByRole("button", { name: "Session tools", exact: true }).click();
+      const choice = page.getByRole("button", { name: "Choose session panel", exact: true });
+      const trigger = page.getByRole("button", { name: "Session actions", exact: true });
+      if (touch) await choice.tap();
+      else await choice.click();
+      const panels = page.locator('[role="menu"][aria-label="Session panels"]');
+      await expect(panels).toBeVisible();
+      if (touch) await trigger.tap();
+      else await trigger.click();
+      await expect(panels).toHaveCount(0);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(page.getByRole("menuitem", { name: "Info", exact: true })).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu", { name: "Actions", exact: true })).toHaveCount(0);
+      await expect(trigger).toBeFocused();
     });
   });
 }

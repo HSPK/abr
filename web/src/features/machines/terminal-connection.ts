@@ -1,4 +1,4 @@
-import { terminalEventSchema } from "../../../../src/machine-terminal-protocol.ts";
+import { terminalEventSchema } from "../../../../src/protocol/machine-terminal-protocol.ts";
 
 type State = "connecting" | "connected" | "paused" | "exited" | "error";
 interface Options {

@@ -1,0 +1,667 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
+import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult } from "../protocol.js";
+import { HttpError } from "../shared/service.js";
+import { authorized } from "../shared/transport.js";
+import type { StoreAccess } from "../storage/store-protocol.js";
+import { favoriteMutationSchema } from "../protocol/favorites.js";
+import { inventoryAliasSchema } from "../protocol/inventory-aliases.js";
+import { WebAuth, WebAuthError } from "./web-auth.js";
+import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
+import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "../history/history-source.js";
+import { validateHistoryReply } from "../history/history-rpc.js";
+import type { InteractionRead, InspectionRead } from "../sessions/session-read-rpc.js";
+import { interactionSnapshotSchema } from "../protocol/interaction-protocol.js";
+import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceCall } from "../protocol/machine-workspace-protocol.js";
+import { MAX_COMMAND_BYTES } from "../../extensions/copilot/image-input.mjs";
+import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
+import { inspectionKindSchema, inspectionSnapshotSchema } from "../protocol/session-inspection-protocol.js";
+import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, teamsAccountIdSchema, connectionsSchema, type TeamsService, type TeamsAccounts } from "../protocol/teams-protocol.js";
+import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
+import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
+import { PersistenceError } from "../storage/store-persistence.js";
+import { reportRequestSchema } from "../protocol/local-report-protocol.js";
+import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
+
+const assets: Record<string, { file: string; type: string }> = {
+  "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
+  "/manifest.webmanifest": { file: "../web/manifest.webmanifest", type: "application/manifest+json" },
+  "/sw.js": { file: "./web/sw.js", type: "text/javascript; charset=utf-8" },
+  "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
+  "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
+  "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
+  "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
+  "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
+  "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
+  "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
+  "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
+  "/assets/source-view.js": { file: "./web/assets/source-view.js", type: "text/javascript; charset=utf-8" },
+  "/assets/katex.js": { file: "./web/assets/katex.js", type: "text/javascript; charset=utf-8" },
+  "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff2", type: "font/woff2" },
+  "/assets/noto-sans-sc-chinese-simplified-400-normal.woff": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff", type: "font/woff" },
+  "/assets/index.css": { file: "./web/assets/index.css", type: "text/css; charset=utf-8" },
+  "/assets/copilot.svg": { file: "../web/assets/copilot.svg", type: "image/svg+xml" },
+  "/assets/abr.svg": { file: "../web/assets/abr.svg", type: "image/svg+xml" },
+  "/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
+  "/assets/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
+  "/assets/abr-favicon.png": { file: "../web/assets/abr-favicon.png", type: "image/png" },
+  "/assets/abr-pinned.svg": { file: "../web/assets/abr-pinned.svg", type: "image/svg+xml" },
+  "/fonts/plex-sans-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-sans-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-sans-600.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-mono-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", type: "font/woff2" },
+  "/fonts/plex-mono-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", type: "font/woff2" },
+  "/fonts/noto-sans-sc-nav.ttf": { file: "../web/assets/noto-sans-sc-nav.ttf", type: "font/ttf" },
+};
+for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular",
+  "Main-Bold", "Main-BoldItalic", "Main-Italic", "Main-Regular", "Math-BoldItalic", "Math-Italic",
+  "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular",
+  "Size1-Regular", "Size2-Regular", "Size3-Regular", "Size4-Regular", "Typewriter-Regular"]) {
+  for (const format of ["woff2", "woff", "ttf"]) {
+    assets[`/assets/KaTeX_${name}.${format}`] = { file: `./web/assets/KaTeX_${name}.${format}`, type: `font/${format}` };
+  }
+}
+
+const gzipAsync = promisify(gzip);
+let compressions = 0;
+
+function sendResponse(response: ServerResponse, status: number, content: string | Buffer,
+  headers: Record<string, string>, request?: IncomingMessage): void | Promise<void> {
+  const send = (data: string | Buffer, compressed = false) => {
+    response.writeHead(status, {
+      ...headers,
+      ...(request ? { vary: "Accept-Encoding", "content-length": Buffer.byteLength(data) } : {}),
+      ...(compressed ? { "content-encoding": "gzip" } : {}),
+    });
+    response.end(data);
+  };
+  const accepted = request?.headers["accept-encoding"]?.split(",").some(value => {
+    const [coding = "", ...parameters] = value.trim().toLowerCase().split(";");
+    const quality = parameters.find(parameter => parameter.trim().startsWith("q="));
+    const q = quality === undefined ? 1 : Number(quality.trim().slice(2));
+    return coding.trim() === "gzip" && Number.isFinite(q) && q > 0 && q <= 1;
+  });
+  if (accepted && Buffer.byteLength(content) >= 1024 && compressions < 8) {
+    compressions++;
+    return gzipAsync(content, { level: 1 }).then(data => send(data, true)).finally(() => { compressions--; });
+  }
+  send(content);
+}
+
+function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string,
+  request?: IncomingMessage): void | Promise<void> {
+  const serialized = JSON.stringify(value);
+  return sendResponse(response, status, redact ? redact(serialized) : serialized, {
+    "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
+  }, request);
+}
+
+async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unknown> {
+  let length = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    const buffer: Buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    length += buffer.length;
+    if (length > maximum) throw new HttpError(413, "Request is too large");
+    chunks.push(buffer);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new HttpError(400, "Invalid JSON body"); }
+}
+
+export interface HttpOptions {
+  openLocalFile?: (session: import("../protocol.js").Session, href: string, request: IncomingMessage, origin: string) => Promise<string>;
+  teams?: TeamsService;
+  teamsAccounts?: () => Promise<TeamsAccounts>;
+  token: string;
+  store: StoreAccess;
+  submit: (command: Command) => Promise<CommandResult>;
+  historyRead?: HistoryRead;
+  interactionRead?: InteractionRead;
+  inspectionRead?: InspectionRead;
+  workspaceCall?: WorkspaceCall;
+  web?: boolean;
+  webAuth?: WebAuth;
+  name: string;
+}
+export function createHttpService(options: HttpOptions): Server {
+  const avatars = new GitHubAvatars();
+  let avatarCallers = 0;
+  let extensionReloadBatches = 0;
+  const webAuth = options.web ? options.webAuth ?? new WebAuth(options.token, options.store) : undefined;
+  const redact = webAuth ? (serialized: string) => webAuth.redactJson(serialized) : undefined;
+  const server = createServer((request, response) => {
+    void handle(request, response).catch((error: unknown) => {
+      if (response.headersSent) { response.destroy(); return; }
+      if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
+      else if (error instanceof PersistenceError && error.status === 503) json(response, error.status, { error: error.message, code: "storage_unavailable" }, redact);
+      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError) json(response, error.status, { error: error.message }, redact);
+      else {
+        console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
+        json(response, 500, { error: "Internal bridge error; consult the service log" }, redact);
+      }
+    });
+  });
+  server.requestTimeout = 15000;
+  server.headersTimeout = 10000;
+  server.maxHeadersCount = 64;
+
+  async function readHistory(id: string, query: HistoryQuery, url: URL): Promise<object> {
+    const historyEpoch = optionalBounded(url.searchParams.get("historyEpoch"), 256, "historyEpoch");
+    const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+    if (generation !== undefined && !("options" in query)) {
+      throw new HistorySourceError("This native detail endpoint requires historyEpoch, not a generation filter", 409, "history_changed");
+    }
+    const session = historySession(options.store.getSession(id));
+    if (!options.historyRead) throw new HistorySourceError("Native history source is unavailable", 409);
+    const input = { ...query, ...(historyEpoch === undefined ? {} : { historyEpoch }) };
+    const reply = validateHistoryReply(session, input, await options.historyRead(session, input));
+    const current = options.store.getSession(id);
+    if (!current || historyBinding(current) !== historyBinding(session)) {
+      throw new HistorySourceError("History binding changed; select the session again", 409, "history_changed");
+    }
+    return { ...reply.data, historyEpoch: reply.historyEpoch };
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (request.method === "GET" && url.pathname === "/health") {
+      json(response, 200, { status: "ok", service: options.name, version: "0.1.0", persistence: options.store.persistenceStatus() }, redact);
+      return;
+    }
+    const asset = options.web && request.method === "GET" ? assets[url.pathname] : undefined;
+    if (asset) {
+      let content = await readFile(new URL(asset.file, new URL("../", import.meta.url)));
+      const styleNonce = url.pathname === "/" ? randomBytes(18).toString("base64") : undefined;
+      if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
+      const policy = url.pathname === "/terminal-surface"
+        ? "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
+        : url.pathname === "/file-preview-surface"
+          ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
+          : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
+      const cacheable = url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || url.pathname === "/favicon.ico";
+      const etag = cacheable ? `W/"${createHash("sha256").update(content).digest("hex")}"` : undefined;
+      const headers = {
+        "content-type": asset.type,
+        "cache-control": cacheable ? "public, no-cache" : "no-store",
+        "content-security-policy": policy,
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        ...(etag ? { etag } : {}),
+        ...(asset.type.startsWith("text/") ? { vary: "Accept-Encoding" } : {}),
+      };
+      if (etag && request.headers["if-none-match"]?.split(",").some(value =>
+        value.trim() === "*" || value.trim().replace(/^W\//, "") === etag.slice(2))) {
+        response.writeHead(304, headers);
+        response.end();
+        return;
+      }
+      return sendResponse(response, 200, content, headers, asset.type.startsWith("text/") ? request : undefined);
+    }
+    if (webAuth && url.pathname === "/api/auth/login" && request.method === "POST") {
+      const session = await webAuth.createSession(request);
+      response.setHeader("set-cookie", session.cookie);
+      json(response, 200, { authenticated: true, expiresAt: session.expiresAt, pageStateScope: session.pageStateScope }, redact);
+      return;
+    }
+    if (webAuth && url.pathname === "/api/auth/session" && request.method === "GET") {
+      const session = webAuth.authenticate(request, { requireOrigin: false });
+      json(response, 200, { authenticated: true, expiresAt: session.expiresAt, pageStateScope: session.pageStateScope }, redact);
+      return;
+    }
+    if (webAuth && url.pathname === "/api/auth/logout" && request.method === "POST") {
+      const clear = webAuth.clearCookie(request);
+      await webAuth.revoke(request);
+      response.setHeader("set-cookie", clear);
+      json(response, 200, { authenticated: false }, redact);
+      return;
+    }
+    const unsafe = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+    if (!authorized(request, options.token)) {
+      if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
+      webAuth.authenticate(request, { requireOrigin: unsafe });
+    }
+    if (request.method === "GET" && url.pathname === "/api/sessions") {
+      const sessions = options.store.sessions().filter(session => session.adapter === "extension");
+      const known = new Set(sessions.map(session => session.id));
+      const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
+      return json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
+        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) }, redact, request);
+    }
+    if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
+      const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid alias: use a single-line name up to 128 characters and a revision");
+      const { target } = parsed.data;
+      const known = target.kind === "machine"
+        ? options.store.hasMachine(target.machineId)
+        : options.store.hasProject(target.machineId, target.cwd);
+      if (!known) throw new HttpError(404, "Alias target is no longer available");
+      const alias = await options.store.setAlias(parsed.data);
+      if (!alias) throw new HttpError(409, "Alias changed. Reload it before saving again.");
+      json(response, 200, { alias }, redact);
+      return;
+    }
+    if (url.pathname === "/api/favorites" && request.method === "PUT") {
+      const parsed = favoriteMutationSchema.safeParse(await body(request, 128 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid favorite target");
+      const { target, starred } = parsed.data;
+      if (starred && !(target.kind === "session"
+        ? options.store.getSession(target.sessionId)?.adapter === "extension" : options.store.hasProject(target.machineId, target.cwd))) {
+        throw new HttpError(404, "Favorite target is no longer available");
+      }
+      await options.store.setFavorite(target, starred);
+      json(response, 200, { favorites: options.store.favorites() }, redact);
+      return;
+    }
+    const teamsAccount = () => {
+      const value = url.searchParams.get("accountId");
+      if (value === null) return undefined;
+      const parsed = teamsAccountIdSchema.safeParse(value);
+      if (!parsed.success) throw new HttpError(400, "Invalid Teams account ID");
+      return parsed.data;
+    };
+    if (url.pathname === "/api/connections" && request.method === "GET") {
+      if (!options.teams || !options.teamsAccounts) throw new HttpError(404, "Connections are unavailable on this service");
+      const accounts = teamsAccountsSchema.parse(await options.teamsAccounts());
+      if (accounts.status !== "unavailable") await options.teams.syncAccounts?.(accounts.accounts.flatMap(account => account.id ? [account.id] : []));
+      for (const account of accounts.accounts) if (account.id && account.type === "user") options.teams.status(account.id);
+      json(response, 200, connectionsSchema.parse({ teams: { accounts,
+        connections: options.teams.statuses?.() ?? [options.teams.status()] } }), redact);
+      return;
+    }
+    if (url.pathname === "/api/teams/accounts" && request.method === "GET") {
+      if (!options.teamsAccounts) throw new HttpError(404, "Teams account inspection is unavailable");
+      json(response, 200, teamsAccountsSchema.parse(await options.teamsAccounts()), redact);
+      return;
+    }
+    if (url.pathname === "/api/teams/check" && request.method === "GET") {
+      if (!options.teams || !options.teamsAccounts) throw new HttpError(404, "Teams checks are unavailable on this service");
+      const accountId = teamsAccount();
+      const [service, accounts] = await Promise.all([options.teams.health(accountId), options.teamsAccounts()]);
+      json(response, 200, teamsCheckSchema.parse({ connector: "teams", connection: options.teams.status(accountId), accounts, service }), redact);
+      return;
+    }
+    if (url.pathname === "/api/teams/send" && request.method === "POST") {
+      if (!options.teams) throw new HttpError(404, "Teams is unavailable on this service");
+      const query = teamsSendSchema.safeParse(await body(request, 64 * 1024));
+      if (!query.success) throw new HttpError(400, "Invalid Teams message; enter 1 to 8,192 characters");
+      json(response, 200, connectionDeliverySchema.parse(await options.teams.send(query.data)), redact);
+      return;
+    }
+    if (url.pathname === "/api/teams") {
+      if (!options.teams) throw new HttpError(404, "Teams is unavailable on this service");
+      if (request.method === "GET") {
+        const accountId = teamsAccount();
+        if (!accountId && (options.teams.statuses?.().filter(status => status.sessionId).length ?? 0) > 1) {
+          throw new HttpError(409, "Multiple Teams accounts are connected. Select an account.");
+        }
+        json(response, 200, options.teams.status(accountId), redact); return;
+      }
+      if (request.method === "POST") {
+        const query = teamsControlSchema.safeParse(await body(request, 4096));
+        if (!query.success) throw new HttpError(400, "Invalid Teams operation");
+        json(response, 200, await options.teams.control(query.data), redact);
+        return;
+      }
+      throw new HttpError(405, "Method not allowed");
+    }
+    if (request.method === "GET" && url.pathname === "/local-report") {
+      webAuth?.sameOrigin(request, false);
+      const id = url.searchParams.get("session"), parsed = reportRequestSchema.safeParse({
+        href: url.searchParams.get("href"), generation: url.searchParams.get("generation"),
+      });
+      if (!id || id.length > 512) throw new HttpError(400, "Invalid session identifier");
+      if (!parsed.success) throw new HttpError(400, "Invalid local report request");
+      const session = options.store.getSession(id);
+      if (!session || session.adapter !== "extension") throw new HttpError(404, "Session not found");
+      if (session.generation !== parsed.data.generation) throw new HttpError(409, "Session changed. Reopen the report link.");
+      if (!options.openLocalFile) throw new HttpError(409, "Local file serving is not enabled on this server.");
+      const location = await options.openLocalFile(session, parsed.data.href, request, url.searchParams.get("origin") ?? "");
+      response.writeHead(302, { location, "cache-control": "no-store", "referrer-policy": "no-referrer" }); response.end();
+      return;
+    }
+    const workspace = /^\/api\/machines\/([^/]+)\/workspace$/.exec(url.pathname);
+    if (request.method === "POST" && workspace?.[1]) {
+      webAuth?.sameOrigin(request, false);
+      const machineId = decodeSegment(workspace[1], "machine identifier");
+      if (!options.store.hasMachine(machineId)) throw new HttpError(404, "Machine not found");
+      const parsed = workspaceQuerySchema.safeParse(await body(request));
+      if (!parsed.success) throw new HttpError(400, "Invalid machine workspace request");
+      try {
+        if (!options.workspaceCall) throw new HttpError(409, "Machine workspace is unavailable");
+        const reply = workspaceReplySchema.parse(await options.workspaceCall(machineId, parsed.data));
+        json(response, 200, reply, redact);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        json(response, error.status, { error: error.message, code: "machine_workspace" }, redact);
+      }
+      return;
+    }
+    const annotation = /^\/api\/sessions\/([^/]+)\/annotations$/.exec(url.pathname);
+    if (request.method === "PUT" && annotation?.[1]) {
+      webAuth?.sameOrigin(request, false);
+      const id = decodeSegment(annotation[1], "session identifier");
+      const session = options.store.getSession(id);
+      if (!session || session.adapter !== "extension") throw new HttpError(404, "Extension session not found");
+      const parsed = sessionAnnotationsSchema.safeParse(await body(request));
+      if (!parsed.success) throw new HttpError(400, "Invalid annotations: name max 128 characters; up to 8 unique tags of 1–32 characters; revision required");
+      const value = await options.store.setAnnotations(id, parsed.data);
+      if (!value) throw new HttpError(409, "Session annotations changed. Reload them before saving again.");
+      json(response, 200, { annotations: value }, redact);
+      return;
+    }
+    const avatar = /^\/api\/sessions\/([^/]+)\/avatar$/.exec(url.pathname);
+    if (request.method === "GET" && avatar?.[1]) {
+      webAuth?.sameOrigin(request, false);
+      const id = decodeSegment(avatar[1], "session identifier");
+      if (id.length > 512 || url.searchParams.getAll("login").length !== 1 ||
+          [...url.searchParams.keys()].some((key) => key !== "login")) throw new HttpError(400, "An exact recorded avatar login is required");
+      const login = sessionAvatarLogin(options.store.getSession(id), url.searchParams.get("login"));
+      if (avatarCallers >= 128) throw new HttpError(429, "Too many avatar requests");
+      avatarCallers++;
+      try {
+        const image = await avatars.get(login);
+        sessionAvatarLogin(options.store.getSession(id), login);
+        response.writeHead(200, {
+          "content-type": image.type, "content-length": image.body.length,
+          "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox", "cross-origin-resource-policy": "same-origin",
+        });
+        response.end(image.body);
+      } finally { avatarCallers--; }
+      return;
+    }
+    const terminal = /^\/api\/sessions\/([^/]+)\/terminal$/.exec(url.pathname);
+    if (request.method === "GET" && terminal?.[1]) {
+      throw new HttpError(409, "Terminal sessions are no longer supported");
+    }
+    const imageDetail = /^\/api\/sessions\/([^/]+)\/images\/([^/]+)\/(\d+)$/.exec(url.pathname);
+    if (request.method === "GET" && imageDetail?.[1] && imageDetail[2] && imageDetail[3]) {
+      const id = decodeSegment(imageDetail[1], "session identifier");
+      const eventId = decodeSegment(imageDetail[2], "event identifier");
+      const index = Number(imageDetail[3]);
+      if (index > 15) throw new HttpError(400, "Invalid image index");
+      const sequence = parseSequence(url.searchParams.get("sequence"), "sequence", 1);
+      const before = url.searchParams.has("before") ? parseSequence(url.searchParams.get("before"), "before", 0) : undefined;
+      const offset = url.searchParams.has("offset") ? parseSequence(url.searchParams.get("offset"), "offset", 0) : undefined;
+      if (offset !== undefined && offset >= MAX_HISTORY_IMAGE_TOTAL_BYTES) throw new HttpError(400, "Invalid image offset");
+      json(response, 200, await readHistory(id, { operation: "image", eventId, sequence, index,
+        ...(before === undefined ? {} : { before }), ...(offset === undefined ? {} : { offset }) }, url), redact);
+      return;
+    }
+    const eventDetail = /^\/api\/sessions\/([^/]+)\/events\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && eventDetail?.[1] && eventDetail[2]) {
+      const id = decodeSegment(eventDetail[1], "session identifier");
+      const eventId = decodeSegment(eventDetail[2], "event identifier");
+      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      if (eventId.length === 0 || eventId.length > 128) throw new HttpError(400, "Invalid event identifier");
+      const sequence = url.searchParams.has("sequence") ? parseSequence(url.searchParams.get("sequence")!, "sequence", 1) : undefined;
+      await json(response, 200, await readHistory(id, { operation: "event", eventId, ...(sequence === undefined ? {} : { sequence }) }, url), redact, request);
+      return;
+    }
+    const toolDetail = /^\/api\/sessions\/([^/]+)\/tool-calls\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && toolDetail?.[1] && toolDetail[2]) {
+      const id = decodeSegment(toolDetail[1], "session identifier");
+      const toolCallId = decodeSegment(toolDetail[2], "tool call identifier");
+      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      const agentId = optionalBounded(url.searchParams.get("agentId"), 256, "agentId");
+      const eventId = optionalBounded(url.searchParams.get("eventId"), 128, "eventId");
+      if (toolCallId.length === 0 || toolCallId.length > 256) throw new HttpError(400, "Invalid tool call identifier");
+      if (generation !== undefined) throw new HistorySourceError("Native tool details require historyEpoch, not a generation filter", 409, "history_changed");
+      await json(response, 200, await readHistory(id, {
+        operation: "tool-details", toolCallId, ...(agentId === undefined ? {} : { agentId }),
+        ...(eventId === undefined ? {} : { eventId }),
+      }, url), redact, request);
+      return;
+    }
+    const search = /^\/api\/sessions\/([^/]+)\/search$/.exec(url.pathname);
+    if (request.method === "GET" && search?.[1]) {
+      const id = decodeSegment(search[1], "session identifier");
+      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      const q = url.searchParams.get("q");
+      const hasAfter = url.searchParams.has("after");
+      const after = parseSequence(url.searchParams.get("after") ?? "0", "after", 0);
+      const before = url.searchParams.has("before") ? parseSequence(url.searchParams.get("before"), "before", 1) : undefined;
+      const snapshot = url.searchParams.has("snapshot") ? parseSequence(url.searchParams.get("snapshot"), "snapshot", 0) : undefined;
+      const tailValue = url.searchParams.get("tail");
+      const explicitTail = tailValue === "true";
+      const tail = tailValue === null ? !hasAfter && before === undefined : explicitTail;
+      const limit = parseLimit(url.searchParams.get("limit") ?? "100", 100);
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      if (q === null || q.trim().length === 0 || q.length > 256 ||
+          (tailValue !== null && tailValue !== "true" && tailValue !== "false") ||
+          Number(hasAfter) + Number(before !== undefined) + Number(explicitTail) > 1) {
+        throw new HttpError(400, "Invalid search");
+      }
+      await json(response, 200, await readHistory(id, { operation: "search", options: {
+        q, after, tail, limit,
+        ...(before === undefined ? {} : { before }),
+        ...(snapshot === undefined ? {} : { snapshot }),
+        ...(generation === undefined ? {} : { generation }),
+      } }, url), redact, request);
+      return;
+    }
+    const inspection = /^\/api\/sessions\/([^/]+)\/inspect$/.exec(url.pathname);
+    if (request.method === "GET" && inspection?.[1]) {
+      const id = decodeSegment(inspection[1], "session identifier");
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      const kind = inspectionKindSchema.safeParse(url.searchParams.get("kind"));
+      if (!kind.success) throw new HttpError(400, "Invalid session data kind");
+      const session = options.store.getSession(id);
+      if (!session) throw new HttpError(404, "Session not found");
+      if (!generation || generation !== session.generation || session.adapter !== "extension" || !session.connected ||
+          !session.capabilities.inspection?.includes(kind.data) || !options.inspectionRead) throw new HttpError(409, "Session data is unavailable; reload the updated extension");
+      const snapshot = inspectionSnapshotSchema.safeParse(await options.inspectionRead(session, kind.data));
+      if (!snapshot.success || snapshot.data.kind !== kind.data || Buffer.byteLength(JSON.stringify(snapshot.data)) > 128 * 1024) throw new HttpError(502, "Invalid session data response");
+      const current = options.store.getSession(id);
+      if (!current?.connected || !current.capabilities.inspection?.includes(kind.data) || historyBinding(current) !== historyBinding(session)) throw new HttpError(409, "Session binding changed during read");
+      json(response, 200, { sessionId: id, generation, snapshot: snapshot.data }, redact);
+      return;
+    }
+    const interactions = /^\/api\/sessions\/([^/]+)\/interactions$/.exec(url.pathname);
+    if (request.method === "GET" && interactions?.[1]) {
+      const id = decodeSegment(interactions[1], "session identifier");
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      const session = options.store.getSession(id);
+      if (!session) throw new HttpError(404, "Session not found");
+      if (!generation || generation !== session.generation || session.adapter !== "extension" || !session.connected) {
+        throw new HttpError(409, "Session binding changed or is unavailable");
+      }
+      if (!session.capabilities.interactions || !options.interactionRead) throw new HttpError(409, "Reload the updated extension to handle pending requests on the web");
+      const snapshot = interactionSnapshotSchema.safeParse(await options.interactionRead(session));
+      if (!snapshot.success || Buffer.byteLength(JSON.stringify(snapshot.data)) > 128 * 1024) throw new HttpError(502, "Invalid pending-request response");
+      const current = options.store.getSession(id);
+      if (!current?.connected || historyBinding(current) !== historyBinding(session)) throw new HttpError(409, "Session binding changed during interaction read");
+      json(response, 200, { sessionId: id, generation, ...snapshot.data }, redact);
+      return;
+    }
+    const navigation = /^\/api\/sessions\/([^/]+)\/(user-overview|user-window)$/.exec(url.pathname);
+    if (request.method === "GET" && navigation?.[1]) {
+      const id = decodeSegment(navigation[1], "session identifier");
+      if (navigation[2] === "user-overview" && url.searchParams.has("includeWindow")) {
+        // Keep the extra window opt-in for older clients with strict response schemas.
+        const requested = url.searchParams.get("includeWindow");
+        if (requested !== "true" && requested !== "false") throw new HttpError(400, "Invalid navigation window flag");
+        if (requested === "true") {
+          const binding = historyBinding(historySession(options.store.getSession(id)));
+          const overview = userOverviewResponseSchema.parse(await readHistory(id, { operation: "user-overview" }, url));
+          if (overview.complete !== false && overview.total > overview.samples.length) {
+            const windowUrl = new URL(url);
+            windowUrl.searchParams.set("historyEpoch", overview.historyEpoch);
+            const offset = Math.floor((overview.total - 1) / 48) * 48;
+            const { historyEpoch, ...window } = userWindowResponseSchema.parse(await readHistory(id, {
+              operation: "user-window", options: { offset, limit: 48 },
+            }, windowUrl));
+            if (historyEpoch !== overview.historyEpoch) throw new HistorySourceError("Native navigation changed", 409, "history_changed");
+            if (window.complete !== false && window.total === overview.total && window.highWatermark === overview.highWatermark) {
+              overview.window = window;
+            }
+          }
+          if (historyBinding(historySession(options.store.getSession(id))) !== binding) throw new HistorySourceError("Session binding changed during navigation read", 409);
+          await json(response, 200, overview, redact, request);
+          return;
+        }
+      }
+      const query: HistoryQuery = navigation[2] === "user-overview" ? { operation: "user-overview" } : {
+        operation: "user-window", options: {
+          offset: parseSequence(url.searchParams.get("offset") ?? "0", "offset", 0),
+          limit: parseLimit(url.searchParams.get("limit") ?? "48", 64),
+          ...(url.searchParams.get("q")?.trim() ? { q: optionalBounded(url.searchParams.get("q")!.trim(), 256, "query")! } : {}),
+        },
+      };
+      await json(response, 200, await readHistory(id, query, url), redact, request);
+      return;
+    }
+    const sync = /^\/api\/sessions\/([^/]+)\/(sync|bootstrap)$/.exec(url.pathname);
+    if (request.method === "GET" && sync?.[1]) {
+      const id = decodeSegment(sync[1], "session identifier");
+      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      const after = parseSequence(url.searchParams.get("after") ?? "0", "after", 0);
+      const usersAfter = parseSequence(url.searchParams.get("usersAfter") ?? "0", "usersAfter", 0);
+      const searchAfter = url.searchParams.has("searchAfter") ? parseSequence(url.searchParams.get("searchAfter"), "searchAfter", 0) : undefined;
+      const limit = parseLimit(url.searchParams.get("limit") ?? "200", 500);
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      const q = url.searchParams.get("q") ?? undefined;
+      if (q !== undefined && (q.trim().length === 0 || q.length > 256)) throw new HttpError(400, "Invalid search");
+      const tailValue = url.searchParams.get("tail");
+      const tail = sync[2] === "bootstrap" || tailValue === "true";
+      if ((tailValue !== null && tailValue !== "true" && tailValue !== "false") ||
+          (tail && (url.searchParams.has("after") || url.searchParams.has("usersAfter") || searchAfter !== undefined || q !== undefined))) {
+        throw new HttpError(400, "Invalid sync pagination");
+      }
+      await json(response, 200, await readHistory(id, { operation: "sync", options: {
+        after, usersAfter, limit,
+        ...(tail ? { tail: true } : {}),
+        ...(searchAfter === undefined ? {} : { searchAfter }),
+        ...(generation === undefined ? {} : { generation }),
+        ...(q === undefined ? {} : { q }),
+      } }, url), redact, request);
+      return;
+    }
+    const history = /^\/api\/sessions\/([^/]+)\/(events|user-messages)$/.exec(url.pathname);
+    if (request.method === "GET" && history?.[1]) {
+      const id = decodeSegment(history[1], "session identifier");
+      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      const after = parseSequence(url.searchParams.get("after") ?? "0", "after", 0);
+      const userMessages = history[2] === "user-messages";
+      const limit = parseLimit(url.searchParams.get("limit") ?? "100", userMessages ? 1000 : 500);
+      const before = url.searchParams.has("before") ? parseSequence(url.searchParams.get("before"), "before", 1) : undefined;
+      const snapshot = url.searchParams.has("snapshot") ? parseSequence(url.searchParams.get("snapshot"), "snapshot", 0) : undefined;
+      const tailValue = url.searchParams.get("tail");
+      const tail = tailValue === "true";
+      const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
+      const view = url.searchParams.get("view") ?? "all";
+      const visibleValue = url.searchParams.get("visible");
+      const compactValue = url.searchParams.get("compact");
+      const compact = compactValue === "true";
+      if ((tailValue !== null && tailValue !== "true" && tailValue !== "false") ||
+          (Number(url.searchParams.has("after")) + Number(before !== undefined) + Number(tail) > 1) ||
+          !["all", "conversation", "activity", "terminal", "user"].includes(view) ||
+          (visibleValue !== null && visibleValue !== "true" && visibleValue !== "false") ||
+          (compactValue !== null && compactValue !== "true" && compactValue !== "false")) {
+        throw new HttpError(400, "Invalid pagination");
+      }
+      if (userMessages) {
+        await json(response, 200, await readHistory(id, { operation: "user-messages", options: {
+          after, limit, tail,
+          ...(before === undefined ? {} : { before }),
+          ...(snapshot === undefined ? {} : { snapshot }),
+          ...(generation === undefined ? {} : { generation }),
+        } }, url), redact, request);
+        return;
+      }
+      await json(response, 200, await readHistory(id, { operation: "history", options: {
+        after, limit, tail,
+        view: userMessages ? "user" : view === "conversation" || view === "activity" || view === "terminal" || view === "user" ? view : "all",
+        visible: userMessages || visibleValue === "true",
+        compact,
+        ...(before === undefined ? {} : { before }),
+        ...(snapshot === undefined ? {} : { snapshot }),
+        ...(generation === undefined ? {} : { generation }),
+      } }, url), redact, request);
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/sessions/extensions/reload") {
+      if (!request.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Expected application/json");
+      const parsed = extensionReloadRequestSchema.safeParse(await body(request, 64 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid extension reload targets; provide 1-64 unique sessions and command IDs");
+      if (extensionReloadBatches >= 2) throw new HttpError(429, "Too many extension reload batches");
+      extensionReloadBatches++;
+      try {
+        const results: ExtensionReloadReply["results"] = [];
+        const deadline = Date.now() + 30000;
+        // Stop admitting new work after disconnect/deadline; claimed commands are never resent.
+        for (const target of parsed.data.targets) {
+          if (request.aborted || response.destroyed || Date.now() >= deadline) {
+            results.push({ ...target, status: "not_sent", error: "Batch ended before this target was submitted" });
+            continue;
+          }
+          try {
+            const receipt = await options.submit({ id: target.commandId, sessionId: target.sessionId,
+              generation: target.generation, kind: "slash", text: "/extensions reload" });
+            if (receipt.commandId !== target.commandId || receipt.sessionId !== target.sessionId || receipt.generation !== target.generation) {
+              throw new HttpError(409, "Command ID belongs to another binding; query its existing receipt");
+            }
+            results.push({ ...target, status: "submitted", receipt });
+          } catch (error) {
+            if (error instanceof HttpError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+              results.push({ ...target, status: "not_sent", error: error.message.slice(0, 4096) });
+            } else {
+              console.error(`[${options.name}] extension reload outcome unconfirmed: ${errorMessage(error)}`);
+              results.push({ ...target, status: "unconfirmed", error: "Submission outcome unconfirmed. Query this command ID; no automatic retry." });
+            }
+          }
+        }
+        json(response, 200, { results }, redact);
+      } finally { extensionReloadBatches--; }
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/api/commands") {
+      if (!request.headers["content-type"]?.startsWith("application/json")) throw new HttpError(415, "Expected application/json");
+      const input = await body(request, MAX_COMMAND_BYTES);
+      const parsed = commandSchema.safeParse(input);
+      if (!parsed.success) throw new HttpError(400, "Invalid command");
+      const result = await options.submit(parsed.data);
+      json(response, result.status === "queued" ? 202 : 200, { result }, redact);
+      return;
+    }
+    const commandMatch = /^\/api\/commands\/([a-f0-9-]+)$/.exec(url.pathname);
+    if (request.method === "GET" && commandMatch?.[1]) {
+      const command = await (request.headers["x-abr-receipt-only"] === "1"
+        ? options.store.commandReceipt(commandMatch[1])
+        : options.store.command(commandMatch[1]));
+      if (!command) throw new HttpError(404, "Command not found");
+      json(response, 200, command, redact);
+      return;
+    }
+    throw new HttpError(404, "Not found");
+  }
+  return server;
+}
+
+function decodeSegment(value: string, label: string): string {
+  try { return decodeURIComponent(value); }
+  catch { throw new HttpError(400, `Invalid ${label}`); }
+}
+
+function parseSequence(value: string | null, label: string, min: number): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < min) throw new HttpError(400, `Invalid ${label}`);
+  return parsed;
+}
+
+function parseLimit(value: string, max: number): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > max) throw new HttpError(400, "Invalid pagination");
+  return parsed;
+}
+
+function optionalBounded(value: string | null, max: number, label: string): string | undefined {
+  if (value === null) return undefined;
+  if (value.length === 0 || value.length > max) throw new HttpError(400, `Invalid ${label}`);
+  return value;
+}

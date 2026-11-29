@@ -1,8 +1,8 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { Button, Icon, Modal } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions, GlobalSessionResult } from "../../app/contracts.ts";
-import type { NavigationEntry } from "../../../../src/navigation-protocol.ts";
+import type { NavigationEntry } from "../../../../src/protocol/navigation-protocol.ts";
 import { sessionIndicator } from "../../domain/model.ts";
 import "./panel.css";
 

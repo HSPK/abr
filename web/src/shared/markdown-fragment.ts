@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { localFileReference } from "../../../src/local-report-protocol.ts";
+import { localFileReference } from "../../../src/protocol/local-report-protocol.ts";
 
 export function sanitizeMarkdownFragment(html: string) {
   return DOMPurify.sanitize(html, {

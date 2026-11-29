@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, Show } from "solid-js";
-import { Icon } from "../../components/index.tsx";
+import { Icon } from "../../components/index.ts";
 import { openContextMenu } from "../../shared/menu-trigger.ts";
 import { renderFormula } from "./math-render.ts";
 import { fitFormula } from "./math-layout.ts";

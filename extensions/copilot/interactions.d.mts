@@ -1,4 +1,4 @@
-import type { InteractionResponse, InteractionSnapshot } from "../../src/interaction-protocol.js";
+import type { InteractionResponse, InteractionSnapshot } from "../../src/protocol/interaction-protocol.js";
 
 export interface InteractionRpc {
   permissions?: {

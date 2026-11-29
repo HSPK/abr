@@ -1,8 +1,8 @@
 import { Show, createMemo, createSignal, createUniqueId, onCleanup, onMount } from "solid-js";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { sessionIndicator } from "../../domain/model.ts";
-import { PaneResize } from "../../shared/pane-resize.tsx";
+import { PaneResize } from "../../components/pane-resize.tsx";
 import { boardState, type BoardSession } from "./model.ts";
 import type { BoardCardPreferences } from "./preferences.ts";
 import { SessionConversation, type PanelHistoryControls } from "../timeline/panel.tsx";

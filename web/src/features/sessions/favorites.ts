@@ -1,4 +1,4 @@
-import { favoriteKey, favoritesSchema, projectKey, type FavoriteTarget } from "../../../../src/favorites.ts";
+import { favoriteKey, favoritesSchema, projectKey, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
 import type { RuntimeState } from "../../app/runtime-state.ts";
 import type { Session } from "../../domain/model.ts";
 import type { Request } from "../../shared/request.ts";

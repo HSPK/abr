@@ -1,5 +1,5 @@
 import type { JoinedSession } from "./runtime.mjs";
-import type { InspectionKind, InspectionSnapshot, InspectionRequest, InspectionResult } from "../../src/session-inspection-protocol.js";
+import type { InspectionKind, InspectionSnapshot, InspectionRequest, InspectionResult } from "../../src/protocol/session-inspection-protocol.js";
 export function projectInspection(kind: InspectionKind, value: unknown, secrets?: readonly string[]): InspectionSnapshot;
 export function createInspectionReads(session: Pick<JoinedSession, "rpc">, secrets?: readonly string[], timeoutMs?: number, onSnapshot?: (snapshot: InspectionSnapshot) => void): {
   kinds: InspectionKind[];

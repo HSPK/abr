@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import type { MachineRow } from "../../app/state.ts";
-import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { MachineActions } from "./types.ts";
 
 export type MachineInfo = Extract<WorkspaceReply, { operation: "info" }>;

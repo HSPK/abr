@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
-import { herdrSessionSchema, type HerdrTarget, type WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import { herdrSessionSchema, type HerdrTarget, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { machineError } from "../machines/types.ts";
 

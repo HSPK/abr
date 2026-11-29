@@ -1,6 +1,6 @@
 import { batch, createEffect, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { connectionsSchema, teamsStatusSchema, teamsCheckSchema, type TeamsAccounts, type TeamsHealth, type TeamsStatus } from "../../../../src/teams-protocol.ts";
+import { connectionsSchema, teamsStatusSchema, teamsCheckSchema, type TeamsAccounts, type TeamsHealth, type TeamsStatus } from "../../../../src/protocol/teams-protocol.ts";
 import type { RuntimeState, NamedSession, SessionTarget } from "../../app/runtime-state.ts";
 import { view } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";

@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { ContextMenu } from "@kobalte/core/context-menu";
 import { useMenuContext } from "@kobalte/core/menu";
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { Icon } from "../../components/index.tsx";
+import { Icon } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 
 function FolderMenuLifecycle(props: { root: string; register(close: () => void): void }) {

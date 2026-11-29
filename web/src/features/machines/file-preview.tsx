@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import { fileSize } from "./file-model.ts";

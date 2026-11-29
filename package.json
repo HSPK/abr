@@ -11,11 +11,14 @@
     "abr": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc && npm run check:web && vite build && node scripts/build-terminal.mjs && node scripts/build-pwa.mjs",
+    "build": "tsc && npm run check:web && npm run check:structure && vite build && node scripts/build-terminal.mjs && node scripts/build-pwa.mjs",
+    "build:test": "tsc -p tsconfig.test.json",
     "dev:web": "vite --host 127.0.0.1",
-    "check": "tsc --noEmit && npm run check:web",
-    "check:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json && node scripts/check-web-structure.mjs",
-    "test": "npm run build && node --experimental-strip-types --test dist/test/*.test.js test/unit/*.test.mjs",
+    "check": "npm run check:test && npm run check:web && npm run check:structure",
+    "check:test": "tsc --emitDeclarationOnly && tsc -p tsconfig.test.json --noEmit",
+    "check:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json",
+    "check:structure": "node scripts/check-structure.mjs",
+    "test": "npm run build && npm run build:test && node --experimental-strip-types --test dist/test/*.test.js test/unit/*.test.mjs",
     "test:browser": "playwright test",
     "start": "node dist/cli.js",
     "report": "node scripts/report.mjs",

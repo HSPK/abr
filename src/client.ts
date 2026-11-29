@@ -5,17 +5,17 @@ import {
   sessionAnnotationsSchema, historyQuerySchema,
   type Command, type CommandResult, type InputMode, type Session, type TerminalContent,
 } from "./protocol.js";
-import { websocketUrl } from "./transport.js";
-import type { StoredCommand } from "./store.js";
-import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./teams-protocol.js";
-import { connectionDeliverySchema, type ConnectionDelivery } from "./connection-delivery.js";
-import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./favorites.js";
-import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./machine-workspace-protocol.js";
-import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./session-inspection-protocol.js";
-import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./interaction-protocol.js";
-import { validateHistoryReply } from "./history-rpc.js";
-import type { HistoryQuery } from "./history-source.js";
-import { extensionReloadRequestSchema, extensionReloadReplySchema, type ExtensionReloadRequest } from "./session-extension-protocol.js";
+import { websocketUrl } from "./shared/transport.js";
+import type { StoredCommand } from "./storage/store.js";
+import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./protocol/teams-protocol.js";
+import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
+import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
+import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./protocol/machine-workspace-protocol.js";
+import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./protocol/session-inspection-protocol.js";
+import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./protocol/interaction-protocol.js";
+import { validateHistoryReply } from "./history/history-rpc.js";
+import type { HistoryQuery } from "./history/history-source.js";
+import { extensionReloadRequestSchema, extensionReloadReplySchema, type ExtensionReloadRequest } from "./protocol/session-extension-protocol.js";
 
 const historySchema = z.object({
   events: z.array(z.object({ sequence: z.number().int(), event: eventSchema })),

@@ -1,4 +1,4 @@
-import type { GitLineRange, WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { GitLineRange, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 export type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 export type FileEntry = Directory["entries"][number];
 export function gitLineStatus(ranges: readonly GitLineRange[], line: number) {

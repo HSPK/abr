@@ -1,5 +1,5 @@
 import { batch, createMemo, createSignal } from "solid-js";
-import type { GitLineRange, WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { GitLineRange, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import type { Directory, FileEntry } from "./file-model.ts";

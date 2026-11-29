@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js";
-import { Button } from "../../components/index.tsx";
+import { Button } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
-import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import "./launch-settings.css";

@@ -12,8 +12,10 @@ Run from the repository root with Node.js >=22.13.
 
 | Command | Purpose |
 | --- | --- |
-| `npm run check` | Strict server/web types and frontend structure |
+| `npm run check` | Strict server/web types and architecture boundaries |
+| `npm run check:structure` | Stable entrypoints, shared UI boundaries and frontend size |
 | `npm run build` | Compile server, Solid/Vite assets and terminal renderer |
+| `npm run build:test` | Compile backend tests against the built backend |
 | `npm test` | Build and run Node unit/service tests |
 | `npm run test:browser` | Isolated single-worker Playwright fixtures |
 | `npm run dev:web` | Frontend development against the existing API server |
@@ -38,24 +40,41 @@ executions. Prefer fixtures over live credentials/sessions for browser automatio
 - `extensions/copilot/`: host-loaded JavaScript using `joinSession()`, public
   metadata/activity hints, native controls and durable command claims. SDK comes
   from the Copilot host. Keep `.d.mts` declarations aligned; new installed modules
-  belong in `src/extension.ts`'s `managedFiles`.
+  belong in `src/sessions/extension.ts`'s `managedFiles`.
 - `src/daemon.ts`: exact extension bindings, native history and optional machine
   workspace. `src/server.ts`: authenticated routing, browser sessions and Teams.
-  Both use `src/http.ts`; only the server serves the web UI.
-- `src/protocol.ts` and feature protocol modules: Zod-validated contracts.
-  `src/runtime-store.ts`: bounded realtime metadata caches and async domain RPC.
-  `src/store-worker.ts` exclusively owns production SQLite via `src/store.ts`;
-  legacy journals exist for migration/tests only. Never mirror the full database.
-- `src/native-*.ts`: bounded read-only native history, streaming, images and
-  navigation. `src/history-source.ts`/`history-rpc.ts`: queries, epochs and proxies.
-  `src/storage-maintenance.ts`: explicitly approved metadata-only compaction.
-- `src/session-launch*.ts`: tmux/Herdr background lifecycle and launch receipts.
-  `src/session-fork.ts`: bounded native fork operation, not hand-copied history.
-  `src/teams-*.ts`: server-side connector and selected Azure account handling.
+  Keep these and `src/cli.ts`, `src/client.ts`, `src/protocol.ts` as stable entrypoints.
+  Both services use `src/http/http.ts`; only the server serves the web UI.
+- `src/cli/`: command registration, output and OS service management.
+- `src/protocol.ts` and `src/protocol/`: Zod-validated cross-runtime contracts,
+  inventory annotations and connection schemas; not Node-only implementations.
+- `src/shared/`: configuration, version, service/transport utilities and terminal text.
+- `src/http/`: authenticated HTTP routing, browser credentials, sync and avatars.
+- `src/storage/`: bounded realtime caches, async domain RPC and SQLite ownership.
+  `store-worker.ts` exclusively owns production SQLite via `store.ts`; legacy
+  journals exist for migration/tests only. Never mirror the full database.
+  `storage-maintenance.ts` performs explicitly approved metadata-only compaction.
+- `src/history/`: bounded read-only native history, streaming, images, navigation,
+  public event projections and history RPC.
+- `src/sessions/`: extension installation, command validation, session observation,
+  reads, tmux/Herdr launch lifecycle, receipts and native API forks.
+- `src/workspace/`: machine file browsing/search, Git, independent terminals,
+  workspace RPC and the isolated file-serving origin.
+- `src/teams/`: server-side connector and selected Azure account handling.
 - `web/src/app/`: composition, typed state, delivery and layout.
-  `components/`/`pages/`: Solid/Kobalte UI; `domain/`: inventory/projections.
-  `features/`: timeline, composer, interactions, session tools and machine workspace.
-  `shared/`: transport, lifecycle, DOM contracts and common controls.
+  The global context menu belongs here, not in reusable controls.
+  `components/`: shared Solid/Kobalte primitives, inventory rows, pane resizing
+  and form styles; `index.ts` only re-exports primitives, never feature components.
+  `domain/`: inventory/projections. `features/`: feature-owned pages, lists, dialogs,
+  controllers and styles, including session inventory and notifications.
+  `shared/`: non-visual transport, lifecycle, DOM contracts and utilities.
+  `styles/`: global tokens, application chrome and layout; shared form rules live
+  beside controls in `components/form.css` and load after global styles.
+- All tests live in `test/`: `backend/` contains TypeScript backend/service tests,
+  `unit/` runs source-level models and `browser/` owns isolated fixtures.
+  Backend tests import built modules from `dist/`; `tsconfig.test.json` compiles
+  them separately into `dist/test/`. `npm run check` emits backend declarations
+  before checking tests, without emitting runtime JavaScript.
 
 Server ESM imports use `.js`; browser imports use `.ts`/`.tsx`. Every frontend file
 must remain <=800 lines; split by responsibility, not compressed formatting.

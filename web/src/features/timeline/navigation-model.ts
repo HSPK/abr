@@ -1,5 +1,5 @@
 import { createStore, reconcile } from "solid-js/store";
-import type { NavigationEntry, UserOverview, UserWindow } from "../../../../src/navigation-protocol.ts";
+import type { NavigationEntry, UserOverview, UserWindow } from "../../../../src/protocol/navigation-protocol.ts";
 export type { NavigationEntry, UserOverview, UserWindow };
 
 export const NAVIGATION_PAGE_SIZE = 48;

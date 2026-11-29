@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import { Select } from "@kobalte/core/select";
-import { Icon } from "./index.tsx";
+import { Icon } from "./index.ts";
 import "./select-control.css";
 
 interface Choice { value: string; label: string; disabled?: boolean }

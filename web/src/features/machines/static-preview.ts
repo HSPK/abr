@@ -2,7 +2,7 @@ import createDOMPurify from "dompurify";
 import type { WindowLike } from "dompurify";
 import { marked } from "marked";
 import { binaryBytes } from "../../../../extensions/copilot/image-input.mjs";
-import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { MachineActions } from "./types.ts";
 import type { OpenFile } from "./file-workspace.ts";
 

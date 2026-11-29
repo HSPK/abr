@@ -5,7 +5,7 @@ import type { Session } from "../../../../src/protocol.ts";
 import {
   interactionSnapshotSchema, interactionResponseSchema,
   type PendingInteraction, type InteractionResponse,
-} from "../../../../src/interaction-protocol.ts";
+} from "../../../../src/protocol/interaction-protocol.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { failureMessage, RequestFailure, type Request } from "../../shared/request.ts";
 

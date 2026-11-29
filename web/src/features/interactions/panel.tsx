@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js";
-import type { InteractionField, InteractionResponse, PendingInteraction } from "../../../../src/interaction-protocol.ts";
-import { Button } from "../../components/index.tsx";
+import type { InteractionField, InteractionResponse, PendingInteraction } from "../../../../src/protocol/interaction-protocol.ts";
+import { Button } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { interactionKey, interactionLocked, interactionView as defaultInteractionView, type InteractionView } from "./controller.ts";
 import "./panel.css";

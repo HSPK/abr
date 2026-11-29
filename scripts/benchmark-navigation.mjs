@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NativeHistoryReader } from "../dist/native-history.js";
+import { NativeHistoryReader } from "../dist/history/native-history.js";
 import { sessionKey } from "../dist/protocol.js";
 
 const records = Number(process.env.ABR_NAV_RECORDS ?? 24000);

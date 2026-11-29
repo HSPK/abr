@@ -1,4 +1,4 @@
-import type { InteractionSnapshot, InteractionReadRequest, InteractionReadResult } from "../../src/interaction-protocol.js";
+import type { InteractionSnapshot, InteractionReadRequest, InteractionReadResult } from "../../src/protocol/interaction-protocol.js";
 export function createInteractionReads<T = InteractionSnapshot>(
   snapshot: () => Promise<T>,
   options?: { timeoutMs?: number },

@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { navigationView as nav, type UserNavigationActions } from "./navigation-model.ts";
 import "./navigation.css";
 

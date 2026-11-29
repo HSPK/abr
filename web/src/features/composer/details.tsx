@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
-import { Button, Icon, Notice } from "../../components/index.tsx";
+import { Button, Icon, Notice } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";

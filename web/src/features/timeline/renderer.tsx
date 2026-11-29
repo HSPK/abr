@@ -9,7 +9,7 @@ import "./automatic-input.css";
 import { ImageMessage } from "./message-images.tsx";
 import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
-import { Button, Icon, Modal } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { openDialog, closeDialog, dialogOpen, onDialogClose } from "../../app/state.ts";
 import type { UIElements } from "../../shared/dom.ts";

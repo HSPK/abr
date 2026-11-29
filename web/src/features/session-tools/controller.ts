@@ -1,7 +1,7 @@
 import { createEffect, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
-import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/session-inspection-protocol.ts";
+import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import { view, setView, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";

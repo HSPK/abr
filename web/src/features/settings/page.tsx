@@ -1,4 +1,4 @@
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";

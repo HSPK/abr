@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias, type InventoryAliasTarget } from "../../../../src/inventory-aliases.ts";
-import { Button, Modal } from "../../components/index.tsx";
+import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias, type InventoryAliasTarget } from "../../../../src/protocol/inventory-aliases.ts";
+import { Button, Modal } from "../../components/index.ts";
 import { closeDialog, onDialogClose, openDialog } from "../../app/state.ts";
 import type { RuntimeState } from "../../app/runtime-state.ts";
 import type { Request } from "../../shared/request.ts";

@@ -1,11 +1,11 @@
 import { createEffect, onCleanup, For, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { teamsStatusSchema, teamsAccountsSchema, TEAMS_BOT_PACKAGE, type TeamsStatus, type TeamsAccounts } from "../../../../src/teams-protocol.ts";
+import { teamsStatusSchema, teamsAccountsSchema, TEAMS_BOT_PACKAGE, type TeamsStatus, type TeamsAccounts } from "../../../../src/protocol/teams-protocol.ts";
 import type { RuntimeState, SessionTarget, NamedSession } from "../../app/runtime-state.ts";
 import { view, openDialog, closeDialog, onDialogClose } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
-import { Modal, Button, Icon } from "../../components/index.tsx";
+import { Modal, Button, Icon } from "../../components/index.ts";
 import { ConnectionsController } from "../connections/controller.ts";
 import "./teams.css";
 

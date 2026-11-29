@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";

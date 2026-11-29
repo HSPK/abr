@@ -1,4 +1,4 @@
-import { userWindowResponseSchema } from "../../../../src/navigation-protocol.ts";
+import { userWindowResponseSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import { sessionStatus } from "../../domain/model.ts";
 import { closeDialog } from "../../app/state.ts";
 import type { RuntimeState, NamedSession } from "../../app/runtime-state.ts";

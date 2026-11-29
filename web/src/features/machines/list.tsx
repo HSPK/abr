@@ -1,5 +1,5 @@
 import { For } from "solid-js";
-import { Icon } from "../../components/index.tsx";
+import { Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { view } from "../../app/state.ts";
 

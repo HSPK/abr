@@ -1,8 +1,8 @@
 import type { ContextAction, ContextTarget } from "./context-types.ts";
-import type { PendingInteraction, InteractionResponse } from "../../../src/interaction-protocol.ts";
+import type { PendingInteraction, InteractionResponse } from "../../../src/protocol/interaction-protocol.ts";
 import type { UserNavigationActions } from "../features/timeline/navigation-model.ts";
-import type { WorkspaceQuery, WorkspaceReply } from "../../../src/machine-workspace-protocol.ts";
-import type { NavigationEntry } from "../../../src/navigation-protocol.ts";
+import type { WorkspaceQuery, WorkspaceReply } from "../../../src/protocol/machine-workspace-protocol.ts";
+import type { NavigationEntry } from "../../../src/protocol/navigation-protocol.ts";
 
 export interface GlobalSessionResult {
   id: string; title: string; project: string; machine: string; status: string; statusTone: string;
@@ -20,7 +20,7 @@ export interface ApplicationActions {
   dismissCompletion(key: string): void;
   toggleSessionPin(): void;
   setSessionFilter(kind: "machine" | "tag", value: string | undefined): void;
-  toggleFavorite(target: import("../../../src/favorites.ts").FavoriteTarget): Promise<void>;
+  toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
   sessionRestart: import("../features/sessions/restart.tsx").SessionRestart;
   sessionTools: import("../features/session-tools/controller.ts").SessionToolsController;

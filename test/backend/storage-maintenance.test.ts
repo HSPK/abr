@@ -1,0 +1,292 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
+import { statSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BridgeStore } from "../../dist/storage/store.js";
+import { compactStorage, migrateStorage } from "../../dist/storage/storage-maintenance.js";
+import { storageHome } from "../../dist/shared/config.js";
+import { commandResult, existingCommand } from "../../dist/sessions/commands.js";
+import type { Command, Session } from "../../dist/protocol.js";
+import type { ConnectionDelivery } from "../../dist/protocol/connection-delivery.js";
+
+const makeSession = (): Session => {
+  const machineId = randomUUID();
+  return {
+    id: `${machineId}:extension:native-session`, machineId, nativeSessionId: "native-session",
+    generation: "generation-1", adapter: "extension", title: "Native session", cwd: "/workspace",
+    connected: false, activity: "idle", updatedAt: new Date().toISOString(),
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false },
+  };
+};
+
+test("storage migration preserves every table and receipt, keeps originals and redirects compaction", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-migration-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, "databases"), target = makeSession();
+  const command: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "Pending fixture" };
+  for (const name of ["server.sqlite", "daemon.sqlite"]) {
+    const store = new BridgeStore(join(home, name), { history: false });
+    store.putSession(target);
+    store.addCommand(command, commandResult(command, "queued"));
+    store.saveBrowserSession("session-hash", "fingerprint", "2099-01-01T00:00:00.000Z");
+    store.close();
+  }
+  await writeFile(join(home, "config.json"), '{"unchanged":true}\n', { mode: 0o600 });
+  const result = await migrateStorage(home, directory);
+  assert.deepEqual(result.databases, ["server.sqlite", "daemon.sqlite"]);
+  assert.equal(await storageHome(home), directory);
+  assert.equal(await readFile(join(home, "config.json"), "utf8"), '{"unchanged":true}\n');
+  for (const name of result.databases) {
+    const source = new BridgeStore(join(home, name), { history: false, readOnly: true });
+    const copied = new BridgeStore(join(directory, name), { history: false, readOnly: true });
+    try {
+      assert.deepEqual(copied.command(command.id), source.command(command.id));
+      assert.deepEqual(copied.getSession(target.id), target);
+      assert.equal((await stat(join(directory, name))).mode & 0o777, 0o600);
+    } finally { source.close(); copied.close(); }
+  }
+  assert.deepEqual((await migrateStorage(home, directory)).databases, []);
+  const compacted = await compactStorage(home, { dropHistory: true });
+  assert.equal(compacted.length, 2);
+  assert.equal((await stat(join(directory, "server.sqlite"))).size > 0, true);
+});
+
+test("storage migration refuses active databases and occupied destinations without switching settings", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-migration-busy-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, "databases"), source = new BridgeStore(join(home, "server.sqlite"), { history: false });
+  try { await assert.rejects(migrateStorage(home, directory), /open or busy/); }
+  finally { source.close(); }
+  assert.equal(await storageHome(home), home);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, "server.sqlite"), "Do not overwrite", { mode: 0o600 });
+  await assert.rejects(migrateStorage(home, directory), /already contains/);
+  assert.equal(await readFile(join(directory, "server.sqlite"), "utf8"), "Do not overwrite");
+  assert.equal(await storageHome(home), home);
+});
+
+test("offline compaction drops duplicate bodies while preserving metadata, logins and command identity", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const untouched = join(home, "native-copilot-fixture.jsonl");
+  await writeFile(untouched, "Native Copilot history must remain untouched.\n", { mode: 0o600 });
+  const config = join(home, "config.json");
+  await writeFile(config, '{"fixture":"configuration must remain untouched"}\n', { mode: 0o600 });
+  const target = makeSession();
+  const pending: Command = { id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "pending instruction" };
+  const settled: Command = { ...pending, id: randomUUID(), text: "settled instruction must not be retained" };
+  const connectionDelivery: ConnectionDelivery = { id: randomUUID(), connector: "teams", connectionRevision: randomUUID(),
+    target: target.id, createdAt: new Date().toISOString(), status: "sent" };
+  for (const name of ["server.sqlite", "daemon.sqlite"]) {
+    const path = join(home, name);
+    const legacy = new BridgeStore(path);
+    legacy.putSession(target);
+    legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
+    legacy.setFavorite({ kind: "project", machineId: target.machineId, cwd: target.cwd }, true);
+    legacy.setAlias({ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 0 });
+    legacy.registerMachine(target.machineId, "fixture-host");
+    legacy.disconnectMachine(target.machineId);
+    legacy.addCommand(pending, commandResult(pending, "queued"));
+    legacy.addCommand(settled, commandResult(settled, "accepted"));
+    legacy.claimConnectionDelivery("a".repeat(64), connectionDelivery);
+    legacy.addEvents(Array.from({ length: 32 }, (_, index) => ({
+      id: randomUUID(), sessionId: target.id, generation: target.generation,
+      type: index % 2 ? "assistant.message" : "terminal.snapshot", timestamp: new Date().toISOString(),
+      data: { content: `Discard duplicate ${index}. ${"Copied conversation body. ".repeat(1024)}` },
+    })));
+    legacy.close();
+    const db = new DatabaseSync(path);
+    db.exec("ALTER TABLE commands DROP COLUMN fingerprint");
+    db.prepare("UPDATE commands SET body=? WHERE id=?").run(JSON.stringify(settled), settled.id);
+    db.prepare("INSERT INTO browser_sessions VALUES (?,?,?)").run("fixture-session-hash", "fixture-credential-fingerprint", "2099-01-01T00:00:00.000Z");
+    db.close();
+  }
+  const results = await compactStorage(home, { dropHistory: true });
+  assert.equal(results.length, 2);
+  for (const result of results) {
+    assert.ok(result.afterBytes < result.beforeBytes / 4);
+    assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1 });
+    const path = join(home, result.database);
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    const current = new BridgeStore(path, { history: false });
+    assert.deepEqual(current.getSession(target.id), target);
+    assert.deepEqual(current.annotations()[target.id], { name: "Project label", tags: ["work"], revision: 1 });
+    assert.equal(current.machines()[0]?.hostname, "fixture-host");
+    assert.deepEqual(current.favorites(), { revision: 1, items: [{ kind: "project", machineId: target.machineId, cwd: target.cwd }] });
+    assert.deepEqual(current.aliases(), [{ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 1 }]);
+    assert.equal(existingCommand(current, settled)?.status, "accepted");
+    assert.equal(existingCommand(current, pending)?.status, "queued");
+    assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });
+    assert.throws(() => existingCommand(current, { ...settled, text: "different content" }), /different content/);
+    current.close();
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => String(row.name));
+      assert.equal(tables.some((name) => ["events", "event_projection", "tool_details"].includes(name) || name.startsWith("event_search")), false);
+      assert.deepEqual(db.prepare("SELECT * FROM browser_sessions").all().map((row) => ({ ...row })), [{
+        session_hash: "fixture-session-hash", credential_fingerprint: "fixture-credential-fingerprint", expires_at: "2099-01-01T00:00:00.000Z",
+      }]);
+      assert.doesNotMatch(String(db.prepare("SELECT body FROM commands WHERE id=?").get(settled.id)?.body), /settled instruction/);
+      assert.match(String(db.prepare("SELECT body FROM commands WHERE id=?").get(pending.id)?.body), /pending instruction/);
+    } finally { db.close(); }
+  }
+  assert.equal(await readFile(untouched, "utf8"), "Native Copilot history must remain untouched.\n");
+  assert.equal(await readFile(config, "utf8"), '{"fixture":"configuration must remain untouched"}\n');
+});
+
+test("compaction requires explicit history deletion and locks both originals before replacing either", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-open-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const server = new BridgeStore(join(home, "server.sqlite"));
+  server.close();
+  const serverInode = (await stat(join(home, "server.sqlite"))).ino;
+  const daemon = new BridgeStore(join(home, "daemon.sqlite"));
+  try {
+    await assert.rejects(compactStorage(home, { dropHistory: false }), /explicit --drop-history/);
+    await assert.rejects(compactStorage(home, { dropHistory: true }), /Database is open/);
+    assert.equal((await stat(join(home, "server.sqlite"))).ino, serverInode);
+    assert.equal((await readdir(home)).some((name) => name.includes(".compact-")), false);
+    const original = new DatabaseSync(join(home, "server.sqlite"), { readOnly: true });
+    try { assert.ok(original.prepare("SELECT name FROM sqlite_master WHERE name='events'").get()); }
+    finally { original.close(); }
+  } finally { daemon.close(); }
+});
+
+test("unknown tables and symlinked databases are retained rather than discarded", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-refuse-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const store = new BridgeStore(path);
+  store.close();
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE custom_metadata (value TEXT); INSERT INTO custom_metadata VALUES ('keep');");
+  db.close();
+  await assert.rejects(compactStorage(home, { dropHistory: true }), /Unknown database table custom_metadata/);
+  const retained = new DatabaseSync(path, { readOnly: true });
+  try { assert.equal(retained.prepare("SELECT value FROM custom_metadata").get()?.value, "keep"); }
+  finally { retained.close(); }
+  await symlink(path, join(home, "daemon.sqlite"));
+  await assert.rejects(compactStorage(home, { dropHistory: true }), /symlinked/);
+});
+
+test("exclusive source locks survive copy commits and normalization until both atomic replacements are installed", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-locks-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const originals = new Map<string, number>();
+  for (const name of ["server.sqlite", "daemon.sqlite"]) {
+    const path = join(home, name);
+    const store = new BridgeStore(path);
+    store.putSession(makeSession());
+    store.close();
+    originals.set(path, (await stat(path)).ino);
+  }
+  const closeDatabase = DatabaseSync.prototype.close;
+  const closeStore = BridgeStore.prototype.close;
+  let probes = 0;
+  let sourceCloses = 0;
+  const databaseMock = context.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) {
+    const path = String(this.prepare("PRAGMA database_list").all().find((row) => row.name === "main")?.file);
+    if (originals.has(path)) {
+      for (const [originalPath, inode] of originals) {
+        assert.notEqual(statSync(originalPath).ino, inode, "no original handle may close before both replacements are installed");
+      }
+      sourceCloses++;
+    }
+    closeDatabase.call(this);
+  });
+  const storeMock = context.mock.method(BridgeStore.prototype, "close", function (this: BridgeStore) {
+    closeStore.call(this);
+    for (const path of originals.keys()) {
+      const lateReader = new DatabaseSync(path);
+      try {
+        assert.throws(() => lateReader.prepare("SELECT COUNT(*) FROM sessions").get(), /database is locked/,
+          "a connection arriving during preparation cannot access an exclusively locked original");
+      } finally { closeDatabase.call(lateReader); }
+      probes++;
+    }
+  });
+  const results = await compactStorage(home, { dropHistory: true });
+  storeMock.mock.restore();
+  databaseMock.mock.restore();
+  assert.equal(results.length, 2);
+  assert.equal(sourceCloses, 2);
+  assert.ok(probes >= 8, "both originals stay locked through both replacement initialization and normalization");
+});
+
+test("failed normalization of the second replacement keeps both original databases and command records", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-validate-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const target = makeSession();
+  const command: Command = {
+    id: randomUUID(), sessionId: target.id, generation: target.generation, kind: "prompt", text: "retain on failure",
+  };
+  const inodes = new Map<string, number>();
+  for (const name of ["server.sqlite", "daemon.sqlite"]) {
+    const path = join(home, name);
+    const store = new BridgeStore(path);
+    store.putSession(target);
+    store.addCommand(command, commandResult(command, "queued"));
+    store.close();
+    inodes.set(path, (await stat(path)).ino);
+  }
+  const broken = new DatabaseSync(join(home, "daemon.sqlite"));
+  broken.prepare("UPDATE commands SET result=? WHERE id=?").run(
+    JSON.stringify({ ...commandResult(command, "accepted"), sessionId: "inconsistent-target" }), command.id,
+  );
+  broken.close();
+  await assert.rejects(compactStorage(home, { dropHistory: true }), /Stored command receipt target mismatch/);
+  for (const [path, inode] of inodes) {
+    assert.equal((await stat(path)).ino, inode);
+    const original = new DatabaseSync(path, { readOnly: true });
+    try {
+      assert.ok(original.prepare("SELECT name FROM sqlite_master WHERE name='events'").get());
+      assert.equal(original.prepare("SELECT body FROM commands WHERE id=?").get(command.id)?.body, JSON.stringify(command));
+    } finally { original.close(); }
+  }
+  assert.equal((await readdir(home)).some((name) => name.includes(".compact-")), false);
+});
+
+test("an idle WAL BridgeStore in another process prevents maintenance until it closes", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-process-"));
+  const path = join(home, "daemon.sqlite");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { BridgeStore } from ${JSON.stringify(new URL("../../dist/storage/store.js", import.meta.url).href)};
+    const store = new BridgeStore(process.argv[1], { history: false });
+    process.stdin.resume();
+    process.stdin.on("end", () => { store.close(); process.exit(0); });
+    process.stdout.write("ready\\n");
+  `, path], { stdio: ["pipe", "pipe", "pipe"] });
+  context.after(async () => {
+    if (child.exitCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  assert.match(String((await once(child.stdout, "data", { signal: AbortSignal.timeout(5000) }))[0]), /ready/);
+  await assert.rejects(compactStorage(home, { dropHistory: true }), /Database is open/);
+  const exited = once(child, "exit");
+  child.stdin.end();
+  assert.equal((await exited)[0], 0);
+  assert.equal((await compactStorage(home, { dropHistory: true })).length, 1);
+});
+
+test("symlinked SQLite sidecars are rejected without touching their targets", async (context) => {
+  const home = await mkdtemp(join(process.cwd(), ".abr-compact-sidecar-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const store = new BridgeStore(path);
+  store.close();
+  const native = join(home, "native-fixture.jsonl");
+  await writeFile(native, "Do not follow SQLite sidecars into native storage.\n", { mode: 0o600 });
+  await symlink(native, `${path}-wal`);
+  await assert.rejects(compactStorage(home, { dropHistory: true }), /symlinked or nonregular SQLite sidecar/);
+  assert.equal(await readFile(native, "utf8"), "Do not follow SQLite sidecars into native storage.\n");
+});

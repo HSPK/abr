@@ -1,6 +1,6 @@
 import { Popover } from "@kobalte/core/popover";
 import { Show, createSignal, type JSX } from "solid-js";
-import { Icon } from "../../components/index.tsx";
+import { Icon } from "../../components/index.ts";
 
 export function BoardPopover(props: { label: string; icon: string; children: JSX.Element; active?: boolean; dismissOnAction?: boolean }) {
   const [open, setOpen] = createSignal(false);

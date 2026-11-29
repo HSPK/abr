@@ -181,6 +181,9 @@ abr server run --host 0.0.0.0 --port 7789 --allow-remote
   reloading an image only reads history; it never resends the prompt.
 - Select a session in the browser to read history and send messages. Enter sends;
   Shift+Enter adds a newline. Stars, search and filters organize the session list.
+  Right-click a message on desktop, or double-tap its text on touch screens, to
+  open message actions. Long-press keeps native text selection; links and buttons
+  retain their own actions. Tab bars do not show context menus.
   Disconnected registrations whose native session directory is confirmed missing
   are hidden from the browser list and `abr session list`, including stale entries
   from shared runtimes. This only filters lists: stored metadata and exact-ID
@@ -515,13 +518,50 @@ extension. Run commands from the repository root:
 | Command | Purpose |
 | --- | --- |
 | `npm run dev:web` | Frontend development; keep the server/daemon running |
-| `npm run check` | Type checking and frontend structure checks |
+| `npm run check` | Type checking and architecture checks |
+| `npm run check:structure` | Entry/module boundaries and frontend file sizes |
 | `npm run build` | Build server, frontend and terminal assets |
+| `npm run build:test` | Compile backend tests after building the backend |
 | `npm test` | Build and run Node tests |
 | `npm run test:browser` | Run isolated Playwright fixtures |
 
 Set `ABR_DEV_SERVER` to select the development backend. Browser tests use ports
 `18789`/`18790`; install missing Chromium with `npx playwright install chromium`.
+
+### Source layout
+
+The root `src/cli.ts`, `server.ts`, `daemon.ts`, `client.ts` and `protocol.ts`
+remain stable entrypoints; their compiled paths (including `dist/cli.js`) do not
+change. Implementation modules are grouped by responsibility:
+
+| Directory | Responsibility |
+| --- | --- |
+| `src/cli/` | Commands, terminal output and OS service management |
+| `src/protocol/` | Cross-runtime schemas and inventory/connection contracts |
+| `src/shared/` | Configuration, service/transport helpers and version |
+| `src/http/` | Routes, browser authentication/sync and avatars |
+| `src/storage/` | SQLite workers, bounded caches and maintenance |
+| `src/history/` | Native history, public projections, navigation, images and RPC |
+| `src/sessions/` | Extension installation, commands, launch/fork/resume lifecycle |
+| `src/workspace/` | Files, search, Git, independent terminals and file-serving origin |
+| `src/teams/` | Teams accounts, connections, delivery and reply reads |
+
+Frontend composition and the global context menu live in `web/src/app/`.
+Feature pages, session lists and dialogs live in `web/src/features/<feature>/`;
+reusable controls live in `web/src/components/`, with a primitive-only `index.ts`.
+`domain/` contains projections, `shared/` contains non-visual utilities, and
+`styles/` contains application-wide chrome/layout. Shared form styling lives in
+`components/form.css`; feature-specific CSS stays beside its feature.
+
+The official host-loaded extension stays in `extensions/copilot/`. Its installed
+module names and runtime integration are unchanged.
+
+All tests live under `test/`: TypeScript backend/service tests in `test/backend/`,
+source-level tests in `test/unit/`, and Playwright fixtures in `test/browser/`.
+Production builds exclude tests. `npm test` builds the backend tests separately
+with `tsconfig.test.json` into `dist/test/`, preserving existing targeted Node test
+commands. These tests import the compiled backend from `dist/`; `npm run check`
+emits backend declarations before checking tests, but no runtime JavaScript.
 
 After changes, rebuild and restart affected services. Extension changes also need
 `abr ext update` and a reload in each Copilot session: installation copies files.

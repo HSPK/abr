@@ -26,6 +26,49 @@ async function add(page, type, name = type) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 390, 320]) test(`board tab dialog shares New session spacing and fields at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await page.locator("#sessions-tab").click();
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const session = page.getByRole("dialog", { name: "New session", exact: true });
+  await expect(session).toHaveCSS("opacity", "1");
+  const readStyle = element => {
+    const form = element.querySelector("form"), input = form.querySelector("input");
+    const select = form.querySelector(".select-control-trigger"), label = form.querySelector("label");
+    const fields = ["minHeight", "fontSize", "borderRadius", "padding", "borderColor", "backgroundColor"];
+    return {
+      width: element.getBoundingClientRect().width,
+      padding: getComputedStyle(form).padding,
+      gap: getComputedStyle(form).gap,
+      input: Object.fromEntries(fields.map(key => [key, getComputedStyle(input)[key]])),
+      select: Object.fromEntries(fields.map(key => [key, getComputedStyle(select)[key]])),
+      labelWeight: getComputedStyle(label).fontWeight,
+    };
+  };
+  const reference = await session.evaluate(readStyle);
+  await page.locator("#new-session-close").click();
+  await expect(session).toHaveCount(0);
+  await page.locator("#boards-tab").click();
+  await page.getByRole("button", { name: "New board tab", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New board tab", exact: true });
+  await expect(dialog).toHaveCSS("opacity", "1");
+  expect(await dialog.evaluate(readStyle)).toEqual(reference);
+  const insets = await dialog.evaluate(element => {
+    const bounds = element.getBoundingClientRect(), input = element.querySelector("input").getBoundingClientRect();
+    const submit = element.querySelector('button[type="submit"]').getBoundingClientRect();
+    return { left: input.left - bounds.left, right: bounds.right - input.right, bottom: bounds.bottom - submit.bottom };
+  });
+  for (const inset of Object.values(insets)) expect(inset).toBeGreaterThanOrEqual(12);
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  await page.screenshot({ path: info.outputPath("new-board-tab-dialog.png"), animations: "disabled", fullPage: true });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tabs(page).getByRole("tab")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
 for (const width of [1440, 320]) test(`tabs keep compact left-aligned controls and independent views at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);

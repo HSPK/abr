@@ -1,14 +1,14 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
 import { machineError } from "../machines/types.ts";
-import type { GitStatusEntry, WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
-import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
+import type { GitStatusEntry, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { sessionToolsView } from "./controller.ts";
 import { sessionFileState, updateSessionFileState } from "./file-state.ts";
 

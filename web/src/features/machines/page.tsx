@@ -1,13 +1,13 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { Button, Icon, Modal } from "../../components/index.tsx";
+import { Button, Icon, Modal } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
 import { bindInventoryPreview } from "../../app/sidebar-preview.ts";
 import { commandId } from "../../shared/command-id.ts";
-import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
-import type { WorkspaceReply } from "../../../../src/machine-workspace-protocol.ts";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
+import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { MachineList } from "./list.tsx";
 import { MachineOverview } from "./overview.tsx";
 import { MachineFiles } from "./files.tsx";

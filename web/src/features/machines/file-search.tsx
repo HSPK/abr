@@ -1,5 +1,5 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 
 export function FileSearch(props: { model: FileWorkspace; openFile(path: string, line: number, column: number): void }) {

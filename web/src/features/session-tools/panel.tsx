@@ -1,9 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
-import { PaneResize } from "../../shared/pane-resize.tsx";
+import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionToolsView, inspectionForPanel } from "./controller.ts";
@@ -26,10 +26,12 @@ export function SessionToolsToggle(props: { actions: () => ApplicationActions })
     }}><Icon name="ellipsis" /></Button>;
 }
 export function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
-  return <DropdownMenu placement="bottom-start">
+  return <DropdownMenu placement="bottom-start" modal={false}>
     <DropdownMenu.Trigger id={props.id} class="button session-panel-choice" aria-label="Choose session panel" title={panelTitle()}><span>{panelTitle()}</span><Icon name="chevron" /></DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content class="context-menu" aria-label="Session panels" onCloseAutoFocus={event => {
       event.preventDefault();
+      const focused = document.activeElement;
+      if (view.contextOpen || (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".context-menu[data-closed]"))) return;
       document.getElementById(view.sessionPanel ? "session-tools-choice" : "message-panel-choice")?.focus({ preventScroll: true });
     }}>
       <For each={panels.filter(panel => panel.id

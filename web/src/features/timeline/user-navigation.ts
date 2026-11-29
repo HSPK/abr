@@ -1,4 +1,4 @@
-import { userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/navigation-protocol.ts";
+import { userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import type { TimelineController } from "./controller.ts";
 import { isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";

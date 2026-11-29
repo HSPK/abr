@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
 import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
-import type { HistoryQuery } from "./history-source.js";
-import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./interaction-protocol.js";
-import { workspaceRequestSchema, workspaceResultSchema } from "./machine-workspace-protocol.js";
-import { terminalControlWireSchema, terminalOutputWireSchema } from "./machine-terminal-protocol.js";
-import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./session-inspection-protocol.js";
+import type { HistoryQuery } from "./history/history-source.js";
+import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./protocol/interaction-protocol.js";
+import { workspaceRequestSchema, workspaceResultSchema } from "./protocol/machine-workspace-protocol.js";
+import { terminalControlWireSchema, terminalOutputWireSchema } from "./protocol/machine-terminal-protocol.js";
+import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./protocol/session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
   "idle", "running", "waiting", "waiting_input", "waiting_permission", "unknown",

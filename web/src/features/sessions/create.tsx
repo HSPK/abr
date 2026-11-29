@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
-import { Button, Modal } from "../../components/index.tsx";
+import { Button, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
@@ -8,7 +8,7 @@ import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
-import { tmuxTargetSchema, herdrTargetSchema, type RecentSession, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, herdrTargetSchema, type RecentSession, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { TmuxTargetFields } from "./launch-settings.tsx";
 import { HerdrTargetFields } from "./herdr-target.tsx";
 import "./create.css";
@@ -132,9 +132,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       showError(machineError(failure), !rejected);
     } finally { if (token === version) setCreating(false); }
   }
-  return <Modal id="new-session-dialog" title={resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "New session"} class="new-session-dialog" closeId="new-session-close"
+  return <Modal id="new-session-dialog" title={resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "New session"} class="new-session-dialog form-dialog" closeId="new-session-close"
     initialFocus={fixedTarget() ? "new-session-dialog" : "new-session-machine"}>
-    <Show when={creating() || launch()} fallback={<form class="new-session-form" onSubmit={create}>
+    <Show when={creating() || launch()} fallback={<form class="new-session-form modal-form" onSubmit={create}>
       <Show when={resumeTarget()}>{source => <p class="field-help">Continue <strong>{source().title}</strong> with its saved conversation history.</p>}</Show>
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>

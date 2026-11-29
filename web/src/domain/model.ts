@@ -1,6 +1,6 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
-import { listedSessions } from "../../../src/session-visibility.ts";
-import { projectKey } from "../../../src/favorites.ts";
+import { listedSessions } from "../../../src/sessions/session-visibility.ts";
+import { projectKey } from "../../../src/protocol/favorites.ts";
 import type {
   Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput, ProjectGroup, ProjectSession,
   BridgeEvent, TimelineEntry, TimelineItem, ToolView, ConversationItem, Speaker, AgentRecord,

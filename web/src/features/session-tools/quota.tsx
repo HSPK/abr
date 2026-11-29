@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { sessionToolsView } from "./controller.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 

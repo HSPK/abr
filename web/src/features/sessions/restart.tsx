@@ -7,7 +7,7 @@ import { postCommand, rejectedCommand } from "../../app/command-response.ts";
 import { view, openDialog, closeDialog, onDialogClose } from "../../app/state.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
-import { Modal, Button } from "../../components/index.tsx";
+import { Modal, Button } from "../../components/index.ts";
 
 interface RestartContext {
   state: RuntimeState;

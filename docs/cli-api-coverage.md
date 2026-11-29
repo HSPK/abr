@@ -1,6 +1,6 @@
 # CLI and public API coverage
 
-The inventory below covers `src/http.ts`, the workspace union, command union,
+The inventory below covers `src/http/http.ts`, the workspace union, command union,
 inspection/interaction schemas, and browser/daemon transports. “Before” refers
 to the CLI before this change. All new commands offer human-readable output and
 `--json`; resource groups inherit `--server`, `--local`, `--token-file`.

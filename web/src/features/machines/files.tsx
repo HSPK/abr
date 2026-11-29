@@ -1,12 +1,12 @@
 import { Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js";
-import { Button, Icon } from "../../components/index.tsx";
+import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { createFileWorkspace } from "./file-workspace.ts";
 import { FileTree } from "./file-tree.tsx";
 import { FileSearch } from "./file-search.tsx";
 import { FilePreview } from "./file-preview.tsx";
 import type { MachineActions, MachineSettings, MachineTab } from "./types.ts";
-import { PaneResize, paneWidth } from "../../shared/pane-resize.tsx";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 
 export function MachineFiles(props: { tab: MachineTab; active: boolean; online: boolean; settings: MachineSettings; actions: MachineActions }) {
   const model = createFileWorkspace(props.actions, props.tab.machineId, props.tab.path, () => props.settings.showHidden);

@@ -127,7 +127,7 @@ for (const width of [390, 320]) test(`header actions toggle and keep drafts whil
   await page.getByRole("menuitem", { name: "Info", exact: true }).tap();
   await expect(page.locator("#inspector-session-title")).toHaveText("Touch renamed");
   await page.locator("#inspector-close").tap();
-  await expect(page.locator("#sessions-tab")).toBeFocused();
+  await expect(more).toBeFocused();
   await page.locator("#sessions-tab").tap();
   await expect(page.getByRole("button", { name: /^Project actions:/ })).toHaveCount(0);
   const project = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
@@ -141,7 +141,7 @@ for (const width of [390, 320]) test(`header actions toggle and keep drafts whil
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
-test("tapping a message leaves the menu closed while long press still offers copy", async ({ page }, info) => {
+test("a message double tap opens copy actions while a single tap leaves them closed", async ({ page, request }, info) => {
   await login(page);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: async value => { window.__touchCopy = value; },
@@ -151,17 +151,63 @@ test("tapping a message leaves the menu closed while long press still offers cop
   await expect(page.locator(".message-menu")).toHaveCount(0);
   await message.locator(".event-content").tap();
   await expect(page.getByRole("menu")).toBeHidden();
-  const box = await message.locator(".event-content").boundingBox();
-  const touch = await page.context().newCDPSession(page);
-  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 20, y: box.y + box.height / 2 }] });
+  await message.locator(".event-content").tap();
   await expect(page.getByRole("menuitem", { name: "Copy message", exact: true })).toBeVisible();
-  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await touch.detach();
   expect(await page.evaluate(() => window.__touchCopy)).toBeUndefined();
   await page.screenshot({ path: info.outputPath("touch-message-menu.png"), animations: "disabled" });
   await page.getByRole("menuitem", { name: "Copy message", exact: true }).tap();
   await expect.poll(() => page.evaluate(() => window.__touchCopy)).toBe(text);
   await page.screenshot({ path: info.outputPath("touch-message-actions.png"), animations: "disabled" });
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("long pressing message text keeps native selection and never opens abr actions", async ({ page, request }) => {
+  await login(page);
+  const content = page.locator(".event.user .event-content").first();
+  await content.scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    window.__nativeGestures = [];
+    for (const type of ["pointerdown", "touchstart", "selectstart"]) {
+      document.addEventListener(type, event => window.__nativeGestures.push({ type, prevented: event.defaultPrevented }));
+    }
+  });
+  const point = await content.evaluate(element => {
+    const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(node, 0); range.setEnd(node, Math.min(4, node.length));
+    const rect = range.getBoundingClientRect();
+    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    if (!element.contains(document.elementFromPoint(point.x, point.y))) throw new Error("Long-press target is not visible message text");
+    return point;
+  });
+  const touch = await page.context().newCDPSession(page);
+  try {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await page.waitForTimeout(900);
+    await expect(page.getByRole("menu", { name: "Actions" })).toBeHidden();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    // Desktop mobile emulation emits selectstart but does not provide OS long-press word selection.
+    const gestures = await page.evaluate(() => window.__nativeGestures);
+    expect(gestures).toEqual(expect.arrayContaining([
+      { type: "pointerdown", prevented: false }, { type: "touchstart", prevented: false }, { type: "selectstart", prevented: false },
+    ]));
+    const selection = await content.evaluate(element => {
+      const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode(), range = document.createRange();
+      range.setStart(node, 0); range.setEnd(node, Math.min(4, node.length));
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      const selected = getSelection().toString();
+      const allowed = element.dispatchEvent(new PointerEvent("contextmenu", {
+        bubbles: true, cancelable: true, pointerType: "touch",
+      }));
+      return { selected, after: getSelection().toString(), allowed, userSelect: getComputedStyle(element).userSelect };
+    });
+    expect(selection.selected.length).toBeGreaterThan(0);
+    expect(selection.after).toBe(selection.selected);
+    expect(selection.allowed).toBe(true);
+    expect(selection.userSelect).not.toBe("none");
+    await expect(page.getByRole("menu", { name: "Actions" })).toBeHidden();
+  } finally { await touch.detach(); }
+  expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
 test("message links and code-copy controls keep their own touch behavior", async ({ page }) => {

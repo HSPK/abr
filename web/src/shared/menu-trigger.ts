@@ -6,8 +6,11 @@ export function openContextMenu(anchor: HTMLElement, point?: { x: number; y: num
       return;
     }
   }
-  const bounds = anchor.getBoundingClientRect();
+  if (!point) {
+    const bounds = anchor.getBoundingClientRect();
+    point = { x: bounds.left, y: bounds.bottom };
+  }
   anchor.dispatchEvent(new MouseEvent("contextmenu", {
-    bubbles: true, cancelable: true, clientX: point?.x ?? bounds.left, clientY: point?.y ?? bounds.bottom,
+    bubbles: true, cancelable: true, clientX: point.x, clientY: point.y,
   }));
 }

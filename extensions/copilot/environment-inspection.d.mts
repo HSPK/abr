@@ -1,4 +1,4 @@
-import type { InspectionSnapshot } from "../../src/session-inspection-protocol.js";
+import type { InspectionSnapshot } from "../../src/protocol/session-inspection-protocol.js";
 type EnvironmentSnapshot = Extract<InspectionSnapshot, { kind: "mcp" | "lsp" | "skills" }>;
 export function projectEnvironment(
   kind: "mcp" | "lsp" | "skills", value: Record<string, unknown>,

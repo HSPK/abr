@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
-import { NativeEventMapper } from "../../dist/native-events.js";
+import { NativeEventMapper } from "../../dist/history/native-events.js";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
