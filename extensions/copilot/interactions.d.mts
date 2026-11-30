@@ -29,6 +29,7 @@ export interface InteractionCommand {
 export interface Interactions {
   readonly supported: boolean;
   readonly pendingCount: number;
+  readonly pendingRootActivity: "waiting_permission" | "waiting_input" | undefined;
   observe(event: unknown): boolean;
   snapshot(): Promise<InteractionSnapshot>;
   respond(command: InteractionCommand): Promise<{ status: "completed"; output?: string }>;

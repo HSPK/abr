@@ -248,7 +248,11 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
       }
     }
     if (publicRequest.truncated || publicRequest.redacted) reason(`Request details are truncated or redacted. ${LOCAL}`);
-    return { publicRequest, sourceHash: copied === undefined ? undefined : digest(copied) };
+    return {
+      publicRequest,
+      root: agentId === undefined && raw?.parentToolCallId === undefined,
+      sourceHash: copied === undefined ? undefined : digest(copied),
+    };
   }
 
   function remove(key, expected) {
@@ -470,5 +474,14 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
     permissionEntries = [];
     bytes = 0;
   }
-  return { supported, get pendingCount() { return pending.size + permissionEntries.length; }, observe, snapshot, respond, close };
+  return {
+    supported,
+    get pendingCount() { return pending.size + permissionEntries.length; },
+    get pendingRootActivity() {
+      const roots = currentEntries().filter(entry => entry.root);
+      if (roots.some(entry => entry.publicRequest.kind === "permission")) return "waiting_permission";
+      if (roots.length) return "waiting_input";
+    },
+    observe, snapshot, respond, close,
+  };
 }

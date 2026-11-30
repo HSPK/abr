@@ -171,6 +171,7 @@ export async function startBridge({
   const failedMetadata = new Set();
   const unsettledFailures = new Map();
   let foregroundIdle = false;
+  let activityRevision = 0;
   let backgroundRead;
   let backgroundReadAgain = false;
   function metadataWarning(key, reason) {
@@ -215,34 +216,69 @@ export async function startBridge({
     return model ? { model, ...(modelNames.has(model) ? { modelName: modelNames.get(model) } : {}) } : {};
   }
   function setActivity(activity) {
+    if (stopped) return;
     const turnCleared = activity === "idle" && clearTurn();
     if (registration.activity === activity && !turnCleared) return;
     registration.activity = activity;
     publishMetadata();
   }
   function refreshBackgroundActivity() {
-    if (!foregroundIdle) return;
+    if (stopped || !foregroundIdle || interactions.pendingCount > 0) return;
     const list = session.rpc?.tasks?.list;
     if (typeof list !== "function") { setActivity("idle"); return; }
     if (backgroundRead) { backgroundReadAgain = true; return; }
+    const revision = activityRevision;
+    const current = () => !stopped && foregroundIdle && revision === activityRevision && interactions.pendingCount === 0;
     backgroundRead = (async () => {
       try {
         const value = await readWithTimeout(() => list.call(session.rpc.tasks), metadataTimeoutMs);
-        if (!foregroundIdle || !object(value) || !Array.isArray(value.tasks)) return;
+        if (!current() || !object(value) || !Array.isArray(value.tasks)) return;
         const active = value.tasks.some(task => object(task) &&
           typeof task.status === "string" && !["completed", "failed", "cancelled"].includes(task.status));
         setActivity(active ? "waiting" : "idle");
       } catch {
         metadataWarning("tasks.list.activity", "SDK read failed or timed out");
-        if (foregroundIdle && registration.activity !== "waiting") setActivity("idle");
+        if (current() && registration.activity !== "waiting") setActivity("idle");
       } finally {
         backgroundRead = undefined;
-        if (backgroundReadAgain) {
+        if (backgroundReadAgain && !stopped) {
           backgroundReadAgain = false;
           refreshBackgroundActivity();
         }
       }
     })();
+    return backgroundRead;
+  }
+  async function refreshActivity() {
+    const owner = session.rpc?.metadata;
+    if (stopped || interactions.pendingRootActivity || typeof owner?.isProcessing !== "function") return;
+    const revision = activityRevision;
+    try {
+      // Activity reads are repeatable; a failed startup read must not disable later recovery.
+      const value = await readWithTimeout(() => owner.isProcessing(), metadataTimeoutMs);
+      if (stopped || revision !== activityRevision || interactions.pendingRootActivity ||
+          typeof value?.processing !== "boolean") return;
+      foregroundIdle = !value.processing;
+      if (foregroundIdle) return refreshBackgroundActivity();
+      setActivity("running");
+    } catch {
+      metadataWarning("metadata.isProcessing", "SDK read failed or timed out");
+    }
+  }
+  async function refreshInteractionActivity() {
+    const revision = activityRevision;
+    try {
+      // Permission events do not update the pending list; refresh its native snapshot first.
+      await readWithTimeout(() => interactions.snapshot(), metadataTimeoutMs);
+    } catch {
+      metadataWarning("interactions.activity", "SDK read failed or timed out");
+    }
+    if (stopped || revision !== activityRevision) return;
+    if (interactions.pendingRootActivity) setActivity(interactions.pendingRootActivity);
+    else {
+      setActivity("unknown");
+      await refreshActivity();
+    }
   }
   cwd ??= snapshot?.workingDirectory ?? process.cwd();
   title = [title, snapshot?.workspace?.id === session.sessionId ? snapshot.workspace.name : undefined,
@@ -877,10 +913,16 @@ export async function startBridge({
     }
     const rootEvent = event.agentId === undefined && event.data.parentToolCallId === undefined;
     if (interactions.observe(event)) {
-      if (rootEvent) {
-        if (event.type === "permission.requested" && event.data.resolvedByHook !== true) registration.activity = "waiting_permission";
-        else if (["user_input.requested", "elicitation.requested"].includes(event.type)) registration.activity = "waiting_input";
-        else if (event.type.endsWith(".completed") && ["waiting_input", "waiting_permission"].includes(registration.activity)) registration.activity = "unknown";
+      if (rootEvent && event.data.resolvedByHook !== true) {
+        activityRevision++;
+        if (event.type.endsWith(".requested")) {
+          foregroundIdle = false;
+          setActivity(event.type === "permission.requested" ? "waiting_permission" : "waiting_input");
+        } else if (event.type.endsWith(".completed") && ["waiting_input", "waiting_permission"].includes(registration.activity)) {
+          foregroundIdle = false;
+          setActivity(interactions.pendingRootActivity ?? "unknown");
+          void refreshInteractionActivity();
+        }
       }
     }
     if (event.type === "permission.requested" && event.data.resolvedByHook === true) return;
@@ -928,13 +970,17 @@ export async function startBridge({
     }
     if (event.type === "assistant.idle") {
       if (rootEvent && interactions.pendingCount === 0) {
+        activityRevision++;
         foregroundIdle = true;
         refreshBackgroundActivity();
       }
       return;
     }
     if (rootEvent && event.type === "session.background_tasks_changed") {
-      refreshBackgroundActivity();
+      if (foregroundIdle) {
+        activityRevision++;
+        refreshBackgroundActivity();
+      }
       return;
     }
     const turnKey = rootEvent ? "" : event.agentId;
@@ -947,6 +993,7 @@ export async function startBridge({
         const at = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
           ? new Date(event.timestamp).toISOString() : new Date().toISOString();
         ensureTurn(at);
+        activityRevision++;
         foregroundIdle = false;
         registration.activity = "running";
         publishMetadata();
@@ -1052,8 +1099,10 @@ export async function startBridge({
       "user_input.requested": "waiting_input", "session.idle": "idle", "session.error": "unknown",
     };
     if (rootEvent && activities[event.type]) {
+      activityRevision++;
       foregroundIdle = false;
       registration.activity = activities[event.type];
+      if (event.type === "session.error") void refreshActivity();
     }
     const timestamp = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
       ? new Date(event.timestamp).toISOString() : new Date().toISOString();
@@ -1122,6 +1171,7 @@ export async function startBridge({
   connect();
   const initialModelRevision = modelRevision;
   await Promise.all([
+    refreshActivity(),
     refreshUser(),
     readMetadata(session.rpc?.model, "getCurrent", "model.getCurrent").then((current) => {
       if (modelRevision !== initialModelRevision || stopped) return;

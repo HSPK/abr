@@ -220,6 +220,12 @@ abr server restart
 abr daemon status
 ```
 
+On startup or reload, the extension probes native processing and background tasks
+to recover activity without waiting for a new message. Completed interactions and
+session errors also refresh activity; newer root events take precedence. Hosts
+without a usable processing API remain `unknown` until a live activity event.
+Reload and rewind still require confirmed idle activity.
+
 </details>
 
 For the full list of CLI commands and options, see [`docs/cli-api-coverage.md`](docs/cli-api-coverage.md).

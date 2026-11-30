@@ -441,6 +441,279 @@ test("foreground idle reports waiting while background shells remain and idle on
   assert.ok(!f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.background_tasks_changed"));
 });
 
+test("startup processing probe confirms idle and permits a durably claimed extension reload without live events", async context => {
+  let processingReads = 0, reloads = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => { processingReads++; return { processing: false }; } },
+      extensions: { list: async () => ({ extensions: [{ name: "abr" }] }), reload: async () => { reloads++; } },
+    };
+  });
+  assert.equal(f.bridge.registration.activity, "idle");
+  assert.equal(processingReads, 1);
+  const command = { ...f.command("/extensions reload"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "completed");
+  assert.equal(processingReads, 2, "reload must still perform its own native preflight");
+  assert.equal(reloads, 1);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+for (const scenario of ["empty", "completed", "active", "failed", "timeout", "processing"] as const) {
+  test(`startup activity distinguishes ${scenario} background work`, async context => {
+    let taskReads = 0;
+    const f = await fixture(context, { metadataTimeoutMs: 30 }, session => {
+      session.rpc = {
+        metadata: { isProcessing: async () => ({ processing: scenario === "processing" }) },
+        tasks: { list: async () => {
+          taskReads++;
+          if (scenario === "failed") throw new Error("private SDK failure");
+          if (scenario === "timeout") return new Promise(() => {});
+          return { tasks: scenario === "empty" ? [] : [{ id: "background", status: scenario === "completed" ? "completed" : "running" }] };
+        } },
+      };
+    });
+    const expected = scenario === "processing" ? "running" : scenario === "active" ? "waiting" : "idle";
+    assert.equal(f.bridge.registration.activity, expected);
+    assert.equal(taskReads, scenario === "processing" ? 0 : 1);
+    await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === expected), Boolean);
+    assert.doesNotMatch(f.logs.join("\n"), /private SDK failure/);
+  });
+}
+
+for (const scenario of ["absent", "non-function", "throws", "timeout", "invalid"] as const) {
+  test(`startup activity stays unknown when processing metadata is ${scenario}`, async context => {
+    let finish: ((value: { processing: boolean }) => void) | undefined;
+    const f = await fixture(context, { metadataTimeoutMs: 30 }, session => {
+      session.rpc = { metadata: {}, tasks: { list: async () => assert.fail("Unknown processing must not be guessed idle") } };
+      if (scenario === "non-function") Object.assign(session.rpc.metadata!, { isProcessing: true });
+      else if (scenario !== "absent") session.rpc.metadata!.isProcessing = async () => {
+        if (scenario === "throws") throw new Error("private SDK failure");
+        if (scenario === "timeout") return new Promise(resolve => { finish = resolve; });
+        return { processing: "false" as unknown as boolean };
+      };
+    });
+    assert.equal(f.bridge.registration.activity, "unknown");
+    finish?.({ processing: false });
+    await delay(10);
+    assert.equal(f.bridge.registration.activity, "unknown", "a timed-out read must not publish its late result");
+    assert.doesNotMatch(f.logs.join("\n"), /private SDK failure/);
+    if (scenario === "absent" || scenario === "non-function") {
+      assert.ok(!f.logs.some(line => line.includes("isProcessing")), "older hosts need no extra unsupported-API warning");
+    }
+  });
+}
+
+for (const [event, data, expected] of [
+  ["assistant.turn_start", { turnId: "live-turn" }, "running"],
+  ["user.message", { content: "Live input" }, "running"],
+  ["permission.requested", { requestId: "permission", permissionRequest: { kind: "shell" } }, "waiting_permission"],
+  ["elicitation.requested", { requestId: "form", message: "Question", requestedSchema: { properties: {} } }, "waiting_input"],
+  ["session.idle", {}, "idle"],
+] as const) {
+  test(`live root ${event} wins over a slow startup activity probe`, async context => {
+    const f = await fixture(context, {}, session => {
+      session.rpc = {
+        metadata: { isProcessing: async () => {
+          session.emit(event, data);
+          await delay(10);
+          return { processing: event === "session.idle" };
+        } },
+        tasks: { list: async () => assert.fail("A stale startup result must not start a background read") },
+      };
+    });
+    assert.equal(f.bridge.registration.activity, expected);
+  });
+}
+
+test("a startup activity probe cannot change a bridge stopped during registration", async context => {
+  let current!: FakeSession, finish!: (value: { processing: boolean }) => void;
+  const f = await fixture(context, { metadataTimeoutMs: 200 }, session => {
+    current = session;
+    session.rpc = { metadata: { isProcessing: async () => new Promise(resolve => { finish = resolve; }) } };
+  }, () => {
+    current.emit("session.shutdown", { shutdownType: "normal" });
+    finish({ processing: false });
+  });
+  assert.equal(f.bridge.registration.activity, "unknown");
+  assert.equal(f.session.listeners.size, 0);
+});
+
+test("background activity reads discard an older idle epoch and refresh the latest task state", async context => {
+  let reads = 0, finish!: (value: unknown) => void;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { tasks: { list: async () => ++reads === 1
+      ? new Promise(resolve => { finish = resolve; }) : { tasks: [] } } };
+  });
+  f.session.emit("assistant.idle", {});
+  await until(() => reads, count => count === 1);
+  f.session.emit("assistant.turn_start", { turnId: "new-turn" });
+  f.session.emit("assistant.idle", {});
+  finish({ tasks: [{ id: "stale-background", status: "running" }] });
+  await until(() => f.bridge.registration.activity, activity => activity === "idle");
+  assert.equal(reads, 2);
+  await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "idle"), Boolean);
+  assert.ok(!f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "waiting"));
+});
+
+for (const failure of [false, true]) {
+  test(`background activity ${failure ? "failure" : "result"} cannot change a stopped bridge or restart queued reads`, async context => {
+    let reads = 0, finish!: () => void;
+    const f = await fixture(context, {}, session => {
+      session.rpc = { tasks: { list: async () => {
+        reads++;
+        return new Promise((resolve, reject) => { finish = () => failure ? reject(new Error("failed")) : resolve({ tasks: [] }); });
+      } } };
+    });
+    f.session.emit("assistant.turn_start", { turnId: "turn" });
+    f.session.emit("assistant.idle", {});
+    await until(() => reads, count => count === 1);
+    f.session.emit("session.background_tasks_changed", {});
+    await f.bridge.stop();
+    finish();
+    await delay(10);
+    assert.equal(f.bridge.registration.activity, "running");
+    assert.equal(reads, 1);
+  });
+}
+
+for (const kind of ["user_input", "elicitation", "permission"] as const) for (const processing of [false, true]) {
+  test(`root ${kind}.completed recovers ${processing ? "running" : "idle"} activity`, async context => {
+    let reads = 0;
+    const f = await fixture(context, {}, session => {
+      session.rpc = {
+        metadata: { isProcessing: async () => { reads++; return { processing }; } },
+        permissions: { pendingRequests: async () => ({ items: [] }) },
+      };
+    });
+    f.session.emit(`${kind}.requested`, { requestId: "root-request", question: "Continue?", message: "Continue?",
+      requestedSchema: { properties: {} }, permissionRequest: { kind: "shell" } });
+    assert.equal(f.bridge.registration.activity, kind === "permission" ? "waiting_permission" : "waiting_input");
+    f.session.emit(`${kind}.completed`, { requestId: "root-request" });
+    await until(() => f.bridge.registration.activity, activity => activity === (processing ? "running" : "idle"));
+    assert.equal(reads, 2);
+  });
+}
+
+test("root interaction completion preserves remaining permissions and forms before recovering background waiting", async context => {
+  let permissions = [{ requestId: "permission", request: { kind: "shell" } }];
+  let reads = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => { reads++; return { processing: false }; } },
+      permissions: { pendingRequests: async () => ({ items: permissions }) },
+      tasks: { list: async () => ({ tasks: [{ id: "background", status: "running" }] }) },
+    };
+  });
+  f.session.emit("permission.requested", { requestId: "permission", permissionRequest: { kind: "shell" } });
+  f.session.emit("user_input.requested", { requestId: "question", question: "Continue?" });
+  f.session.emit("user_input.completed", { requestId: "question" });
+  await until(() => f.bridge.registration.pendingInteractions, count => count === 1);
+  assert.equal(f.bridge.registration.activity, "waiting_permission");
+  f.session.emit("elicitation.requested", { requestId: "form", message: "Choose", requestedSchema: { properties: {} } });
+  permissions = [];
+  f.session.emit("permission.completed", { requestId: "permission" });
+  await until(() => f.bridge.registration.activity, activity => activity === "waiting_input");
+  assert.equal(reads, 1, "remaining interactions must not probe processing");
+  f.session.emit("elicitation.completed", { requestId: "form" });
+  await until(() => f.bridge.registration.activity, activity => activity === "waiting");
+  assert.equal(reads, 2);
+});
+
+test("completion of one root question keeps another pending root question waiting", async context => {
+  const f = await fixture(context);
+  for (const requestId of ["first", "second"]) f.session.emit("user_input.requested", { requestId, question: "Continue?" });
+  f.session.emit("user_input.completed", { requestId: "first" });
+  assert.equal(f.bridge.registration.activity, "waiting_input");
+  await delay(10);
+  assert.equal(f.bridge.registration.activity, "waiting_input");
+  f.session.emit("user_input.completed", { requestId: "second" });
+  await until(() => f.bridge.registration.pendingInteractions, count => count === 0);
+  assert.equal(f.bridge.registration.activity, "unknown", "an unsupported host cannot guess activity after completion");
+});
+
+test("subagent pending interactions do not leave root stuck waiting after root interaction completes", async context => {
+  let processing = true;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { isProcessing: async () => ({ processing }) } };
+  });
+  f.session.emit("user_input.requested", { requestId: "child-q", question: "Subagent?" }, "worker-1");
+  f.session.emit("user_input.requested", { requestId: "root-q", question: "Root?" });
+  await until(() => f.bridge.registration.pendingInteractions, count => count === 2);
+  assert.equal(f.bridge.registration.activity, "waiting_input");
+  f.session.emit("user_input.completed", { requestId: "root-q" });
+  await until(() => f.bridge.registration.activity, activity => activity === "running");
+  assert.equal(f.bridge.registration.pendingInteractions, 1);
+
+  processing = false;
+  f.session.emit("user_input.requested", { requestId: "root-q2", question: "Root 2?" });
+  assert.equal(f.bridge.registration.activity, "waiting_input");
+  f.session.emit("user_input.completed", { requestId: "root-q2" });
+  await delay(20);
+  assert.equal(f.bridge.registration.activity, "unknown", "a pending subagent interaction still prevents marking the session idle");
+  assert.equal(f.bridge.registration.pendingInteractions, 1);
+});
+
+test("unavailable permission snapshots do not prevent processing recovery after the last observed interaction", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      permissions: { pendingRequests: async () => { throw new Error("private permission error"); } },
+    };
+  });
+  f.session.emit("user_input.requested", { requestId: "question", question: "Continue?" });
+  f.session.emit("user_input.completed", { requestId: "question" });
+  await until(() => f.bridge.registration.activity, activity => activity === "idle");
+  assert.doesNotMatch(f.logs.join("\n"), /private permission error/);
+});
+
+test("interaction recovery cannot overwrite newer root work or a new pending interaction", async context => {
+  let finish: ((value: { processing: boolean }) => void) | undefined;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { isProcessing: async () => ({ processing: false }) } };
+  });
+  f.session.rpc!.metadata!.isProcessing = async () => new Promise(resolve => { finish = resolve; });
+  for (const event of ["assistant.turn_start", "elicitation.requested"]) {
+    finish = undefined;
+    f.session.emit("user_input.requested", { requestId: "question", question: "Continue?" });
+    f.session.emit("user_input.completed", { requestId: "question" });
+    const resolve = await until(() => finish, Boolean);
+    f.session.emit(event, { turnId: "new-turn", requestId: "new-form", message: "Choose", requestedSchema: { properties: {} } });
+    resolve!({ processing: false });
+    await delay(10);
+    assert.equal(f.bridge.registration.activity, event === "assistant.turn_start" ? "running" : "waiting_input");
+  }
+});
+
+test("failed startup activity reads can recover after root errors and interaction completion", async context => {
+  let reads = 0, processing = false;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { isProcessing: async () => {
+      if (++reads === 1) throw new Error("startup state unavailable");
+      return { processing };
+    } } };
+  });
+  assert.equal(f.bridge.registration.activity, "unknown");
+  f.session.emit("user_input.requested", { requestId: "question", question: "Continue?" });
+  f.session.emit("user_input.completed", { requestId: "question" });
+  await until(() => f.bridge.registration.activity, activity => activity === "idle");
+  for (const busy of [true, false]) {
+    processing = busy;
+    f.session.emit("session.error", { errorType: "fixture" });
+    await until(() => f.bridge.registration.activity, activity => activity === (busy ? "running" : "idle"));
+  }
+  assert.equal(reads, 4);
+  let finish!: (value: { processing: boolean }) => void;
+  f.session.rpc!.metadata!.isProcessing = async () => new Promise(resolve => { finish = resolve; });
+  f.session.emit("session.error", { errorType: "fixture" });
+  await until(() => finish, Boolean);
+  f.session.emit("user.message", { content: "New work after the error" });
+  finish({ processing: false });
+  await delay(10);
+  assert.equal(f.bridge.registration.activity, "running");
+});
+
 test("native task completion emits a lightweight assistant reply hint without copying the summary", async context => {
   const f = await fixture(context);
   const event = f.session.emit("session.task_complete", { summary: "PRIVATE_SUMMARY_BODY", success: true });
@@ -1466,6 +1739,8 @@ test("ordinary input uses CLI-style immediate delivery even with background work
   const f = await fixture(context, {}, (session) => {
     session.rpc = { metadata: { isProcessing: async () => { processingReads++; return { processing }; } } };
   });
+  assert.equal(processingReads, 1, "startup probes activity once");
+  processingReads = 0;
   const cases = [
     { busy: false, mode: undefined, expected: "immediate" },
     { busy: false, mode: "auto", expected: "immediate" },
@@ -1584,6 +1859,8 @@ test("ordinary sends do not depend on background-processing lookup availability"
   const f = await fixture(context, {}, (session) => {
     session.rpc = { metadata: { isProcessing: async () => { reads++; throw new Error("state unavailable"); } } };
   });
+  assert.equal(reads, 1, "startup attempted to read activity");
+  reads = 0;
   const command = f.command();
   f.send(command);
   await until(() => f.results(command.id).length, (count) => count === 1);
@@ -1880,14 +2157,15 @@ test("native extension reload refuses busy SDK state and a race to running durin
 });
 
 test("timed-out extension reload preflight never invokes the native reload later", async context => {
-  let reloads = 0;
+  let reloads = 0, blocked = false;
   let finish!: (value: { processing: boolean }) => void;
   const f = await fixture(context, { commandTimeoutMs: 30 }, session => {
     session.rpc = {
-      metadata: { isProcessing: async () => new Promise(resolve => { finish = resolve; }) },
+      metadata: { isProcessing: async () => blocked ? new Promise(resolve => { finish = resolve; }) : { processing: false } },
       extensions: { list: async () => ({ extensions: [{ name: "abr" }] }), reload: async () => { reloads++; } },
     };
   });
+  blocked = true;
   f.session.emit("session.idle", {});
   const command = { ...f.command("/extensions reload"), kind: "slash" };
   f.send(command);
