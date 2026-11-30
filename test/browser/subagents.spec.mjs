@@ -35,6 +35,10 @@ test("subagents render borderless single-line rows, open directly to prompt + co
   expect(await row.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).fontFamily)).toBe(
     await page.evaluate(() => getComputedStyle(document.body).fontFamily),
   );
+  const bodySize = await page.locator("#events").evaluate((el) => getComputedStyle(el).fontSize);
+  await expect(row).toHaveCSS("font-size", bodySize);
+  await expect(row.locator(".subagent-progress")).toHaveCSS("font-size", bodySize);
+  await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", bodySize);
   // Child events and subagent prompts stay collapsed out of the main conversation stream.
   await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
   await expect(page.locator('.speaker-row[data-agent-id="review-worker"]')).toHaveCount(0);

@@ -387,7 +387,9 @@ for (const width of [1440, 390, 320]) test(`board canvas has independent panels 
     return { background: style.backgroundColor, border: style.borderWidth, shadow: style.boxShadow };
   });
   expect(chrome).toEqual({ background: "rgba(0, 0, 0, 0)", border: "0px", shadow: "none" });
-  expect((await page.locator(".boards-heading").boundingBox()).height).toBeLessThanOrEqual(40);
+  const heading = page.locator(".boards-heading");
+  const headerHeight = await heading.evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue("--panel-header-height")) || 54);
+  expect((await heading.boundingBox()).height).toBe(headerHeight);
   await expect(page.getByRole("button", { name: "Collapse all cards", exact: true })).toHaveCount(0);
   const popup = await options(page);
   const popupBox = await popup.boundingBox();

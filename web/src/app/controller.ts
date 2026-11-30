@@ -2,6 +2,7 @@ import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filter
 import { createRenderer } from "../features/timeline/renderer.tsx";
 import { view, setView, resetView, updateRows, closeDialog, dialogOpen } from "./state.ts";
 import { BrowserConnection } from "../shared/connection.ts";
+import { isNetworkConstrained } from "../shared/network-profile.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
 import { ActiveReader } from "../features/timeline/active-reader.ts";
@@ -156,7 +157,10 @@ export function startApplication(): ApplicationActions {
       controls();
     },
     onReady: () => { inventoryRequest.connected(); panels.invalidate(); requestSync({ sessions: true, events: true, commands: true }); },
-    onChange: change => { if (panels.receive(change)) requestSync(change); },
+    onChange: change => {
+      if (change.events && (!change.sessionIds || change.sessionIds.includes(state.selection?.id ?? ""))) sessionTools.notifyLiveActivity();
+      if (panels.receive(change)) requestSync(change);
+    },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
   pageState = new PageState({ state, ui, input, layout, timeline, notify, selectSession, setPage, setSidebar,
@@ -195,13 +199,15 @@ export function startApplication(): ApplicationActions {
 
   function renderConnection() {
     const socket = state.socketStatus;
-    const fresh = socket.measuredAt && Date.now() - socket.measuredAt < 15000;
+    const fresh = socket.measuredAt && Date.now() - socket.measuredAt < 35000;
     const connected = state.authenticated && state.online && socket.state === "connected" && fresh;
+    const degraded = Boolean(connected && (socket.quality === "degraded" || isNetworkConstrained()));
     const latency = socket.latencyMs === null ? "" : `WebSocket latency: ${Math.round(socket.latencyMs)} ms`;
+    const slow = socket.latencyMs === null ? "Slow connection" : `Slow connection (${Math.round(socket.latencyMs)} ms)`;
     const label = !state.authenticated ? state.restoring ? "Connecting" : "Sign in to connect"
-      : connected ? latency : socket.state === "checking" ? "Checking server connection"
+      : connected ? degraded ? slow : latency : socket.state === "checking" ? "Checking server connection"
         : state.connectionMessage === "Connected" ? "Reconnecting" : state.connectionMessage;
-    setView("connection", { connected: Boolean(connected), reconnecting: state.authenticated && !connected, label });
+    setView("connection", { connected: Boolean(connected), reconnecting: state.authenticated && !connected, degraded, label });
   }
 
   function renderAuth() {
@@ -569,33 +575,35 @@ export function startApplication(): ApplicationActions {
       if (refreshInventory) {
         const data = await inventoryRequest.read(epoch, signal);
         if (epoch !== state.epoch || signal.aborted) return;
-        if (!object(data) || !Array.isArray(data.sessions) || !data.sessions.every(validSession) ||
-            new Set(data.sessions.map((session) => session.id)).size !== data.sessions.length ||
-            !Array.isArray(data.machines) || !data.machines.every(validMachine)) throw new RequestFailure("protocol");
-        const machineIds = new Set(data.machines.map((machine) => machine.id));
-        if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
-        const firstConnection = state.authenticating;
-        favorites.receive(data.favorites);
-        aliases.receive(data.aliases);
-        const annotations = data.annotations ?? {};
-        if (!object(annotations)) throw new RequestFailure("protocol");
-        const parsedAnnotations: Record<string, SessionAnnotations> = {};
-        for (const [id, annotation] of Object.entries(annotations)) {
-          if (!validAnnotations(annotation)) throw new RequestFailure("protocol");
-          parsedAnnotations[id] = annotation;
+        if (!(object(data) && data.unchanged === true && !state.authenticating)) {
+          if (!object(data) || !Array.isArray(data.sessions) || !data.sessions.every(validSession) ||
+              new Set(data.sessions.map((session) => session.id)).size !== data.sessions.length ||
+              !Array.isArray(data.machines) || !data.machines.every(validMachine)) throw new RequestFailure("protocol");
+          const machineIds = new Set(data.machines.map((machine) => machine.id));
+          if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
+          const firstConnection = state.authenticating;
+          favorites.receive(data.favorites);
+          aliases.receive(data.aliases);
+          const annotations = data.annotations ?? {};
+          if (!object(annotations)) throw new RequestFailure("protocol");
+          const parsedAnnotations: Record<string, SessionAnnotations> = {};
+          for (const [id, annotation] of Object.entries(annotations)) {
+            if (!validAnnotations(annotation)) throw new RequestFailure("protocol");
+            parsedAnnotations[id] = annotation;
+          }
+          state.nativeSessions = data.sessions.filter(session => session.adapter === "extension");
+          state.machineRegistry = data.machines;
+          state.annotations = parsedAnnotations;
+          rebuildInventory();
+          teamsConnection.receive(data.teams, data.teamsConnections);
+          completions.observe();
+          if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
+          adoptGeneration();
+          renderSessions();
+          renderMachines();
+          renderTarget();
+          pageState?.restore();
         }
-        state.nativeSessions = data.sessions.filter(session => session.adapter === "extension");
-        state.machineRegistry = data.machines;
-        state.annotations = parsedAnnotations;
-        rebuildInventory();
-        teamsConnection.receive(data.teams, data.teamsConnections);
-        completions.observe();
-        if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
-        adoptGeneration();
-        renderSessions();
-        renderMachines();
-        renderTarget();
-        pageState?.restore();
       }
       state.online = true;
       state.authenticating = false;
@@ -607,11 +615,16 @@ export function startApplication(): ApplicationActions {
       if (epoch !== state.epoch || signal.aborted) return;
       await pageState?.afterSync();
       markCurrentResponseRead();
-      if (state.page === "sessions" && state.viewVisible) void interactions.sync(signal);
       if (epoch !== state.epoch || signal.aborted) return;
       connection("Connected");
       controls();
-      if (refreshInventory) panels.invalidate({ sessions: true });
+      const lowPriority = () => {
+        if (epoch !== state.epoch || signal.aborted) return;
+        if (state.page === "sessions" && state.viewVisible) void interactions.sync(signal);
+        if (refreshInventory) panels.invalidate({ sessions: true });
+      };
+      if (refreshInventory && isNetworkConstrained()) setTimeout(lowPriority, 350);
+      else lowPriority();
     } catch (error) {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }

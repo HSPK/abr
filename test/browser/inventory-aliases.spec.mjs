@@ -56,9 +56,9 @@ test("long project and machine names stay on one row with a shared right edge on
       expect(row.machineFont).toContain("IBM Plex Mono");
       expect(row.name.width).toBeGreaterThan(0);
       expect(row.machine.width).toBeGreaterThan(0);
-      expect(row.name.height).toBeLessThanOrEqual(18);
+      expect(row.name.height).toBeLessThanOrEqual(20);
       expect(Math.abs((row.name.top + row.name.bottom) / 2 - (row.machine.top + row.machine.bottom) / 2)).toBeLessThan(1);
-      expect(row.heading.height).toBeLessThanOrEqual(width > 820 ? 28 : 44);
+      expect(row.heading.height).toBeLessThanOrEqual(width > 820 ? 36 : 44);
       expect(row.overflow).toBe(false);
     }
     expect(Math.max(...rows.map(row => row.machine.right)) - Math.min(...rows.map(row => row.machine.right))).toBeLessThan(1);

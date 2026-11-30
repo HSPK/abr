@@ -1,4 +1,4 @@
-import { favoriteKey, favoritesSchema, projectKey, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
+import { favoriteKey, favoritesSchema, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
 import type { RuntimeState } from "../../app/runtime-state.ts";
 import type { Session } from "../../domain/model.ts";
 import type { Request } from "../../shared/request.ts";
@@ -10,22 +10,21 @@ export function createFavorites(context: {
   state: RuntimeState; request: Request; refresh(): void; notify(message: string): void; disconnect(message: string): void;
 }) {
   let revision = -1;
-  const sessions = new Set<string>(), projects = new Set<string>(), busy = new Set<string>();
+  const sessions = new Set<string>(), busy = new Set<string>();
   function receive(value: unknown) {
     const parsed = favoritesSchema.safeParse(value ?? { revision: 0, items: [] });
     if (!parsed.success || new Set(parsed.data.items.map(favoriteKey)).size !== parsed.data.items.length) throw new RequestFailure("protocol");
     if (parsed.data.revision < revision) return;
-    revision = parsed.data.revision; sessions.clear(); projects.clear();
+    revision = parsed.data.revision; sessions.clear();
     for (const target of parsed.data.items) {
       if (target.kind === "session") sessions.add(target.sessionId);
-      else projects.add(projectKey(target.machineId, target.cwd));
     }
-    setView("starredProjects", [...projects]);
   }
   async function toggle(target: FavoriteTarget) {
+    if (target.kind !== "session") return;
     const { state } = context, epoch = state.epoch, key = favoriteKey(target);
     if (!state.authenticated || busy.has(key)) return;
-    const starred = !(target.kind === "session" ? sessions.has(target.sessionId) : projects.has(projectKey(target.machineId, target.cwd)));
+    const starred = !sessions.has(target.sessionId);
     busy.add(key); setView("favoriteBusy", [...busy]);
     try {
       const result = await context.request("/api/favorites", { method: "PUT", body: { target, starred } });
@@ -43,9 +42,8 @@ export function createFavorites(context: {
   return {
     receive, toggle, isStarred: (id: string) => sessions.has(id),
     sort<T extends Session>(items: T[]) {
-      return [...items].sort((a, b) => Number(projects.has(projectKey(b.machineId, b.cwd))) - Number(projects.has(projectKey(a.machineId, a.cwd))) ||
-        Number(sessions.has(b.id)) - Number(sessions.has(a.id)));
+      return [...items].sort((a, b) => Number(sessions.has(b.id)) - Number(sessions.has(a.id)));
     },
-    reset() { revision = -1; sessions.clear(); projects.clear(); busy.clear(); setView("starredProjects", []); setView("favoriteBusy", []); },
+    reset() { revision = -1; sessions.clear(); busy.clear(); setView("favoriteBusy", []); },
   };
 }

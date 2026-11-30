@@ -1,5 +1,6 @@
 import type { TimelineItem } from "../../domain/model.ts";
 import type { Request } from "../../shared/request.ts";
+import { getNetworkProfile } from "../../shared/network-profile.ts";
 import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
 import { binaryBytes, imageInfo, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 
@@ -45,9 +46,35 @@ export function rememberOutgoingImages(commandId: string, images: readonly Image
 export class MessageImageReader {
   private cache = new PictureCache();
   private active = 0;
+  private waiters: (() => boolean)[] = [];
+  private drainTimer: ReturnType<typeof setTimeout> | undefined;
   private epoch = 0;
   private request: Request;
   constructor(request: Request) { this.request = request; }
+  private drain() {
+    clearTimeout(this.drainTimer); this.drainTimer = undefined;
+    this.waiters = this.waiters.filter(waiter => !waiter());
+  }
+  private acquire(signal: AbortSignal, epoch: number) {
+    if (!this.waiters.length && this.active < getNetworkProfile().maxConcurrentImages) { this.active++; return; }
+    return new Promise<void>((resolve, reject) => {
+      const cancel = () => this.drain();
+      this.waiters.push(() => {
+        if (signal.aborted || epoch !== this.epoch) {
+          signal.removeEventListener("abort", cancel);
+          reject(signal.aborted ? signal.reason : new Error("Image binding changed"));
+        } else {
+          if (this.active >= getNetworkProfile().maxConcurrentImages) return false;
+          signal.removeEventListener("abort", cancel);
+          this.active++;
+          resolve();
+        }
+        return true;
+      });
+      signal.addEventListener("abort", cancel, { once: true });
+      this.drain();
+    });
+  }
   read(entry: TimelineItem, image: MessageImage, historyEpoch: string | null, signal: AbortSignal): Picture | Promise<Picture> {
     signal.throwIfAborted();
     if (entry.localCommandId) {
@@ -63,13 +90,13 @@ export class MessageImageReader {
   }
   private async load(entry: TimelineItem, image: MessageImage, historyEpoch: string, signal: AbortSignal, key: string) {
     const epoch = this.epoch;
-    while (this.active >= 2 && !signal.aborted && epoch === this.epoch) await new Promise(resolve => setTimeout(resolve, 50));
-    signal.throwIfAborted();
-    if (epoch !== this.epoch) throw new Error("Image binding changed");
-    const cached = this.cache.get(key);
-    if (cached) return cached;
-    this.active++;
+    const waiting = this.acquire(signal, epoch);
+    if (waiting) await waiting;
     try {
+      signal.throwIfAborted();
+      if (epoch !== this.epoch) throw new Error("Image binding changed");
+      const cached = this.cache.get(key);
+      if (cached) return cached;
       let before: number | undefined;
       let offset = 0;
       let assembly: { bytes: Uint8Array<ArrayBuffer>; mimeType: string; width: number; height: number } | undefined;
@@ -80,7 +107,7 @@ export class MessageImageReader {
           ...(offset ? { offset: String(offset) } : {}),
           ...(before === undefined ? {} : { before: String(before) }) });
         const reply: ImageResponse = await this.request<ImageResponse>(
-          `/api/sessions/${encodeURIComponent(entry.event.sessionId)}/images/${encodeURIComponent(entry.event.id)}/${image.index}?${query}`, { signal });
+          `/api/sessions/${encodeURIComponent(entry.event.sessionId)}/images/${encodeURIComponent(entry.event.id)}/${image.index}?${query}`, { signal, retry: 1 });
         if (reply.historyEpoch !== historyEpoch || signal.aborted || epoch !== this.epoch) throw new Error("Image source changed");
         const value = reply;
         if (value.status === "ready" || value.status === "chunk") {
@@ -115,8 +142,11 @@ export class MessageImageReader {
         before = value.before;
         await new Promise(resolve => setTimeout(resolve, 50));
       }
-    } finally { this.active--; }
+    } finally {
+      this.active--;
+      if (this.waiters.length && this.drainTimer === undefined) this.drainTimer = setTimeout(() => this.drain(), 0);
+    }
   }
-  clear() { this.epoch++; this.cache.clear(); outgoing.clear(); }
+  clear() { this.epoch++; this.cache.clear(); outgoing.clear(); this.drain(); }
 }
 export type ReadMessageImage = (entry: TimelineItem, image: MessageImage, signal: AbortSignal) => Picture | Promise<Picture>;

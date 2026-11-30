@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { Button, Icon, Modal } from "../../components/index.ts";
+import { Button, EmptyState, Icon, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions, GlobalSessionResult } from "../../app/contracts.ts";
 import type { NavigationEntry } from "../../../../src/protocol/navigation-protocol.ts";
@@ -146,14 +146,15 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
             }</Show>
           </button>}</For>
       </div>
-      <Show when={!results().length || error()}>
-        <div class="global-search-empty" role={error() ? "alert" : "status"}>
-          <Icon name="search" />
-          <span>{error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : loading() ? "Searching messages…" : query().trim() ? "No results"
-            : scope() === "messages" ? "Find a message" : scope() === "commands" ? "No commands available" : "No sessions available")}</span>
-          <Show when={!loading() && !error()}><small>{query().trim() ? "Try a different search."
-            : scope() === "messages" ? "Search within the current conversation." : "Connect a session to get started."}</small></Show>
-        </div>
+      <Show when={loading() && !error()}>
+        <LoadingPlaceholder variant="overlay" class="global-search-loading" label="Searching messages" />
+      </Show>
+      <Show when={(!results().length && !loading()) || error()}>
+        <EmptyState layout="overlay" class="global-search-empty" role={error() ? "alert" : "status"} icon="search"
+          title={error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : query().trim() ? "No results"
+            : scope() === "messages" ? "Find a message" : scope() === "commands" ? "No commands available" : "No sessions available")}
+          message={!error() ? (query().trim() ? "Try a different search."
+            : scope() === "messages" ? "Search within the current conversation." : "Connect a session to get started.") : undefined} />
       </Show>
     </div>
     <div class="global-search-footer" aria-hidden="true">

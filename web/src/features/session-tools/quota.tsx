@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { sessionToolsView } from "./controller.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 
@@ -23,7 +23,7 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
       disabled={!available() || !sessionToolsView.online || slot().loading} aria-busy={slot().loading} onClick={() => props.actions().sessionTools.refresh("quota")}><Icon name="refresh" /></Button></header>
     <Show when={available()} fallback={<p class="field-help">Reload the abr extension to read quota.</p>}>
       <Show when={!sessionToolsView.online || slot().error}><p class="field-help">{!sessionToolsView.online ? "Offline" : slot().error}</p></Show>
-      <Show when={!data() && slot().loading}><p class="field-help">Loading…</p></Show>
+      <Show when={!data() && slot().loading}><LoadingPlaceholder variant="inline" label="Loading quota usage" /></Show>
       <Show when={data() && !row()}><p class="field-help">Quota not reported</p></Show>
       <Show when={row()}>{value =>
         <Show when={value().acquisition !== "failed" && value().acquisition !== "unavailable"} fallback={<p class="field-help">Unavailable</p>}>

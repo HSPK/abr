@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { ContextMenu } from "@kobalte/core/context-menu";
 import { useMenuContext } from "@kobalte/core/menu";
 import { createVirtualizer } from "@tanstack/solid-virtual";
-import { Icon } from "../../components/index.ts";
+import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 
 function FolderMenuLifecycle(props: { root: string; register(close: () => void): void }) {
@@ -77,7 +77,8 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
     else return;
     event.preventDefault();
   }
-  return <ContextMenu modal={false}>
+  return <div class="file-tree-host">
+    <ContextMenu modal={false}>
     <FolderMenuLifecycle root={props.model.root()} register={close => { closeMenu = close; }} />
     <ContextMenu.Trigger as="div" ref={scroll} class="file-tree-scroll" role="tree" aria-label="Files" tabIndex="0"
     disabled={!menuTarget()} onContextMenu={prepareMenu} onPointerDown={event => {
@@ -116,5 +117,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
         if (target?.root === props.model.root() && rows().some(row => row.path === target.path && row.kind === "directory")) props.setRoot(target.path);
       }}><Icon name="folder" />Set as top-level folder</ContextMenu.Item>
     </ContextMenu.Content></ContextMenu.Portal>
-  </ContextMenu>;
+  </ContextMenu>
+    <Show when={rootBranch()?.busy || props.model.changingRoot()}><LoadingPlaceholder variant="overlay" label="Loading files" /></Show>
+  </div>;
 }

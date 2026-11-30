@@ -58,5 +58,5 @@ async function showMachineList(page) {
 
 export async function newMachineTab(page, kind) {
   await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await page.getByRole("menuitem", { name: kind === "files" ? "文件浏览" : "Terminal", exact: true }).click();
+  await page.getByRole("menuitem", { name: kind === "files" ? "Files" : "Terminal", exact: true }).click();
 }

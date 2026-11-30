@@ -180,7 +180,7 @@ function requireCurrentUser(path: string, info: Stats): void {
   }
 }
 
-async function privateDirectory(path: string, description: string, allowLinked = false): Promise<void> {
+async function privateDirectory(path: string, description: string, allowLinked = false, missingAsFile = false): Promise<void> {
   let info: Stats;
   try {
     info = await lstat(path);
@@ -191,7 +191,7 @@ async function privateDirectory(path: string, description: string, allowLinked =
     }
   }
   catch (error) {
-    if (missing(error)) throw new MissingJournal(`${description} is missing`);
+    if (missing(error)) throw missingAsFile ? new MissingJournalFile(`${description} is missing`) : new MissingJournal(`${description} is missing`);
     throw error;
   }
   if (info.isSymbolicLink()) throw new UnavailableJournal(`Refusing linked ${description}: ${path}`);
@@ -222,7 +222,7 @@ async function openJournal(nativeSessionId: string, home: string | undefined): P
   }
   await privateDirectory(root, "Copilot home", true);
   await privateDirectory(stateRoot, "Copilot session-state directory");
-  await privateDirectory(sessionDirectory, "Copilot session directory");
+  await privateDirectory(sessionDirectory, "Copilot session directory", false, true);
 
   let info: Stats;
   try { info = await lstat(path); }

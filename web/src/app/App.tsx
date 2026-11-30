@@ -1,9 +1,9 @@
 import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
-import { BrandMark, Button, Icon, Notice } from "../components/index.ts";
+import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
-import { view, openDialog } from "./state.ts";
+import { view } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
@@ -17,7 +17,6 @@ import { BoardsPage } from "../features/boards/page.tsx";
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog, openNewSessionDialog } from "../features/sessions/create.tsx";
-import { RecentSessionsDialog } from "../features/sessions/recents.tsx";
 import { SessionToolsToggle, SessionToolsPanel, SessionPanelChoice } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
@@ -26,6 +25,7 @@ import { imageView } from "../features/composer/images.ts";
 import { InteractionPanel } from "../features/interactions/panel.tsx";
 import { GlobalSearch } from "../features/global-search/panel.tsx";
 import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
+import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
 import "../styles/style.css";
 import "../styles/console.css";
 import "../components/form.css";
@@ -89,8 +89,9 @@ export function App() {
               }</For>
             </div>
             <div class="system-bar">
-              <span id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}`}
-                hidden={view.connection.connected} title={view.connection.label} aria-label={view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
+              <span id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
+                hidden={view.connection.connected && !view.connection.degraded} tabIndex={0}
+                title={view.connection.label} aria-label={view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
               <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>
@@ -101,8 +102,6 @@ export function App() {
                 title="Filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
               <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
                 onClick={openNewSessionDialog}><Icon name="plus" /></Button>
-              <Button id="session-recents" class="button icon-button" aria-label="Recent sessions" title="Recent sessions"
-                onClick={() => openDialog("recent-sessions-dialog")}><Icon name="clock" /></Button>
               <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
                 aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"} title={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
                 aria-pressed={!view.sidebarCollapsed} onClick={() => actions.toggleSessionPin()}><Icon name="pin" /></Button>
@@ -124,8 +123,9 @@ export function App() {
                 <div id="session-list" class="session-list" aria-label="Available sessions">
                   <SessionList actions={callbacks} />
                 </div>
-                <div id="no-sessions" class="empty-copy" hidden={view.registry.matches > 0}><strong>No sessions found</strong><p id="no-sessions-help">{view.registry.emptyMessage}</p>
-                  <Button id="clear-filters" class="button secondary compact" hidden={!view.registry.filtered}>Clear filters</Button></div>
+                <EmptyState id="no-sessions" hidden={view.registry.matches > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
+                  title="No sessions found" message={view.registry.emptyMessage} messageId="no-sessions-help"
+                  actions={<Button id="clear-filters" class="button secondary compact" hidden={!view.registry.filtered}>Clear filters</Button>} />
                 <Button id="more-sessions" class="button secondary load-sessions" hidden={view.registry.sessions.length >= view.registry.matches}>Show more sessions</Button>
               </div>
               <div id="registry-footer" class="registry-footer" hidden={view.registry.sessions.length === view.registry.total && view.registry.matches === view.registry.total}>
@@ -155,10 +155,10 @@ export function App() {
                         <SessionPanelChoice actions={() => actions} id="message-panel-choice" />
                       </Show></h1>
                       <span class="conversation-status" title={view.target.status}>
-                        <Show when={sessionToolsView.singlePanel} fallback={<span aria-hidden="true">|</span>}>
+                        <Show when={sessionToolsView.singlePanel}>
                           <span class="session-indicator" data-state={view.target.statusState} aria-hidden="true" />
                         </Show>
-                        <span role="status" aria-label="Session status" classList={{ "visually-hidden": sessionToolsView.singlePanel }}>{view.target.status}</span>
+                        <span role="status" aria-label="Session status" class="visually-hidden">{view.target.status}</span>
                       </span>
                     </div>
                     <div class="history-status-slot">
@@ -178,8 +178,13 @@ export function App() {
                     </div>
                   </section>
                   <div id="conversation-view" class="timeline-scroll">
+                    <div class="network-status-chip" hidden={!view.signedIn || view.connection.connected || view.connection.label === "Connecting" || view.connection.label === "Checking server connection"} title={view.connection.label}>
+                      <span role="status">{view.connection.label === "Offline" ? "Offline" : "Reconnecting"} · Live updates paused</span>
+                      <Button id="network-reconnect" class="button text-button compact">Reconnect</Button>
+                    </div>
                     <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabIndex="0"><div id="history-empty" class="empty-copy" role="status">Loading conversation…</div></div>
                     <UserNavigation actions={() => actions.userNavigation} hidden={!view.controls.userNavigation} />
+                    <ScrollToBottom />
                   </div>
                   <div id="history-footer" class="history-footer" hidden><span id="history-progress" class="field-help" hidden /></div>
                   <p id="event-announcement" class="visually-hidden" role="status" aria-live="polite" />
@@ -236,7 +241,6 @@ export function App() {
     <SessionDialogs actions={() => actions} />
     <GlobalSearch actions={() => actions} />
     <NewSessionDialog actions={() => actions} />
-    <RecentSessionsDialog actions={() => actions} />
     <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.signedIn || !view.toast}>{toastText()}</div>
     <div class="global-notices">
       <div id="signout-notice" class="notice signout-notice" role="alert" hidden={!view.notices["signout-notice"]}><p>Sign out could not be confirmed. This browser may still be signed in.</p><Button id="signout-retry" class="button secondary" disabled={view.auth.busy}>{view.auth.signingOut ? "Signing out…" : "Retry sign out"}</Button></div></div>

@@ -8,8 +8,11 @@ import { RequestFailure, failureMessage, type Request } from "../../shared/reque
 import { isRecord } from "../../shared/guards.ts";
 import type { AgentSelectionTarget } from "./subagent-store.ts";
 
-interface Slot { data: InspectionSnapshot | null; loading: boolean; error: string; updatedAt: number }
-const slot = (): Slot => ({ data: null, loading: false, error: "", updatedAt: 0 });
+const LIVE_DEBOUNCE_MS = 600;
+const LIVE_COOLDOWN_MS = 1200;
+
+interface Slot { data: InspectionSnapshot | null; loading: boolean; refreshing: boolean; error: string; updatedAt: number }
+const slot = (): Slot => ({ data: null, loading: false, refreshing: false, error: "", updatedAt: 0 });
 const slots = (): Record<InspectionKind, Slot> => ({
   todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(), messages: slot(),
 });
@@ -28,11 +31,20 @@ export class SessionToolsController {
   private ready = false;
   private epoch = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private liveTimer: ReturnType<typeof setTimeout> | undefined;
+  private liveKind: InspectionKind | undefined;
+  private lastRead = new Map<InspectionKind, number>();
   private pending = new Map<InspectionKind, AbortController>();
   private nextRead = new Map<InspectionKind, number>();
   private failures = new Map<InspectionKind, number>();
-  constructor(private request: Request, private layout: WorkspaceLayout,
-    private disconnect: (message: string) => void, private notify: (message: string) => void) {
+  declare private request: Request;
+  declare private layout: WorkspaceLayout;
+  declare private disconnect: (message: string) => void;
+  declare private notify: (message: string) => void;
+  constructor(request: Request, layout: WorkspaceLayout,
+    disconnect: (message: string) => void, notify: (message: string) => void) {
+    this.request = request; this.layout = layout;
+    this.disconnect = disconnect; this.notify = notify;
     createEffect(() => {
       view.sessionPanel; view.composerPanel; view.usagePage; view.page; view.signedIn;
       if (view.composerPanel !== "usage" && view.usagePage !== "summary") setView("usagePage", "summary");
@@ -78,8 +90,8 @@ export class SessionToolsController {
     });
     const tasksSlot = sessionToolsView.slots.tasks;
     if (sessionToolsView.online && sessionToolsView.available.includes("tasks") &&
-      (!tasksSlot.data || Date.now() - tasksSlot.updatedAt >= 5000)) {
-      this.refresh("tasks");
+      (!tasksSlot.data || Date.now() - tasksSlot.updatedAt >= 5000) && !this.pending.has("tasks")) {
+      void this.read("tasks", { announce: false, manual: false });
     }
   }
   selectAgent(target: AgentSelectionTarget | null) {
@@ -115,24 +127,63 @@ export class SessionToolsController {
   private sync() {
     clearTimeout(this.timer);
     const wanted = this.wanted();
+    if (this.liveKind && this.liveKind !== this.livePanel()) this.clearLiveActivity();
     if (!wanted.includes("models")) this.nextRead.delete("models");
     for (const [kind, controller] of this.pending) if (!wanted.includes(kind)) {
-      controller.abort(); this.pending.delete(kind); setTools("slots", kind, "loading", false);
+      controller.abort(); this.pending.delete(kind); setTools("slots", kind, { loading: false, refreshing: false });
     }
     for (const kind of wanted) if (!this.pending.has(kind) &&
-      performance.now() >= (this.nextRead.get(kind) ?? 0)) void this.read(kind, false);
+      performance.now() >= (this.nextRead.get(kind) ?? 0)) void this.read(kind, { announce: false, manual: false });
     if (wanted.some(kind => kind !== "models")) this.timer = setTimeout(() => this.sync(), 5000);
   }
   refresh(kind?: InspectionKind) {
     const target = kind ?? inspectionForPanel(view.sessionPanel);
-    if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, target !== "models");
+    if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, { announce: target !== "models", manual: true });
   }
-  private async read(kind: InspectionKind, announce: boolean) {
+  notifyLiveActivity() {
+    const kind = this.livePanel();
+    if (!kind) { this.clearLiveActivity(); return; }
+    this.liveKind = kind;
+    this.scheduleLiveActivity();
+  }
+  private livePanel(): InspectionKind | "" {
+    const kind = inspectionForPanel(view.sessionPanel);
+    return (kind === "todos" || kind === "tasks") && this.wanted().includes(kind) ? kind : "";
+  }
+  private clearLiveActivity() {
+    clearTimeout(this.liveTimer);
+    this.liveTimer = undefined;
+    this.liveKind = undefined;
+  }
+  private scheduleLiveActivity() {
+    clearTimeout(this.liveTimer);
+    this.liveTimer = undefined;
+    const kind = this.liveKind;
+    if (!kind || kind !== this.livePanel()) { this.clearLiveActivity(); return; }
+    if (this.pending.has(kind)) return;
+    const now = performance.now();
+    const cooldown = (this.lastRead.get(kind) ?? -Infinity) + LIVE_COOLDOWN_MS - now;
+    const backoff = this.failures.has(kind) ? (this.nextRead.get(kind) ?? 0) - now : 0;
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = undefined;
+      if (kind !== this.livePanel()) { this.clearLiveActivity(); return; }
+      if (this.pending.has(kind)) return;
+      if (performance.now() - (this.lastRead.get(kind) ?? -Infinity) < LIVE_COOLDOWN_MS) {
+        this.scheduleLiveActivity();
+        return;
+      }
+      this.clearLiveActivity();
+      void this.read(kind, { announce: false, manual: false });
+    }, Math.max(LIVE_DEBOUNCE_MS, cooldown, backoff));
+  }
+  private async read(kind: InspectionKind, options: { announce: boolean; manual: boolean }) {
     const target = this.session;
     if (!target || !this.ready) return;
+    if (this.liveKind === kind) this.clearLiveActivity();
     const epoch = this.epoch, controller = new AbortController();
+    this.lastRead.set(kind, performance.now());
     this.pending.set(kind, controller);
-    setTools("slots", kind, "loading", true);
+    setTools("slots", kind, { loading: true, refreshing: options.manual });
     if (kind === "models") setTools("slots", kind, "error", "");
     try {
       const query = new URLSearchParams({ generation: target.generation, kind });
@@ -154,17 +205,20 @@ export class SessionToolsController {
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
       const message = `${failureMessage(error)} ${kind === "models" ? "Use Refresh models to try again." : "Retrying automatically."}`;
       setTools("slots", kind, "error", message);
-      if (announce) this.notify(message);
+      if (options.announce) this.notify(message);
     } finally {
       if (this.pending.get(kind) === controller) {
         this.pending.delete(kind);
-        setTools("slots", kind, "loading", false);
+        setTools("slots", kind, { loading: false, refreshing: false });
+        if (this.liveKind === kind) this.scheduleLiveActivity();
       }
     }
   }
   clear() {
     this.epoch++;
     clearTimeout(this.timer);
+    this.clearLiveActivity();
+    this.lastRead.clear();
     for (const controller of this.pending.values()) controller.abort();
     this.pending.clear(); this.nextRead.clear(); this.failures.clear();
     this.session = null; this.ready = false;

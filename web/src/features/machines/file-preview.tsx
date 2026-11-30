@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import { fileSize } from "./file-model.ts";
@@ -20,6 +20,7 @@ export function FilePreview(props: {
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const file = props.model.document;
+  const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
   createEffect(on(file, (current, previous) => {
     if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
@@ -54,7 +55,9 @@ export function FilePreview(props: {
     {props.footerLeading}
     <Show when={file()}>{current => <>
       <Button class="button icon-button file-explorer-back" aria-label="Back to files" onClick={props.back}><Icon name="back" /></Button>
-      <span class="file-document-name" title={current().path}>{current().path.split(/[\\/]/).at(-1)}</span>
+      <span class="file-document-name" role={props.model.opening() ? "status" : undefined} title={props.model.openingPath() || current().path}>
+        {props.model.opening() ? `Opening ${openingName()}…` : current().path.split(/[\\/]/).at(-1)}
+      </span>
       <span class="file-document-meta">{fileSize(current().size)} · Read-only{mode() === "preview" ? " · Static preview" : ""}
         {current().truncated ? ` · Bounded preview${current().startLine > 1 ? ` from line ${current().startLine}` : ""}` : ""}</span>
       <Show when={previewable()}><div class="file-preview-modes" role="group" aria-label="File display mode">
@@ -66,8 +69,15 @@ export function FilePreview(props: {
       <Button class="button icon-button" aria-label="Close file preview" onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button>
     </>}</Show>
   </footer></Show>;
-  return <section class="file-document" aria-label="File preview" data-open={Boolean(file() || props.model.opening())}>
-    <Show when={file()} fallback={<div class="file-document-empty" role="status">{props.model.opening() ? "Opening file…" : "Select a file"}</div>}>{current => <>
+  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={Boolean(file() || props.model.opening())} data-loading={Boolean(props.model.opening() || busy())}>
+    <Show when={props.model.opening() && file()}><div class="file-document-progress" aria-hidden="true" /></Show>
+    <Show when={file()} fallback={
+      <div class="file-document-empty">
+        <Show when={props.model.opening()} fallback={<span role="status">Select a file</span>}>
+          <LoadingPlaceholder variant="overlay" label={`Opening ${openingName()}`} />
+        </Show>
+      </div>
+    }>{current => <>
       <Show when={notice()}><p class="file-pane-note" role="status">{notice()}</p></Show>
       <Show when={current().binary && mode() === "source"}><p class="file-pane-note">Binary file. Source view is unavailable.</p></Show>
     </>}</Show>

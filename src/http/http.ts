@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { gzip } from "node:zlib";
+import { readFile, stat } from "node:fs/promises";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult } from "../protocol.js";
 import { HttpError } from "../shared/service.js";
@@ -66,27 +66,54 @@ for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "F
 }
 
 const gzipAsync = promisify(gzip);
+const brotliAsync = promisify(brotliCompress);
 let compressions = 0;
 
+type Encoding = "br" | "gzip";
+interface StaticAsset {
+  mtimeMs: number; size: number; raw: Buffer; etag: string;
+  gzip?: Buffer; br?: Buffer;
+}
+
+function responseEncoding(request?: IncomingMessage): Encoding | undefined {
+  const qualities = new Map<string, number>();
+  for (const value of request?.headers["accept-encoding"]?.split(",") ?? []) {
+    const [coding = "", ...parameters] = value.trim().toLowerCase().split(";");
+    const quality = parameters.find(parameter => /^\s*q\s*=/.test(parameter))?.split("=")[1]?.trim();
+    const q = quality === undefined ? 1 : /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(quality) ? Number(quality) : 0;
+    qualities.set(coding.trim(), q);
+  }
+  const br = qualities.get("br") ?? qualities.get("*") ?? 0;
+  const gzip = qualities.get("gzip") ?? qualities.get("*") ?? 0;
+  if (Math.max(br, gzip) <= 0 || (qualities.get("identity") ?? 0) > Math.max(br, gzip)) return undefined;
+  return br >= gzip ? "br" : "gzip";
+}
+
 function sendResponse(response: ServerResponse, status: number, content: string | Buffer,
-  headers: Record<string, string>, request?: IncomingMessage): void | Promise<void> {
-  const send = (data: string | Buffer, compressed = false) => {
+  headers: Record<string, string>, request?: IncomingMessage, asset?: StaticAsset): void | Promise<void> {
+  const send = (data: string | Buffer, encoding?: Encoding) => {
     response.writeHead(status, {
       ...headers,
       ...(request ? { vary: "Accept-Encoding", "content-length": Buffer.byteLength(data) } : {}),
-      ...(compressed ? { "content-encoding": "gzip" } : {}),
+      ...(encoding ? { "content-encoding": encoding } : {}),
     });
     response.end(data);
   };
-  const accepted = request?.headers["accept-encoding"]?.split(",").some(value => {
-    const [coding = "", ...parameters] = value.trim().toLowerCase().split(";");
-    const quality = parameters.find(parameter => parameter.trim().startsWith("q="));
-    const q = quality === undefined ? 1 : Number(quality.trim().slice(2));
-    return coding.trim() === "gzip" && Number.isFinite(q) && q > 0 && q <= 1;
-  });
-  if (accepted && Buffer.byteLength(content) >= 1024 && compressions < 8) {
-    compressions++;
-    return gzipAsync(content, { level: 1 }).then(data => send(data, true)).finally(() => { compressions--; });
+  const encoding = responseEncoding(request);
+  // Cached static variants amortize compression even for small SVG and manifest assets.
+  if (encoding && (asset || Buffer.byteLength(content) >= 1024)) {
+    const cached = asset?.[encoding];
+    if (cached) { send(cached, encoding); return; }
+    if (compressions < 8) {
+      compressions++;
+      const compressed = encoding === "br"
+        ? brotliAsync(content, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: asset ? 6 : 4 } })
+        : gzipAsync(content, { level: asset ? 6 : 3 });
+      return compressed.then(data => {
+        if (asset) asset[encoding] = data;
+        send(data, encoding);
+      }).finally(() => { compressions--; });
+    }
   }
   send(content);
 }
@@ -129,6 +156,7 @@ export interface HttpOptions {
 }
 export function createHttpService(options: HttpOptions): Server {
   const avatars = new GitHubAvatars();
+  const staticAssets = new Map<string, StaticAsset>();
   let avatarCallers = 0;
   let extensionReloadBatches = 0;
   const webAuth = options.web ? options.webAuth ?? new WebAuth(options.token, options.store) : undefined;
@@ -145,8 +173,8 @@ export function createHttpService(options: HttpOptions): Server {
       }
     });
   });
-  server.requestTimeout = 15000;
-  server.headersTimeout = 10000;
+  server.requestTimeout = 30000;
+  server.headersTimeout = 15000;
   server.maxHeadersCount = 64;
 
   async function readHistory(id: string, query: HistoryQuery, url: URL): Promise<object> {
@@ -172,9 +200,20 @@ export function createHttpService(options: HttpOptions): Server {
       json(response, 200, { status: "ok", service: options.name, version: "0.1.0", persistence: options.store.persistenceStatus() }, redact);
       return;
     }
-    const asset = options.web && request.method === "GET" ? assets[url.pathname] : undefined;
+    const asset = options.web && request.method === "GET" && Object.hasOwn(assets, url.pathname) ? assets[url.pathname] : undefined;
     if (asset) {
-      let content = await readFile(new URL(asset.file, new URL("../", import.meta.url)));
+      const file = new URL(asset.file, new URL("../", import.meta.url));
+      let cached: StaticAsset | undefined;
+      if (url.pathname !== "/") {
+        const info = await stat(file);
+        cached = staticAssets.get(url.pathname);
+        if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
+          const raw = await readFile(file);
+          cached = { mtimeMs: info.mtimeMs, size: info.size, raw, etag: `W/"${createHash("sha256").update(raw).digest("hex")}"` };
+          staticAssets.set(url.pathname, cached);
+        }
+      }
+      let content = cached?.raw ?? await readFile(file);
       const styleNonce = url.pathname === "/" ? randomBytes(18).toString("base64") : undefined;
       if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
       const policy = url.pathname === "/terminal-surface"
@@ -183,7 +222,8 @@ export function createHttpService(options: HttpOptions): Server {
           ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
           : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
       const cacheable = url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || url.pathname === "/favicon.ico";
-      const etag = cacheable ? `W/"${createHash("sha256").update(content).digest("hex")}"` : undefined;
+      const etag = cacheable ? cached?.etag : undefined;
+      const compressible = asset.type.startsWith("text/") || asset.type === "image/svg+xml" || asset.type === "application/manifest+json";
       const headers = {
         "content-type": asset.type,
         "cache-control": cacheable ? "public, no-cache" : "no-store",
@@ -191,7 +231,7 @@ export function createHttpService(options: HttpOptions): Server {
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         ...(etag ? { etag } : {}),
-        ...(asset.type.startsWith("text/") ? { vary: "Accept-Encoding" } : {}),
+        ...(compressible ? { vary: "Accept-Encoding" } : {}),
       };
       if (etag && request.headers["if-none-match"]?.split(",").some(value =>
         value.trim() === "*" || value.trim().replace(/^W\//, "") === etag.slice(2))) {
@@ -199,7 +239,7 @@ export function createHttpService(options: HttpOptions): Server {
         response.end();
         return;
       }
-      return sendResponse(response, 200, content, headers, asset.type.startsWith("text/") ? request : undefined);
+      return sendResponse(response, 200, content, headers, compressible ? request : undefined, cached);
     }
     if (webAuth && url.pathname === "/api/auth/login" && request.method === "POST") {
       const session = await webAuth.createSession(request);
@@ -225,11 +265,16 @@ export function createHttpService(options: HttpOptions): Server {
       webAuth.authenticate(request, { requireOrigin: unsafe });
     }
     if (request.method === "GET" && url.pathname === "/api/sessions") {
+      const clientVersion = optionalBounded(url.searchParams.get("version"), 64, "version");
+      if (clientVersion !== undefined && !/^[a-zA-Z0-9]+$/.test(clientVersion)) throw new HttpError(400, "Invalid version");
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
-      return json(response, 200, { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
-        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) }, redact, request);
+      const payload = { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
+        ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
+      const serialized = JSON.stringify(payload);
+      const version = createHash("sha256").update(redact ? redact(serialized) : serialized).digest("hex").slice(0, 24);
+      return json(response, 200, clientVersion === version ? { unchanged: true, version } : { ...payload, version }, redact, request);
     }
     if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
       const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));

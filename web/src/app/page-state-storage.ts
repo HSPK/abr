@@ -31,6 +31,8 @@ export const pageStateSchema = z.object({
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),
   sessionTable: z.boolean().optional(), // Accept old snapshots without restoring the removed layout.
   collapsedProjects: z.array(z.string().max(16384)).max(1000),
+  projectOrder: z.array(z.string().max(16384)).max(1000).optional(),
+  sessionOrder: z.array(z.string().max(512)).max(2000).optional(),
   sidebarWidth: z.number().finite().min(1).max(480).nullable(),
   composerHeight: z.number().finite().min(44).max(420).nullable(),
   theme: z.enum(["light", "dark"]).nullable(),
@@ -50,9 +52,16 @@ export const pageStateSchema = z.object({
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
-  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true,
+  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true, projectOrder: true, sessionOrder: true,
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
+
+function mergeOrder(previous: readonly string[] | undefined, stored: readonly string[] | undefined, incoming: readonly string[] | undefined): string[] | undefined {
+  const before = previous ?? [], next = incoming ?? [];
+  const changed = before.length !== next.length || before.some((id, index) => next[index] !== id);
+  const resolved = changed ? incoming : (stored ?? incoming);
+  return resolved === undefined ? undefined : [...resolved];
+}
 
 /** Apply this tab's read-marker changes without replacing other tabs' progress. */
 export function mergeReadingState(previous: SavedReadingState | null, stored: SavedReadingState | null, incoming: SavedReadingState): SavedReadingState {
@@ -65,7 +74,11 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const unread = new Set(stored.manualUnread ?? []);
   for (const id of newUnread) if (!oldUnread.has(id)) unread.add(id);
   for (const id of oldUnread) if (!newUnread.has(id)) unread.delete(id);
-  return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512) };
+  const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
+  const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
+  return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512),
+    ...(projectOrder === undefined ? {} : { projectOrder }),
+    ...(sessionOrder === undefined ? {} : { sessionOrder }) };
 }
 
 export class PageStateStorage<T extends { scope: string } = SavedPageState> {

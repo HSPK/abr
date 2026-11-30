@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventorySidebar } from "../../components/inventory.tsx";
 import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -24,8 +24,9 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
         </header>
         <div class="notifications-scroll">
           <Show when={!view.notifications.sessions.length && !view.notifications.completed.length}>
-            <p class="notifications-empty" role="status">You're all caught up</p>
+            <EmptyState class="notifications-empty" role="status" message="You're all caught up" />
           </Show>
+          <Show when={view.notifications.sessions.length || view.notifications.completed.length}>
           <div class="notification-sections">
             <Show when={view.notifications.sessions.length}>
               <section class="notification-section" aria-labelledby="notifications-attention-heading">
@@ -72,6 +73,7 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
               </section>
             </Show>
           </div>
+          </Show>
         </div>
       </InventorySidebar>
       <PaneResize label="Resize notification list" controls="notification-list-panel notification-detail" width={size.width()}
@@ -79,8 +81,8 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
         disabled={view.compact || view.page !== "notifications" || !view.signedIn} />
     </div>
     <section id="notification-detail" class="notification-detail" aria-label="Notification details">
-      <p class="empty-copy">{view.notifications.sessions.length || view.notifications.completed.length
-        ? "Select a notification to open its session." : "You're all caught up"}</p>
+      <EmptyState message={view.notifications.sessions.length || view.notifications.completed.length
+        ? "Select a notification to open its session." : "You're all caught up"} />
     </section>
   </section>;
 }

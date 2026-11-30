@@ -39,7 +39,7 @@ for (const width of [1440, 390]) {
       return {
         firstKind: [...viewport.querySelector(".virtual-rows").children].slice(0, 3).map((row) => row.firstElementChild.className),
         avatarColumn: rect(avatar).right < rect(name).left,
-        nameBodyAligned: rect(name).left === rect(content).left,
+        avatarBodyAligned: Math.abs(rect(avatar).left - rect(content).left) < 0.5,
         belowName: rect(content).top >= rect(user.querySelector(".event-header")).bottom,
         adjacentTime: time.previousElementSibling === name && rect(time).left >= rect(name).right,
         nameSize: parseFloat(getComputedStyle(name).fontSize),
@@ -58,7 +58,7 @@ for (const width of [1440, 390]) {
     expect(geometry.firstKind[1]).toBe("speaker-row");
     expect(geometry.firstKind[2]).toContain("tool-call");
     expect(geometry.avatarColumn).toBe(true);
-    expect(geometry.nameBodyAligned).toBe(true);
+    expect(geometry.avatarBodyAligned).toBe(true);
     expect(geometry.belowName).toBe(true);
     expect(geometry.adjacentTime).toBe(true);
     expect(geometry.nameSize).toBeGreaterThanOrEqual(15);
@@ -117,8 +117,8 @@ test("a delayed GitHub avatar loads without moving the sender, message or timeli
   await expect(image).toBeVisible();
   await expect.poll(geometry).toEqual(before);
   const avatar = await image.boundingBox();
-  expect(avatar.width).toBe(24);
-  expect(avatar.height).toBe(24);
+  expect(avatar.width).toBe(20);
+  expect(avatar.height).toBe(20);
 });
 
 for (const width of [1440, 390]) test(`avatars are reused across messages and sessions until sign-out at ${width}px`, async ({ page, request }) => {

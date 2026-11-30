@@ -157,6 +157,7 @@ test("active liveness timeouts still disconnect an unresponsive transport", (t) 
   const socket = Socket.instances.at(-1);
   socket.open();
   f.connection.pending.sentAt -= 20000;
+  f.connection.lastActivityAt -= 20000;
   f.connection.ping();
   assert.equal(socket.readyState, 3);
   assert.equal(f.statuses.at(-1).state, "disconnected");

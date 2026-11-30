@@ -263,7 +263,7 @@ test("one timeline renders sanitized messages together with tool calls and their
   });
   expect(typography.family).toContain("IBM Plex Sans");
   expect(typography.loaded).toBeTruthy();
-  expect(typography.left).toBe(52);
+  expect(typography.left).toBe(16);
   expect(typography.right).toBe(46);
   await page.locator("#events").evaluate((element) => { element.scrollTop = -element.scrollHeight; });
   await page.locator("#toast").waitFor({ state: "hidden" });

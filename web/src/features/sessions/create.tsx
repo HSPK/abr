@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
-import { Button, Modal } from "../../components/index.ts";
+import { Button, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
@@ -8,7 +8,7 @@ import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
-import { tmuxTargetSchema, herdrTargetSchema, type RecentSession, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, herdrTargetSchema, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { TmuxTargetFields } from "./launch-settings.tsx";
 import { HerdrTargetFields } from "./herdr-target.tsx";
 import "./create.css";
@@ -16,21 +16,13 @@ import "./create.css";
 type Capabilities = Extract<WorkspaceReply, { operation: "session-capabilities" }>;
 interface ForkTarget extends ForkSource { machineId: string; cwd: string; title: string }
 const [forkTarget, setForkTarget] = createSignal<ForkTarget>();
-const [resumeTarget, setResumeTarget] = createSignal<RecentSession & { machineId: string }>();
 /** Clear previous fixed targets before opening a plain session form. */
 export function openNewSessionDialog() {
   setForkTarget(undefined);
-  setResumeTarget(undefined);
   openDialog("new-session-dialog");
 }
 export function openForkDialog(source: ForkTarget) {
-  setResumeTarget(undefined);
   setForkTarget({ ...source });
-  openDialog("new-session-dialog");
-}
-export function openResumeDialog(source: RecentSession & { machineId: string }) {
-  setForkTarget(undefined);
-  setResumeTarget({ ...source });
   openDialog("new-session-dialog");
 }
 /** Start once, wait quietly and select only the exact registered session. */
@@ -49,8 +41,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [error, setError] = createSignal<{ message: string; unconfirmed: boolean }>();
   const showError = (message: string, unconfirmed = false) => setError({ message, unconfirmed });
   const errorTitle = () => error()?.unconfirmed
-    ? forkTarget() ? "Fork not confirmed" : resumeTarget() ? "Resume not confirmed" : "Session start not confirmed"
-    : forkTarget() ? "Fork unavailable" : resumeTarget() ? "Resume unavailable" : "Could not create session";
+    ? forkTarget() ? "Fork not confirmed" : "Session start not confirmed"
+    : forkTarget() ? "Fork unavailable" : "Could not create session";
   const [launch, setLaunch] = createSignal<string>();
   const machines = createMemo(() => view.machine.all.filter(item => item.connected));
   const opened = () => view.signedIn && view.dialogs["new-session-dialog"];
@@ -60,11 +52,10 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const targetReady = () => launcher() !== "herdr" || Boolean(capabilities()?.herdrSessionSelection && herdrReady() && herdrTargetSchema.safeParse(herdr()).success);
   const forkAvailable = () => !forkTarget() || Boolean(capabilities()?.fork &&
     props.actions().sessionAvailable(forkTarget()!.sessionId, forkTarget()!.generation));
-  const resumeAvailable = () => !resumeTarget() || Boolean(capabilities()?.resume);
-  const fixedTarget = () => forkTarget() ?? resumeTarget();
+  const fixedTarget = () => forkTarget();
   let version = 0;
   createEffect(on(() => [opened(), view.signedIn] as const, ([isOpen, signedIn]) => {
-    if (!isOpen) { version++; if (!signedIn) { setForkTarget(undefined); setResumeTarget(undefined); } return; }
+    if (!isOpen) { version++; if (!signedIn) setForkTarget(undefined); return; }
     setMachine(fixedTarget()?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
     setCreating(false); setPendingHeight(0); setAttempted(false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setError(undefined);
     setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
@@ -106,23 +97,20 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     event.preventDefault();
     if (!opened() || attempted() || launch() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !machines().some(item => item.id === machine())) return;
     if (!forkAvailable()) { showError("The source session disconnected or changed, or this daemon does not support Fork. Reopen Fork."); return; }
-    if (!resumeAvailable()) { showError("Update the owning daemon to resume saved sessions."); return; }
     if (!supportsSecureIds()) { showError("Secure randomness is unavailable in this browser."); return; }
     const target = tmuxTargetSchema.safeParse(tmux());
     if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
-    const id = commandId(), machineId = machine(), cwd = directory().trim(), token = version, source = forkTarget(), resume = resumeTarget();
+    const id = commandId(), machineId = machine(), cwd = directory().trim(), token = version, source = forkTarget();
     const selectedLauncher = launcher(), herdrTarget = selectedLauncher === "herdr" ? herdrTargetSchema.parse(herdr()) : undefined;
     setPendingHeight(event.currentTarget.getBoundingClientRect().height);
     setCreating(true); setAttempted(true); setError(undefined);
     try {
-      const reply = await props.actions().machineRequest(machineId, { ...(resume
-        ? { operation: "session-resume" as const, cwd, source: { nativeSessionId: resume.nativeSessionId, modifiedAt: resume.modifiedAt } }
-        : source
+      const reply = await props.actions().machineRequest(machineId, { ...(source
         ? { operation: "session-fork" as const, source: { sessionId: source.sessionId, generation: source.generation } }
         : { operation: "session-open" as const, cwd }), id, launcher: selectedLauncher,
         ...(selectedLauncher === "tmux" && target.success ? { tmux: target.data } : {}),
         ...(herdrTarget ? { herdr: herdrTarget } : {}) });
-      if (token !== version || !opened() || (reply.operation !== "session-open" && reply.operation !== "session-fork" && reply.operation !== "session-resume")) return;
+      if (token !== version || !opened() || (reply.operation !== "session-open" && reply.operation !== "session-fork")) return;
       setLaunch(sessionKey(machineId, "extension", reply.nativeSessionId));
     } catch (failure) {
       if (token !== version || !opened()) return;
@@ -132,10 +120,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       showError(machineError(failure), !rejected);
     } finally { if (token === version) setCreating(false); }
   }
-  return <Modal id="new-session-dialog" title={resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "New session"} class="new-session-dialog form-dialog" closeId="new-session-close"
+  return <Modal id="new-session-dialog" title={forkTarget() ? "Fork session" : "New session"} class="new-session-dialog form-dialog" closeId="new-session-close"
     initialFocus={fixedTarget() ? "new-session-dialog" : "new-session-machine"}>
     <Show when={creating() || launch()} fallback={<form class="new-session-form modal-form" onSubmit={create}>
-      <Show when={resumeTarget()}>{source => <p class="field-help">Continue <strong>{source().title}</strong> with its saved conversation history.</p>}</Show>
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
           <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(fixedTarget())}
@@ -163,18 +150,17 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       <Show when={capabilities()?.available && !capabilities()?.background}><p class="field-help">Update the daemon for background sessions.</p></Show>
       <Show when={forkTarget() && capabilities() && !capabilities()?.fork}><p class="field-help">Update the owning daemon for independent session forks.</p></Show>
       <Show when={forkTarget() && capabilities()?.fork && !forkAvailable()}><p class="field-help">The source session disconnected or changed. Reopen Fork.</p></Show>
-      <Show when={resumeTarget() && capabilities() && !resumeAvailable()}><p class="field-help">Update the owning daemon to resume saved sessions.</p></Show>
       <Show when={error()}>{notice => <div class="new-session-feedback" role="alert">
         <CompactNotice kind="notification" label="Notification" title={errorTitle()} body={notice().message} />
         <Show when={notice().unconfirmed}><p class="field-help">Check the session list before trying again; no automatic retry.</p></Show>
       </div>}</Show>
       <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
-      <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !resumeAvailable() || !machines().some(item => item.id === machine())}>
-        {resumeTarget() ? "Resume session" : forkTarget() ? "Fork session" : "Create session"}
+      <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
+        {forkTarget() ? "Fork session" : "Create session"}
       </Button>
     </form>}>
       <div class="new-session-startup" aria-busy="true" style={{ "min-height": `${pendingHeight()}px` }}>
-        <div class="list-loading" role="status" aria-label={forkTarget() ? "Forking session" : resumeTarget() ? "Resuming session" : "Creating session"} />
+        <LoadingPlaceholder variant="overlay" label={forkTarget() ? "Forking session" : "Creating session"} />
       </div>
     </Show>
   </Modal>;

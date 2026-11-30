@@ -1,5 +1,5 @@
 import { Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { cancelled } from "./history-validation.ts";
@@ -35,6 +35,7 @@ export function SessionConversation(props: {
   const [availability, setAvailability] = createSignal<"ready" | "offline" | "unavailable">("unavailable");
   const [live, setLive] = createSignal(false);
   const [hasHistory, setHasHistory] = createSignal(false);
+  const [firstMessage, setFirstMessage] = createSignal(false);
   const [booted, setBooted] = createSignal(false);
   const [reading, setReading] = createSignal(false);
   const [sourceIssue, setSourceIssue] = createSignal("");
@@ -53,9 +54,9 @@ export function SessionConversation(props: {
   const ready = () => props.active && connected() && session()?.connected && session()?.capabilities.prompt && !sending();
   const issue = () => readError() || sourceIssue();
   const busy = () => availability() === "ready" && reading() && !issue();
+  const initialLoading = () => !hasHistory() && availability() === "ready" && !issue() && !booted() && !firstMessage();
   const emptyTitle = () => availability() === "offline" ? "Machine offline"
-    : availability() === "unavailable" || issue() ? "History unavailable"
-      : !booted() ? "Loading history…" : "No messages yet";
+    : availability() === "unavailable" || issue() ? "History unavailable" : "No messages yet";
   const emptyDetail = () => availability() === "offline" ? "History will load after reconnecting."
     : availability() === "unavailable" ? "This session does not provide readable history."
       : issue() || "";
@@ -64,10 +65,12 @@ export function SessionConversation(props: {
   createEffect(on(() => [pendingInput(), generation()] as const, () => setInputExpanded(false)));
   function updateHistoryState() {
     if (!timeline || disposed) return;
+    const invitingFirstMessage = Boolean(connected() && timeline.firstMessageReady());
+    setFirstMessage(invitingFirstMessage);
     setHasHistory(timeline.list.items.length > 0);
     setBooted(timeline.booted);
     setReading(timeline.busy || timeline.filling || timeline.pendingDetails.size > 0);
-    setSourceIssue(timeline.sourceUnavailable ? timeline.ui["history-source-message"].textContent ?? "" : "");
+    setSourceIssue(timeline.sourceUnavailable && !invitingFirstMessage ? timeline.ui["history-source-message"].textContent ?? "" : "");
     timeline.ui.events.setAttribute("aria-busy", String(busy()));
     props.onControls?.({ refresh: retry, reading: reading(), available: availability() === "ready" });
   }
@@ -203,12 +206,15 @@ export function SessionConversation(props: {
       <div data-timeline="events" class="events" role="log" aria-live="off" aria-label={`Conversation for ${props.title}`} tabIndex={0}>
         <div data-timeline="history-empty" class="panel-native-empty" />
       </div>
-      <Show when={!hasHistory()}><div class="panel-empty" role="status">
-        <div><span class="panel-empty-title"><Show when={busy()}><span class="history-syncing" aria-hidden="true" /></Show>{emptyTitle()}</span>
-          <Show when={emptyDetail()}><p>{emptyDetail()}</p></Show>
-          <Show when={availability() === "ready" && issue()}><Button class="button compact" onClick={retry} disabled={reading()}>Retry history</Button></Show>
-        </div>
-      </div></Show>
+      <Show when={initialLoading()}><LoadingPlaceholder variant="overlay" label="Loading history" /></Show>
+      <Show when={!hasHistory() && !initialLoading()}>
+        <Show when={firstMessage()} fallback={
+          <EmptyState layout="overlay" class="panel-empty" role="status" title={emptyTitle()} message={emptyDetail() || undefined}
+            actions={<Show when={availability() === "ready" && issue()}><Button class="button compact" onClick={retry} disabled={reading()}>Retry history</Button></Show>} />
+        }>
+          <EmptyState layout="overlay" class="panel-empty panel-first-message" role="status" icon="messages" message="Send a message to start" />
+        </Show>
+      </Show>
     </div>
     <div class="panel-interaction-region">
     <Show when={subscriptionError() || error() || commandError()}><p class="panel-feedback" role="status">{subscriptionError() || error() || commandError()}</p></Show>

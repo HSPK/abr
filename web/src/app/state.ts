@@ -105,7 +105,8 @@ export interface UIState {
   machineRefresh: number;
   inventoryRevision: number;
   collapsedProjects: string[];
-  starredProjects: string[];
+  projectOrder: string[];
+  sessionOrder: string[];
   favoriteBusy: string[];
   contextOpen: boolean;
   filtersOpen: boolean;
@@ -117,7 +118,7 @@ export interface UIState {
   notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
   auth: { busy: boolean; required: boolean; label: string; signout: string; signingOut?: boolean };
-  connection: { connected: boolean; reconnecting: boolean; label: string };
+  connection: { connected: boolean; reconnecting: boolean; degraded: boolean; label: string };
   refreshing: string;
   notices: Record<string, string>;
   theme: "light" | "dark";
@@ -148,7 +149,8 @@ function initialView(): UIState { return {
   machineRefresh: 0,
   inventoryRevision: 0,
   collapsedProjects: [],
-  starredProjects: [],
+  projectOrder: [],
+  sessionOrder: [],
   favoriteBusy: [],
   contextOpen: false,
   filtersOpen: false,
@@ -160,7 +162,7 @@ function initialView(): UIState { return {
   notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
   auth: { busy: true, required: false, label: "Connecting", signout: "Sign in" },
-  connection: { connected: false, reconnecting: false, label: "Connecting" },
+  connection: { connected: false, reconnecting: false, degraded: false, label: "Connecting" },
   refreshing: "",
   notices: {},
   theme: "light",

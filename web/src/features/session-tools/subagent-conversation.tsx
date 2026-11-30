@@ -78,7 +78,7 @@ export function SubagentConversation(props: {
         aria-label="Subagent conversation"
         tabindex="0"
       >
-        <div ref={emptyEl} class="empty-copy subagent-empty">{props.emptyText}</div>
+        <div ref={emptyEl} class="empty-state empty-copy empty-state-overlay subagent-empty">{props.emptyText}</div>
       </div>
     </div>
   );

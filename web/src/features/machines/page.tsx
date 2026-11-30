@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { Button, Icon, Modal } from "../../components/index.ts";
+import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
@@ -166,8 +166,9 @@ export function MachinesPage(props: { actions: MachineActions }) {
       </div>
       <div id="machine-tree-scroll" class="registry-scroll machine-tree-scroll">
         <MachineList selected={selected()} select={id => { setSelected(id); setView("machinePreview", false); }} />
-        <p id="no-machines" class="empty-copy" hidden={view.machine.matches > 0}>{view.machine.total ? "No machines match these filters." : "No machines recorded. Connect an abr daemon to this server."}</p>
-        <Button id="clear-machine-search" class="button secondary" hidden={view.machine.matches > 0 || !view.machine.filtered}>Clear machine filters</Button>
+        <EmptyState hidden={view.machine.matches > 0} loading={view.page === "machines" && Boolean(view.refreshing)}
+          messageId="no-machines" message={view.machine.total ? "No machines match these filters." : "No machines recorded. Connect an abr daemon to this server."}
+          actions={<Button id="clear-machine-search" class="button secondary" hidden={view.machine.matches > 0 || !view.machine.filtered}>Clear machine filters</Button>} />
         <Button id="more-machines" class="button load-sessions" hidden={view.machine.rows.length >= view.machine.matches}>Show more machines</Button>
       </div>
     </InventorySidebar>
@@ -195,7 +196,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
             <DropdownMenu modal={false} placement="bottom-end" open={newTabOpen()} onOpenChange={setNewTabOpen}>
               <DropdownMenu.Trigger class="button icon-button" aria-label="New tab" title="New tab" disabled={!machine()?.connected || !details()}><Icon name="plus" /></DropdownMenu.Trigger>
               <DropdownMenu.Portal><DropdownMenu.Content class="machine-new-tab-menu">
-                <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("files")}><Icon name="folder" />文件浏览</DropdownMenu.Item>
+                <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("files")}><Icon name="folder" />Files</DropdownMenu.Item>
                 <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("terminal")}><Icon name="terminal" />Terminal</DropdownMenu.Item>
               </DropdownMenu.Content></DropdownMenu.Portal>
             </DropdownMenu>

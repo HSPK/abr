@@ -550,6 +550,9 @@ test("bounded streaming pages cover histories beyond index and response budgets 
 test("source failures are not empty history, ownership is exact, and errors contain no journal body", async (context) => {
   const f = await fixture(context);
   await assert.rejects(f.reader.read(f.session, { operation: "history", options: {} }), sourceError(502, "history_missing"));
+  const freshId = randomUUID();
+  const freshSession = { ...f.session, id: sessionKey(f.session.machineId, f.session.adapter, freshId), nativeSessionId: freshId };
+  await assert.rejects(f.reader.read(freshSession, { operation: "history", options: {} }), sourceError(502, "history_missing"));
   await f.write([event("user.message", { content: "Fixture" })]);
   await assert.rejects(f.reader.read({ ...f.session, id: "foreign:extension:session" }, { operation: "history", options: {} }), sourceError(403));
   await assert.rejects(f.reader.read({ ...f.session, nativeSessionId: "../../outside" }, { operation: "history", options: {} }), sourceError(403));

@@ -1,0 +1,77 @@
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  box-sizing: border-box;
+}
+.empty-state[hidden] { display: none; }
+.empty-state-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(360px, 100%);
+  min-width: 0;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.empty-state-fill {
+  flex: 1 0 auto;
+  min-height: 100%;
+  width: 100%;
+  padding: 24px 16px;
+}
+.empty-state-inline {
+  width: 100%;
+  padding: 20px 16px;
+}
+.empty-state-overlay {
+  position: absolute;
+  inset: 0;
+  padding: 16px 24px;
+  overflow: auto;
+}
+.empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  opacity: .75;
+  margin-bottom: 2px;
+}
+.empty-state-icon .ui-icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.4;
+}
+.empty-state-title {
+  display: block;
+  max-width: min(360px, 100%);
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.empty-state-message {
+  max-width: min(360px, 100%);
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.empty-state-actions .button { margin-top: 0; }

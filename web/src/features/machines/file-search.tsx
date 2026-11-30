@@ -1,5 +1,5 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 
 export function FileSearch(props: { model: FileWorkspace; openFile(path: string, line: number, column: number): void }) {
@@ -30,7 +30,7 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
     </form>
     <Show when={!props.model.capabilities().search}><p class="file-pane-note">Update the daemon and install rg to enable file search.</p></Show>
     <div class="file-search-results" aria-busy={props.model.searching()}>
-      <Show when={props.model.searching()}><p class="file-pane-note" role="status">Searching…</p></Show>
+      <Show when={props.model.searching()}><LoadingPlaceholder variant="overlay" label="Searching files" /></Show>
       <Show when={props.model.search()}>{result => <>
         <p class="file-pane-note" role="status">{result().matches.length} matching lines{result().truncated ? " · limited" : ""}</p>
         <Show when={result().notice}><p class="file-pane-note">{result().notice}</p></Show>

@@ -98,7 +98,8 @@ test("extension-only grouped chat list and vertical navigation replace the page 
   await expect(group.locator(".session-card")).toHaveCount(2);
   await expect(group.locator(".project-name")).toHaveText("payments-api");
   await expect(page.locator(".session-card .card-path, .session-card .card-machine, .session-card .session-tags")).toHaveCount(0);
-  await expect(page.locator(".session-avatar")).toHaveCount(3);
+  await expect(page.locator(".session-card .session-avatar, .session-card .session-source-icon")).toHaveCount(0);
+  await expect(page.locator(".session-card .session-leading .session-indicator")).toHaveCount(3);
   const positions = await page.locator("#workspace-tabs button").evaluateAll(items => items.map(item => item.getBoundingClientRect()));
   expect(new Set(positions.map(rect => rect.x)).size).toBe(1);
   expect(positions[0].y).toBeLessThan(positions[1].y);
@@ -147,6 +148,7 @@ test("reduced motion disables decorative transitions without removing keyboard f
   await page.keyboard.press("Escape");
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).focus();
   await expect(page.locator(`.session-card[data-session-id="${DOCS}"]`)).toHaveCSS("transition-duration", "0s");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveCSS("animation-name", "none");
 });
 
 test("right-click rename and tags persist across browsers without renaming Copilot or switching the active draft", async ({ page, context }) => {

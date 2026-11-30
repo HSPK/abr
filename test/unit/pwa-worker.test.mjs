@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { MessageChannel } from "node:worker_threads";
 
-async function fixture(fetchResponse = async () => { throw new TypeError("Offline"); }) {
+async function fixture(fetchResponse = async () => { throw new TypeError("Offline"); }, cacheStorage) {
   const handlers = {}, notifications = [], replies = [], opened = [], received = [];
   const client = { url: "https://abr.example/", focused: true, focus: async () => {},
     postMessage: (data, ports) => { received.push(data); ports[0].postMessage({ ok: true }); ports[0].close(); },
@@ -22,7 +22,7 @@ async function fixture(fetchResponse = async () => { throw new TypeError("Offlin
   };
   vm.runInNewContext(await readFile(new URL("../../dist/web/sw.js", import.meta.url), "utf8"), {
     self: worker, URL, URLSearchParams, Response, MessageChannel, setTimeout, clearTimeout, console,
-    fetch: fetchResponse,
+    fetch: fetchResponse, ...(cacheStorage ? { caches: cacheStorage } : {}),
   });
   async function message(data) {
     const jobs = [];
@@ -31,6 +31,128 @@ async function fixture(fetchResponse = async () => { throw new TypeError("Offlin
   }
   return { handlers, worker, notifications, replies, opened, received, message };
 }
+
+function memoryCaches() {
+  const stores = new Map();
+  const key = request => typeof request === "string" ? request : request.url;
+  return {
+    keys: async () => [...stores.keys()],
+    delete: async name => stores.delete(name),
+    open: async name => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const entries = stores.get(name);
+      return {
+        match: async request => entries.get(key(request))?.clone(),
+        put: async (request, response) => { entries.set(key(request), response.clone()); },
+        keys: async () => [...entries.keys()].map(url => ({ url })),
+        delete: async request => entries.delete(key(request)),
+      };
+    },
+  };
+}
+
+function assetResponse(text, headers = {}, status = 200, type = "basic") {
+  return Object.defineProperty(new Response(text, { status, headers }), "type", { value: type });
+}
+
+function staticFetch(f, path, options) {
+  const jobs = [];
+  let response;
+  f.handlers.fetch({
+    request: new Request(new URL(path, "https://abr.example"), options),
+    respondWith: promise => { response = promise; }, waitUntil: promise => jobs.push(promise),
+  });
+  return { response, jobs };
+}
+
+test("PWA public assets return cached bytes immediately and revalidate in the background", { timeout: 5000 }, async () => {
+  const caches = memoryCaches();
+  let network = async request => assetResponse(`initial ${request.url}`);
+  const f = await fixture(request => network(request), caches);
+  for (const path of ["/assets/app.js", "/fonts/plex-sans-400.woff2"]) {
+    const url = new URL(path, "https://abr.example").href;
+    network = async request => assetResponse(`initial ${request.url}`);
+    const initial = staticFetch(f, path);
+    assert.equal(await (await initial.response).text(), `initial ${url}`);
+    const cache = await caches.open("abr-static-v1");
+    assert.equal(await (await cache.match(url)).text(), `initial ${url}`);
+
+    let release;
+    network = () => new Promise(resolve => { release = resolve; });
+    const stale = staticFetch(f, path);
+    assert.equal(await (await stale.response).text(), `initial ${url}`);
+    assert.equal(stale.jobs.length, 1);
+    release(assetResponse(`updated ${url}`));
+    await Promise.all(stale.jobs);
+
+    network = async () => { throw new TypeError("Offline"); };
+    const refreshed = staticFetch(f, path);
+    assert.equal(await (await refreshed.response).text(), `updated ${url}`);
+    assert.equal(refreshed.jobs.length, 1);
+    await Promise.all(refreshed.jobs);
+  }
+});
+
+test("PWA static caching excludes private routes, mutations and non-public responses", async () => {
+  const caches = memoryCaches();
+  let network = async () => assert.fail("Only public static GET requests may be fetched");
+  const f = await fixture(request => network(request), caches);
+  for (const path of ["/api/sessions", "/bridge/browser", "/local-report/example", "/sw.js",
+    "/terminal-surface", "/file-preview-surface", "https://other.example/assets/app.js"]) {
+    assert.equal(staticFetch(f, path).response, undefined, path);
+  }
+  assert.equal(staticFetch(f, "/assets/app.js", { method: "POST" }).response, undefined);
+  assert.equal(staticFetch(f, "/fonts/plex-sans-400.woff2", { method: "HEAD" }).response, undefined);
+  assert.equal(staticFetch(await fixture(), "/assets/app.js").response, undefined);
+
+  for (const [headers, status, type] of [
+    [{ "cache-control": "no-store" }, 200, "basic"],
+    [{ "cache-control": "public, No-Store" }, 200, "basic"],
+    [{ "cache-control": "Private, max-age=600" }, 200, "basic"],
+    [{}, 503, "basic"], [{}, 206, "basic"], [{}, 200, "opaque"],
+  ]) {
+    let attempts = 0;
+    network = async () => { attempts++; return assetResponse("Network only", headers, status, type); };
+    for (let index = 0; index < 2; index++) {
+      const request = staticFetch(f, "/assets/app.js");
+      assert.equal((await request.response).status, status);
+      assert.equal(request.jobs.length, 0);
+    }
+    assert.equal(attempts, 2);
+    assert.equal((await (await caches.open("abr-static-v1")).keys()).length, 0);
+  }
+  network = async () => assetResponse("Manifest", { "cache-control": "no-store" });
+  await staticFetch(f, "/manifest.webmanifest").response;
+  assert.equal((await (await caches.open("abr-static-v1")).keys()).length, 0);
+});
+
+test("PWA static cache prunes oldest entries and tolerates unavailable storage", async () => {
+  const caches = memoryCaches(), cache = await caches.open("abr-static-v1");
+  for (let index = 0; index < 128; index++) {
+    await cache.put(`https://abr.example/assets/${index}.js`, assetResponse("Old asset"));
+  }
+  const f = await fixture(async () => assetResponse("New icon"), caches);
+  assert.equal(await (await staticFetch(f, "/favicon.ico").response).text(), "New icon");
+  assert.equal((await cache.keys()).length, 128);
+  assert.equal(await cache.match("https://abr.example/assets/0.js"), undefined);
+  const unavailable = await fixture(async () => assetResponse("Network asset"), {
+    open: async () => { throw new Error("Storage unavailable"); },
+  });
+  assert.equal(await (await staticFetch(unavailable, "/assets/app.js").response).text(), "Network asset");
+});
+
+test("PWA activation removes only older abr static caches while claiming clients", async () => {
+  const caches = memoryCaches();
+  for (const name of ["abr-static-v0", "abr-static-old", "abr-static-v1", "other-cache"]) await caches.open(name);
+  const f = await fixture(undefined, caches), jobs = [];
+  let claimed = false;
+  f.worker.clients.claim = async () => { claimed = true; };
+  f.handlers.activate({ waitUntil: promise => jobs.push(promise) });
+  await Promise.all(jobs);
+  assert.equal(claimed, true);
+  assert.deepEqual(await caches.keys(), ["abr-static-v1", "other-cache"]);
+});
+
 test("PWA worker deduplicates one completion, permits later completions and clears signed-out notifications", async () => {
   const f = await fixture(), scope = "a".repeat(64), target = { sessionId: "session", generation: "one" };
   const data = { type: "abr.notify", scope, target, key: "completion-one", title: "Session title" };

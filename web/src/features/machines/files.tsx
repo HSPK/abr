@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, createUniqueId, on, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { createFileWorkspace } from "./file-workspace.ts";
@@ -10,6 +10,13 @@ import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 
 export function MachineFiles(props: { tab: MachineTab; active: boolean; online: boolean; settings: MachineSettings; actions: MachineActions }) {
   const model = createFileWorkspace(props.actions, props.tab.machineId, props.tab.path, () => props.settings.showHidden);
+  const parentFolder = createMemo(() => {
+    const path = model.root().replace(/[\\/]+$/, "");
+    const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    if (separator < 0) return null;
+    const parent = path.slice(0, Math.max(1, separator));
+    return /^[a-z]:$/i.test(parent) ? parent + path[separator] : parent;
+  });
   const [section, setSection] = createSignal<"explorer" | "search">("explorer");
   const [folder, setFolder] = createSignal(props.tab.path ?? "");
   const [showDocument, setShowDocument] = createSignal(false);
@@ -39,6 +46,8 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
           onClick={() => void navigate(-1)}><Icon name="back" /></Button>
         <Button type="button" class="button icon-button" aria-label="Forward folder" title="Forward" disabled={!props.online || !model.canForward() || model.changingRoot()}
           onClick={() => void navigate(1)}><Icon name="forward" /></Button>
+        <Button type="button" class="button icon-button" aria-label="Parent folder" title="Parent folder" disabled={!props.online || !parentFolder() || model.changingRoot()}
+          onClick={() => { const next = parentFolder(); if (next) void changeRoot(next); }}><Icon name="arrow-up" /></Button>
         <Button type="button" class="button icon-button" aria-label="Refresh files" title="Refresh" disabled={!props.online}
           aria-busy={Boolean(model.branches().get(model.root())?.busy)}
           onClick={() => model.refresh()}><Icon name="refresh" /></Button>

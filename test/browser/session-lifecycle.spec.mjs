@@ -26,11 +26,6 @@ async function menu(page, id = DOCS) {
   await sidebar(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
 }
-async function recent(page) {
-  await sidebar(page);
-  await page.getByRole("button", { name: "Recent sessions", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Recent sessions", exact: true })).toBeVisible();
-}
 for (const width of [1440, 390, 320]) {
   test(`close sends native exit to the menu target without changing drafts at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
@@ -63,38 +58,6 @@ for (const width of [1440, 390, 320]) {
     await page.keyboard.press("Escape");
     await menu(page, PAYMENTS);
     await expect(page.getByRole("menuitem", { name: "Close session", exact: true })).toBeDisabled();
-  });
-  test(`recent native sessions resume with their original ID at ${width}px`, async ({ page, request }, info) => {
-    await page.setViewportSize({ width, height: 900 });
-    await setup(page, request);
-    expect((await control(request, "commands")).sessions.some(session => session.nativeSessionId === SAVED_SESSION)).toBe(false);
-    await recent(page);
-    const list = page.locator("#recent-sessions-dialog");
-    await expect(list.getByRole("button", { name: "Resume Saved native conversation", exact: true })).toBeEnabled();
-    await expect(list.getByRole("button", { name: "Resume Running outside abr", exact: true })).toBeDisabled();
-    await expect(list.getByLabel("Search saved sessions", { exact: true })).toBeFocused();
-    await page.screenshot({ path: info.outputPath("recent-sessions.png"), animations: "disabled" });
-    await list.getByLabel("Search saved sessions", { exact: true }).fill("saved native");
-    await expect(list.locator(".recent-session-row")).toHaveCount(1);
-    await list.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Resume session", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator("#new-session-machine")).toBeDisabled();
-    await expect(dialog.locator("#new-session-directory")).toBeDisabled();
-    await expect(dialog.getByRole("button", { name: "Resume session", exact: true })).toBeEnabled();
-    await page.screenshot({ path: info.outputPath("resume-session.png"), animations: "disabled" });
-    const posted = page.waitForRequest(request => request.method() === "POST" && request.postDataJSON()?.operation === "session-resume");
-    await dialog.getByRole("button", { name: "Resume session", exact: true }).click();
-    const command = (await posted).postDataJSON();
-    expect(command.source).toEqual({ nativeSessionId: SAVED_SESSION, modifiedAt: "2026-01-02T03:04:05.000Z" });
-    expect(command.id).not.toBe(SAVED_SESSION);
-    await expect(dialog).toBeHidden();
-    await expect(page.locator(".conversation-identity h1")).toHaveText("Saved native conversation");
-    expect((await control(request, "commands")).commands).toHaveLength(0);
-    await sidebar(page);
-    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-    await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
 test("close rejects a stale menu generation and never resends an uncertain exit", async ({ page, request }) => {
@@ -215,56 +178,15 @@ test("close recovers a lost response from its receipt before the inventory refre
     expect((await control(request, "commands")).commands).toHaveLength(1);
   } finally { release(); }
 });
-test("recent session machine changes discard stale responses", async ({ page, request }) => {
+test("recent sessions button and shared tmux helper copy are removed", async ({ page, request }) => {
   await setup(page, request);
-  let release, blocked = false;
-  await page.route(`**/api/machines/${MACHINE}/workspace`, async route => {
-    if (route.request().postDataJSON()?.operation !== "session-recents") return route.continue();
-    const response = await route.fetch();
-    blocked = true;
-    await new Promise(resolve => { release = resolve; });
-    await route.fulfill({ response });
-  });
-  await recent(page);
-  await expect.poll(() => blocked).toBe(true);
-  await page.locator("#recent-session-machine").click();
-  await page.getByRole("option", { name: OTHER_MACHINE_HOSTNAME, exact: true }).click();
-  await expect(page.getByRole("button", { name: "Resume Other machine conversation", exact: true })).toBeVisible();
-  release();
-  await expect(page.getByRole("button", { name: "Resume Saved native conversation", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Resume Other machine conversation", exact: true }).click();
-  const posted = page.waitForRequest(request => request.postDataJSON()?.operation === "session-resume");
-  await page.getByRole("button", { name: "Resume session", exact: true }).click();
-  expect((await posted).url()).toContain(OTHER_MACHINE);
-});
-test("unknown resume outcomes cannot create an empty session or repeat the launch", async ({ page, request }) => {
-  await setup(page, request);
-  let attempts = 0;
-  await page.route("**/api/machines/*/workspace", route => {
-    if (route.request().postDataJSON()?.operation !== "session-resume") return route.continue();
-    attempts++;
-    return route.fulfill({ status: 504, json: { error: "Resume outcome is unknown" } });
-  });
-  await recent(page);
-  await page.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
-  await page.getByRole("button", { name: "Resume session", exact: true }).click();
-  await expect(page.locator("#new-session-dialog [role=alert]")).toContainText("no automatic retry");
-  await expect(page.getByRole("button", { name: "Resume session", exact: true })).toBeDisabled();
-  await page.locator("#new-session-dialog form").evaluate(form => form.requestSubmit());
-  expect(attempts).toBe(1);
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#message")).toHaveValue("Keep my conversation draft");
-});
-test("old daemon cannot silently create a new conversation instead of resuming", async ({ page, request }) => {
-  await setup(page, request);
-  await page.route("**/api/machines/*/workspace", async route => {
-    if (route.request().postDataJSON()?.operation !== "session-capabilities") return route.continue();
-    const response = await route.fetch(), data = await response.json();
-    delete data.resume;
-    return route.fulfill({ json: data });
-  });
-  await recent(page);
-  await page.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
-  await expect(page.locator("#new-session-dialog")).toContainText("Update the owning daemon");
-  await expect(page.getByRole("button", { name: "Resume session", exact: true })).toBeDisabled();
+  await sidebar(page);
+  await expect(page.locator("#session-recents")).toHaveCount(0);
+  await page.locator("#session-add").click();
+  const dialog = page.getByRole("dialog", { name: "New session", exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: /tmux target/i }).click();
+  await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
+  await expect(dialog.getByLabel("Target session", { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText("Adds a background window. Creates the target session if it does not exist.");
 });

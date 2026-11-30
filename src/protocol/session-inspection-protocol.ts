@@ -45,6 +45,7 @@ export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
   }).strict()).max(128) }).strict(),
   z.object({ kind: z.literal("todos"), ...common, rows: z.array(z.object({
     id: text(256).optional(), title: text(256).optional(), description: text(2048).optional(), status: text(64).optional(), createdAt: moment,
+    dependsOn: z.array(text(256).min(1)).max(32).optional(),
   }).strict()).max(128) }).strict(),
   z.object({ kind: z.literal("schedules"), ...common, rows: z.array(z.object({
     id: z.number().int().min(0), prompt: text(2048), displayPrompt: text(256).optional(), recurring: z.boolean(),

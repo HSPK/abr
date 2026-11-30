@@ -10,15 +10,40 @@ import { cancelled } from "./history-validation.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
 import { validateBootstrap } from "./bootstrap-data.ts";
 import { applyLiveUpdate } from "./live-update.ts";
+import { getNetworkProfile } from "../../shared/network-profile.ts";
+import type { RequestOptions } from "../../shared/request.ts";
+
+function readOptions(signal: AbortSignal): RequestOptions { return { signal, retry: 1 }; }
 
 function pageKey(path: string) {
   return path.replace(/&limit=\d+/, "");
 }
 
 function pageSize(t: TimelineController) {
-  const height = t.ui.events.clientHeight, total = t.list.totalHeight;
-  if (!t.window.entries.length || total <= height) return HISTORY_PAGE;
-  return Math.min(HISTORY_PAGE, Math.max(JUMP_PAGE, Math.ceil(t.window.entries.length * height * 2 / total)));
+  const profile = getNetworkProfile();
+  const cap = profile.constrained ? Math.min(HISTORY_PAGE, profile.suggestedHistoryPage) : HISTORY_PAGE;
+  const height = t.ui?.events?.clientHeight ?? 0, total = t.list?.totalHeight ?? 0;
+  if (!t.window.entries.length || total <= height) return cap;
+  return Math.min(cap, Math.max(JUMP_PAGE, Math.ceil(t.window.entries.length * height * 2 / total)));
+}
+
+export function firstMessageReady(t: TimelineController): boolean {
+  return Boolean(t.session?.connected && t.session.adapter === "extension" &&
+    t.session.capabilities.prompt && !t.session.lastResponse && !t.list.items.length && t.mainTail &&
+    (t.sourceMissing && !t.historyEpoch ||
+      !t.sourceUnavailable && t.windowReady && !t.loading && !t.hasEarlier));
+}
+
+export function resolveSourceErrorCode(t: TimelineController, error: Record<string, unknown>): string | null {
+  if (typeof error.code === "string" && ["history_changed", "history_unavailable", "history_busy", "history_missing"].includes(error.code)) {
+    return error.code;
+  }
+  if (error.kind === "http" && error.status === 502 && error.code === undefined &&
+      t.session?.connected && t.session.adapter === "extension" && t.session.capabilities.prompt &&
+      !t.session.lastResponse && !t.list.items.length && !t.historyEpoch) {
+    return "history_missing";
+  }
+  return null;
 }
 
 export function updateLoading(this: TimelineController) {
@@ -29,10 +54,7 @@ export function updateLoading(this: TimelineController) {
   this.ui.events.setAttribute("aria-busy", String(Boolean(waiting)));
   this.ui.events.dataset.navigating = String(Boolean(this.historyNavigation));
   this.ui.events.dataset.cacheState = this.sourcePending ? "refreshing" : this.cached ? "restored" : "fresh";
-  this.ui.events.dataset.firstMessage = String(Boolean(this.session?.connected && this.session.adapter === "extension" &&
-    this.session.capabilities.prompt && !this.session.lastResponse && !this.list.items.length && this.mainTail &&
-    (this.sourceMissing && !this.historyEpoch ||
-      !this.sourceUnavailable && this.windowReady && !this.loading && !this.hasEarlier)));
+  this.ui.events.dataset.firstMessage = String(firstMessageReady(this));
   status.dataset.edge = waiting && !this.loading ? this.historyDirection ?? "" : "";
   const text = status.firstElementChild;
   if (!text) throw new Error("History loading status is missing its label");
@@ -64,7 +86,7 @@ export async function sync(this: TimelineController, session: Session, externalS
       await bootstrap(this, version, signal);
       return;
     }
-    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200${this.scope()}`), { signal });
+    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200${this.scope()}`), readOptions(signal));
     if (!this.active(version) || signal.aborted) return;
     if (!result) throw new Error("Invalid timeline sync response");
     const source = validateBootstrap(result, this.session, this.historyEpoch, this.booted || this.usersBooted);
@@ -109,7 +131,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
     let page = this.cachedHistory(path, sequence);
     if (!page) {
       const started = performance.now();
-      const response = await this.request(path, { signal: this.signal(controller.signal) });
+      const response = await this.request(path, readOptions(this.signal(controller.signal)));
       if (!this.active(version) || revision !== this.historyRevision || sequence !== undefined && intent !== this.reading.revision) return;
       if (sequence === undefined && boundary !== (direction === "older" ? this.window.oldest : this.window.newest)) {
         this.fillCursor = null;
@@ -129,8 +151,8 @@ export async function loadHistory(this: TimelineController, direction: Direction
       if (retained) page = retained;
       else if (page.hasEarlier && page.oldestCursor !== null) {
         const response = await this.request(this.path(
-          `events?before=${page.oldestCursor}&compact=true&visible=true&limit=${HISTORY_PAGE}${this.scope()}`),
-        { signal: this.signal(controller.signal) });
+          `events?before=${page.oldestCursor}&compact=true&visible=true&limit=${pageSize(this)}${this.scope()}`),
+        readOptions(this.signal(controller.signal)));
         if (!this.active(version) || revision !== this.historyRevision || intent !== this.reading.revision) return;
         const before = this.validatePage(response);
         page = { ...page, events: [...before.events, ...page.events], hasEarlier: before.hasEarlier,

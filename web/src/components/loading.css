@@ -1,0 +1,53 @@
+.list-loading {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.list-loading[data-loading-variant="sidebar"] {
+  position: absolute;
+  inset: var(--panel-header-height, 54px) 0 0;
+  z-index: 1;
+}
+.list-loading[data-loading-variant="overlay"] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.list-loading[data-loading-variant="inline"] {
+  position: relative;
+  width: 100%;
+  min-height: 44px;
+  padding: 2px 0;
+}
+.list-loading::before,
+.events[aria-busy="true"] #history-empty::before {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  width: min(320px, 85%);
+  height: 44px;
+  background:
+    linear-gradient(var(--line), var(--line)) left top / 58% 6px no-repeat,
+    linear-gradient(var(--line), var(--line)) left center / 100% 6px no-repeat,
+    linear-gradient(var(--line), var(--line)) left bottom / 78% 6px no-repeat;
+  animation: history-placeholder 1.4s ease-in-out 120ms infinite backwards;
+}
+.list-loading::before {
+  background-color: var(--panel);
+  box-shadow: 0 0 0 12px var(--panel);
+}
+.list-loading[data-loading-variant="inline"]::before {
+  background-color: transparent;
+  box-shadow: none;
+}
+@keyframes history-placeholder {
+  0%, 100% { opacity: .35; }
+  50% { opacity: .7; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .list-loading::before,
+  .events[aria-busy="true"] #history-empty::before {
+    animation: none;
+    opacity: .5;
+  }
+}

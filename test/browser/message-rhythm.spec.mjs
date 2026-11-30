@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 for (const width of [1440, 390]) {
   test(`flat message sections and row spacing remain aligned at ${width}px`, async ({ page, request }, info) => {
@@ -50,15 +51,16 @@ for (const width of [1440, 390]) {
         replyStyle: { radius: getComputedStyle(replies[0]).borderRadius, background: getComputedStyle(replies[0]).backgroundColor },
       };
     });
+    const expectedInset = width <= 820 ? 10 : 16;
     expect(spacing.viewportPadding).toBe("0px");
     expect(spacing.sectionsFill).toBe(true);
-    expect(spacing.textInset).toBe(52);
-    expect(spacing.headerBodyGap).toBe(4);
-    expect(spacing.toolInset).toBe(52);
+    expect(spacing.textInset).toBe(expectedInset);
+    expect(spacing.headerBodyGap).toBe(6);
+    expect(spacing.toolInset).toBe(expectedInset);
     expect(spacing.rowBackground).toBe(spacing.userStyle.background);
     expect(spacing.toolGapBackground).toBe(spacing.replyStyle.background);
     expect(spacing.turnGapBackground).toBe(spacing.userStyle.background);
-    for (const [key, expected] of Object.entries({ userReply: 0, replyTools: 12, toolsReply: 16, visibleAboveTools: 20, visibleBelowTools: 20, continuation: 0, nextTurn: 0 })) {
+    for (const [key, expected] of Object.entries({ userReply: 0, replyTools: 0, toolsReply: 8, visibleAboveTools: 8, visibleBelowTools: 8, continuation: 0, nextTurn: 12 })) {
       expect(Math.abs(spacing[key] - expected)).toBeLessThan(1);
     }
     expect(spacing.userStyle.margin).toBe("0px");
@@ -71,6 +73,7 @@ for (const width of [1440, 390]) {
       return { width: rect.width, height: rect.height, x: content.left - rect.left, y: content.top - rect.top, margin: getComputedStyle(element).margin };
     });
     const before = await geometry();
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: First user request/ }).click();
     await expect(user).toHaveClass(/user-anchor-active/);
     expect(await geometry()).toEqual(before);

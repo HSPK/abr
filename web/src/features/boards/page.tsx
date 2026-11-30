@@ -3,7 +3,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { Tabs } from "@kobalte/core/tabs";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { boardSections, type BoardLane } from "./model.ts";
 import { boardGroupCollapsed, moveBoardCard, toggleBoardGroup, updateBoardCard, type BoardPreferences } from "./preferences.ts";
 import { activeBoardTab, addBoardTab, removeBoardTab, boardTabPreferences } from "./tabs.ts";
@@ -101,7 +101,7 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
     <p class="visually-hidden" aria-live="polite" aria-atomic="true">{announcement()}</p>
     <Show when={preferences().sort === "manual" && !manual()}><p role="status">Manual ordering is available for boards with up to 2,048 sessions. Use name, updated or starred sorting.</p></Show>
     <div ref={canvas} class="board-sections" style={{ "--board-columns": grid().columns }}>
-    <Show when={groups.length} fallback={<p class="empty-copy">{view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."}</p>}>
+    <Show when={groups.length} fallback={<EmptyState message={view.boards.sessions.length ? "No sessions match these filters." : "No sessions registered. Connect a machine and load the abr extension."} />}>
       <For each={groups}>{group =>
         <section class="board-section" aria-label={group.machine ? `${group.machine} / ${group.label}` : group.label} data-project-id={group.id}
           data-collapsed={groupCollapsed(group.id)}
@@ -141,7 +141,7 @@ function BoardContents(props: { actions: () => ApplicationActions; preferences: 
                         dragging = null;
                       }} />
                   }</For>
-                  <Show when={!lane.sessions.length}><p class="empty-copy">No sessions</p></Show>
+                  <Show when={!lane.sessions.length}><EmptyState layout="inline" message="No sessions" /></Show>
                 </div></Show>
               </section>
             }</For>

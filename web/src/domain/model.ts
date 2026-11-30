@@ -1,15 +1,15 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
 import { listedSessions } from "../../../src/sessions/session-visibility.ts";
-import { projectKey } from "../../../src/protocol/favorites.ts";
 import { resolveModelProvider, resolveModelDisplayName, type ModelProvider } from "./model-identity.ts";
 import type {
-  Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput, ProjectGroup, ProjectSession,
+  Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput,
   BridgeEvent, TimelineEntry, TimelineItem, ToolView, ConversationItem, Speaker, AgentRecord,
 } from "./types.ts";
 export type * from "./types.ts";
 export type SessionRecord = Session;
 export { messageText, isUserMessage, resolveModelProvider, resolveModelDisplayName };
 export type { ModelProvider };
+export { compareNames, groupSessionProjects, reorderProjectIds, moveProjectId, reorderSessionIds, moveSessionId } from "./project-groups.ts";
 
 export const SESSION_PAGE_SIZE = 100;
 export const activityLabels = {
@@ -17,7 +17,6 @@ export const activityLabels = {
   waiting_permission: "Approval required", unknown: "Unknown",
 };
 export const sourceLabels = { extension: "Copilot SDK", tmux: "tmux", herdr: "herdr", process: "Process" };
-export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 export function needsAttention(session: Session) {
   return session.connected && (Boolean(session.pendingInteractions) || ["waiting_input", "waiting_permission"].includes(session.activity));
@@ -43,43 +42,6 @@ export function sessionIndicator(session: SessionIndicatorInput) {
   if (session.statusTone === "idle") return { state: "idle", label: session.status };
   if (session.statusTone === "offline") return { state: "offline", label: session.status };
   return { state: "unknown", label: session.status };
-}
-
-export function groupSessionProjects<T extends ProjectSession>(sessions: readonly T[], starred: ReadonlySet<string> = new Set()) {
-  const groups = new Map<string, ProjectGroup<T>>();
-  for (const session of sessions) {
-    const path = session.cwd.replace(/[\\/]+$/, "") || session.cwd;
-    const id = projectKey(session.machineId, session.cwd);
-    if (!groups.has(id)) groups.set(id, {
-      id, path: session.cwd, label: session.projectAlias || path.split(/[\\/]/).filter(Boolean).at(-1) || path || "No project",
-      machine: session.machineName, machineId: session.machineId, sessions: [], fullPath: false,
-    });
-    groups.get(id)!.sessions.push(session);
-  }
-  const names = new Map<string, ProjectGroup<T>[]>();
-  for (const group of groups.values()) {
-    group.sessions.sort((a, b) => Number(Boolean(b.starred)) - Number(Boolean(a.starred)));
-    if (group.sessions[0]?.projectAlias) continue;
-    if (!names.has(group.label)) names.set(group.label, []);
-    names.get(group.label)!.push(group);
-  }
-  for (const matches of names.values()) {
-    if (matches.length < 2) continue;
-    const paths = matches.map(group => group.path.split(/[\\/]/).filter(Boolean));
-    const limit = Math.max(0, Math.min(...paths.map(parts => parts.length)) - 1);
-    let prefix = 0;
-    while (prefix < limit && paths.every(parts => parts[prefix] === paths[0][prefix])) prefix++;
-    matches.forEach((group, index) => {
-      group.label = paths[index].slice(prefix).join("/") || group.label;
-      group.fullPath = group.label.includes("/");
-    });
-  }
-  const sortNames = new Map([...groups.values()].map(group =>
-    [group, group.sessions[0]?.projectAlias || group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project"]));
-  return new Map([...groups].sort(([, left], [, right]) =>
-    Number(starred.has(right.id)) - Number(starred.has(left.id)) ||
-    compareNames(sortNames.get(left)!, sortNames.get(right)!) ||
-    left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId)));
 }
 
 export function summarize(sessions: readonly Session[]) {

@@ -52,7 +52,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     expect(list.x + list.width).toBeLessThanOrEqual(inbox.x + inbox.width);
     const detail = page.getByRole("region", { name: "Notification details", exact: true });
     const resize = page.getByRole("separator", { name: "Resize notification list", exact: true });
-    await expect(page.locator("#notification-detail")).toBeEmpty();
+    await expect(page.locator("#notification-detail")).toHaveText("Select a notification to open its session.");
     if (viewport.width >= 1440) {
       expect(inbox.width).toBe(268);
       await expect(detail).toBeVisible();
@@ -88,6 +88,8 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await expect(completed).toHaveAttribute("data-read", "true");
     await expect(completed).toHaveCSS("opacity", "1");
     await expect(completed.locator(".notification-status")).toHaveText("Read");
+    await expect(completed.locator(".session-indicator")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(completed.locator(".session-indicator")).toHaveCSS("opacity", "1");
     await expect(completed.locator(".notification-title")).toHaveCSS("font-weight", "400");
     const dismiss = completed.getByRole("button", { name: "Dismiss notification for Payments API" });
     await dismiss.focus();
@@ -138,7 +140,7 @@ test("notification list resizing stays centered and preserves drafts and list ac
   await handle.dblclick();
   await expect(handle).toHaveAttribute("aria-valuenow", "268");
   await expectDividerCentered(handle, list, detail);
-  await expect(detail).toBeEmpty();
+  await expect(detail).toHaveText("Select a notification to open its session.");
   await expect(page.locator(`.notification-item[data-session-id="${DOCS}"]`)).toBeVisible();
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });

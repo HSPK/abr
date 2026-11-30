@@ -27,7 +27,7 @@ for (const width of [1440, 390, 320]) {
         expect(rgb[1]).toBeGreaterThan(rgb[2] * 2);
       }
       await yellow(card.locator("..").locator(".favorite-toggle"));
-      await yellow(page.locator('.project-group[data-project="/workspace/docs"] .project-heading .favorite-toggle'));
+      await expect(page.locator(".project-heading .favorite-toggle")).toHaveCount(0);
       await page.screenshot({ path: info.outputPath("yellow-stars.png"), animations: "disabled" });
       await page.locator("#filter-toggle").click();
       const popup = page.getByRole("dialog", { name: "Session filters", exact: true });

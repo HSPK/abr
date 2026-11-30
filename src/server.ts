@@ -60,7 +60,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
   const browserAuth = new WebAuth(options.token, store, loginToken);
   const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
-  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024 });
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024,
+    perMessageDeflate: {
+      threshold: 256,
+      zlibDeflateOptions: { level: 3 },
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true,
+    },
+  });
   const browserSync = new BrowserSync(browserWss, store, browserAuth);
   const historyRead: HistoryRead = injectedHistory?.read ?? (async (session, query) => {
       const socket = daemons.get(session.machineId);

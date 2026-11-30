@@ -59,7 +59,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#model-settings")).toBeInViewport({ ratio: 1 });
       await expect(page.locator("#usage-toggle")).toHaveText("32%");
       const layout = await page.locator("#message-form").evaluate(form => ({
-        height: form.getBoundingClientRect().height,
+        height: form.clientHeight,
         overflow: form.scrollWidth > form.clientWidth,
         controls: [...form.querySelectorAll(".composer-footer > *, .queue-control, #interrupt")].filter(element => element.getClientRects().length).map(element => {
           const rect = element.getBoundingClientRect(), bounds = form.getBoundingClientRect();
@@ -77,8 +77,9 @@ for (const width of [1440, 390, 320]) {
       if (width < 820) await page.locator("#sessions-tab").click();
       const project = page.locator(".project-toggle").first();
       await project.hover();
-      await expect(project).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      const separation = await project.evaluate(element => element.nextElementSibling.querySelector(".session-card").getBoundingClientRect().top - element.getBoundingClientRect().bottom);
+      if (width >= 820) await expect(project).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      else await expect(project).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const separation = await project.evaluate(element => element.closest(".project-group").querySelector(".session-card").getBoundingClientRect().top - element.getBoundingClientRect().bottom);
       expect(separation).toBeGreaterThanOrEqual(3);
       await page.screenshot({ path: info.outputPath("project-hover.png") });
     });
@@ -123,13 +124,13 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Escape");
     await page.screenshot({ path: info.outputPath("conversation-dark.png") });
     await input.fill("First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line");
-    expect((await input.boundingBox()).height).toBeGreaterThan(70);
+    await expect.poll(async () => (await input.boundingBox()).height).toBeGreaterThan(70);
     await input.fill("Refine the conversation layout");
-    expect((await input.boundingBox()).height).toBeLessThan(60);
+    await expect.poll(async () => (await input.boundingBox()).height).toBeLessThan(60);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await input.press("Enter");
     await expect(input).toHaveValue("");
-    expect((await control(request, "commands")).commands).toHaveLength(1);
+    await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   });
 }
 
@@ -139,19 +140,17 @@ for (const width of [1440, 390, 320]) {
     await page.goto("/");
     await expect(page.locator("#auth-screen .brand-mark")).toBeVisible();
     await expect(page.locator("#auth-screen h1")).not.toBeInViewport();
-    await expect(page.locator("#token-help code")).toBeHidden();
-    await page.locator("#token-help summary").click();
-    await expect(page.locator("#token-help code")).toHaveText("abr token server");
+    await expect(page.locator("#token-help")).toHaveCount(0);
     const icon = await page.request.get("/assets/abr.svg");
     expect(icon.ok()).toBe(true);
     expect(icon.headers()["content-type"]).toContain("image/svg+xml");
-    expect(await page.locator("link[rel=icon]").getAttribute("href")).toBe("/assets/abr.svg");
+    await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
     await page.locator("#token").fill(TEST_TOKEN);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.locator("#session-list .session-card")).toHaveCount(5);
+    await expect(page.locator("#session-list .session-card")).toHaveCount(3);
     const heights = await page.locator(".session-card").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
     expect(Math.max(...heights)).toBeLessThanOrEqual(56);
-    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(width === 1440 ? 36 : 44);
     await expect(page.locator(".sidebar-heading, .auth-heading, .machines-heading")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
@@ -174,13 +173,14 @@ test("folding preserves sidebar width, filters, draft, target and reading positi
     const row = [...element.querySelectorAll(".event[data-entry-key]")].find(item => item.getBoundingClientRect().bottom > top + 1);
     return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
   });
-  const toggle = page.getByRole("button", { name: "Hide sessions", exact: true });
-  await toggle.click();
+  const workspaceLeft = await page.locator("#workspace").evaluate(element => element.getBoundingClientRect().left);
+  await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator("#session-panel")).toHaveAttribute("inert", "");
   await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "false");
-  expect(await page.locator("#workspace").evaluate(element => element.getBoundingClientRect().left)).toBe(0);
-  await page.locator("#sessions-tab").press("Enter");
+  expect(await page.locator("#workspace").evaluate(element => element.getBoundingClientRect().left)).toBeLessThan(workspaceLeft);
+  await page.locator("#sessions-tab").hover();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeVisible();
   expect(await page.locator("#session-panel").evaluate(element => element.getBoundingClientRect().width)).toBe(width);
   await expect(page.locator("#message")).toHaveValue("Keep this exact draft.");
@@ -189,7 +189,7 @@ test("folding preserves sidebar width, filters, draft, target and reading positi
   await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", PAYMENTS);
   await expect.poll(() => page.locator(`[data-entry-key="${anchor.key}"]`).evaluate(element =>
     element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top)).toBeCloseTo(anchor.offset, 0);
-  await page.locator("#sessions-tab").click();
+  await page.locator("#session-pin").click();
   await page.locator("#machines-tab").click();
   await page.locator("#sessions-tab").click();
   await expect(page.locator("#session-panel")).toBeHidden();
@@ -201,7 +201,7 @@ test("folding preserves sidebar width, filters, draft, target and reading positi
 
 test("desktop folding and the mobile drawer remain independent and never leave the workspace inert", async ({ page }) => {
   await login(page);
-  await page.locator("#sessions-tab").click();
+  await page.locator("#session-pin").click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert");
   await page.locator("#sessions-tab").click();

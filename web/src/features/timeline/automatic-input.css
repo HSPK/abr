@@ -1,4 +1,4 @@
-.event > .automatic-input { grid-column: 2; }
+.event > .automatic-input { grid-column: 1 / -1; }
 .event.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 6px; background: var(--user-section); }
 .event.compact-notification > .automatic-input { grid-column: 1; }
 .virtual-spaced > .virtual-item:has(> .event.compact-notification) { background: var(--user-section); }

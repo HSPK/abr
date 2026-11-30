@@ -22,6 +22,7 @@ interface Inventory {
   sessions: Session[];
   machines: Machine[];
   teams?: unknown;
+  version?: string;
 }
 
 function origin(server: Server): string {
@@ -172,8 +173,9 @@ test("server restart retains zero-session machines offline without inventing a n
   service = undefined;
   await delay(15);
   service = await startServer({ host: "127.0.0.1", port: 0, token: TOKEN, home });
-  const { teams, ...restored } = await inventory(origin(service.server));
+  const { teams, version, ...restored } = await inventory(origin(service.server));
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
+  assert.match(String(version), /^[a-f0-9]{24}$/);
   assert.deepEqual(restored, {
     sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {}, favorites: { revision: 0, items: [] },
     aliases: [], teamsConnections: [],
@@ -323,8 +325,9 @@ test("machine inventory retains API authentication and redacts credentials in re
   const error = await new Promise<Error>((resolve) => unauthorized.once("error", resolve));
   assert.match(error.message, /401/);
   unauthorized.terminate();
-  const { teams, ...empty } = await inventory(base);
+  const { teams, version, ...empty } = await inventory(base);
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
+  assert.match(String(version), /^[a-f0-9]{24}$/);
   assert.deepEqual(empty, { sessions: [], machines: [], annotations: {}, favorites: { revision: 0, items: [] }, aliases: [], teamsConnections: [] });
 
   await daemon(context, base, machineId, [], `host-${TOKEN}`);

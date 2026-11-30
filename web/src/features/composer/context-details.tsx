@@ -1,5 +1,5 @@
 import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, setView } from "../../app/state.ts";
 import { tokenCount } from "../../app/usage.ts";
@@ -47,7 +47,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
         <Show when={!sessionToolsView.online || slot().error}>
           <p class="field-help" role="status">{!sessionToolsView.online ? "Offline" : "Context composition is unavailable."}</p>
         </Show>
-        <Show when={!data() && slot().loading}><p class="field-help" role="status">Loading…</p></Show>
+        <Show when={!data() && slot().loading}><LoadingPlaceholder variant="inline" label="Loading context composition" /></Show>
         <Show when={data() && !summary()}><p class="field-help">Context composition has not been reported yet.</p></Show>
         <Show when={summary()}>{value => <>
           <section aria-label="Context totals">
@@ -84,7 +84,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
                 </th><td>{tokenCount(row.tokens)}</td><td>{share(row.tokens)}</td>
               </tr>}</For></tbody>
             </table>
-            <Show when={!sources().length}><p class="field-help">{query().trim() ? "No matching sources" : "No source attribution reported."}</p></Show>
+            <Show when={!sources().length}><EmptyState layout="inline" message={query().trim() ? "No matching sources" : "No source attribution reported."} /></Show>
             <p class="field-help">Source entries can overlap; parent totals include their children.</p>
             <Show when={data()!.rows.length < data()!.total}><p class="field-help">{data()!.rows.length} of {data()!.total} sources shown.</p></Show>
           </section>

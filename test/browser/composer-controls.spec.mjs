@@ -63,8 +63,12 @@ for (const width of [1440, 390, 320]) {
       const status = page.getByRole("status", { name: "Session status", exact: true });
       const dot = page.locator(".conversation-status .session-indicator");
       await expect(status).toHaveText("Working");
+      await expect(status).toHaveClass("visually-hidden");
+      await expect(status).toHaveCSS("clip-path", "inset(50%)");
       if (width === 1440) {
-        await expect(status).toBeVisible();
+        expect((await status.boundingBox()).width).toBeLessThanOrEqual(1);
+        await expect(page.locator(".conversation-status")).not.toContainText("|");
+        await expect(page.locator(".conversation-status > :not(.visually-hidden)")).toHaveCount(0);
         await expect(dot).toHaveCount(0);
       } else {
         await expect.soft(dot).toHaveCount(1);

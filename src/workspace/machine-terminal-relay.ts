@@ -10,7 +10,14 @@ interface Client {
   binding?: { daemon: WebSocket; machineId: string; channelId: string };
 }
 export class MachineTerminalRelay {
-  readonly wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  readonly wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024,
+    perMessageDeflate: {
+      threshold: 256,
+      zlibDeflateOptions: { level: 3 },
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true,
+    },
+  });
   private readonly clients = new Map<WebSocket, Client>();
   private readonly channels = new Map<string, WebSocket>();
   constructor(private readonly auth: WebAuth, private readonly owner: (id: string) => WebSocket | undefined,

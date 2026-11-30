@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanText, filterSessions, filterMachines, summarize, primarySessions, SessionInventory, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects } from "../../web/src/domain/model.ts";
+import { cleanText, filterSessions, filterMachines, summarize, primarySessions, SessionInventory, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects, reorderProjectIds, moveProjectId, reorderSessionIds, moveSessionId } from "../../web/src/domain/model.ts";
 import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
@@ -25,15 +25,38 @@ test("starred-only filtering composes with status, machine and tags without incl
   assert.equal(inventory.filter({ starredOnly: false }).length, entries.length);
 });
 
-test("starred projects precede all projects and starred sessions lead only their own section", () => {
+test("custom project order controls project sequence while starred sessions lead only their own section", () => {
   const a = session("a", { cwd: "/alpha" }), z = session("z", { cwd: "/zeta" });
   const star = session("star", { cwd: "/zeta/", starred: true });
   const other = session("other", { cwd: "/zeta", machineId: "other-machine" });
-  const groups = [...groupSessionProjects([a, z, star, other], new Set([JSON.stringify([z.machineId, z.cwd])])).values()];
+  const zetaId = JSON.stringify([z.machineId, z.cwd]), otherId = JSON.stringify([other.machineId, other.cwd]);
+  const alphaId = JSON.stringify([a.machineId, a.cwd]);
+  const groups = [...groupSessionProjects([a, z, star, other], [zetaId, otherId]).values()];
+  assert.deepEqual(groups.map(group => group.id), [zetaId, otherId, alphaId]);
   assert.deepEqual(groups[0].sessions.map(item => item.id), ["star", "z"]);
-  assert.equal(groups[1].sessions[0], a);
-  assert.equal(groups[2].sessions[0], other);
+  assert.equal(groups[1].sessions[0], other);
+  assert.equal(groups[2].sessions[0], a);
   assert.equal(z.starred, undefined);
+  assert.deepEqual(reorderProjectIds(["a", "c", "d"], ["a", "b", "c", "d"], "d", "a", "before"), ["d", "b", "a", "c"]);
+  assert.deepEqual(reorderProjectIds(["a", "c", "d"], [], "a", "d", "after"), ["c", "d", "a"]);
+  assert.deepEqual(moveProjectId(["a", "b", "c"], [], "b", -1), ["b", "a", "c"]);
+  assert.deepEqual(moveProjectId(["a", "b", "c"], [], "b", 1), ["a", "c", "b"]);
+  assert.deepEqual(moveProjectId(["a", "b", "c"], ["a", "b", "c"], "a", -1), ["a", "b", "c"]);
+});
+
+test("custom session order reorders strictly within starred and unstarred sections of a project", () => {
+  const s1 = session("s1", { title: "Alpha Star", starred: true });
+  const s2 = session("s2", { title: "Beta Star", starred: true });
+  const u1 = session("u1", { title: "Alpha Plain" });
+  const u2 = session("u2", { title: "Beta Plain" });
+  const u3 = session("u3", { title: "Gamma Plain" });
+  // Even if sessionOrder places an unstarred session before a starred session, starred always stay on top.
+  const groups = [...groupSessionProjects([s1, s2, u1, u2, u3], [], ["u3", "s2", "u1", "s1", "u2"]).values()];
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].sessions.map(item => item.id), ["s2", "s1", "u3", "u1", "u2"]);
+  assert.deepEqual(reorderSessionIds(["u1", "u2", "u3"], ["s1", "u1", "u2", "u3"], "u3", "u1", "before"), ["s1", "u3", "u1", "u2"]);
+  assert.deepEqual(moveSessionId(["u1", "u2", "u3"], ["s1"], "u2", -1), ["s1", "u2", "u1", "u3"]);
+  assert.deepEqual(moveSessionId(["s1", "s2"], ["s1", "s2"], "s1", 1), ["s2", "s1"]);
 });
 
 test("project groups trim only shared directory segments and retain machine identity and original sessions", () => {

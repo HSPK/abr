@@ -23,6 +23,7 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
   const [activePath, setActivePath] = createSignal("");
   const [document, setDocument] = createSignal<OpenFile>();
   const [opening, setOpening] = createSignal(false);
+  const [openingPath, setOpeningPath] = createSignal("");
   const [error, setError] = createSignal("");
   const [search, setSearch] = createSignal<SearchReply>();
   const [searching, setSearching] = createSignal(false);
@@ -101,7 +102,7 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     batch(() => {
       setBranches(new Map(directory ? [[path, { data: directory, entries: directory.entries, busy: false }]] : []));
       setRoot(path); setExpanded(new Set([path])); setActivePath(path);
-      setDocument(undefined); setSearch(undefined); setError(""); setOpening(false);
+      setDocument(undefined); setSearch(undefined); setError(""); setOpening(false); setOpeningPath("");
     });
     if (!directory) load(path);
   }
@@ -138,8 +139,7 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
   async function open(path: string, line?: number, column?: number) {
     const requestVersion = ++fileVersion;
     fileController?.abort(); fileController = new AbortController();
-    setOpening(true); setError(""); setActivePath(path);
-    if (document()?.path !== path) setDocument(undefined);
+    batch(() => { setOpeningPath(path); setOpening(true); setError(""); setActivePath(path); });
     try {
       const reply = await actions.machineRequest(machineId, line && capabilities().lineWindows
         ? { operation: "file-window", path, line } : { operation: capabilities().assets ? "file-document" : "file", path }, fileController.signal);
@@ -147,8 +147,13 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
       if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window") return;
       setDocument({ ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
         ...(line ? { targetLine: line, column: column ?? 1 } : {}) });
-    } catch (failure) { if (!disposed && requestVersion === fileVersion && !fileController.signal.aborted) setError(machineError(failure)); }
-    finally { if (requestVersion === fileVersion) setOpening(false); }
+    } catch (failure) {
+      if (!disposed && requestVersion === fileVersion && !fileController.signal.aborted) {
+        if (document()?.path !== path) setDocument(undefined);
+        setError(machineError(failure));
+      }
+    }
+    finally { if (requestVersion === fileVersion) batch(() => { setOpening(false); setOpeningPath(""); }); }
   }
   function toggle(row: TreeRow) {
     setActivePath(row.path);
@@ -173,14 +178,17 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     finally { if (requestVersion === searchVersion) { setSearching(false); searchId = undefined; } }
   }
   return {
-    root, branches, rows, expanded, activePath, setActivePath, document, opening, error, search, searching, capabilities, changingRoot,
+    root, branches, rows, expanded, activePath, setActivePath, document, opening, openingPath, error, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, changeRoot, navigateRoot, load, runSearch, cancelSearch,
     setGitLines(path: string, lines: NonNullable<OpenFile["gitLines"]>) {
       const current = document();
       if (current?.path === path) setDocument({ ...current, gitLines: lines });
     },
-    clearFile() { fileVersion++; fileController?.abort(); setDocument(undefined); setError(""); setOpening(false); },
+    clearFile() {
+      fileVersion++; fileController?.abort();
+      batch(() => { setDocument(undefined); setError(""); setOpening(false); setOpeningPath(""); });
+    },
     refresh() {
       rootVersion++; rootController?.abort(); setChangingRoot(false);
       version++;
@@ -200,6 +208,7 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     },
     dispose() {
       disposed = true; version++; fileVersion++; rootVersion++; rootController?.abort(); fileController?.abort(); capabilityController.abort();
+      batch(() => { setOpening(false); setOpeningPath(""); });
       void cancelSearch(); queue.length = 0;
       for (const controller of requests.values()) controller.abort();
       requests.clear(); ids.clear();

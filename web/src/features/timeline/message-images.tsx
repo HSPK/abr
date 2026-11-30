@@ -26,6 +26,12 @@ function MessagePicture(props: { entry: TimelineItem; image: MessageImage; read:
   const [error, setError] = createSignal(false);
   const [retry, setRetry] = createSignal(0);
   createEffect(() => {
+    if (!error()) return;
+    const recover = () => setRetry(value => value + 1);
+    window.addEventListener("online", recover, { once: true });
+    onCleanup(() => window.removeEventListener("online", recover));
+  });
+  createEffect(() => {
     retry();
     const controller = new AbortController();
     onCleanup(() => controller.abort());

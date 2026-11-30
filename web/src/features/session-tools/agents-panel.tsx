@@ -3,7 +3,7 @@ import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view } from "../../app/state.ts";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon } from "../../components/index.ts";
 import {
   AgentDirectory,
   cleanText as safe,
@@ -370,8 +370,8 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                 );
               }}
             </For>
-            <Show when={!filteredAgents().length && !tasksInitialLoading()}>
-              <p class="empty-copy">{emptyMessage()}</p>
+            <Show when={!filteredAgents().length}>
+              <EmptyState loading={tasksInitialLoading()} message={emptyMessage()} />
             </Show>
           </div>
         }

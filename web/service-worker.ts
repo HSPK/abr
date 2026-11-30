@@ -1,6 +1,7 @@
 export {};
 declare const self: ServiceWorkerGlobalScope;
 const worker = self;
+const STATIC_CACHE = "abr-static-v1";
 interface Target { sessionId: string; generation: string }
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
 function target(value: unknown): value is Target {
@@ -10,9 +11,39 @@ function target(value: unknown): value is Target {
 const seen = new Set<string>(), blocked = new Set<string>();
 let queue = Promise.resolve(), pending = 0;
 worker.addEventListener("install", event => event.waitUntil(worker.skipWaiting()));
-worker.addEventListener("activate", event => event.waitUntil(worker.clients.claim()));
+worker.addEventListener("activate", event => event.waitUntil(Promise.all([
+  worker.clients.claim(),
+  typeof caches === "undefined" ? Promise.resolve() : caches.keys().then(names => Promise.all(
+    names.filter(name => name.startsWith("abr-static-") && name !== STATIC_CACHE).map(name => caches.delete(name)),
+  )).catch(() => {}),
+])));
 worker.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
+  if (event.request.method === "GET" && url.origin === worker.location.origin && typeof caches !== "undefined" &&
+      (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || url.pathname === "/favicon.ico" || url.pathname === "/manifest.webmanifest")) {
+    event.respondWith((async () => {
+      const cache = await caches.open(STATIC_CACHE).catch(() => undefined);
+      if (!cache) return fetch(event.request);
+      const cached = await cache.match(event.request).catch(() => undefined);
+      const network = fetch(event.request).then(async response => {
+        if (response.ok && response.status === 200 && response.type === "basic" &&
+            !/no-store|private/i.test(response.headers.get("cache-control") ?? "")) {
+          try {
+            await cache.put(event.request, response.clone());
+            const keys = await cache.keys();
+            await Promise.all(keys.slice(0, Math.max(0, keys.length - 128)).map(key => cache.delete(key)));
+          } catch { /* Cache Storage failures must not hide a successful network response. */ }
+        }
+        return response;
+      });
+      if (cached) {
+        event.waitUntil(network.then(() => {}).catch(() => {}));
+        return cached;
+      }
+      return network;
+    })());
+    return;
+  }
   if (event.request.method !== "GET" || event.request.mode !== "navigate" || url.origin !== worker.location.origin || url.pathname !== "/") return;
   event.respondWith((async () => {
     for (let attempt = 0; attempt < 3; attempt++) {

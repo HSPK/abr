@@ -142,3 +142,34 @@ test("inventory tab dividers stay in the middle of their panel gutters", async (
     }
   }
 });
+
+test("all panel headers share a consistent height across desktop panels", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  await page.locator("#session-tools-toggle").click();
+  await expect(page.locator("#session-tools-panel")).toBeVisible();
+  const sidebarH = (await page.locator("#session-panel .sidebar-toolbar").boundingBox()).height;
+  const conversationH = (await page.locator(".conversation-heading").boundingBox()).height;
+  const toolsH = (await page.locator(".session-tools-heading").boundingBox()).height;
+  expect(Math.abs(conversationH - sidebarH)).toBeLessThan(1);
+  expect(Math.abs(toolsH - sidebarH)).toBeLessThan(1);
+
+  await page.locator("#machines-tab").click();
+  await page.locator(".machine-row").first().click();
+  const machineSidebarH = (await page.locator("#machine-panel .sidebar-toolbar").boundingBox()).height;
+  const machineDetailH = (await page.locator("#machine-detail .machine-detail-heading").boundingBox()).height;
+  expect(Math.abs(machineSidebarH - sidebarH)).toBeLessThan(1);
+  expect(Math.abs(machineDetailH - sidebarH)).toBeLessThan(1);
+
+  await page.locator("#notifications-tab").click();
+  const notifSidebarH = (await page.locator(".notifications-heading").boundingBox()).height;
+  expect(Math.abs(notifSidebarH - sidebarH)).toBeLessThan(1);
+
+  await page.locator("#connections-tab").click();
+  const connSidebarH = (await page.locator("#connection-list-panel .sidebar-toolbar").boundingBox()).height;
+  expect(Math.abs(connSidebarH - sidebarH)).toBeLessThan(1);
+
+  await page.locator("#workspace-menu-toggle").click();
+  const settingsH = (await page.locator(".settings-header").boundingBox()).height;
+  expect(Math.abs(settingsH - sidebarH)).toBeLessThan(1);
+});

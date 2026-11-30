@@ -57,6 +57,106 @@ test("same-file refresh keeps rendered content and display mode during a read an
     await expect(page.locator(".machine-files").getByRole("alert")).toBeVisible();
   } finally { release(); }
 });
+
+test("switching files immediately identifies the target while retaining the previous source", async ({ page }) => {
+  await login(page);
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("File source", { exact: true });
+  await expect(source).toContainText("Preview guide");
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "file-document" || !query.path.endsWith("/README.txt")) return route.continue();
+    await held;
+    return route.continue();
+  });
+  try {
+    await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+    await expect(page.locator(".file-document")).toHaveAttribute("data-loading", "true");
+    await expect(page.locator(".file-document-progress")).toBeVisible();
+    await expect(page.locator(".file-document-name")).toHaveText("Opening README.txt…");
+    await expect(source).toContainText("Preview guide");
+    await expect(page.locator(".file-source-view")).toHaveCSS("opacity", "0.65");
+    release();
+    await expect(page.locator(".file-document-name")).toHaveText("README.txt");
+    await expect(source).toContainText("Machine workspace fixture");
+    await expect(page.locator(".file-document-progress")).toHaveCount(0);
+    await expect(page.locator(".file-document")).toHaveAttribute("data-loading", "false");
+  } finally { release(); }
+});
+
+for (const paths of [["/a/b", "/a", "/"], ["C:\\a\\b", "C:\\a", "C:\\"]]) {
+  test(`Parent folder follows ${paths[0]} to its root and preserves navigation history`, async ({ page }) => {
+    await login(page);
+    await page.route("**/workspace", async route => {
+      const query = route.request().postDataJSON();
+      if (query.operation !== "directory" || !paths.includes(query.path)) return route.continue();
+      await route.fulfill({ json: { operation: "directory", root: query.path, path: query.path, parent: null,
+        revision: "parent-folder-fixture", sort: "name", order: "asc", total: 0, offset: 0, nextOffset: null, entries: [] } });
+    });
+    const folder = page.getByRole("textbox", { name: "Workspace folder", exact: true });
+    const up = page.getByRole("button", { name: "Parent folder", exact: true });
+    await folder.fill(paths[0]); await folder.press("Enter");
+    await expect(folder).toBeEnabled();
+    await up.click();
+    await expect(folder).toHaveValue(paths[1]);
+    await page.getByRole("button", { name: "Back folder", exact: true }).click();
+    await expect(folder).toHaveValue(paths[0]);
+    await page.getByRole("button", { name: "Forward folder", exact: true }).click();
+    await expect(folder).toHaveValue(paths[1]);
+    await up.click();
+    await expect(folder).toHaveValue(paths[2]);
+    await expect(up).toBeDisabled();
+    await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+  });
+}
+
+test("Session Files updates Git decorations without reloading unchanged directory structure", async ({ page }) => {
+  await login(page);
+  const root = "/workspace/services/payments-api", modified = `${root}/existing.ts`, added = `${root}/new.ts`;
+  const entry = (path, status, options = {}) => ({ path, status, staged: false, unstaged: true, untracked: false, conflicted: false, ...options });
+  let entries = [entry(modified, "M")], directoryReads = 0;
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture", entries } });
+    if (query.operation === "directory" && query.path === root) {
+      directoryReads++;
+      return route.fulfill({ json: { operation: "directory", root, path: root, parent: dirname(root),
+        revision: `git-tree-${directoryReads}`, sort: "name", order: "asc", total: entries.length, offset: 0, nextOffset: null,
+        entries: entries.map(({ path }) => ({ name: path.split("/").at(-1), path, kind: "file", size: 10, modified: null })) } });
+    }
+    return route.continue();
+  });
+  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.getByRole("button", { name: "Session tools", exact: true }).click();
+  await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const files = page.getByRole("region", { name: "Session files", exact: true });
+  const refresh = files.getByRole("button", { name: "Refresh files", exact: true });
+  await expect(refresh).toBeEnabled();
+  await files.getByRole("button", { name: "Repository", exact: true }).click();
+  await expect(files.getByRole("treeitem", { name: "existing.ts M", exact: true })).toBeVisible();
+  expect(directoryReads).toBe(1);
+  entries = [entry(modified, "M", { staged: true, unstaged: false })];
+  await refresh.click(); await expect(refresh).toBeEnabled();
+  expect(directoryReads).toBe(1);
+  entries = [entry(modified, "M"), entry(added, "?", { untracked: true })];
+  await refresh.click();
+  await expect(files.getByRole("treeitem", { name: "new.ts U", exact: true })).toBeVisible();
+  expect(directoryReads).toBe(2);
+  entries = [entry(modified, "M"), entry(added, "A", { staged: true, unstaged: false })];
+  await refresh.click(); await expect(refresh).toBeEnabled();
+  await expect(files.getByRole("treeitem", { name: "new.ts A", exact: true }).locator(".file-tree-status")).toHaveAttribute("data-git-status", "A");
+  expect(directoryReads).toBe(2);
+  entries = [entry(modified, "M"), entry(`${root}/renamed.ts`, "R", { staged: true, unstaged: false })];
+  await refresh.click();
+  await expect(files.getByRole("treeitem", { name: "renamed.ts R", exact: true })).toBeVisible();
+  expect(directoryReads).toBe(3);
+});
+
 for (const width of [1440, 390]) test(`Git gutter renders compact million-line changes inside a bounded preview at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
@@ -245,7 +345,7 @@ test("large trees virtualize rows, paginate with the keyboard and defer hidden d
   await page.getByLabel("Show hidden files").uncheck();
   await page.waitForTimeout(100);
   expect(offsets).toEqual([0, 200, 400]);
-  await page.getByRole("tab", { name: "文件浏览", exact: true }).click();
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
   await expect.poll(() => offsets.length).toBe(4);
 });
 
@@ -319,7 +419,7 @@ for (const width of [1440, 390, 320]) test(`folder context root, path entry and 
   await path.press("Enter");
   await expect(page.getByRole("treeitem", { name: "logo.svg", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Forward folder", exact: true })).toBeDisabled();
-  for (const name of ["Back folder", "Forward folder", "Refresh files", "Home folder", "Search files"]) {
+  for (const name of ["Back folder", "Forward folder", "Parent folder", "Refresh files", "Home folder", "Search files"]) {
     await expect(page.getByRole("button", { name, exact: true })).toBeInViewport();
   }
   await page.screenshot({ path: info.outputPath("folder-navigation.png"), fullPage: true, animations: "disabled" });
@@ -405,4 +505,14 @@ for (const width of [1440, 390]) test(`HTML and Markdown previews load local res
   await expect.poll(() => preview.getByRole("img", { name: "Local logo" }).evaluate(img => img.complete && img.naturalWidth === 20)).toBe(true);
   await page.screenshot({ path: info.outputPath("markdown-preview.png"), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("rapid clicks in the file explorer sidebar do not select row text", async ({ page }) => {
+  await login(page);
+  const folder = page.getByRole("treeitem", { name: "src", exact: true });
+  await folder.click({ clickCount: 3 });
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+  const readme = page.getByRole("treeitem", { name: "README.txt", exact: true });
+  await readme.dblclick();
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
 });

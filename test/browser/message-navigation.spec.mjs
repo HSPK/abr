@@ -67,6 +67,54 @@ test("the overview contains only ticks and retains exact keyboard jumps", async 
   await expect(page.locator("#events")).toContainText("Response 0009");
 });
 
+for (const width of [1440, 390]) test(`latest cue restores the live tail and clears unread activity at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request, 300);
+  const latest = page.getByRole("button", { name: "Jump to latest messages", exact: true });
+  await expect(latest).toHaveCount(0);
+  const track = page.getByRole("slider", { name: "Conversation overview", exact: true });
+  await track.press("Home"); await track.press("Enter");
+  await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0000");
+  await expect(latest).toBeVisible();
+  await expect(latest).not.toContainText("New messages");
+  await control(request, "events", { type: "assistant.message", prefix: "New while reading" });
+  await expect(latest).toContainText("New messages");
+  await expect(latest).toHaveCSS("border-top-width", "1px");
+  await expect(latest).toHaveCSS("border-radius", "999px");
+  await expect(latest).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(latest).not.toHaveCSS("box-shadow", "none");
+  await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0000");
+  const [button, conversation, rail] = await Promise.all([latest.boundingBox(),
+    page.locator("#conversation-view").boundingBox(), page.locator("#user-message-rail").boundingBox()]);
+  expect(Math.abs(button.x + button.width / 2 - conversation.x - conversation.width / 2)).toBeLessThan(1);
+  expect(button.x + button.width).toBeLessThan(rail.x);
+  await page.screenshot({ path: info.outputPath("latest-cue.png"), animations: "disabled" });
+  await latest.click();
+  await expect(latest).toHaveCount(0);
+  await expect(page.locator("#events")).toContainText("New while reading");
+  await expect(page.locator("#events")).toBeFocused();
+  await page.locator("#events").evaluate(element => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true }));
+    element.scrollTop -= 200;
+    element.dispatchEvent(new Event("scroll"));
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(latest).toHaveCount(0);
+  await page.locator("#events").evaluate(element => {
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -450, bubbles: true, cancelable: true }));
+    element.scrollTop -= 450;
+    element.dispatchEvent(new Event("scroll"));
+  });
+  await expect(latest).toBeVisible();
+  await expect(latest).not.toContainText("New messages");
+  await page.screenshot({ path: info.outputPath("latest-cue-icon.png"), animations: "disabled" });
+  await control(request, "events", { type: "assistant.message", prefix: "Unread before switch" });
+  await expect(latest).toContainText("New messages");
+  if (width === 390) await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(latest).toHaveCount(0);
+});
+
 for (const width of [1440, 390]) test(`large conversation navigation is bounded, searchable and exact at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const reads = [];

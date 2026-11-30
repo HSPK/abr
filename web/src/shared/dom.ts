@@ -49,6 +49,7 @@ export interface UIElements {
   "more-sessions": HTMLButtonElement;
   "history-source-retry": HTMLButtonElement;
   "history-status-retry": HTMLButtonElement;
+  "network-reconnect": HTMLButtonElement;
   "user-index-close": HTMLButtonElement;
   "model-settings": HTMLButtonElement;
   "usage-toggle": HTMLButtonElement;

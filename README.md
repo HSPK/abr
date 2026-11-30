@@ -104,6 +104,14 @@ abr token server
 abr web --open
 ```
 
+The session list groups sessions under project folders; hover or keyboard-focus a
+project to reveal its collapse/expand chevron. Leading status dots distinguish
+solid-gray idle sessions, hollow-gray offline sessions with muted titles, and
+green working sessions with a subtle pulse (static with reduced motion).
+Trailing stars appear on hover/focus or touch devices and stay visible when
+starred. Conversation headers omit status text while retaining screen-reader
+status announcements and a compact-layout status dot.
+
 ## Multi-Machine & Remote Setup
 
 One `abr server` can connect daemons across any number of machines.

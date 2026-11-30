@@ -139,7 +139,21 @@ test("notification deep links survive sign-in and the PWA shows a public offline
   const manifest = await (await request.get("/manifest.webmanifest")).json();
   expect(manifest.display).toBe("standalone");
   for (const icon of manifest.icons) expect((await request.get(icon.src)).ok()).toBe(true);
-  expect(await page.evaluate(() => caches.keys())).toEqual([]);
+  const cachedUrls = await page.evaluate(async () => {
+    const names = await caches.keys();
+    if (names.length === 0) return { names, urls: [] };
+    const urls = [];
+    for (const name of names) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) urls.push(new URL(req.url).pathname);
+    }
+    return { names, urls };
+  });
+  expect(cachedUrls.names.every((name) => name === "abr-static-v1")).toBe(true);
+  for (const pathname of cachedUrls.urls) {
+    expect(pathname).toMatch(/^(\/assets\/|\/fonts\/|\/favicon\.ico$|\/manifest\.webmanifest$)/);
+  }
+  expect(cachedUrls.urls.some((pathname) => pathname === "/" || pathname === "/sw.js" || pathname.startsWith("/api/"))).toBe(false);
   await context.setOffline(true);
   try {
     expect(await page.evaluate(() => fetch("/api/sessions").then(() => false, () => true))).toBe(true);

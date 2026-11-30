@@ -1,10 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { projectInspection, createInspectionReads } from "../../extensions/copilot/session-inspection.mjs";
 import { detailSnapshot } from "../../extensions/copilot/tool-details.mjs";
 import { inspectionSnapshotSchema, type InspectionResult } from "../../dist/protocol/session-inspection-protocol.js";
+import { enrichNativeTodos } from "../../dist/history/native-todos.js";
 
 function contextAttribution() {
   return { totalTokens: 1000, limit: 10000, promptTokenLimit: 9000, bufferTokens: 1000, compactionThreshold: 7200,
@@ -158,6 +163,55 @@ test("SDK inspection reads coalesce and timed-out work is not duplicated", async
   resolve({ tasks: [] });
   await delay(0);
   reads.close();
+});
+
+test("todo projections preserve natural order and dependencies, and native session.db enrichment merges todo_deps", async () => {
+  const projected = projectInspection("todos", {
+    rows: [
+      { id: "first", title: "Audit", status: "done" },
+      { id: "second", title: "Explore", status: "in_progress", dependsOn: ["first", "second"] },
+    ],
+    deps: [{ todo_id: "second", depends_on: "first" }],
+  });
+  assert.equal(inspectionSnapshotSchema.safeParse(projected).success, true);
+  assert.equal(projected.kind, "todos");
+  if (projected.kind !== "todos") throw new Error("Wrong kind");
+  assert.deepEqual(projected.rows.map(row => row.id), ["first", "second"]);
+  assert.deepEqual(projected.rows[1]?.dependsOn, ["first"]);
+
+  const home = await mkdtemp(join(tmpdir(), "abr-native-todos-"));
+  try {
+    const sessionId = randomUUID();
+    const dir = join(home, "session-state", sessionId);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(join(dir, "session.db"));
+    try {
+      db.exec("CREATE TABLE todos (id TEXT PRIMARY KEY, title TEXT, description TEXT, status TEXT);");
+      db.exec("CREATE TABLE todo_deps (todo_id TEXT, depends_on TEXT);");
+      db.exec("INSERT INTO todos VALUES ('audit', 'Auditing', NULL, 'done'), ('research', 'Researching', NULL, 'done'), ('eval', 'Evaluating', NULL, 'in_progress'), ('update', 'Updating', NULL, 'pending');");
+      db.exec("INSERT INTO todo_deps VALUES ('research', 'audit'), ('eval', 'audit'), ('update', 'research'), ('update', 'eval');");
+    } finally {
+      db.close();
+    }
+    const scrambled = {
+      kind: "todos" as const, total: 4, truncated: false,
+      rows: [
+        { id: "eval", title: "Evaluating", status: "in_progress" },
+        { id: "update", title: "Updating", status: "pending" },
+        { id: "audit", title: "Auditing", status: "done" },
+        { id: "research", title: "Researching", status: "done" },
+      ],
+    };
+    const enriched = await enrichNativeTodos(sessionId, scrambled, home);
+    assert.equal(inspectionSnapshotSchema.safeParse(enriched).success, true);
+    assert.deepEqual(enriched.rows.map(row => row.id), ["audit", "research", "eval", "update"]);
+    assert.deepEqual(enriched.rows[1]?.dependsOn, ["audit"]);
+    assert.deepEqual(enriched.rows[2]?.dependsOn, ["audit"]);
+    assert.deepEqual(enriched.rows[3]?.dependsOn, ["research", "eval"]);
+    assert.deepEqual(await enrichNativeTodos(randomUUID(), scrambled, home), scrambled);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("inspection byte limits preserve the exact boundary and remove a row before marking truncation", () => {

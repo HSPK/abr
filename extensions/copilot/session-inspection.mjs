@@ -101,17 +101,49 @@ export function projectInspection(kind, value, secrets = []) {
     const source = kind === "todos" ? value.rows : kind === "schedules" ? value.entries : value.tasks;
     if (!Array.isArray(source)) throw new Error("Missing SDK entries");
     total = source.length;
-    const candidates = [];
-    const settled = [];
-    for (const item of source) {
-      if (!object(item)) { shortened = true; continue; }
-      const active = kind === "todos" ? item.status !== "done" : kind === "tasks" ? !["completed", "failed", "cancelled"].includes(item.status) : true;
-      const target = active ? candidates : settled;
-      if (target.length < 128) target.push(item);
-      else { if (!active) { target.shift(); target.push(item); } shortened = true; }
+    const topDeps = new Map();
+    if (kind === "todos") {
+      const rawDeps = Array.isArray(value.deps) ? value.deps : Array.isArray(value.dependencies) ? value.dependencies : [];
+      for (const edge of rawDeps) {
+        if (!object(edge)) continue;
+        const todoId = clean(edge.todo_id ?? edge.todoId, 256);
+        const dependsOn = clean(edge.depends_on ?? edge.dependsOn, 256);
+        if (!todoId || !dependsOn || todoId === dependsOn) continue;
+        let list = topDeps.get(todoId);
+        if (!list) { list = []; topDeps.set(todoId, list); }
+        if (list.length < 32 && !list.includes(dependsOn)) list.push(dependsOn);
+      }
     }
-    rows = [...candidates, ...settled].slice(0, 128).flatMap(item => {
-      if (kind === "todos") return [fields(item, { id: 256, title: 256, description: 2048, status: 64, createdAt: 128 })];
+    let selected;
+    if (kind === "todos" && source.length <= 128) {
+      selected = [];
+      for (const item of source) {
+        if (!object(item)) { shortened = true; continue; }
+        selected.push(item);
+      }
+    } else {
+      const candidates = [];
+      const settled = [];
+      for (const item of source) {
+        if (!object(item)) { shortened = true; continue; }
+        const active = kind === "todos" ? item.status !== "done" : kind === "tasks" ? !["completed", "failed", "cancelled"].includes(item.status) : true;
+        const target = active ? candidates : settled;
+        if (target.length < 128) target.push(item);
+        else { if (!active) { target.shift(); target.push(item); } shortened = true; }
+      }
+      selected = [...candidates, ...settled].slice(0, 128);
+    }
+    rows = selected.flatMap(item => {
+      if (kind === "todos") {
+        const row = fields(item, { id: 256, title: 256, description: 2048, status: 64, createdAt: 128 });
+        const raw = Array.isArray(item.dependsOn) ? item.dependsOn : Array.isArray(item.dependencies) ? item.dependencies : Array.isArray(item.deps) ? item.deps : [];
+        const deps = [];
+        for (const entry of [...raw, ...(row.id ? (topDeps.get(row.id) ?? []) : [])]) {
+          const dep = clean(entry, 256);
+          if (dep && dep !== row.id && deps.length < 32 && !deps.includes(dep)) deps.push(dep);
+        }
+        return [deps.length ? { ...row, dependsOn: deps } : row];
+      }
       if (kind === "schedules") {
         if (!Number.isSafeInteger(item.id) || item.id < 0 || typeof item.prompt !== "string" || typeof item.recurring !== "boolean") return [];
         return [{ id: item.id, prompt: clean(item.prompt, 2048), recurring: item.recurring,

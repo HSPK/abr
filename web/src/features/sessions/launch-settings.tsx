@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal, createUniqueId, onCleanup } from "solid-js";
-import { Button } from "../../components/index.ts";
+import { Button, LoadingPlaceholder } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
@@ -21,7 +21,6 @@ export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxT
       <label for={`${id}-session`}>Target session</label>
       <input id={`${id}-session`} value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
         onInput={event => props.change({ ...target(), session: event.currentTarget.value })} />
-      <p class="field-help">Adds a background window. Creates the target session if it does not exist.</p>
     </>}</Show>
   </div>;
 }
@@ -75,7 +74,11 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
     finally { if (token === version) setSaving(false); }
   }
   return <div class="session-launch-settings">
-    <Show when={settings()} fallback={<p class="field-help">{loading() ? "Loading…" : error() || "Machine is offline."}</p>}>
+    <Show when={settings()} fallback={
+      <Show when={loading()} fallback={<p class="field-help">{error() || "Machine is offline."}</p>}>
+        <LoadingPlaceholder variant="inline" label="Loading launch settings" />
+      </Show>
+    }>
       <label for={launcherId}>Default launcher</label>
       <SelectControl id={launcherId} label="Default launcher" value={launcher()} disabled={saving() || !props.online || settings()?.defaultLauncher === undefined}
         options={[{ value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}

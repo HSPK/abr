@@ -1,7 +1,7 @@
 .message-recovery { display: grid; gap: 8px; min-width: 0; }
 .message-recovery p { margin: 0; overflow-wrap: anywhere; }
 .message-recovery textarea { width: 100%; min-height: 64px; max-height: 112px; resize: vertical; }
-.inline-message-editor { grid-column: 2 / -1; display: grid; gap: 8px; min-width: 0; margin: 0; }
+.inline-message-editor { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; margin: 0; }
 .inline-message-editor textarea { width: 100%; min-height: 80px; max-height: 360px; box-sizing: border-box; resize: vertical; padding: 10px 12px; font: inherit; line-height: inherit; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: var(--surface); }
 .inline-message-editor p { margin: 0; overflow-wrap: anywhere; }
 .inline-message-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }

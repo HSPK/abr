@@ -47,6 +47,8 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   await page.screenshot({ path: info.outputPath("todo-panel-desktop.png"), animations: "disabled" });
   await open(page, "Tasks");
   await expect(page.locator("#session-tools-panel")).toContainText("Build frontend");
+  await expect(page.locator("#session-tools-panel .session-tool-row .todo-status-icon")).toHaveCount(2);
+  await expect(page.locator("#session-tools-panel .session-tool-row .session-tool-dot")).toHaveCount(0);
   await open(page, "Agents");
   await expect(page.locator("#session-tools-panel")).toContainText("Reviewer payments");
   await expect(page.locator("#session-tools-panel")).not.toContainText("Build frontend");
@@ -126,17 +128,33 @@ test("session tools cancel active resizing on close and single-panel transitions
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
-for (const width of [1440, 390, 320]) test(`panel header search and colored progress stay compact at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390, 320]) test(`panel header search and TODO dependency graph stay compact at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
-  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "todos", total: 4, truncated: true, rows: [
-    { id: "one", title: "Complete work", status: "done" }, { id: "two", title: "Active work", status: "in_progress" },
-    { id: "three", title: "Blocked work", status: "blocked" }, { id: "four", title: "Next work", status: "pending" },
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "todos", total: 6, truncated: true, rows: [
+    { id: "audit", title: "Auditing advanced topic feasibility", status: "done", description: "Check all constraints first." },
+    { id: "research", title: "Researching new theme precedents", status: "done", dependsOn: ["audit"] },
+    { id: "eval", title: "Evaluating feasible complex themes", status: "done", dependsOn: ["audit"] },
+    { id: "update", title: "Updating the persistent idea library", status: "in_progress", dependsOn: ["research", "eval"] },
+    { id: "blocked", title: "Blocked work", status: "blocked" },
+    { id: "next", title: "Next work", status: "pending", dependsOn: ["blocked"] },
   ] } });
   await open(page, "TODO");
   const panel = page.locator("#session-tools-panel"), header = panel.locator("header");
-  await expect(panel.locator(".session-tool-row")).toHaveCount(4);
+  await expect(panel.locator(".session-tool-row")).toHaveCount(6);
+  await expect(panel.locator(".todo-parallel-card")).toHaveCount(1);
+  await expect(panel.locator(".todo-parallel-card .session-tool-row")).toHaveCount(2);
+  await expect(panel.locator(".todo-branch-elbow")).toHaveCount(1);
   await expect(panel).not.toContainText("shortened");
+  if (width === 1440) {
+    const [toolsHeader, convHeader, sidebarHeader] = await Promise.all([
+      header.boundingBox(),
+      page.locator(".conversation-heading").boundingBox(),
+      page.locator("#session-panel .sidebar-toolbar").boundingBox(),
+    ]);
+    expect(Math.abs(toolsHeader.height - convHeader.height)).toBeLessThan(1);
+    expect(Math.abs(toolsHeader.height - sidebarHeader.height)).toBeLessThan(1);
+  }
   expect(await header.locator(".session-panel-choice > span").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(panel.locator("#session-tools-search")).toHaveCount(0);
   for (const name of ["Search session tools", "Refresh session tools", ...(width === 1440 ? ["Close session tools"] : [])]) {
@@ -144,22 +162,23 @@ for (const width of [1440, 390, 320]) test(`panel header search and colored prog
     await expect(header.getByRole("button", { name, exact: true })).toBeInViewport();
   }
   await expect(panel.locator(".session-tool-label > span")).toHaveCount(0);
-  const colors = await panel.locator(".session-tool-dot").evaluateAll(dots => dots.map(dot => getComputedStyle(dot).backgroundColor));
-  expect(new Set(colors).size).toBe(4);
-  const green = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--connected").trim());
-  await expect(panel.locator('[data-progress="completed"] .session-tool-dot')).toHaveCSS("background-color",
-    await page.evaluate(value => { const element = document.createElement("span"); element.style.color = value; document.body.append(element);
-      const color = getComputedStyle(element).color; element.remove(); return color; }, green));
+  await expect(panel.locator('.todo-status-icon[data-progress="completed"]')).toHaveCount(3);
+  await expect(panel.locator('.todo-status-icon[data-progress="running"]')).toHaveCount(1);
+  await expect(panel.locator('.todo-status-icon[data-progress="failed"]')).toHaveCount(1);
+  await expect(panel.locator('.todo-status-icon[data-progress="pending"]')).toHaveCount(1);
+  await panel.locator('.todo-item-expandable summary').first().click();
+  await expect(panel.locator('.todo-item-description').first()).toContainText("Check all constraints first.");
+  await panel.locator('.todo-item-expandable summary').first().click();
   await page.screenshot({ path: info.outputPath("compact-todo-panel.png"), animations: "disabled" });
   await header.getByRole("button", { name: "Search session tools", exact: true }).click();
   const search = panel.getByRole("searchbox", { name: "Search TODO", exact: true });
   await expect(search).toBeFocused();
-  await search.fill("Active");
+  await search.fill("Updating");
   await expect(panel.locator(".session-tool-row")).toHaveCount(1);
   await page.screenshot({ path: info.outputPath("panel-search.png"), animations: "disabled" });
   await search.press("Escape");
   await expect(panel).toBeVisible();
-  await expect(panel.locator(".session-tool-row")).toHaveCount(4);
+  await expect(panel.locator(".session-tool-row")).toHaveCount(6);
   await expect(header.getByRole("button", { name: "Search session tools", exact: true })).toBeFocused();
   await expect(search).toHaveCount(0);
   await open(page, "Scheduled tasks");
@@ -335,4 +354,123 @@ test("unsupported environment capabilities are unavailable rather than an empty 
   await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "MCP", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
+});
+
+test("task panel tabs and files views reuse the shared machine-list loading animation", async ({ page, request }) => {
+  await login(page, request);
+  const panel = page.locator("#session-tools-panel");
+  let releaseInspect = () => {};
+  let inspectHeld = null;
+  await page.route("**/inspect?**", async route => {
+    const response = await route.fetch();
+    if (inspectHeld) await inspectHeld;
+    await route.fulfill({ response });
+  });
+
+  const holdInspect = () => {
+    inspectHeld = new Promise(resolve => { releaseInspect = () => { inspectHeld = null; resolve(); }; });
+  };
+  const expectSharedSkeleton = async (locator, expectSidebarCenter = true) => {
+    await expect(locator).toBeVisible();
+    await expect(locator).toHaveText("");
+    const geometry = await locator.evaluate((element, sidebar) => {
+      const shape = getComputedStyle(element, "::before");
+      const base = { animation: shape.animationName, height: shape.height, pointerEvents: getComputedStyle(element).pointerEvents };
+      if (!sidebar) return base;
+      const parent = element.closest(".inventory-sidebar").getBoundingClientRect();
+      const bounds = element.getBoundingClientRect();
+      return { ...base, x: bounds.x + bounds.width / 2 - parent.x - parent.width / 2,
+        y: bounds.y + bounds.height / 2 - parent.y - (parent.height + 54) / 2 };
+    }, expectSidebarCenter);
+    expect(geometry).toMatchObject({ animation: "history-placeholder", height: "44px", pointerEvents: "none" });
+    if (expectSidebarCenter) {
+      expect(Math.abs(geometry.x)).toBeLessThan(2);
+      expect(Math.abs(geometry.y)).toBeLessThan(2);
+    }
+  };
+
+  try {
+    for (const tab of ["TODO", "Scheduled tasks", "Tasks", "MCP", "LSP", "Skills"]) {
+      holdInspect();
+      await open(page, tab);
+      await expect(panel).toHaveAttribute("aria-busy", "true");
+      const loading = panel.locator(".list-loading[role='status']");
+      await expectSharedSkeleton(loading, true);
+      releaseInspect();
+      await expect(panel).toHaveAttribute("aria-busy", "false");
+      await expect(loading).toHaveCount(0);
+    }
+
+    await open(page, "Agents");
+    holdInspect();
+    await panel.getByRole("button", { name: "Refresh session tools", exact: true }).click();
+    await expect(panel).toHaveAttribute("aria-busy", "true");
+    await expectSharedSkeleton(panel.locator(".list-loading[role='status']"), true);
+    releaseInspect();
+    await expect(panel).toHaveAttribute("aria-busy", "false");
+    await expect(panel.locator(".list-loading[role='status']")).toHaveCount(0);
+  } finally {
+    releaseInspect();
+  }
+
+  let releaseWorkspace = () => {};
+  let holdOp = "";
+  let workspaceHeld = null;
+  await page.route("**/workspace", async route => {
+    const body = route.request().postDataJSON();
+    const response = await route.fetch();
+    if (body?.operation === holdOp && workspaceHeld) await workspaceHeld;
+    await route.fulfill({ response });
+  });
+  const holdWorkspace = op => {
+    holdOp = op;
+    workspaceHeld = new Promise(resolve => { releaseWorkspace = () => { holdOp = ""; workspaceHeld = null; resolve(); }; });
+  };
+
+  try {
+    holdWorkspace("git-status");
+    await open(page, "Files");
+    const changesLoading = panel.locator(".session-files-list .list-loading[role='status']");
+    await expectSharedSkeleton(changesLoading, false);
+    releaseWorkspace();
+    await expect(changesLoading).toHaveCount(0);
+
+    await panel.getByRole("button", { name: "Repository", exact: true }).click();
+    holdWorkspace("directory");
+    await panel.getByRole("button", { name: "Session working folder", exact: true }).click();
+    const treeLoading = panel.locator(".file-tree-host .list-loading[role='status']");
+    await expectSharedSkeleton(treeLoading, false);
+    releaseWorkspace();
+    await expect(treeLoading).toHaveCount(0);
+  } finally {
+    releaseWorkspace();
+  }
+});
+
+test("empty list panels share the centered EmptyState layout", async ({ page, request }) => {
+  await login(page, request);
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "mcp", total: 0, truncated: false, rows: [] } });
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "todos", total: 0, truncated: false, rows: [] } });
+  const panel = page.locator("#session-tools-panel");
+  const expectCentered = async (container, text) => {
+    const empty = container.locator(".empty-state");
+    await expect(empty).toBeVisible();
+    await expect(empty).toHaveText(text);
+    const offset = await empty.evaluate((element, hostSelector) => {
+      const host = element.closest(hostSelector);
+      const hostRect = host.getBoundingClientRect();
+      const label = (element.querySelector(".empty-state-message") ?? element).getBoundingClientRect();
+      return {
+        x: Math.abs((label.left + label.right) / 2 - (hostRect.left + host.clientWidth / 2)),
+        y: Math.abs((label.top + label.bottom) / 2 - (hostRect.top + host.clientHeight / 2)),
+      };
+    }, ".session-tools-list");
+    expect(offset.x).toBeLessThan(3);
+    expect(offset.y).toBeLessThan(3);
+  };
+
+  await open(page, "MCP");
+  await expectCentered(panel, "No mcp reported");
+  await open(page, "TODO");
+  await expectCentered(panel, "No todo reported");
 });

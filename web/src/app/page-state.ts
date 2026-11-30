@@ -69,6 +69,8 @@ export class PageState {
     setView("boards", "workspace", reconcile(this.saved?.boardWorkspace ?? defaultBoardWorkspace(this.saved?.boardPreferences)));
     this.options.state.readResponses = new Map(this.progress?.readResponses ?? this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.progress?.manualUnread ?? this.saved?.manualUnread ?? []);
+    setView("projectOrder", [...(this.progress?.projectOrder ?? this.saved?.projectOrder ?? [])]);
+    setView("sessionOrder", [...(this.progress?.sessionOrder ?? this.saved?.sessionOrder ?? [])]);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
     restoreSessionFileStates(this.saved?.sessionFileStates ?? []);
     this.options.state.completionNotices = this.saved?.completionNotices ?? [];
@@ -148,7 +150,8 @@ export class PageState {
     this.scroll = { sidebarScroll: snapshot.sidebarScroll, machineScroll: snapshot.machineScroll };
     this.storage.write(snapshot);
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
-      reading: snapshot.reading, readResponses: snapshot.readResponses, manualUnread: snapshot.manualUnread };
+      reading: snapshot.reading, readResponses: snapshot.readResponses, manualUnread: snapshot.manualUnread,
+      projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder };
     this.progressStorage.write(mergeReadingState(this.progress, this.progressStorage.read(this.scope), progress));
     this.progress = progress;
   }
@@ -160,7 +163,7 @@ export class PageState {
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     this.options.state.readResponses.clear();
     this.options.state.manualUnread.clear();
-    if (!preserve) { this.storage.clear(); this.progressStorage.clear(); }
+    if (!preserve) { setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
   }
   private capture(scope: string): SavedPageState {
     const { state, ui, input, layout, timeline } = this.options;
@@ -204,7 +207,7 @@ export class PageState {
       boardWorkspace: view.boards.workspace,
       machinePinned: view.machinePinned,
       machinePanelWidth: view.machinePanelWidth,
-      filtersOpen: layout.filtersOpen, collapsedProjects: [...view.collapsedProjects],
+      filtersOpen: layout.filtersOpen, collapsedProjects: [...view.collapsedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
       query: ui["session-search"].value, machine: state.machineFilter, tag: state.tagFilter, status: state.status,

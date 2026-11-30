@@ -27,7 +27,7 @@ export interface SessionIndicatorInput {
   statusTone: string;
   status: string;
 }
-export interface ProjectSession { cwd: string; machineId: string; machineName?: string; projectAlias?: string; starred?: boolean }
+export interface ProjectSession { id?: string; cwd: string; machineId: string; machineName?: string; projectAlias?: string; starred?: boolean }
 export interface ProjectGroup<T extends ProjectSession> {
   id: string;
   path: string;

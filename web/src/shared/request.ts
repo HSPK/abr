@@ -1,4 +1,5 @@
 import { isRecord as object } from "./guards.ts";
+import { isNetworkConstrained, reportRequestSuccess, reportRequestTimeout } from "./network-profile.ts";
 
 export interface RequestOptions {
   method?: string;
@@ -9,6 +10,8 @@ export interface RequestOptions {
   allowMissing?: boolean;
   json?: boolean;
   timeoutMs?: number;
+  /** Additional attempts for transient GET failures only; mutations are never replayed. */
+  retry?: number;
   headers?: Record<string, string>;
 }
 export interface Request {
@@ -43,15 +46,54 @@ export function failureMessage(error: unknown) {
   }
 
 export function createRequest(state: RequestContext): Request {
-  const REQUEST_TIMEOUT_MS = 12000;
   function request<T = unknown>(path: string, options?: RequestOptions): Promise<T>;
-  async function request(path: string, { method = "GET", body, signal, authorized = true, loginToken, allowMissing = false, json = true, timeoutMs = REQUEST_TIMEOUT_MS, headers: extraHeaders }: RequestOptions = {}): Promise<unknown> {
+  async function request(path: string, options: RequestOptions = {}): Promise<unknown> {
     const epoch = state.epoch;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const current = () => {
+      if (controller.signal.aborted || epoch !== state.epoch) throw new RequestFailure("cancelled");
+    };
+    if (options.signal?.aborted) throw new RequestFailure("cancelled");
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    state.controllers.add(controller);
+    const retries = (options.method ?? "GET").toUpperCase() === "GET"
+      ? Math.min(3, Math.max(0, Math.floor(options.retry ?? 0))) : 0;
+    try {
+      for (let attempt = 0; ; attempt++) {
+        current();
+        try {
+          return await once(path, { ...options, signal: controller.signal }, epoch);
+        } catch (error) {
+          current();
+          const transient = error instanceof RequestFailure && (error.kind === "network" ||
+            (error.kind === "http" && [502, 503, 504].includes(error.status) && error.code !== "storage_unavailable"));
+          if (!transient || !(attempt < retries)) throw error;
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => {
+              clearTimeout(timer);
+              controller.signal.removeEventListener("abort", abort);
+              reject(new RequestFailure("cancelled"));
+            };
+            const timer = setTimeout(() => {
+              controller.signal.removeEventListener("abort", abort);
+              resolve();
+            }, Math.round(250 * 2 ** attempt * (0.75 + Math.random() * 0.5)));
+            controller.signal.addEventListener("abort", abort, { once: true });
+            if (controller.signal.aborted) abort();
+          });
+        }
+      }
+    } finally {
+      options.signal?.removeEventListener("abort", cancel);
+      state.controllers.delete(controller);
+    }
+  }
+  async function once(path: string, { method = "GET", body, signal, authorized = true, loginToken, allowMissing = false, json = true, timeoutMs = isNetworkConstrained() ? 25000 : 15000, headers: extraHeaders }: RequestOptions, epoch: number): Promise<unknown> {
     const controller = new AbortController();
     const cancel = () => controller.abort();
     if (signal?.aborted) throw new RequestFailure("cancelled");
     signal?.addEventListener("abort", cancel, { once: true });
-    state.controllers.add(controller);
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     const aborted = () => {
@@ -77,7 +119,8 @@ export function createRequest(state: RequestContext): Request {
         if (error instanceof TypeError) throw new RequestFailure("network");
         throw error;
       }
-      if (epoch !== state.epoch) throw new RequestFailure("cancelled");
+      if (epoch !== state.epoch || signal?.aborted) throw new RequestFailure("cancelled");
+      if (controller.signal.aborted) throw aborted();
       if (response.status === 401) throw new RequestFailure("auth", response.status);
       if (allowMissing && response.status === 404) return null;
       if (!response.ok) {
@@ -96,20 +139,24 @@ export function createRequest(state: RequestContext): Request {
         }
         throw failure;
       }
+      reportRequestSuccess();
       if (!json) return null;
       try {
         const result: unknown = await response.json();
-        if (epoch !== state.epoch) throw new RequestFailure("cancelled");
+        if (epoch !== state.epoch || signal?.aborted) throw new RequestFailure("cancelled");
+        if (controller.signal.aborted) throw aborted();
         return result;
       } catch (error) {
         if (controller.signal.aborted) throw aborted();
         if (error instanceof SyntaxError) throw new RequestFailure("protocol");
         throw error;
       }
+    } catch (error) {
+      if (error instanceof RequestFailure && error.code === "request_timeout") reportRequestTimeout();
+      throw error;
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", cancel);
-      state.controllers.delete(controller);
     }
   }
   return request;

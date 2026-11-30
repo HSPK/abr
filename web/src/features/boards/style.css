@@ -1,16 +1,16 @@
 #boards-page.boards-page { width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .board-contents { min-width: 0; padding: 0 6px 16px; }
 .board-sections { display: grid; grid-template-columns: repeat(var(--board-columns), minmax(0, 1fr)); gap: 24px var(--board-gap); align-items: start; }
-.board-sections > .empty-copy { grid-column: 1 / -1; padding-block: 24px; }
+.board-sections > .empty-state { grid-column: 1 / -1; min-height: 220px; }
 .board-workspace, .board-tab-content { min-width: 0; }
-.boards-heading { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 16px; padding-inline: 6px; background: var(--canvas); }
+.boards-heading { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; height: var(--panel-header-height, 54px); min-height: var(--panel-header-height, 54px); margin-bottom: 12px; padding-inline: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); }
 .board-search { position: relative; display: flex; align-items: center; flex: 0 1 180px; min-width: 88px; }
 .board-search > .ui-icon { position: absolute; left: 8px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
-.board-search input { width: 100%; min-width: 0; height: 30px; min-height: 30px; font-size: 12px; padding: 5px 8px 5px 28px; border: 1px solid transparent; border-radius: 8px; background: var(--panel); }
+.board-search input { width: 100%; min-width: 0; height: 30px; min-height: 30px; font-size: 12px; padding: 5px 8px 5px 28px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); }
 .board-search input:is(:hover, :focus-visible) { border-color: var(--line); }
 .board-tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 2px; min-width: 48px; overflow-x: auto; scrollbar-width: none; }
 .board-tabs::-webkit-scrollbar { display: none; }
-.board-tab { flex: 0 0 auto; max-width: 180px; height: 32px; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.board-tab { flex: 0 0 auto; max-width: 180px; height: 32px; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .board-tab[aria-selected="true"] { color: var(--text); box-shadow: inset 0 -2px var(--text); }
 .board-tab-field { display: grid; min-width: 0; gap: 4px; }
 .board-tab-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -44,7 +44,7 @@
 .board-section-heading h2 { margin: 0; font-size: 12px; font-weight: 500; min-width: 0; }
 .board-project-machine { margin-left: auto; min-width: 0; max-width: 40%; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.board-group-toggle { display: flex; align-items: center; gap: 7px; min-width: 0; border: 0; padding: 4px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.board-group-toggle { display: flex; align-items: center; gap: 7px; min-width: 0; border: 0; padding: 4px 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .board-group-toggle > span { overflow-wrap: anywhere; min-width: 0; }
 .board-group-toggle > .ui-icon { flex-shrink: 0; width: 12px; height: 12px; color: var(--muted); transition: transform var(--motion-fast) var(--ease-out); }
 .board-group-toggle[aria-expanded="false"] > .ui-icon { transform: rotate(-90deg); }
@@ -79,7 +79,7 @@
 .board-panel .pane-resize:hover::after, .board-panel .pane-resize:focus-visible::after { background: var(--muted); }
 @media (hover: none) { .board-panel .board-options-trigger, .board-panel .board-drag-handle { opacity: 1; } }
 @media (max-width: 600px) {
-  .boards-heading { gap: 6px; margin-bottom: 10px; }
+  .boards-heading { gap: 6px; }
   .board-search { flex-basis: 110px; }
   .board-search input { font-size: 12px; }
   .board-tab { max-width: 112px; padding-inline: 7px; }

@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
-import { Button, Icon, Notice } from "../../components/index.ts";
+import { Button, EmptyState, Icon, LoadingPlaceholder, Notice } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -110,16 +110,23 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             disabled={!catalog.supported || !catalog.online || catalog.loading} aria-busy={catalog.loading}
             onClick={() => props.actions().sessionTools.refresh("models")}><Icon name="refresh" /></Button>
         </div>
-        <Show when={catalog.rows.length} fallback={<p class="field-help model-catalog-empty" role="status">
-          {catalog.loading ? "Loading models…" : catalog.error || (!catalog.supported
-            ? "Update abr and reload this session's extension to fetch models."
-            : !catalog.online ? "Reconnect this session to load models." : "No models returned. Refresh to try again.")}
-        </p>}>
-          <div ref={options} id={modelsId} class="model-options" role="group" aria-label="Available models">
-            <For each={matches()}>{model => <Button class="button model-option"
-              aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
-              onClick={() => chooseModel(model.id)}>{model.name}</Button>}</For>
-            <Show when={!matches().length}><p class="field-help model-catalog-empty" role="status">No matching models.</p></Show>
+        <Show when={catalog.rows.length} fallback={
+          <Show when={catalog.loading} fallback={<p class="field-help model-catalog-empty" role="status">
+            {catalog.error || (!catalog.supported
+              ? "Update abr and reload this session's extension to fetch models."
+              : !catalog.online ? "Reconnect this session to load models." : "No models returned. Refresh to try again.")}
+          </p>}>
+            <LoadingPlaceholder variant="inline" text="Loading models…" />
+          </Show>
+        }>
+          <div class="model-options-host">
+            <div ref={options} id={modelsId} class="model-options" role="group" aria-label="Available models">
+              <For each={matches()}>{model => <Button class="button model-option"
+                aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
+                onClick={() => chooseModel(model.id)}>{model.name}</Button>}</For>
+              <Show when={!matches().length}><EmptyState layout="inline" class="model-catalog-empty" role="status" message="No matching models." /></Show>
+            </div>
+            <Show when={catalog.loading}><LoadingPlaceholder variant="overlay" label="Refreshing models" /></Show>
           </div>
         </Show>
         <Show when={catalog.rows.length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>

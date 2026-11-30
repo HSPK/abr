@@ -3,13 +3,11 @@
 .panel-feedback { flex: 0 0 auto; max-height: 64px; overflow: auto; padding: 6px 12px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .panel-history { display: flex; position: relative; flex: 1 1 0; min-width: 0; min-height: min(100px, 40%); }
 .panel-native-empty { display: none; }
-.panel-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px 32px; text-align: center; color: var(--muted); font-size: 12px; overflow: auto; }
-.panel-empty > div { max-width: 360px; min-width: 0; overflow-wrap: anywhere; }
-.panel-empty-title { display: flex; align-items: center; justify-content: center; gap: 8px; }
-.panel-empty p { margin: 6px 0 0; font-size: 11px; line-height: 1.5; }
-.panel-empty .button { margin-top: 8px; }
+.panel-empty { padding: 16px 32px; }
+.panel-empty .empty-state-message { font-size: 11px; }
+.panel-first-message .empty-state-message { font-size: 12px; }
 .panel-history-notice { position: absolute; left: 8px; top: 4px; max-width: calc(100% - 52px); z-index: 1; padding: 3px 6px; border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.panel-history .events { --message-edge: 12px; --message-inset-start: 36px; --message-inset-end: 12px; --message-avatar-size: 16px; font-size: 12px; background: var(--panel); }
+.panel-history .events { --message-edge: 12px; --message-inset-start: 12px; --message-inset-end: 12px; --message-avatar-size: 16px; font-size: 12px; background: var(--panel); }
 .panel-history :is(.events, pre, table, .panel-empty) { scrollbar-width: thin; scrollbar-color: var(--panel-scrollbar-thumb) transparent; }
 @supports selector(::-webkit-scrollbar) {
   .panel-history :is(.events, pre, table, .panel-empty) { scrollbar-width: auto; scrollbar-color: auto; }
@@ -27,6 +25,8 @@
 .panel-history .markdown, .panel-history .event-content { line-height: 1.55; }
 .panel-history .copilot-avatar-icon { width: 16px; height: 16px; }
 .panel-history svg.copilot-avatar-icon.model-brand-icon { width: 15px; height: 15px; }
+.panel-history .user-avatar .avatar-initial, .panel-history .user-avatar img { width: 15px; height: 15px; }
+.panel-history .user-avatar .avatar-initial { font-size: 9px; }
 .panel-history .event time, .panel-history .speaker-row time, .panel-history .local-message-status, .panel-history .local-message-error, .panel-history .sender-line > .message-load-note { font-size: 10px; }
 .panel-history .local-message-error { align-self: center; }
 .panel-history .markdown :is(h1, h2, h3, h4, h5, h6) { margin-top: 10px; font-size: 1em; }

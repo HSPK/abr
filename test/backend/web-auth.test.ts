@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import WebSocket from "ws";
 import type { HistoryFixtureService as RunningService } from "./history-fixture.js";
@@ -279,6 +279,82 @@ test("text UI assets negotiate compression without changing source bytes or secu
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-encoding"), null);
   await image.arrayBuffer();
+});
+
+test("Brotli and gzip preserve static assets and inventory while respecting encoding quality", async context => {
+  const token = "5".repeat(64), { service, base } = await startIsolated(context, token);
+  for (let index = 0; index < 8; index++) addFixtureSession(service, token);
+  for (const path of ["/assets/app.js", "/assets/abr.svg", "/api/sessions"]) {
+    const initial = await fetch(`${base}${path}`, { headers: { ...authHeaders(token), "accept-encoding": "identity" } });
+    const expected = Buffer.from(await initial.arrayBuffer());
+    for (const encoding of ["br", "gzip", "br", "gzip"]) {
+      const response = await fetch(`${base}${path}`, { headers: { ...authHeaders(token), "accept-encoding": encoding } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-encoding"), encoding, path);
+      assert.equal(response.headers.get("vary"), "Accept-Encoding");
+      assert.equal(response.headers.get("cache-control"), path === "/api/sessions" ? "no-store" : "public, no-cache");
+      assert.equal(response.headers.get("etag"), initial.headers.get("etag"));
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);
+    }
+  }
+  for (const [accepted, encoding] of [
+    ["br, gzip", "br"], ["gzip;q=0.8, br;q=0.8", "br"], ["br;q=0.2, gzip;q=0.8", "gzip"],
+    ["gzip;q=0.2, br;q=0.8", "br"], ["br;q=0, gzip", "gzip"], ["gzip;q=0, br", "br"],
+    ["*;q=0.5", "br"], ["br;q=0, *;q=0.5", "gzip"], ["BR; Q=0.8, gzip;q=0.2", "br"],
+    ["br;q=0, gzip;q=0", null], ["deflate", null], ["*;q=0", null], ["", null],
+    ["br;q=invalid, gzip;q=0", null], ["br;q=1.1", null], ["br;q=0.5, identity;q=1", null],
+  ] as const) {
+    const response = await fetch(`${base}/api/sessions`, { headers: { ...authHeaders(token), "accept-encoding": accepted } });
+    assert.equal(response.headers.get("content-encoding"), encoding, accepted);
+    assert.equal((await response.json() as { sessions: unknown[] }).sessions.length, 8);
+  }
+  for (const path of ["/assets/abr-app-192.png", "/fonts/plex-sans-400.woff2", "/assets/KaTeX_Main-Regular.woff",
+    "/assets/KaTeX_Main-Regular.ttf", "/favicon.ico"]) {
+    const image = await fetch(`${base}${path}`, { headers: { "accept-encoding": "br, gzip" } });
+    assert.equal(image.status, 200, path);
+    assert.equal(image.headers.get("content-encoding"), null, path);
+    await image.arrayBuffer();
+  }
+});
+
+test("session inventory versions hash redacted payloads and skip unchanged authenticated responses", async context => {
+  const token = "4".repeat(64), { service, base } = await startIsolated(context, token);
+  const sessionId = addFixtureSession(service, token), cookie = await login(base, token);
+  const headers = { cookie: cookieHeader(cookie.value), "accept-encoding": "br" };
+  const initial = await fetch(`${base}/api/sessions`, { headers });
+  assert.equal(initial.status, 200);
+  assert.equal(initial.headers.get("cache-control"), "no-store");
+  assert.equal(initial.headers.get("etag"), null);
+  const full = await initial.json() as { version: string; sessions: { id: string }[] } & Record<string, unknown>;
+  const { version, ...payload } = full;
+  assert.match(version, /^[a-f0-9]{24}$/);
+  assert.equal(version, createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 24));
+  assert.ok(full.sessions.some(session => session.id === sessionId));
+  assert.ok(!JSON.stringify(full).includes(token));
+  for (const credentials of [headers, authHeaders(token)]) {
+    const unchanged = await fetch(`${base}/api/sessions?version=${version}`, { headers: credentials });
+    assert.equal(unchanged.status, 200);
+    assert.equal(unchanged.headers.get("cache-control"), "no-store");
+    assert.equal(unchanged.headers.get("etag"), null);
+    assert.equal(unchanged.headers.get("content-encoding"), null);
+    assert.deepEqual(await unchanged.json(), { unchanged: true, version });
+  }
+  const mismatch = await fetch(`${base}/api/sessions?version=other`, { headers });
+  assert.equal(mismatch.status, 200);
+  assert.equal(mismatch.headers.get("cache-control"), "no-store");
+  assert.equal(mismatch.headers.get("etag"), null);
+  assert.deepEqual(await mismatch.json(), full);
+  const added = addFixtureSession(service, token);
+  const changed = await fetch(`${base}/api/sessions?version=${version}`, { headers });
+  const changedPayload = await changed.json() as typeof full;
+  assert.notEqual(changedPayload.version, version);
+  assert.ok(changedPayload.sessions.some(session => session.id === added));
+  for (const invalid of ["", "a".repeat(65), "not-a-version", "%20"]) {
+    const response = await fetch(`${base}/api/sessions?version=${invalid}`, { headers });
+    assert.equal(response.status, 400);
+    await response.arrayBuffer();
+  }
+  assert.equal((await fetch(`${base}/api/sessions?version=${version}`)).status, 401);
 });
 
 test("public assets support cache validators while HTML, workers and authenticated data remain no-store", async context => {

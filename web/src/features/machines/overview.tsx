@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { MachineRow } from "../../app/state.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { MachineActions } from "./types.ts";
@@ -41,7 +41,7 @@ export function MachineOverview(props: {
         <Button class="button icon-button" aria-label={`Close terminal ${terminal.id.slice(0, 8)}`} onClick={() => props.stop(terminal.id)}><Icon name="close" /></Button>
       </div>}</For>
     </div></Show>
-    <Show when={props.loading}><p class="field-help" role="status">Reading machine details…</p></Show>
+    <Show when={props.loading}><LoadingPlaceholder variant="inline" label="Reading machine details" /></Show>
     <Show when={props.error}><p class="machine-error" role="alert">{props.error}</p></Show>
     <p id="machines-help" class="visually-hidden">Online means the daemon is connected, independently of its sessions.</p>
   </>;

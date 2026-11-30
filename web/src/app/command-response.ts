@@ -10,13 +10,15 @@ function validResult(value: unknown, command: Command): value is CommandResult {
 
 export async function postCommand(request: Request, command: Command) {
   try {
-    const data = await request("/api/commands", { method: "POST", body: command });
+    const large = (command.kind === "prompt" && command.attachments?.length) ||
+      new TextEncoder().encode(JSON.stringify(command)).byteLength > 32768;
+    const data = await request("/api/commands", { method: "POST", body: command, timeoutMs: large ? 30000 : 20000 });
     if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
     return data.result;
   } catch (error) {
     if (!(error instanceof RequestFailure) || rejectedCommand(error) || error.kind === "auth" || error.kind === "cancelled") throw error;
     try {
-      const receipt = await readCommandReceipt(request, command, { timeoutMs: 2000 });
+      const receipt = await readCommandReceipt(request, command, { timeoutMs: 5000, retry: 1 });
       if (receipt) return receipt;
     } catch (receiptError) {
       if (!(receiptError instanceof RequestFailure) || receiptError.kind === "auth" || receiptError.kind === "protocol" || receiptError.kind === "cancelled") throw receiptError;
@@ -25,9 +27,9 @@ export async function postCommand(request: Request, command: Command) {
     throw error;
   }
 }
-export async function readCommandReceipt(request: Request, command: Command, options: Pick<RequestOptions, "signal" | "timeoutMs"> = {}) {
+export async function readCommandReceipt(request: Request, command: Command, options: Pick<RequestOptions, "signal" | "timeoutMs" | "retry"> = {}) {
   const data = await request(`/api/commands/${encodeURIComponent(command.id)}`, {
-    ...options, allowMissing: true, headers: { "x-abr-receipt-only": "1" },
+    ...options, retry: options.retry ?? 1, allowMissing: true, headers: { "x-abr-receipt-only": "1" },
   });
   if (data === null) return null;
   if (!isRecord(data) || !validResult(data.result, command) || !isRecord(data.command) ||

@@ -41,13 +41,7 @@ for (const width of [1440, 390, 320]) {
       await expect(card).toHaveAttribute("aria-pressed", "false");
       const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
       await expect(group.locator(".session-card").first()).toHaveAttribute("data-session-id", PAYMENTS);
-      await group.locator(".project-heading").hover();
-      await group.getByRole("button", { name: "Star project payments-api", exact: true }).click();
-      await expect(page.locator(".project-group").first()).toHaveAttribute("data-project", "/workspace/services/payments-api");
-      await expect(group.locator(".project-toggle")).toHaveAttribute("aria-expanded", "true");
-      await expect(group.locator(".project-toggle .icon-star")).toHaveCount(0);
-      await page.locator("#session-search").click();
-      await expect(group.locator(".project-heading .favorite-toggle")).toHaveCSS("opacity", "1");
+      await expect(page.locator(".project-heading .favorite-toggle")).toHaveCount(0);
       await expect(page.locator("#message")).toHaveValue("Preserve my draft");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Documentation build");
       await page.screenshot({ path: info.outputPath("starred-workspace.png"), animations: "disabled" });
@@ -56,10 +50,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#message")).toHaveValue("Preserve my draft");
       if (width < 820 && await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
       await expect(card).toHaveAttribute("data-starred", "true");
-      await expect(page.locator(".project-group").first()).toHaveAttribute("data-starred", "true");
-      await group.locator(".project-heading").hover();
-      await group.getByRole("button", { name: "Unstar project payments-api", exact: true }).click();
-      await expect(page.locator(".project-group").first()).toHaveAttribute("data-project", "/workspace/archive");
+      await expect(page.locator(".project-heading .favorite-toggle")).toHaveCount(0);
       await row.hover(); await row.getByRole("button", { name: "Unstar session Payments API", exact: true }).click();
       await expect(group.locator(".session-card").first()).toHaveAttribute("data-session-id", DOCS);
       expect((await control(request, "commands")).commands).toHaveLength(0);
@@ -163,12 +154,147 @@ test("stars synchronize between independent browser sessions and failed writes s
   } finally { await other.close(); }
 });
 
-test("stars remain machine-scoped for the same project path", async ({ page, request }) => {
-  await control(request, "session", { id: "22222222-2222-4222-8222-222222222222:extension:archive", patch: { cwd: "/workspace/docs" } });
+test("projects can be reordered arbitrarily by drag-and-drop, context menu, and keyboard and persist across reloads", async ({ page }) => {
   await login(page);
-  const local = page.locator(`.project-group[data-machine-id="${MACHINE}"][data-project="/workspace/docs"]`);
-  await local.locator(".project-heading").hover();
-  await local.getByRole("button", { name: "Star project docs", exact: true }).click();
-  await expect(local).toHaveAttribute("data-starred", "true");
-  await expect(page.locator(`.project-group:not([data-machine-id="${MACHINE}"])[data-project="/workspace/docs"]`)).toHaveAttribute("data-starred", "false");
+  const projectPaths = () => page.locator(".project-group").evaluateAll(items => items.map(item => item.dataset.project));
+  expect(await projectPaths()).toEqual(["/workspace/archive", "/workspace/docs", "/workspace/services/payments-api"]);
+
+  // Live pointer drag: order updates immediately while dragging, without collapsing the folder on release.
+  const source = page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-heading');
+  const target = page.locator('.project-group[data-project="/workspace/archive"] .project-heading');
+  const sourceBox = await source.boundingBox(), targetBox = await target.boundingBox();
+  await page.mouse.move(sourceBox.x + 24, sourceBox.y + sourceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + 24, targetBox.y + 8, { steps: 8 });
+  await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"]')).toHaveAttribute("data-dragging", "true");
+  await expect.poll(projectPaths).toEqual(["/workspace/services/payments-api", "/workspace/archive", "/workspace/docs"]);
+  await page.mouse.up();
+  await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-toggle')).toHaveAttribute("aria-expanded", "true");
+
+  // Pressing Escape mid-drag reverts to the pre-drag order.
+  const topBox = await page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-heading').boundingBox();
+  const bottomBox = await page.locator('.project-group[data-project="/workspace/docs"] .project-heading').boundingBox();
+  await page.mouse.move(topBox.x + 24, topBox.y + topBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bottomBox.x + 24, bottomBox.y + bottomBox.height - 4, { steps: 6 });
+  await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/docs", "/workspace/services/payments-api"]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(projectPaths).toEqual(["/workspace/services/payments-api", "/workspace/archive", "/workspace/docs"]);
+
+  // Move the top project down via the project context menu.
+  await page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-heading').click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Move project up", exact: true })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Move project down", exact: true }).click();
+  await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/services/payments-api", "/workspace/docs"]);
+
+  // Move the last project up with Alt+ArrowUp.
+  const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
+  await docsToggle.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/docs", "/workspace/services/payments-api"]);
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(projectPaths).toEqual(["/workspace/docs", "/workspace/archive", "/workspace/services/payments-api"]);
+
+  // Wait for debounced page-state persistence, then reload and verify order is kept.
+  await page.waitForTimeout(200);
+  await page.reload();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator(".project-group")).toHaveCount(3);
+  expect(await projectPaths()).toEqual(["/workspace/docs", "/workspace/archive", "/workspace/services/payments-api"]);
+});
+
+test("sessions reorder fluidly within starred and unstarred groups without crossing boundaries or changing selection", async ({ page, request }) => {
+  await control(request, "reset", { manySessions: 3 });
+  const extra0 = `${MACHINE}:extension:extra-0`;
+  const extra1 = `${MACHINE}:extension:extra-1`;
+  const extra2 = `${MACHINE}:extension:extra-2`;
+  await control(request, "session", { id: extra0, patch: { title: "Alpha Worker" } });
+  await control(request, "session", { id: extra1, patch: { title: "Beta Worker" } });
+  await control(request, "session", { id: extra2, patch: { title: "Gamma Worker" } });
+  await login(page, 6);
+
+  const project = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
+  const sessionIds = () => project.locator(".session-card").evaluateAll(nodes => nodes.map(node => node.dataset.sessionId));
+
+  // Star Alpha Worker and Beta Worker so the project has 2 starred + 2 unstarred sessions.
+  for (const [id, title] of [[extra0, "Alpha Worker"], [extra1, "Beta Worker"]]) {
+    const row = project.locator(`.inventory-row-shell[data-session-key="${id}"]`);
+    await row.hover();
+    await row.getByRole("button", { name: `Star session ${title}`, exact: true }).click();
+    await expect(row.locator(".session-card")).toHaveAttribute("data-starred", "true");
+  }
+  await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);
+
+  // Select PAYMENTS and type a draft to verify drag reordering never switches selection or loses draft.
+  await project.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
+  await page.locator("#message").fill("keep draft during session drag");
+
+  // 1. Live drag within starred sessions: drag Alpha Worker below Beta Worker.
+  const s0Box = await project.locator(`.inventory-row-shell[data-session-key="${extra0}"]`).boundingBox();
+  const s1Box = await project.locator(`.inventory-row-shell[data-session-key="${extra1}"]`).boundingBox();
+  await page.mouse.move(s0Box.x + 24, s0Box.y + s0Box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(s1Box.x + 24, s1Box.y + s1Box.height - 4, { steps: 6 });
+  // Must already reorder live mid-drag before mouse up!
+  await expect.poll(sessionIds).toEqual([extra1, extra0, extra2, PAYMENTS]);
+  await page.mouse.up();
+  await expect.poll(sessionIds).toEqual([extra1, extra0, extra2, PAYMENTS]);
+  await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
+  await expect(page.locator("#message")).toHaveValue("keep draft during session drag");
+
+  // 2. Attempt to drag starred session across into unstarred section: must stop at boundary.
+  const s1Now = await project.locator(`.inventory-row-shell[data-session-key="${extra1}"]`).boundingBox();
+  const pBox = await project.locator(`.inventory-row-shell[data-session-key="${PAYMENTS}"]`).boundingBox();
+  await page.mouse.move(s1Now.x + 24, s1Now.y + s1Now.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pBox.x + 24, pBox.y + pBox.height / 2, { steps: 8 });
+  await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);
+  await page.mouse.up();
+  await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);
+
+  // 3. Attempt to drag unstarred session up into starred section: must stop at boundary (swaps only within unstarred).
+  const uBottom = await project.locator(`.inventory-row-shell[data-session-key="${PAYMENTS}"]`).boundingBox();
+  const sTop = await project.locator(`.inventory-row-shell[data-session-key="${extra0}"]`).boundingBox();
+  await page.mouse.move(uBottom.x + 24, uBottom.y + uBottom.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sTop.x + 24, sTop.y + 4, { steps: 8 });
+  await expect.poll(sessionIds).toEqual([extra0, extra1, PAYMENTS, extra2]);
+  await page.mouse.up();
+  await expect.poll(sessionIds).toEqual([extra0, extra1, PAYMENTS, extra2]);
+
+  // 4. Escape mid-drag reverts to the pre-drag order.
+  const uTop = await project.locator(`.inventory-row-shell[data-session-key="${PAYMENTS}"]`).boundingBox();
+  const uSecond = await project.locator(`.inventory-row-shell[data-session-key="${extra2}"]`).boundingBox();
+  await page.mouse.move(uTop.x + 24, uTop.y + uTop.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(uSecond.x + 24, uSecond.y + uSecond.height - 4, { steps: 6 });
+  await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(sessionIds).toEqual([extra0, extra1, PAYMENTS, extra2]);
+
+  // 5. Context menu Move session up/down respects starred/unstarred boundaries.
+  await project.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Move session up", exact: true })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Move session down", exact: true }).click();
+  await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);
+
+  // 6. Alt+ArrowUp/Down keyboard reordering respects boundaries.
+  const betaCard = project.locator(`.session-card[data-session-id="${extra1}"]`);
+  await betaCard.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(sessionIds).toEqual([extra1, extra0, extra2, PAYMENTS]);
+  // Pressing Alt+ArrowUp on top unstarred item must NOT cross into starred section.
+  const gammaCard = project.locator(`.session-card[data-session-id="${extra2}"]`);
+  await gammaCard.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(sessionIds).toEqual([extra1, extra0, extra2, PAYMENTS]);
+
+  // 7. Order persists across page reload.
+  await page.waitForTimeout(200);
+  await page.reload();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect.poll(sessionIds).toEqual([extra1, extra0, extra2, PAYMENTS]);
 });

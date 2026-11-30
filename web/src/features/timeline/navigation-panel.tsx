@@ -52,7 +52,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
       <Show when={nav.error}><div class="navigation-error" role="alert"><span>{nav.error}</span>
         <Button class="button compact" onClick={() => props.actions().retry()}>Retry</Button></div></Show>
       <div class="user-index-list">
-        <div id="user-message-markers" class="user-message-markers"><p id="user-index-empty" class="empty-copy">Loading messages…</p></div>
+        <div id="user-message-markers" class="user-message-markers"><p id="user-index-empty" class="empty-state empty-copy empty-state-overlay">Loading messages…</p></div>
         <For each={["older", "newer"] as const}>{direction =>
           <div class="navigation-edge-loading" data-direction={direction} hidden={nav.loadingDirection !== direction}
             role="status" aria-label={direction === "older" ? "Loading earlier messages" : "Loading later messages"}>

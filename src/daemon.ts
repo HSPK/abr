@@ -10,6 +10,7 @@ import { commandResult, existingCommandAsync as existingCommand, validateTarget 
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
+import { enrichNativeTodos } from "./history/native-todos.js";
 import { directoryCheckCandidates, registeredProcessState } from "./sessions/session-visibility.js";
 import { responseAfterEvent } from "./sessions/session-response.js";
 import { MachineWorkspace } from "./workspace/machine-workspace.js";
@@ -96,9 +97,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => extensions.get(session.id));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => extensions.get(session.id));
+  const readInspection = async (session: Session, kind: InspectionRequest["kind"]) => {
+    const snapshot = await inspectionProxy.read(session, kind);
+    return kind === "todos" && snapshot.kind === "todos" ? enrichNativeTodos(session.nativeSessionId, snapshot) : snapshot;
+  };
   const server = createHttpService({
     token: options.token, store, submit, historyRead: readHistory,
-    interactionRead: interactionProxy.read, inspectionRead: inspectionProxy.read, name: "abr-daemon",
+    interactionRead: interactionProxy.read, inspectionRead: readInspection, name: "abr-daemon",
   });
   const inspectionRequests = new Set<string>();
   const interactionRequests = new Set<string>();
@@ -121,7 +126,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       const session = store.getSession(request.sessionId);
       if (!session || session.generation !== request.generation) throw new HttpError(409, inspection ? "Session binding changed" : "Interaction binding changed");
       if (request.type === "session-inspection-request") {
-        const snapshot = await inspectionProxy.read(session, request.kind);
+        const snapshot = await readInspection(session, request.kind);
         if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "session-inspection-result", status: "ok", snapshot });
       } else {
         const snapshot = await interactionProxy.read(session);

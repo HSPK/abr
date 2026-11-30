@@ -18,7 +18,7 @@ export function MessageAvatar(props: { speaker: Speaker }) {
     <Show when={props.speaker.kind === "copilot"} fallback={<>
       <span class="avatar-initial">{[...cleanText(props.speaker.name).trim()][0]?.toUpperCase() || "?"}</span>
       <Show when={!failed() && avatar()?.url} keyed>{image =>
-        <img alt="" width="24" height="24" loading="eager" decoding="sync" referrerPolicy="no-referrer" src={image}
+        <img alt="" width="20" height="20" loading="eager" decoding="sync" referrerPolicy="no-referrer" src={image}
           onError={() => { if (avatar()?.url === image) setFailed(true); }} />
       }</Show>
     </>}><ModelBrandIcon provider={props.speaker.provider ?? "copilot"} /></Show>

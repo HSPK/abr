@@ -48,14 +48,19 @@ test("durable reading metadata survives a new tab without retaining its private 
   assert.equal(tab.state.read(saved.scope).drafts[0].text, "Keep private draft");
   assert.deepEqual(durable.warnings, []);
 });
-test("read-marker deltas preserve another tab's newer response and explicit unread changes", () => {
+test("read-marker deltas preserve another tab's newer response, explicit unread changes, project order, and session order", () => {
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
-    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"] };
-  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [] };
+    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"], projectOrder: ["p1", "p2"], sessionOrder: ["s1", "s2"] };
+  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [], projectOrder: ["p2", "p1"], sessionOrder: ["s2", "s1"] };
   const incoming = { ...base, readResponses: [["first", "reply-1"], ["second", "reply-2"]], manualUnread: ["first", "fourth"] };
   const merged = mergeReadingState(base, stored, incoming);
   assert.deepEqual(merged.readResponses, [["first", "reply-2"], ["second", "reply-2"], ["third", "reply-3"]]);
   assert.deepEqual(merged.manualUnread, ["fourth"]);
+  assert.deepEqual(merged.projectOrder, ["p2", "p1"]);
+  assert.deepEqual(merged.sessionOrder, ["s2", "s1"]);
+  const reordered = mergeReadingState(base, stored, { ...incoming, projectOrder: ["p3", "p1", "p2"], sessionOrder: ["s3", "s1", "s2"] });
+  assert.deepEqual(reordered.projectOrder, ["p3", "p1", "p2"]);
+  assert.deepEqual(reordered.sessionOrder, ["s3", "s1", "s2"]);
   assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);
 });
 test("shared reading storage can be saved again after another tab removes its cached entry", () => {

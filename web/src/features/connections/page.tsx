@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventoryRow, InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -81,9 +81,9 @@ function ConnectionPanel(props: {
                   label: connectionLabel(props.controller, id),
                 }} />}</For>
             </div>
-            <Show when={!visible().length && !state().loading && !accountNote()}><p class="empty-copy">
-              {accounts().length ? "No matching connections" : "No connections"}
-            </p></Show>
+            <Show when={!visible().length && !accountNote()}>
+              <EmptyState loading={state().loading} message={accounts().length ? "No matching connections" : "No connections"} />
+            </Show>
           </section>
           <Show when={state().error}><p class="connection-error" role="alert">{state().error}</p></Show>
           <Show when={accountNote()}><p class="field-help" role="status">{accountNote()}</p></Show>
@@ -93,7 +93,7 @@ function ConnectionPanel(props: {
         min={props.size.min} max={props.size.max()} preferred={props.preferred} change={props.resize} disabled={view.compact} />
     </div>
     <section id="connection-detail" class="connection-detail" aria-label="Connection details">
-      <Show when={selected()} keyed fallback={<div class="connection-empty"><span class="field-help">Select a connection</span></div>}>
+      <Show when={selected()} keyed fallback={<EmptyState class="connection-empty" message="Select a connection" />}>
         {id => <TeamsAccount controller={props.controller} id={id} browse={browse} />}
       </Show>
     </section>

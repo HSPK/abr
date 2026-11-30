@@ -30,7 +30,18 @@ export class TerminalConnection {
   private unconfirmedThrough = 0;
   private unsent = false;
   private notice = "";
-  constructor(private readonly options: Options) {}
+  private readonly options: Options;
+  private readonly onlineTarget = typeof window === "undefined" ? undefined : window;
+  private readonly online = () => {
+    if (this.fatal || this.exited || !this.active || this.disposed || this.socket) return;
+    this.delay = 500;
+    clearTimeout(this.reconnect); this.reconnect = undefined;
+    this.connect();
+  };
+  constructor(options: Options) {
+    this.options = options;
+    this.onlineTarget?.addEventListener("online", this.online);
+  }
 
   setActive(active: boolean) {
     if (this.disposed || this.active === active) return;
@@ -47,7 +58,8 @@ export class TerminalConnection {
     this.fatal = false; this.disconnect(); this.connect();
   }
   private connect() {
-    if (this.disposed || !this.active || this.socket) return;
+    if (this.disposed || !this.active || this.socket || this.fatal || this.exited) return;
+    clearTimeout(this.reconnect); this.reconnect = undefined;
     const url = new URL("/bridge/machine-terminal", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
@@ -56,7 +68,7 @@ export class TerminalConnection {
     let received = 0;
     let reset = false;
     this.options.state("connecting");
-    this.attachDeadline = setTimeout(() => this.fail("Terminal restoration timed out. Reconnect to restore its screen."), 15000);
+    this.attachDeadline = setTimeout(() => this.dropTransient("Terminal restoration timed out. Reconnecting…"), 20000);
     const current = () => !this.disposed && this.socket === socket && version === this.version;
     socket.onopen = () => {
       if (current()) {
@@ -73,7 +85,8 @@ export class TerminalConnection {
           if (reset) throw new Error("Repeated terminal reset");
           reset = true;
           received = 0;
-          this.render = this.render.then(() => { if (current()) this.options.reset(message.cols, message.rows); });
+          this.render = this.render.then(() => { if (current()) this.options.reset(message.cols, message.rows); })
+            .catch(() => { if (current()) this.fail("Terminal output could not be rendered"); });
         } else if (message.type === "data") {
           if (!reset || message.cursor !== received + message.data.length) throw new Error("Terminal output order changed");
           received = message.cursor;
@@ -112,10 +125,7 @@ export class TerminalConnection {
       if (event.code === 4401 || event.code === 1008 || event.code === 4000) this.fatal = true;
       this.options.state("error", event.code === 4401 ? "Sign in again to reconnect the terminal."
         : uncertain ? "Connection interrupted. Unconfirmed input was not replayed." : "Terminal disconnected.");
-      if (!this.fatal && this.active && !this.disposed) {
-        this.reconnect = setTimeout(() => { this.reconnect = undefined; this.connect(); }, this.delay);
-        this.delay = Math.min(5000, this.delay * 2);
-      }
+      this.scheduleReconnect();
     };
   }
   input(data: string, binary = false) {
@@ -139,7 +149,7 @@ export class TerminalConnection {
     const sequence = this.inputSequence + 1;
     this.inFlight = sequence;
     if (this.send({ type: "input", sequence, data, binary: item.binary })) {
-      this.inputDeadline = setTimeout(() => this.fail("Terminal input acknowledgement timed out. Input was not replayed."), 15000);
+      this.inputDeadline = setTimeout(() => this.dropTransient("Terminal input acknowledgement timed out. Unconfirmed input was not replayed. Reconnecting…"), 20000);
     }
   }
   private flushBeforePause() {
@@ -168,7 +178,7 @@ export class TerminalConnection {
   }
   private send(message: object) {
     if (this.socket?.readyState !== WebSocket.OPEN || this.socket.bufferedAmount > 65536) {
-      this.fail("Terminal connection is not writable. Input was not replayed."); return false;
+      this.dropTransient("Terminal connection stalled. Unconfirmed input was not replayed. Reconnecting…"); return false;
     }
     this.socket.send(JSON.stringify(message));
     return true;
@@ -176,6 +186,18 @@ export class TerminalConnection {
   private fail(message: string) {
     this.fatal = true; this.ready = false;
     this.disconnect(); this.options.state("error", message);
+  }
+  private scheduleReconnect() {
+    if (this.fatal || this.exited || !this.active || this.disposed) return;
+    clearTimeout(this.reconnect);
+    const jitter = 0.75 + Math.random() * 0.5;
+    this.reconnect = setTimeout(() => { this.reconnect = undefined; this.connect(); }, Math.round(this.delay * jitter));
+    this.delay = Math.min(15000, this.delay * 2);
+  }
+  private dropTransient(message: string) {
+    this.disconnect();
+    this.options.state("error", message);
+    this.scheduleReconnect();
   }
   private discardInput() {
     clearTimeout(this.inputTimer); this.inputTimer = undefined;
@@ -191,5 +213,9 @@ export class TerminalConnection {
     this.discardInput();
     socket?.close(1000, "View detached");
   }
-  dispose() { this.disposed = true; this.disconnect(); }
+  dispose() {
+    this.disposed = true;
+    this.onlineTarget?.removeEventListener("online", this.online);
+    this.disconnect();
+  }
 }

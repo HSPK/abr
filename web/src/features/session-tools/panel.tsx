@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
@@ -11,6 +11,7 @@ import { formatDuration } from "../../shared/format.ts";
 import { AgentsPanel } from "./agents-panel.tsx";
 import { SessionFiles } from "./files.tsx";
 import { subagentSnapshot } from "./subagent-store.ts";
+import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
 import "./panel.css";
 
 const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
@@ -70,11 +71,18 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   const slot = () => { const selected = kind(); return selected ? sessionToolsView.slots[selected] : undefined; };
   const available = () => { const selected = kind(); return selected !== "" && sessionToolsView.available.includes(selected); };
   const agentDetailOpen = () => view.sessionPanel === "agents" && Boolean(sessionToolsView.selectedAgent);
+  const panelLoading = () => {
+    if (view.sessionPanel === "memory" || view.sessionPanel === "files" || !sessionToolsView.online || !available()) return false;
+    const current = slot();
+    if (!current) return false;
+    if (current.refreshing) return true;
+    if (view.sessionPanel === "agents" && (hasObservedAgents() || agentDetailOpen())) return false;
+    return !current.data && current.loading;
+  };
   const status = () => {
     if (view.sessionPanel === "memory" || view.sessionPanel === "files") return "";
     if (view.sessionPanel === "agents" && hasObservedAgents()) return "";
-    return !sessionToolsView.online ? "Offline" : !available() ? "Unavailable"
-      : slot()?.error || (!slot()?.data && slot()?.loading ? "Loading…" : "");
+    return !sessionToolsView.online ? "Offline" : !available() ? "Unavailable" : slot()?.error || "";
   };
   const notice = () => { const data = slot()?.data; return data?.kind === "lsp" ? data.notice : undefined; };
   createEffect(() => { view.sessionPanel; sessionToolsView.binding; setQuery(""); setSearchOpen(false); });
@@ -85,13 +93,13 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
     if (!open) setQuery("");
     queueMicrotask(() => document.getElementById(open ? "session-tools-search" : "session-tools-search-toggle")?.focus({ preventScroll: true }));
   }
+  const todoRows = createMemo(() => {
+    const data = slot()?.data;
+    return data?.kind === "todos" ? data.rows : null;
+  });
   const rows = createMemo<Row[]>(() => {
     const data = slot()?.data;
-    if (!data) return [];
-    if (data.kind === "todos") return data.rows.map((row, index) => ({
-      id: `todo:${row.id ?? `row-${index}`}`, title: row.title || row.id || "Untitled TODO", status: row.status ?? "unknown",
-      subtitle: "", description: row.description,
-    }));
+    if (!data || data.kind === "todos") return [];
     if (data.kind === "schedules") return data.rows.map(row => ({
       id: `schedule:${row.id}`, title: row.displayPrompt || `Schedule #${row.id}`, status: "scheduled", description: row.prompt,
       subtitle: [row.selfPaced ? "Self-paced" : row.cron ? `${row.cron}${row.tz ? ` · ${row.tz}` : ""}` :
@@ -133,6 +141,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   });
   return <Show when={view.sessionPanel}>
     <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1}
+      loading={panelLoading()} loadingLabel={`Loading ${panelTitle()}`}
       onKeyDown={event => { if (!event.defaultPrevented && event.key === "Escape") {
         if (document.querySelector(".subagent-details-popover")) return;
         event.preventDefault(); event.stopPropagation();
@@ -168,15 +177,24 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         <AgentsPanel query={query()} actions={props.actions} />
       </Show>
       <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files" || view.sessionPanel === "agents"}>
-        <Show when={available()} fallback={<p class="empty-copy">{view.sessionPanel === "memory"
+        <Show when={available()} fallback={<EmptyState message={view.sessionPanel === "memory"
           ? "This Copilot SDK does not expose memory entries yet."
-          : "This session does not expose this panel. Update the CLI or reload the updated abr extension."}</p>}>
-          <For each={matches()}>{row => <details class="session-tool-row" data-tool-status={row.status} data-progress={progress(row.status)}>
-            <summary><span class="session-tool-dot" role="img" aria-label={row.status.replaceAll("_", " ")} />
-              <span class="session-tool-label"><strong title={row.title}>{row.title}</strong><Show when={row.subtitle}><span title={row.subtitle}>{row.subtitle}</span></Show></span></summary>
-            <Show when={row.description}><pre>{row.description}</pre></Show>
-          </details>}</For>
-          <Show when={slot()?.data && !matches().length}><p class="empty-copy">{query().trim() ? "No matching items" : `No ${panelTitle().toLowerCase()} reported`}</p></Show>
+          : "This session does not expose this panel. Update the CLI or reload the updated abr extension."} />}>
+          <Show when={view.sessionPanel === "todos"} fallback={<>
+            <For each={matches()}>{row => {
+              const rowProgress = () => progress(row.status);
+              return <details class="session-tool-row" data-tool-status={row.status} data-progress={rowProgress()} data-task-row={view.sessionPanel === "tasks" || undefined}>
+                <summary><Show when={view.sessionPanel === "tasks"} fallback={<span class="session-tool-dot" role="img" aria-label={row.status.replaceAll("_", " ")} />}>
+                    <TodoStatusIcon status={row.status} progress={rowProgress()} />
+                  </Show>
+                  <span class="session-tool-label"><strong title={row.title}>{row.title}</strong><Show when={row.subtitle}><span title={row.subtitle}>{row.subtitle}</span></Show></span></summary>
+                <Show when={row.description}><pre>{row.description}</pre></Show>
+              </details>;
+            }}</For>
+            <Show when={slot()?.data && !matches().length}><EmptyState loading={panelLoading()} message={query().trim() ? "No matching items" : `No ${panelTitle().toLowerCase()} reported`} /></Show>
+          </>}>
+            <Show when={todoRows()}>{items => <TodoGraphList rows={items()} query={query()} />}</Show>
+          </Show>
         </Show>
       </div>
       <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction="left"

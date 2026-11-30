@@ -89,6 +89,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
+  const projectContext = () => { const current = context(); return current?.kind === "project" ? current : undefined; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
@@ -165,11 +166,19 @@ export function ContextSurface(props: ContextSurfaceProps) {
           </ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("rename")}><Icon name="edit" />Rename</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("tags")}><Icon name="tag" />Edit tags</ContextMenu.Item>
+          <Show when={sessionContext()?.canMoveUp || sessionContext()?.canMoveDown}>
+            <ContextMenu.Separator class="context-separator" />
+            <ContextMenu.Item class="context-item" disabled={!sessionContext()?.canMoveUp} onSelect={() => run("session-move-up")}><Icon name="arrow-up" />Move session up</ContextMenu.Item>
+            <ContextMenu.Item class="context-item" disabled={!sessionContext()?.canMoveDown} onSelect={() => run("session-move-down")}><Icon name="arrow-down" />Move session down</ContextMenu.Item>
+          </Show>
           <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("copy-id")}><Icon name="copy" />Copy session ID</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy workspace path</ContextMenu.Item>
         </Show>
         <Show when={context()?.kind === "project"}>
+          <ContextMenu.Item class="context-item" disabled={!projectContext()?.canMoveUp} onSelect={() => run("project-move-up")}><Icon name="arrow-up" />Move project up</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!projectContext()?.canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
+          <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="machines" />Set machine alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>

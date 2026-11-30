@@ -23,6 +23,9 @@ import type { InputComposer } from "../features/composer/controller.ts";
 import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
+import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
+import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
+import { projectKey } from "../../../src/protocol/favorites.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   input: InputComposer;
@@ -188,14 +191,32 @@ export function createSessionActions(context: SessionActionsContext) {
     const sessionNode = target?.closest<HTMLElement>("[data-session-id]");
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
-      if (session) return { ...base, kind: "session", id: session.id, generation: session.generation,
-        cwd: session.cwd, unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
-        fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
-        teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
+      if (session) {
+        let canMoveUp = false, canMoveDown = false, starred = false;
+        if (sessionNode.closest(".session-card")) {
+          const group = groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).get(projectKey(session.machineId, session.cwd));
+          const row = group?.sessions.find(item => item.id === session.id);
+          if (group && row) {
+            starred = Boolean(row.starred);
+            const bucket = group.sessions.filter(item => Boolean(item.starred) === starred).map(item => item.id);
+            const index = bucket.indexOf(session.id);
+            canMoveUp = index > 0;
+            canMoveDown = index >= 0 && index < bucket.length - 1;
+          }
+        }
+        return { ...base, kind: "session", id: session.id, generation: session.generation,
+          cwd: session.cwd, machineId: session.machineId, starred, canMoveUp, canMoveDown,
+          unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
+          fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
+          teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
+      }
     }
     const project = target?.closest<HTMLElement>(".project-group");
     if (project?.dataset.machineId && project.dataset.project !== undefined) {
-      return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId };
+      const visible = [...groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).keys()];
+      const index = visible.indexOf(projectKey(project.dataset.machineId, project.dataset.project));
+      return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId,
+        canMoveUp: index > 0, canMoveDown: index >= 0 && index < visible.length - 1 };
     }
     const machine = target?.closest<HTMLElement>(".machine-row");
     if (machine?.dataset.machineId) return { ...base, kind: "machine", machineId: machine.dataset.machineId };
@@ -225,6 +246,24 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
     else if (action === "project-alias" && context.kind === "project") {
       aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, context.cwd);
+    }
+    else if ((action === "project-move-up" || action === "project-move-down") && context.kind === "project") {
+      const visible = [...groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).keys()];
+      const id = projectKey(context.machineId, context.cwd);
+      const next = moveProjectId(visible, view.projectOrder, id, action === "project-move-up" ? -1 : 1);
+      animateProjectFlip(document.getElementById("session-list"), () => setView("projectOrder", next));
+      persist();
+    }
+    else if ((action === "session-move-up" || action === "session-move-down") && context.kind === "session" && context.machineId) {
+      const pid = projectKey(context.machineId, context.cwd);
+      const group = groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).get(pid);
+      const row = group?.sessions.find(item => item.id === context.id);
+      if (!group || !row) return;
+      const bucket = group.sessions.filter(item => Boolean(item.starred) === Boolean(row.starred)).map(item => item.id);
+      const next = moveSessionId(bucket, view.sessionOrder, context.id, action === "session-move-up" ? -1 : 1);
+      const container = document.querySelector<HTMLElement>(`.project-group[data-project-key="${CSS.escape(pid)}"] > .project-sessions`);
+      animateSessionFlip(container, () => setView("sessionOrder", next));
+      persist();
     }
     else if (action === "machine-alias" && (context.kind === "project" || context.kind === "machine")) {
       aliases.open({ kind: "machine", machineId: context.machineId }, state.inventory.machineById.get(context.machineId)?.hostname || context.machineId);

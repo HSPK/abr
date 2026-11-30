@@ -40,7 +40,9 @@ export function bindEvents(context: EventContext) {
   const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
+  let wasSuspended = document.visibilityState !== "visible";
   function suspend() {
+    wasSuspended = true;
     if (activationFrame !== null) cancelAnimationFrame(activationFrame);
     activationFrame = null;
     browserConnection.setActive(false);
@@ -51,12 +53,16 @@ export function bindEvents(context: EventContext) {
     activationFrame = requestAnimationFrame(() => {
       activationFrame = null;
       if (document.visibilityState !== "visible") return;
+      const returning = wasSuspended;
+      wasSuspended = false;
       layout.updateViewport();
       context.onPresence(true);
       browserConnection.setActive(true);
       if (state.authenticated) {
-        browserConnection.start();
-        browserConnection.probe();
+        if (returning) {
+          if (browserConnection.stopped) browserConnection.start();
+          else browserConnection.recoverFromNetworkChange();
+        } else { browserConnection.start(); browserConnection.probe(); }
         requestSync({ sessions: true, events: true, commands: true }, 0);
       }
     });
@@ -71,6 +77,16 @@ export function bindEvents(context: EventContext) {
   });
   ui.disconnect.addEventListener("click", () => void signOut());
   ui["signout-retry"].addEventListener("click", () => void signOut());
+  function reconnectNow() {
+    if (!state.authenticated) return;
+    if (browserConnection.stopped) browserConnection.start();
+    else browserConnection.recoverFromNetworkChange();
+    requestSync({ sessions: true, events: true, commands: true }, 0);
+  }
+  for (const id of ["connection-status", "network-reconnect"]) ui[id].addEventListener("click", reconnectNow);
+  ui["connection-status"].addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); reconnectNow(); }
+  });
   for (const id of ["history-source-retry", "history-status-retry"]) ui[id].addEventListener("click", () => {
     timeline.retrySource();
     requestSync({ events: true }, 0);
@@ -222,7 +238,7 @@ export function bindEvents(context: EventContext) {
     controls();
   });
   window.addEventListener("online", () => {
-    if (state.authenticated) { browserConnection.start(); requestSync({ sessions: true, events: true, commands: true }, 0); }
+    if (state.authenticated) reconnectNow();
     else { clearTimeout(state.restoreTimer); void restoreSession(); }
   });
   window.addEventListener("pagehide", () => { suspend(); context.suspend(); });

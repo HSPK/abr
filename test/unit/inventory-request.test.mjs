@@ -4,7 +4,7 @@ import { InventoryRequest } from "../../web/src/app/inventory-request.ts";
 import { RequestFailure } from "../../web/src/shared/request.ts";
 
 function fixture() {
-  const state = { epoch: 0, authenticated: false, manualRefresh: "" }, requests = [], refresh = [], revalidations = [];
+  const state = { epoch: 0, authenticated: false, authenticating: false, manualRefresh: "" }, requests = [], refresh = [], revalidations = [];
   const inventory = new InventoryRequest(state, (path, options) => new Promise((resolve, reject) => {
     requests.push({ path, options, resolve, reject });
     options.signal.addEventListener("abort", () => reject(new RequestFailure("cancelled")), { once: true });
@@ -104,4 +104,99 @@ test("socket readiness preserves prepared data for first paint but queues one po
   f.requests[1].resolve({ sessions: [{ id: "updated" }] });
   await updated;
   assert.deepEqual(f.revalidations, [true]);
+});
+
+test("prepared versions enable conditional reads and unchanged responses preserve the lightweight payload", async () => {
+  const f = fixture();
+  f.inventory.prepare();
+  f.requests[0].resolve({ sessions: [], machines: [], version: "first /+?" });
+  f.state.authenticated = true;
+  await f.inventory.read(0, f.signal);
+  const pending = f.inventory.read(0, f.signal);
+  assert.equal(f.requests[1].path, "/api/sessions?version=first%20%2F%2B%3F");
+  assert.equal(f.requests[1].options.retry, 1);
+  const unchanged = { unchanged: true, version: "second" };
+  f.requests[1].resolve(unchanged);
+  assert.equal(await pending, unchanged);
+  const next = f.inventory.read(0, f.signal);
+  assert.equal(f.requests[2].path, "/api/sessions?version=second");
+  f.requests[2].resolve({ sessions: [], machines: [], version: "third" });
+  await next;
+});
+
+test("clear, epoch changes and manual refresh discard conditional versions", async () => {
+  for (const reason of ["clear", "epoch", "manual"]) {
+    const f = fixture();
+    f.state.authenticated = true;
+    const initial = f.inventory.read(0, f.signal);
+    assert.equal(f.requests[0].options.retry, 1);
+    f.requests[0].resolve({ sessions: [], machines: [], version: "old" });
+    await initial;
+    if (reason === "clear") f.inventory.clear();
+    if (reason === "epoch") f.state.epoch++;
+    if (reason === "manual") f.state.manualRefresh = "queued";
+    const fresh = f.inventory.read(f.state.epoch, f.signal);
+    assert.equal(f.requests[1].path, "/api/sessions", reason);
+    f.requests[1].resolve({ sessions: [], machines: [] });
+    await fresh;
+    const next = f.inventory.read(f.state.epoch, f.signal);
+    assert.equal(f.requests[2].path, "/api/sessions", reason);
+    f.requests[2].resolve({ sessions: [], machines: [] });
+    await next;
+    if (reason === "manual") assert.deepEqual(f.refresh, ["active", ""]);
+  }
+});
+
+test("authentication requests always receive full inventory despite an earlier version", async () => {
+  const f = fixture();
+  f.state.authenticated = true;
+  const initial = f.inventory.read(0, f.signal);
+  f.requests[0].resolve({ sessions: [], machines: [], version: "old" });
+  await initial;
+  f.state.authenticating = true;
+  const pending = f.inventory.read(0, f.signal);
+  assert.equal(f.requests[1].path, "/api/sessions");
+  f.requests[1].resolve({ sessions: [], machines: [], version: "new" });
+  await pending;
+  f.state.authenticating = false;
+  const validated = f.inventory.read(0, f.signal);
+  assert.equal(f.requests[2].path, "/api/sessions?version=new");
+  f.requests[2].resolve({ unchanged: true, version: "new" });
+  await validated;
+});
+
+test("manual refresh bypasses prepared inventory and failed refreshes cannot reuse its version", async () => {
+  const f = fixture();
+  f.inventory.prepare();
+  f.requests[0].resolve({ sessions: [], machines: [], version: "prepared" });
+  f.state.authenticated = true;
+  f.state.manualRefresh = "queued";
+  const pending = f.inventory.read(0, f.signal);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[0].options.signal.aborted, true);
+  assert.equal(f.requests[1].path, "/api/sessions");
+  f.requests[1].reject(new RequestFailure("http", 503));
+  await assert.rejects(pending);
+  assert.deepEqual(f.refresh, ["active", ""]);
+  const next = f.inventory.read(0, f.signal);
+  assert.equal(f.requests[2].path, "/api/sessions");
+  f.requests[2].resolve({ sessions: [], machines: [] });
+  await next;
+});
+
+test("cancelled, cleared and obsolete direct responses cannot restore a stale version", async () => {
+  for (const reason of ["cancelled", "clear", "epoch"]) {
+    const f = fixture(), controller = new AbortController();
+    f.state.authenticated = true;
+    const pending = f.inventory.read(0, controller.signal);
+    if (reason === "cancelled") controller.abort();
+    if (reason === "clear") f.inventory.clear();
+    if (reason === "epoch") f.state.epoch++;
+    f.requests[0].resolve({ sessions: [], machines: [], version: "stale" });
+    await assert.rejects(pending, error => error.kind === "cancelled");
+    const next = f.inventory.read(f.state.epoch, f.signal);
+    assert.equal(f.requests[1].path, "/api/sessions", reason);
+    f.requests[1].resolve({ sessions: [], machines: [] });
+    await next;
+  }
 });

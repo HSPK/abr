@@ -77,9 +77,10 @@ for (const width of [1440, 320]) test(`tabs keep compact left-aligned controls a
   await expect(card(page)).toHaveCount(0);
   const search = page.getByRole("searchbox", { name: "Search board", exact: true });
   const header = await page.locator(".boards-heading").boundingBox(), box = await search.boundingBox(), tabBox = await tabs(page).boundingBox();
-  expect(box.x - header.x).toBeLessThan(9);
+  expect(box.x - header.x).toBeCloseTo(13, 0);
   expect(tabBox.x).toBeGreaterThanOrEqual(box.x + box.width);
-  expect(header.height).toBeLessThanOrEqual(40);
+  const headerHeight = await page.locator(".boards-heading").evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue("--panel-header-height")) || 54);
+  expect(header.height).toBe(headerHeight);
   await expandBoardProjects(page);
   await search.fill("docs");
   await expect(card(page, DOCS)).toBeVisible();

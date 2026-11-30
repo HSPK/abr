@@ -5,7 +5,7 @@ import type { ReadingAnchor } from "./virtual-list.ts";
 import { projectTimeline, messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
 import { COMPACT_LAYOUT_QUERY } from "../../shared/viewport.ts";
 import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem } from "../../domain/model.ts";
-import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading } from "./history.ts";
+import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
 import { historyEpoch, timelinePage, userPage, validObject, cancelled } from "./history-validation.ts";
 import { ReadingView } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
@@ -17,6 +17,7 @@ import { paint, publishAgentsSnapshot } from "./presentation.ts";
 import { UserNavigation } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
+import { TimelineScrollState } from "./scroll-state.ts";
 import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail, ToolDetailResponse } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
@@ -120,6 +121,7 @@ export class TimelineController {
   private readonly listeners = new AbortController();
   readonly messageRecovery = new MessageRecovery(this);
   readonly messageArrival = new MessageArrival();
+  readonly scrollState: TimelineScrollState;
   updateLoading = updateLoading;
   reconnecting = false;
   setReconnecting(reconnecting: boolean) {
@@ -201,8 +203,9 @@ export class TimelineController {
         this.messageRecovery.refresh();
         if (!this.session) return;
         if (!following) this.mainTail = false;
-        if (this.loading) return;
+        if (this.loading) return this.scrollState.scroll(bottom, following);
         if (following && this.window.newest >= this.live.newest) this.mainTail = true;
+        this.scrollState.scroll(bottom, following);
         this.fillDirection = direction ?? (top < bottom ? "older" : "newer");
         if (!this.filling) this.fillCursor = null;
         this.fillViewport();
@@ -217,6 +220,7 @@ export class TimelineController {
       onLayout: () => { if (navigation) this.navigation?.listLayout(); },
     });
     this.navigation = new UserNavigation(this);
+    this.scrollState = new TimelineScrollState(this);
     const fontLayout = () => { if (!this.listeners.signal.aborted) { render.clearToolMeasurements(); this.list.requestLayout(); } };
     document.fonts.ready.then(fontLayout);
     document.fonts.addEventListener("loadingdone", fontLayout, { signal: this.listeners.signal });
@@ -283,9 +287,12 @@ export class TimelineController {
     this.ui["history-source-notice"].hidden = true;
     this.ui["history-status-retry"].hidden = true;
   }
+  firstMessageReady(): boolean { return firstMessageReady(this); }
   handleSourceError(error: unknown): boolean {
-    if (!this.session || !validObject(error) || typeof error.code !== "string" || !["history_changed", "history_unavailable", "history_busy", "history_missing"].includes(error.code)) return false;
-    if (error.code === "history_changed") {
+    if (!this.session || !validObject(error)) return false;
+    const code = resolveSourceErrorCode(this, error);
+    if (!code) return false;
+    if (code === "history_changed") {
       const now = Date.now();
       if (now - this.lastSourceReset < 1000) {
         return this.handleSourceError({ code: "history_unavailable", sourceMessage: "Copilot history keeps changing. Retry when the native journal is stable." });
@@ -295,7 +302,7 @@ export class TimelineController {
       return true;
     }
     this.sourceUnavailable = true;
-    this.sourceMissing = error.code === "history_missing";
+    this.sourceMissing = code === "history_missing";
     this.moreSync = false;
     clearTimeout(this.sourceRetryTimer);
     const delay = Math.min(30000, 1000 * 2 ** Math.min(this.sourceFailures++, 5));
@@ -307,16 +314,16 @@ export class TimelineController {
     this.cancelHistory();
     this.cancelOlderUsers();
     this.loading = false;
-    console.warn("[abr history]", error.code, error.sourceMessage || "");
+    console.warn("[abr history]", code, error.sourceMessage || "");
     this.ui["history-source-message"].textContent = missingNativeReply(this.session)
       ? "Native history is missing on this machine and the session has ended. Restore that history to recover the recorded reply; no input was resent."
       : this.list.items.length
         ? "History unavailable · Loaded messages are preserved; native history reads will retry automatically."
-      : error.code === "history_missing"
-      ? "History file not found." : error.code === "history_busy" ? "History busy" :
+      : code === "history_missing"
+      ? "History file not found." : code === "history_busy" ? "History busy" :
       typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable";
     this.ui["history-source-notice"].hidden = false;
-    this.ui["history-empty"].textContent = error.code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.";
+    this.ui["history-empty"].textContent = code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.";
     this.stateChanged();
     return true;
   }
@@ -332,6 +339,7 @@ export class TimelineController {
   signal(external?: AbortSignal) { return external ? AbortSignal.any([external, this.contextController.signal]) : this.contextController.signal; }
   active(version: number) { return version === this.version && this.session && !this.contextController.signal.aborted; }
   stateChanged() {
+    this.scrollState.update();
     this.ui.events.closest(".history-panel")?.setAttribute("data-has-history", String(this.list.items.length > 0));
     this.ui["history-source-retry"].disabled = Boolean(this.busy);
     this.ui["history-status-retry"].disabled = Boolean(this.busy);
@@ -544,6 +552,7 @@ export class TimelineController {
     this.paintFrame = 0;
     this.fillFrame = 0;
     this.fillDirection = this.fillCursor = null;
+    this.scrollState.reset();
     this.stateChanged();
   }
 
@@ -737,6 +746,7 @@ export class TimelineController {
   dispose() {
     this.setVisible(false);
     this.clear();
+    this.scrollState.dispose();
     this.contextController.abort();
     this.listeners.abort();
     this.list.dispose();

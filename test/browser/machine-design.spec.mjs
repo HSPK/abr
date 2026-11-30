@@ -39,22 +39,21 @@ for (const width of [1440, 390]) test(`machine inventory shares session rows and
   await expect(page.locator("#machine-overview")).toContainText("Browse root");
   await page.screenshot({ path: info.outputPath("machine-overview.png"), fullPage: true });
   await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["文件浏览", "Terminal"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Files", "Terminal"]);
   await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.fonts.check('12px "Noto Sans SC Nav"', "文件浏览"))).toBe(true);
   await page.screenshot({ path: info.outputPath("new-tab-menu.png"), fullPage: true });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeFocused();
   await newMachineTab(page, "files");
-  await expect(page.getByRole("tab", { name: "文件浏览", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab", { name: "文件浏览", exact: true }).locator(".icon-folder")).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "Files", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Files", exact: true }).locator(".icon-folder")).toHaveCount(1);
   await newMachineTab(page, "files");
-  await expect(page.getByRole("tab", { name: "文件浏览", exact: true })).toHaveCount(2);
-  expect(await page.locator(".machine-tab-item [role=tab]").allTextContents()).toEqual(["文件浏览", "文件浏览"]);
+  await expect(page.getByRole("tab", { name: "Files", exact: true })).toHaveCount(2);
+  expect(await page.locator(".machine-tab-item [role=tab]").allTextContents()).toEqual(["Files", "Files"]);
   const ids = await page.locator(".machine-tab-item").evaluateAll(items => items.map(item => item.dataset.tabId));
   expect(new Set(ids).size).toBe(2);
   await page.locator(".machine-tab-item[data-active=true] .machine-tab-close").click();
-  await expect(page.getByRole("tab", { name: "文件浏览", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "Files", exact: true })).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
