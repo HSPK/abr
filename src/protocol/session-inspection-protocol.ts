@@ -1,11 +1,18 @@
 import { z } from "zod";
 
-export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages"]);
+export const inspectionKindSchema = z.enum(["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages", "accounts"]);
 export type InspectionKind = z.infer<typeof inspectionKindSchema>;
 const text = (size: number) => z.string().max(size);
 const common = { truncated: z.boolean(), total: z.number().int().min(0) };
 const moment = text(128).optional();
 const tokens = z.number().finite().nonnegative();
+export const accountOptionSchema = z.object({
+  accountId: text(256).min(1).regex(/^[^\u0000-\u001f\u007f]+$/u).refine(id => id.trim() === id),
+  login: text(256).min(1), host: text(256), kind: text(64).min(1), supportsInference: z.boolean(), active: z.boolean(),
+  label: text(256).optional(), authSource: text(128).optional(), switchable: z.boolean().optional(),
+  health: text(32).optional(), statusMessage: text(512).optional(),
+}).strict();
+export type AccountOption = z.infer<typeof accountOptionSchema>;
 export const modelOptionSchema = z.object({
   id: z.string().min(1).max(512), name: z.string().min(1).max(512),
   supportedReasoningEfforts: z.array(z.string().regex(/^[a-z0-9_-]{1,64}$/i)).max(16).optional(),
@@ -19,6 +26,7 @@ export const modelOptionSchema = z.object({
   }).strict()).max(2).optional(),
 });
 export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("accounts"), ...common, rows: z.array(accountOptionSchema).max(64) }).strict(),
   z.object({ kind: z.literal("messages"), ...common, historyVersion: text(64).regex(/^[a-f0-9]{64}$/).optional(),
     rows: z.array(z.object({ id: text(256).min(1), messageId: text(256).min(1).optional(), text: text(8192),
       fingerprint: text(64).regex(/^[a-f0-9]{64}$/), editable: z.boolean() }).strict()).max(32) }).strict(),

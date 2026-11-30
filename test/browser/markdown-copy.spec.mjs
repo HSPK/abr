@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 const tableText = "| Check | Result |\n| --- | --- |\n| Idempotency key | Preserved |\n| Retry budget | 3 attempts |";
@@ -6,6 +7,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator(".markdown-table").first()).toBeVisible();
 }
@@ -113,6 +115,7 @@ test("tables copy on an actual insecure HTTP origin without Clipboard API access
   expect(await page.evaluate(() => typeof navigator.clipboard)).toBe("undefined");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator(".markdown-table").hover();
   await page.getByRole("button", { name: "Copy table", exact: true }).click();
@@ -126,16 +129,24 @@ test("tables copy on an actual insecure HTTP origin without Clipboard API access
 
 test.describe("touch tables", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  test("table copy stays visible and taps do not open the message context menu", async ({ page, context }, info) => {
+  test("table copy stays hidden until tapped and taps do not open the message context menu", async ({ page, context }, info) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await login(page);
-    const button = page.getByRole("button", { name: "Copy table", exact: true });
+    const table = page.locator(".markdown-table");
+    const button = table.getByRole("button", { name: "Copy table", exact: true });
+    await expect(button).toHaveCSS("opacity", "0");
+    await expect(button).toHaveCSS("pointer-events", "none");
+    await table.locator("td").first().tap();
     await expect(button).toHaveCSS("opacity", "1");
+    await expect(button).toHaveCSS("pointer-events", "auto");
+    await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
     await button.tap();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(tableText);
     await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("table-touch.png"), fullPage: true });
+    await page.locator(".event.user").first().tap();
+    await expect(button).toHaveCSS("opacity", "0");
   });
 });
 
@@ -180,9 +191,16 @@ for (const width of [1440, 390, 320]) test.describe(`wide tables at ${width}px`,
     await table.evaluate(element => { element.scrollLeft = element.scrollWidth; });
     await expect(table.getByRole("columnheader").last()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await wrapper.hover();
     const copy = wrapper.getByRole("button", { name: "Copy table", exact: true });
-    if (width < 820) await copy.tap(); else await copy.click();
+    if (width < 820) {
+      await expect(copy).toHaveCSS("opacity", "0");
+      await table.locator("td").first().tap();
+      await expect(copy).toHaveCSS("opacity", "1");
+      await copy.tap();
+    } else {
+      await wrapper.hover();
+      await copy.click();
+    }
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
     await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
     await page.screenshot({ path: info.outputPath("wide-table-scrolled.png"), fullPage: true });

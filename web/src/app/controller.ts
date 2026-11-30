@@ -170,15 +170,19 @@ export function startApplication(): ApplicationActions {
   const { updateCommand, refreshCommands, sendCommand, submitModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, currentSession, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
-    onCommand: (record, result) => panels.command(record, result),
+    onCommand: (record, result) => { panels.command(record, result); sessionUserSwitch.command(record, result); },
   });
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
-  const { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
+  const { messageControls, teamsConnection, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu } = createSessionActions({
     state, aliases, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
+    refreshAccount: target => {
+      if (target) sessionTools.invalidateAccount(target);
+      requestSync({ sessions: true, events: true, commands: true }, 0);
+    },
     persist: () => pageState?.schedule(),
   });
 
@@ -724,7 +728,7 @@ export function startApplication(): ApplicationActions {
     ui["event-announcement"].textContent = "";
     ui["machine-search"].value = "";
     setView("signedIn", false);
-    for (const id of ["interrupt-dialog", "inspector-dialog", "annotation-dialog", "restart-dialog", "teams-dialog"]) closeDialog(id);
+    for (const id of ["interrupt-dialog", "inspector-dialog", "annotation-dialog", "restart-dialog", "teams-dialog", "user-switch-dialog"]) closeDialog(id);
     resetView();
     state.status = "all"; state.starredOnly = false;
     ui["session-search"].value = "";
@@ -766,6 +770,6 @@ export function startApplication(): ApplicationActions {
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
     ...createGlobalSearchActions({ state, timeline, request, ui, currentSession }),
-    messageControls, teamsConnection, sessionRestart, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField: inspector.copyField, cancelInterrupt, confirmInterrupt,
+    messageControls, teamsConnection, sessionRestart, sessionUserSwitch, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField: inspector.copyField, cancelInterrupt, confirmInterrupt,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

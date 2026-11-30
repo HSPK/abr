@@ -30,7 +30,7 @@ export const capabilitiesSchema = z.object({
   terminal: z.boolean(),
   input: inputCapabilitiesSchema.optional(),
   interactions: z.boolean().optional(),
-  inspection: z.array(inspectionKindSchema).max(10).optional(),
+  inspection: z.array(inspectionKindSchema).max(inspectionKindSchema.options.length).optional(),
 });
 export const sessionUserSchema = z.object({
   login: z.string().min(1).max(128).regex(/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i),

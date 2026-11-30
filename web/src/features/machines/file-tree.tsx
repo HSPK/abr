@@ -4,6 +4,7 @@ import { useMenuContext } from "@kobalte/core/menu";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
+import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 
 function FolderMenuLifecycle(props: { root: string; register(close: () => void): void }) {
   const menu = useMenuContext();
@@ -110,7 +111,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
       }}</For>
     </div>
   </ContextMenu.Trigger>
-    <ContextMenu.Portal><ContextMenu.Content class="context-menu" aria-label="Folder actions"
+    <ContextMenu.Portal><ContextMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Folder actions"
       onCloseAutoFocus={event => { event.preventDefault(); if (scroll.isConnected) scroll.focus({ preventScroll: true }); }}>
       <ContextMenu.Item class="context-item" onSelect={() => {
         const target = menuTarget();

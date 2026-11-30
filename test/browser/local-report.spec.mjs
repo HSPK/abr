@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE } from "./fixtures.mjs";
 import { pathToFileURL } from "node:url";
 
@@ -8,7 +9,7 @@ async function control(request, action, data = {}) {
 }
 async function setup(page, request, format) {
   await control(request, "reset");
-  const response = await request.post(`http://127.0.0.1:18789/api/machines/${MACHINE}/workspace`, {
+  const response = await request.post(`/api/machines/${MACHINE}/workspace`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
   });
   const { root } = await response.json(), path = `${root}/reports/interactive.html`;
@@ -16,6 +17,7 @@ async function setup(page, request, format) {
   await control(request, "session", { id: PAYMENTS, patch: { cwd: root } });
   await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: `[Open report](${href})`, count: 1 });
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Preserved draft");
   return { root, path };
@@ -72,9 +74,9 @@ test("file-serving origin is authenticated and does not expose abr APIs", async 
     const source = report.url();
     expect((await request.get(new URL("/api/sessions", source).href)).status()).toBe(401);
     expect(await report.evaluate(async () => (await fetch("/api/sessions")).status)).toBe(404);
-    expect(await report.evaluate(async () => {
-      try { await fetch("http://127.0.0.1:18789/api/sessions", { credentials: "include" }); return false; } catch { return true; }
-    })).toBe(true);
+    expect(await report.evaluate(async origin => {
+      try { await fetch(`${origin}/api/sessions`, { credentials: "include" }); return false; } catch { return true; }
+    }, new URL(page.url()).origin)).toBe(true);
     await context.clearCookies(); await report.reload();
     await expect(report.locator("body")).toContainText("Sign in to abr");
   } finally { await report.close(); }

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
 import { Select } from "@kobalte/core/select";
 import { Icon } from "./index.ts";
+import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 import "./select-control.css";
 
 interface Choice { value: string; label: string; disabled?: boolean }
@@ -49,7 +50,7 @@ export function SelectControl(props: SelectControlProps) {
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
     <Select.Portal><Select.Content class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
-      <Select.Listbox class="select-control-options" aria-label={props.label} />
+      <Select.Listbox ref={stabilizeMenuPointer} class="select-control-options" aria-label={props.label} />
     </Select.Content></Select.Portal>
   </Select>;
 }

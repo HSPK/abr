@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 import { refreshWorkspace } from "./panels.mjs";
 
@@ -10,6 +11,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await page.locator("#message").fill("Keep this draft during refresh.");

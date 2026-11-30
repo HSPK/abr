@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 import { openUserIndex } from "./panels.mjs";
 
@@ -150,6 +151,7 @@ test("mobile chat accepts native touch scrolling without changing its draft or p
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Response 0079");
   await page.evaluate(() => document.fonts.ready);
@@ -172,6 +174,7 @@ test("the right-hand indicator does not snap back to live messages during a manu
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Response 0119");
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "120");

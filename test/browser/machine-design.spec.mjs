@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, OTHER_MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { openMachine, newMachineTab } from "./panels.mjs";
 
@@ -7,6 +8,7 @@ async function login(page) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });

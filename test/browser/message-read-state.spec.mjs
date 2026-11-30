@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, DOCS, expandBoardProjects } from "./fixtures.mjs";
 
 const source = "Long native response. ".repeat(4000).slice(0, 70000);
@@ -10,6 +11,7 @@ async function login(page, board = false) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   if (board) {
     await page.locator("#boards-tab").click();
     await expandBoardProjects(page);

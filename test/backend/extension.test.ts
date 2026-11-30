@@ -228,6 +228,55 @@ test("advertised environment and context inspections work over the actual extens
   assert.equal((await closed)[0], 3008);
 });
 
+test("account inspection and a claimed /user switch recover identity, clear cached models, and publish metadata before completion", async context => {
+  let active = "old", authReads = 0, switches = 0;
+  const accounts = () => ["old", "new"].map(login => ({ accountId: `id:${login}`, login, host: "github.example",
+    kind: "gitHubEnterpriseCloud" as const, supportsInference: true, active: active === login }));
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      gitHubAuth: { getStatus: async () => {
+        if (!authReads++) throw new Error("offline");
+        return { isAuthenticated: true, login: "old", host: "github.example" };
+      } },
+      accounts: { list: async () => accounts(), getActive: async () => {
+        if (active === "old") throw new Error("unavailable");
+        return { account: accounts()[1]!, authInfo: { token: "must-not-be-published" } };
+      }, switchActive: async ({ accountId }) => { assert.equal(accountId, "id:new"); switches++; active = "new"; } },
+      model: {
+        getCurrent: async () => { if (active === "old") throw new Error("offline"); return { modelId: "new-model" }; },
+        list: async () => ({ list: [{ id: "old-model", name: "Old account model" }] }),
+      },
+    };
+  });
+  assert.equal(f.bridge.registration.user, undefined);
+  assert.equal(authReads, 1);
+  assert.ok(f.bridge.registration.capabilities.inspection?.includes("accounts"));
+  const command: Command = { ...f.command(), kind: "slash", text: "/user switch id:new" };
+  const modelsRequestId = randomUUID();
+  f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId: modelsRequestId,
+    sessionId: command.sessionId, generation: command.generation, kind: "models" }));
+  await until(() => f.bridge.registration.models?.length, count => count === 1);
+  const requestId = randomUUID();
+  f.connections.at(-1)!.send(JSON.stringify({ type: "session-inspection-request", requestId,
+    sessionId: command.sessionId, generation: command.generation, kind: "accounts" }));
+  const inspection = await until(() => f.frames.find(({ frame }) => frame.type === "session-inspection-result" && frame.requestId === requestId)?.frame, Boolean);
+  assert.ok(inspection?.type === "session-inspection-result" && inspection.status === "ok" && inspection.snapshot.kind === "accounts");
+  assert.deepEqual(inspection.snapshot.rows, accounts());
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "completed");
+  assert.deepEqual(f.bridge.registration.user, { login: "new", host: "github.example" });
+  assert.equal(f.bridge.registration.models, undefined);
+  const published = f.frames.findIndex(({ frame }) => frame.type === "session-metadata" && frame.metadata.user?.login === "new");
+  assert.ok(published >= 0 && published < f.frames.findIndex(({ frame }) => frame.type === "result" && frame.result.commandId === command.id));
+  assert.equal(f.bridge.registration.model, "new-model");
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(switches, 1);
+  assert.doesNotMatch(JSON.stringify(f.frames.map(({ frame }) => frame)), /must-not-be-published/);
+  assert.equal(f.session.prompts.length, 0);
+});
+
 test("model refresh recovers an empty startup catalog over the extension socket and publishes fresh metadata", async context => {
   let calls = 0;
   const f = await fixture(context, {}, session => {

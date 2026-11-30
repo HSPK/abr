@@ -1,3 +1,5 @@
+import { textSnapshot } from "./tool-details.mjs";
+
 const modes = ["auto", "enqueue", "immediate"];
 const bounded = (value, maximum = 8192) => String(value).slice(0, maximum);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -130,6 +132,10 @@ export async function inputCapabilities(session, timeoutMs = 3000, closeHost, me
   ];
   if (typeof closeHost === "function" && isLocal) {
     slashCommands.push({ name: "exit", description: "Exit this Copilot CLI process and all its sessions, preserving saved history", usage: "/exit --all-sessions" });
+  }
+  if (typeof session.rpc?.accounts?.list === "function") {
+    slashCommands.push({ name: "user", description: "Show or switch the active signed-in account for this session",
+      usage: typeof session.rpc.accounts.switchActive === "function" ? "/user [list | switch <account-id>]" : "/user [list]" });
   }
   if (Array.isArray(extensions?.extensions) && extensions.extensions.length) {
     slashCommands.push({ name: "extensions", description: "Reload all session extensions while idle", usage: "/extensions reload" });
@@ -300,8 +306,64 @@ async function dispatchNative(session, { name, input }, activity, signal) {
   throw new Error(`/${name} returned a result that needs the local Copilot terminal`);
 }
 
-export async function dispatchSlash(session, parsed, capabilities, activity, signal, reloadReady, closeHost) {
+export function projectAccountOption(item, clean) {
+  if (!object(item) || typeof item.accountId !== "string" || !item.accountId || item.accountId.length > 256 ||
+      /[\u0000-\u001f\u007f]/u.test(item.accountId) || item.accountId !== item.accountId.trim() ||
+      item.accountId !== clean(item.accountId, 256) || typeof item.active !== "boolean" || typeof item.supportsInference !== "boolean") return;
+  const login = clean(item.login, 256)?.trim();
+  if (!login) return;
+  const row = { accountId: item.accountId, login, host: clean(item.host, 256) ?? "", kind: clean(item.kind, 64) || "unknown",
+    supportsInference: item.supportsInference, active: item.active };
+  for (const [key, limit] of [["label", 256], ["authSource", 128], ["health", 32], ["statusMessage", 512]]) {
+    if (typeof item[key] === "string") row[key] = clean(item[key], limit);
+  }
+  if (typeof item.switchable === "boolean") row.switchable = item.switchable;
+  return row;
+}
+
+async function dispatchUser(accounts, input, signal, secrets) {
+  if (typeof accounts?.list !== "function") throw new InputRejected("Account listing is unavailable in this session");
+  const project = item => projectAccountOption(item, (value, limit) =>
+    typeof value === "string" ? textSnapshot(value, secrets, limit).text : undefined);
+  const label = row => [row.login, row.host, row.label].filter(Boolean).join(" · ");
+  const completed = output => ({ status: "completed", output: bounded(output) });
+  const switchId = /^switch\s+([^\u0000-\u001f\u007f]{1,256})$/i.exec(input.trim())?.[1];
+  if (input && input !== "list" && !switchId) throw new InputRejected("Use /user [list | switch <account-id>]");
+  if (switchId && typeof accounts.switchActive !== "function") throw new InputRejected("Account switching is unavailable in this session");
+  if (!input && typeof accounts.getActive === "function") {
+    const active = project((await accounts.getActive().catch(() => undefined))?.account);
+    if (active) return completed(`Signed in as ${label(active)}`);
+  }
+  const list = await accounts.list();
+  if (!Array.isArray(list)) throw new Error("Missing accounts list");
+  if (switchId) {
+    const target = project(list.find(item => item?.accountId === switchId));
+    if (!target) throw new InputRejected("Account not found; refresh the account list and select an available account");
+    if (!target.supportsInference || target.switchable === false) {
+      throw new InputRejected(target.statusMessage || "This account cannot be selected for this session");
+    }
+    if (target.active) return completed(`Already signed in as ${label(target)}`);
+    signal?.throwIfAborted();
+    await accounts.switchActive({ accountId: target.accountId });
+    return completed(`Switched active account to ${label(target)}`);
+  }
+  if (!input) {
+    const active = project(list.find(row => row?.active === true));
+    return completed(active ? `Signed in as ${label(active)}` : "No active account reported.");
+  }
+  const lines = [];
+  for (const item of list) {
+    const row = project(item);
+    if (!row) continue;
+    lines.push(`${label(row)} — ${row.active ? "active" : "inactive"}, ${row.supportsInference && row.switchable !== false && typeof accounts.switchActive === "function" ? "switchable" : "not switchable"} — ${row.accountId}`);
+    if (lines.length === 64) break;
+  }
+  return completed(lines.join("\n") || "No signed-in accounts.");
+}
+
+export async function dispatchSlash(session, parsed, capabilities, activity, signal, reloadReady, closeHost, secrets = []) {
   const { name, input } = parsed;
+  if (name === "user") return dispatchUser(session.rpc?.accounts, input, signal, secrets);
   if (name === "extensions") {
     if (input !== "reload") throw new InputRejected("Use /extensions reload");
     if (typeof session.rpc?.extensions?.reload !== "function" || typeof session.rpc?.metadata?.isProcessing !== "function") {

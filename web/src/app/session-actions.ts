@@ -13,6 +13,7 @@ import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { markResponseRead, MAX_READ_RESPONSES } from "../domain/response-read-state.ts";
 import { SessionRestart } from "../features/sessions/restart.tsx";
+import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
@@ -51,6 +52,7 @@ interface SessionActionsContext {
   openInspector: (id?: string) => void;
   openSessionFiles: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
+  refreshAccount: (switched?: SessionTarget) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
   updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
 }
@@ -61,6 +63,8 @@ export function createSessionActions(context: SessionActionsContext) {
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
+  const sessionUserSwitch = new SessionUserSwitch({ state, request, notify, disconnect, updateCommand: context.updateCommand,
+    refresh: context.refreshAccount });
   const editSubmission = createTargetedSubmit({ state, request, origin: "message-edit", update: context.updateCommand,
     clearDraft: () => {}, disconnect, refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const messageControls = new MessageControls({ ...context, editSubmission });
@@ -185,38 +189,37 @@ export function createSessionActions(context: SessionActionsContext) {
   }
 
   function contextFor(target: Element | null): ContextTarget | null {
-    const base: { epoch: number; selection?: string } = { epoch: state.epoch };
+    const base: { epoch: number; selection?: () => string } = { epoch: state.epoch };
     const selection = getSelection();
-    if (target && selection?.rangeCount && selection.containsNode(target, true)) base.selection = selection.toString();
+    if (target && selection?.rangeCount && !selection.isCollapsed && selection.containsNode(target, true)) {
+      const ranges = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
+      base.selection = () => ranges.map(range => range.toString()).join("");
+    }
     const sessionNode = target?.closest<HTMLElement>("[data-session-id]");
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
       if (session) {
         let canMoveUp = false, canMoveDown = false, starred = false;
-        if (sessionNode.closest(".session-card")) {
-          const group = groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).get(projectKey(session.machineId, session.cwd));
-          const row = group?.sessions.find(item => item.id === session.id);
-          if (group && row) {
-            starred = Boolean(row.starred);
-            const bucket = group.sessions.filter(item => Boolean(item.starred) === starred).map(item => item.id);
-            const index = bucket.indexOf(session.id);
-            canMoveUp = index > 0;
-            canMoveDown = index >= 0 && index < bucket.length - 1;
-          }
+        const card = sessionNode.closest<HTMLElement>(".session-card");
+        if (card) {
+          starred = card.dataset.starred === "true";
+          const sibling = (node: Element | null | undefined) => node?.querySelector<HTMLElement>(".session-card")?.dataset.starred === String(starred);
+          canMoveUp = sibling(card.parentElement?.previousElementSibling);
+          canMoveDown = sibling(card.parentElement?.nextElementSibling);
         }
         return { ...base, kind: "session", id: session.id, generation: session.generation,
           cwd: session.cwd, machineId: session.machineId, starred, canMoveUp, canMoveDown,
           unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
+          switchUser: sessionUserSwitch.available(session),
           fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
           teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
       }
     }
     const project = target?.closest<HTMLElement>(".project-group");
     if (project?.dataset.machineId && project.dataset.project !== undefined) {
-      const visible = [...groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).keys()];
-      const index = visible.indexOf(projectKey(project.dataset.machineId, project.dataset.project));
       return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId,
-        canMoveUp: index > 0, canMoveDown: index >= 0 && index < visible.length - 1 };
+        canMoveUp: Boolean(project.previousElementSibling?.matches(".project-group")),
+        canMoveDown: Boolean(project.nextElementSibling?.matches(".project-group")) };
     }
     const machine = target?.closest<HTMLElement>(".machine-row");
     if (machine?.dataset.machineId) return { ...base, kind: "machine", machineId: machine.dataset.machineId };
@@ -224,7 +227,8 @@ export function createSessionActions(context: SessionActionsContext) {
     if (message) {
       const text = render.messageFor(message);
       const entry = render.messageTarget(message);
-      if (text !== null) return { ...base, kind: "message", text, code: target?.closest(".code-block pre")?.textContent, formula: render.formulaFor(target),
+      const code = target?.closest(".code-block pre");
+      if (text !== null) return { ...base, kind: "message", text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
         ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
     }
     const tool = target?.closest<HTMLElement>(".tool-call");
@@ -240,8 +244,8 @@ export function createSessionActions(context: SessionActionsContext) {
       messageControls.openHistory(context.target, action === "edit-message"); return;
     }
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
-    else if (action === "copy-code" && context.kind === "message") void render.copy(context.code);
-    else if (action === "copy-selection") void render.copy(context.selection);
+    else if (action === "copy-code" && context.kind === "message") void render.copy(context.code?.());
+    else if (action === "copy-selection") void render.copy(context.selection?.());
     else if (action === "copy-id" && context.kind === "session") void render.copy(context.id, "Session ID copied");
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
     else if (action === "project-alias" && context.kind === "project") {
@@ -272,6 +276,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "open" && context.kind === "session") selectSession(context.id);
     else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
     else if (action === "info" && context.kind === "session") openInspector(context.id);
+    else if (action === "switch-user" && context.kind === "session") sessionUserSwitch.open(context);
     else if (action === "restart" && context.kind === "session") sessionRestart.open(context);
     else if (action === "close" && context.kind === "session") void sessionRestart.close(context);
     else if (action === "fork" && context.kind === "session") {
@@ -305,5 +310,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor);
   }
 
-  return { messageControls, teamsConnection, sessionRestart, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
+  return { messageControls, teamsConnection, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
 }

@@ -244,6 +244,38 @@ export function bindEvents(context: EventContext) {
   window.addEventListener("pagehide", () => { suspend(); context.suspend(); });
   window.addEventListener("pageshow", (event) => { activate(); if (event.persisted) void restoreSession(); });
 
+  const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
+  const copyRevealSelector = ".markdown-table, .math-formula.math-display";
+  let revealedCopyTarget: HTMLElement | null = null;
+  let lastPointerType = "";
+  function clearRevealedCopy(keep: HTMLElement | null = null, blurFocus = false) {
+    if (revealedCopyTarget && revealedCopyTarget !== keep) {
+      revealedCopyTarget.removeAttribute("data-copy-revealed");
+      revealedCopyTarget = null;
+    }
+    if (blurFocus && document.activeElement instanceof HTMLElement) {
+      const focused = document.activeElement.closest<HTMLElement>(copyRevealSelector);
+      if (focused && focused !== keep) document.activeElement.blur();
+    }
+  }
+  document.addEventListener("pointerdown", event => {
+    lastPointerType = event.pointerType;
+    if (event.pointerType !== "touch" && hoverFine.matches) return;
+    const node = event.target instanceof Element ? event.target : null;
+    if (node?.closest(".context-menu")) return;
+    const target = node?.closest<HTMLElement>(copyRevealSelector) ?? null;
+    clearRevealedCopy(target, true);
+  }, true);
+  document.addEventListener("click", event => {
+    if (lastPointerType !== "touch" && hoverFine.matches) { clearRevealedCopy(); return; }
+    const element = event.target instanceof Element ? event.target : null;
+    const target = element?.closest<HTMLElement>(copyRevealSelector) ?? null;
+    clearRevealedCopy(target, true);
+    if (!target || !target.isConnected) return;
+    target.setAttribute("data-copy-revealed", "true");
+    revealedCopyTarget = target;
+  }, true);
+
   return { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt };
 }
 

@@ -17,8 +17,9 @@ export const pageStateSchema = z.object({
   readResponses: z.array(z.tuple([z.string().min(1).max(512), z.string().min(1).max(128)])).max(512).optional(),
   manualUnread: z.array(z.string().min(1).max(512)).max(512).optional(),
   recentSessions: z.array(z.string().min(1).max(512)).max(100).optional(),
-  sessionFileStates: z.array(z.tuple([
-    z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"]),
+  sessionFileStates: z.array(z.union([
+    z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"])]),
+    z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"]), z.array(z.string().min(1).max(4096)).max(256)]),
   ])).max(100).optional(),
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
@@ -30,7 +31,8 @@ export const pageStateSchema = z.object({
   machinePinned: z.boolean().optional(),
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),
   sessionTable: z.boolean().optional(), // Accept old snapshots without restoring the removed layout.
-  collapsedProjects: z.array(z.string().max(16384)).max(1000),
+  collapsedProjects: z.array(z.string().max(16384)).max(1000).optional(),
+  expandedProjects: z.array(z.string().max(16384)).max(1000).optional(),
   projectOrder: z.array(z.string().max(16384)).max(1000).optional(),
   sessionOrder: z.array(z.string().max(512)).max(2000).optional(),
   sidebarWidth: z.number().finite().min(1).max(480).nullable(),

@@ -87,7 +87,7 @@ export class RegistryRenderer {
     setView("registry", {
       counts: { ...statusCounts, all: statusCounts.total }, status: state.status, activeFilters, starredOnly: state.starredOnly,
       total: counts.total, matches: matches.length, emptyMessage, machineId: machine === "all" ? undefined : machine, multiMachine: showMachineContext,
-      filtered: counts.total > 0 || activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
+      filtered: activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
       scopes: {
         status: { all: "", working: "Working", attention: "Attention", offline: "Offline" }[state.status],
         machine: machine === "all" ? "" : machineLabel(machine), tag,

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { openUserIndex } from "./panels.mjs";
 
@@ -13,6 +14,7 @@ async function login(page, content = "Retry strategy") {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await expect(page.locator("#app")).toBeVisible();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
@@ -70,6 +72,7 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Turn 3 detail 349");
   await page.locator("#workspace-menu-toggle").click();
@@ -172,6 +175,72 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("A multiline instruction\nthat must remain bound\nto this session.");
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert", "");
+});
+
+test("iPad landscape tracks visualViewport keyboard shrink and pan without bottom blank space", async ({ page }) => {
+  await page.addInitScript(() => {
+    const viewport = new EventTarget();
+    const state = { width: 1180, height: 820, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+    Object.defineProperties(viewport, {
+      width: { get: () => state.width },
+      height: { get: () => state.height },
+      offsetTop: { get: () => state.offsetTop },
+      offsetLeft: { get: () => state.offsetLeft },
+      pageTop: { get: () => state.pageTop },
+      pageLeft: { get: () => state.pageLeft },
+      scale: { get: () => state.scale },
+    });
+    Object.defineProperty(window, "visualViewport", { configurable: true, get: () => viewport });
+    window.__setMockVisualViewport = (next) => {
+      Object.assign(state, next);
+      viewport.dispatchEvent(new Event("resize"));
+      viewport.dispatchEvent(new Event("scroll"));
+    };
+  });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await login(page);
+  await expect(page.locator("html")).toHaveAttribute("data-compact", "false");
+  await expect(page.locator("html")).toHaveAttribute("data-visual-viewport", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
+  expect(await page.locator("#message").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+
+  await page.locator("#message").focus();
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 410, offsetTop: 410, pageTop: 410 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+  const openMetrics = await page.evaluate(() => {
+    const bodyRect = document.body.getBoundingClientRect();
+    const composerRect = document.querySelector("#message-form").getBoundingClientRect();
+    const eventsRect = document.querySelector("#events").getBoundingClientRect();
+    return {
+      position: getComputedStyle(document.body).position,
+      viewportHeight: document.documentElement.style.getPropertyValue("--viewport-height"),
+      viewportTop: document.documentElement.style.getPropertyValue("--viewport-top"),
+      bodyTop: Math.round(bodyRect.top),
+      bodyHeight: Math.round(bodyRect.height),
+      bodyBottom: Math.round(bodyRect.bottom),
+      gapBelowComposer: Math.round(bodyRect.bottom - composerRect.bottom),
+      eventsHeight: Math.round(eventsRect.height),
+    };
+  });
+  expect(openMetrics.position).toBe("fixed");
+  expect(openMetrics.viewportHeight).toBe("410px");
+  expect(openMetrics.viewportTop).toBe("410px");
+  expect(openMetrics.bodyTop).toBe(410);
+  expect(openMetrics.bodyHeight).toBe(410);
+  expect(openMetrics.bodyBottom).toBe(820);
+  expect(openMetrics.gapBelowComposer).toBeLessThanOrEqual(16);
+  expect(openMetrics.eventsHeight).toBeGreaterThan(120);
+
+  // Simulate iPadOS keyboard dismissal with a stale positive offsetTop.
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 820, offsetTop: 260, pageTop: 260 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
+  const closedMetrics = await page.evaluate(() => ({
+    viewportHeight: document.documentElement.style.getPropertyValue("--viewport-height"),
+    viewportTop: document.documentElement.style.getPropertyValue("--viewport-top"),
+    bodyTop: Math.round(document.body.getBoundingClientRect().top),
+    bodyHeight: Math.round(document.body.getBoundingClientRect().height),
+  }));
+  expect(closedMetrics).toEqual({ viewportHeight: "820px", viewportTop: "0px", bodyTop: 0, bodyHeight: 820 });
 });
 
 test("websocket changes trigger sync immediately, and idle browsers do not poll", async ({ page, request }) => {

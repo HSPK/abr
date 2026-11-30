@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
 for (const width of [1440, 390, 320]) {
@@ -13,6 +14,7 @@ for (const width of [1440, 390, 320]) {
         await page.goto("/");
         await page.locator("#token").fill(TEST_TOKEN);
         await page.locator("#connect").click();
+        await expandSessionProjects(page);
         await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
         const viewport = page.locator("#events");
         await expect(viewport).toHaveAttribute("data-total-items", /[1-9]/);

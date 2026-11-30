@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { writeFile } from "node:fs/promises";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
@@ -17,6 +18,7 @@ test("100k dense tool events stay virtualized and never load details on hover", 
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   const viewport = page.locator("#events");
   await expect.poll(async () => Number(await viewport.getAttribute("data-total-rows"))).toBeGreaterThan(20);

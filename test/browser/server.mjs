@@ -67,6 +67,17 @@ const unavailableHistory = new Map();
 const pendingInteractions = new Map();
 const inspectionSnapshots = new Map();
 const inspectionReads = [];
+function fixtureAccounts(session) {
+  const saved = inspectionSnapshots.get(`${session.id}:accounts`);
+  if (saved) return saved;
+  const rows = [
+    { accountId: "personal:1", login: "fixture-user", host: "github.example", kind: "gitHubEnterpriseCloud", supportsInference: true },
+    { accountId: "work:2", login: "work-user", host: "github.com", label: "Work", kind: "gitHub", supportsInference: true },
+    { accountId: "unavailable:3", login: "restricted-user", host: "github.com", kind: "gitHub", supportsInference: false,
+      switchable: false, statusMessage: "Inference is unavailable for this account." },
+  ].map(row => ({ ...row, active: row.login === session.user?.login }));
+  return { kind: "accounts", truncated: false, rows, total: rows.length };
+}
 const imagePayloads = new Map();
 const machineWorkspaces = new Map();
 const launchSettings = new Map();
@@ -165,6 +176,7 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     const saved = inspectionSnapshots.get(`${session.id}:${kind}`);
     if (saved) return saved;
     const common = { kind, truncated: false };
+    if (kind === "accounts") return fixtureAccounts(session);
     if (kind === "models") {
       const rows = session.models ?? [{ id: "gpt-fixture", name: "Fixture model" }];
       return { ...common, rows, total: rows.length };
@@ -339,6 +351,17 @@ async function connectMachine(machineId, hostname, inventory = []) {
     if (frame.type !== "command") return;
     commands.push(frame.command);
     if (deferCommands) return;
+    if (frame.command.kind === "slash" && frame.command.text.startsWith("/user switch ")) {
+      const { id: commandId, sessionId, generation, text } = frame.command;
+      const session = service.store.getSession(sessionId), snapshot = fixtureAccounts(session);
+      const target = snapshot.rows.find(row => row.accountId === text.slice("/user switch ".length));
+      if (!target?.supportsInference || target.switchable === false) {
+        socket.send(JSON.stringify({ type: "result", result: { commandId, sessionId, generation, status: "rejected", error: "Account is unavailable." } }));
+        return;
+      }
+      inspectionSnapshots.set(`${sessionId}:accounts`, { ...snapshot, rows: snapshot.rows.map(row => ({ ...row, active: row.accountId === target.accountId })) });
+      putSession({ ...session, user: { login: target.login, host: target.host } });
+    }
     if (frame.command.kind === "message") {
       const command = frame.command, key = `${command.sessionId}:messages`;
       const snapshot = inspectionSnapshots.get(key);

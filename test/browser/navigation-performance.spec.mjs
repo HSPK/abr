@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
@@ -13,6 +14,7 @@ test("tab and project interactions stay responsive with a populated workspace", 
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toHaveAttribute("data-total-items", /[1-9]/);
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "1000");

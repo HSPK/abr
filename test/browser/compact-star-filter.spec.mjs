@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 
 test.beforeEach(async ({ request }) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   expect(reset.ok()).toBe(true);
   for (const target of [{ kind: "session", sessionId: PAYMENTS }, { kind: "project", machineId: MACHINE, cwd: "/workspace/docs" }]) {
-    const response = await request.put("http://127.0.0.1:18789/api/favorites", {
+    const response = await request.put("/api/favorites", {
       headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { target, starred: true },
     });
     expect(response.ok()).toBe(true);
@@ -17,6 +18,7 @@ for (const width of [1440, 390, 320]) {
     test("yellow stars and compact filters preserve the draft and exclude merely starred projects", async ({ page }, info) => {
       await page.goto("/");
       await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
+      await expandSessionProjects(page);
       await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
       await page.locator("#message").fill("Keep this draft");
       if (width < 820) await page.locator("#sessions-tab").click();

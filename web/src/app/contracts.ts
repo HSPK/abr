@@ -23,6 +23,7 @@ export interface ApplicationActions {
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
   sessionRestart: import("../features/sessions/restart.tsx").SessionRestart;
+  sessionUserSwitch: import("../features/sessions/user-switch.tsx").SessionUserSwitch;
   sessionTools: import("../features/session-tools/controller.ts").SessionToolsController;
   sessionAvailable(id: string, generation?: string): boolean;
   images: import("../features/composer/images.ts").ImageDrafts;

@@ -112,12 +112,11 @@
 .agent-list-row {
   display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 8px;
   border: 0; border-radius: var(--radius); background: transparent; color: var(--text); text-align: left;
-  transition: background-color var(--motion-fast) var(--ease-out);
 }
 .agent-list-row:focus-visible { background: var(--hover); outline: none; text-decoration: none; }
 .agent-list-top { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; }
 .agent-list-title { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.agent-list-elapsed { flex: 0 0 auto; font-family: inherit; font-size: 11.5px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-list-elapsed { flex: 0 0 auto; font-family: inherit; font-size: 12px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .agent-list-chevron { flex: 0 0 auto; display: inline-flex; align-items: center; color: var(--muted); }
 .agent-list-chevron .ui-icon { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .agent-list-sub { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding-left: 14px; }
@@ -141,7 +140,7 @@
 .subagent-header-icon[data-progress="failed"] { color: #d34b42; }
 .subagent-detail-title h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 18px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .subagent-detail-elapsed {
-  flex: 0 0 auto; color: var(--muted); font-family: inherit; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+  flex: 0 0 auto; color: var(--muted); font-family: inherit; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums;
 }
 .subagent-details-trigger { width: 28px; height: 28px; min-height: 28px; padding: 0; flex: 0 0 28px; color: var(--muted); }
 .subagent-details-trigger .ui-icon { width: 15px; height: 15px; stroke-width: 1.6; }

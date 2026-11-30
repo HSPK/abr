@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandBoardProjects, savedBoardPreferences } from "./fixtures.mjs";
 import { refreshWorkspace } from "./panels.mjs";
 
@@ -62,6 +63,7 @@ test("departing board options preserve newly focused controls and immediate reop
 for (const width of [1440, 390, 320]) test(`boards group sessions, keep stable responsive panels and preserve drafts at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request, { manySessions: 6 });
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft");
   await page.locator("#sessions-tab").focus();

@@ -104,8 +104,10 @@ abr token server
 abr web --open
 ```
 
-The session list groups sessions under project folders; hover or keyboard-focus a
-project to reveal its collapse/expand chevron. Leading status dots distinguish
+The session list groups sessions under project folders, collapsed by default.
+Manually expanded folders persist across reloads in the same browser tab.
+Search and filters temporarily reveal matching sessions without changing saved expansion.
+Hover or keyboard-focus a project to reveal its collapse/expand chevron. Leading status dots distinguish
 solid-gray idle sessions, hollow-gray offline sessions with muted titles, and
 green working sessions with a subtle pulse (static with reduced motion).
 Trailing stars appear on hover/focus or touch devices and stay visible when
@@ -146,11 +148,17 @@ abr session send <session> "/model <model-id> --context long_context"
 abr session history <session> --tail --limit 50
 abr session search <session> "deployment"
 abr session inspect <session> models
+abr session inspect <session> accounts
+abr session send <session> "/user switch <account-id>"
 abr session requests <session> --json
 abr session respond <session> <request-id> --fingerprint <hash> --response '{"action":"allow_once"}'
 abr session annotations <session> --revision 0 --name Research --tags work,review --notify on
 abr session receipt <command-uuid> --json
 ```
+
+In the browser, **Session actions → Switch user** lists accounts already signed in
+to the targeted Copilot session. Select an available account and confirm. **Info → User**
+shows the reported identity. This does not change your abr sign-in or Teams connection.
 
 </details>
 

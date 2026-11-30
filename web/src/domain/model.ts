@@ -18,6 +18,10 @@ export const activityLabels = {
 };
 export const sourceLabels = { extension: "Copilot SDK", tmux: "tmux", herdr: "herdr", process: "Process" };
 
+export function sessionUserLabel(user?: Session["user"]) {
+  return user ? user.host && user.host !== "github.com" ? `${user.login} (${user.host})` : user.login : "Not reported";
+}
+
 export function needsAttention(session: Session) {
   return session.connected && (Boolean(session.pendingInteractions) || ["waiting_input", "waiting_permission"].includes(session.activity));
 }

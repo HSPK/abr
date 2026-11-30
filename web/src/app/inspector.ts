@@ -1,4 +1,4 @@
-import { sourceLabels, sessionStatus } from "../domain/model.ts";
+import { sourceLabels, sessionStatus, sessionUserLabel } from "../domain/model.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { RuntimeState } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
@@ -47,6 +47,7 @@ export function createInspectorController(context: InspectorControllerContext) {
       id: inspectedId ?? undefined,
       title: safe(session?.title || inspectedId || "Unavailable"),
       source: session ? sourceLabels[session.adapter] : "Unavailable",
+      user: sessionUserLabel(session?.user),
       status: session ? sessionStatus(session).label : "Unavailable",
       machine: safe(session ? machineLabel(session.machineId) : "Unavailable"),
       machineId: session?.machineId,

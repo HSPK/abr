@@ -31,6 +31,22 @@ test("private page state round trips with exact generation and is discarded for 
   f.state.write(value); f.state.clear();
   assert.equal(f.entries.size, 0);
 });
+test("legacy collapse-only and current expansion snapshots remain compatible", () => {
+  for (const projects of [
+    { collapsedProjects: ["old"] },
+    { expandedProjects: ["new"] },
+    { sessionFileStates: [["s1", "/repo", "repository"], ["s2", "/repo", "repository", ["/repo/src"]]] },
+    {},
+  ]) {
+    const f = fixture(), value = snapshot();
+    delete value.collapsedProjects;
+    Object.assign(value, projects);
+    f.entries.set(PAGE_STATE_KEY, JSON.stringify(value));
+    assert.deepEqual(f.state.read(value.scope), value);
+    f.state.write(value);
+    assert.deepEqual(f.warnings, []);
+  }
+});
 test("durable reading metadata survives a new tab without retaining its private draft or conversation body", () => {
   const tab = fixture(), durable = fixture(), saved = snapshot();
   const progress = new PageStateStorage(() => durable.storage, message => durable.warnings.push(message), READING_STATE_KEY, readingStateSchema);

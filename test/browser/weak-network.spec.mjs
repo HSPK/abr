@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -39,6 +40,7 @@ test("offline/online transitions show non-shifting network chip and recover clea
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
 

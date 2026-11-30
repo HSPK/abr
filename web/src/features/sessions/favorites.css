@@ -1,6 +1,6 @@
 .inventory-row-shell { position: relative; min-width: 0; }
 .inventory-action-space { flex: 0 0 24px; }
-.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out); }
+.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; }
 .inventory-row-shell > .favorite-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
 .session-card .inventory-action-space { flex-basis: 28px; }
 .favorite-toggle .ui-icon { width: 15px; height: 15px; }

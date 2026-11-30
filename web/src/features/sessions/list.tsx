@@ -11,7 +11,7 @@ export interface SessionActionsProps { actions: Pick<ApplicationActions, "select
 export function SessionList(props: SessionActionsProps) {
   const groups = createMemo(() => groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder));
   const groupIds = createMemo(() => [...groups().keys()]);
-  const collapsed = createMemo(() => new Set(view.collapsedProjects));
+  const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
   const [draggingSessionId, setDraggingSessionId] = createSignal<string | null>(null);
   let suppressClick = false;
@@ -66,7 +66,7 @@ export function SessionList(props: SessionActionsProps) {
   }
 
   return <For each={groupIds()}>{id =>
-    <ProjectGroup group={groups().get(id)!} collapsed={collapsed().has(id)} actions={props.actions}
+    <ProjectGroup group={groups().get(id)!} collapsed={!view.registry.filtered && !expanded().has(id)} actions={props.actions}
       dragging={draggingId() === id}
       draggingSessionId={draggingSessionId}
       shouldSuppressClick={() => suppressClick}
@@ -102,9 +102,10 @@ interface ProjectGroupProps extends SessionActionsProps {
 function ProjectGroup(props: ProjectGroupProps) {
   const collapsed = createMemo(() => props.collapsed);
   const toggle = () => {
-    if (props.shouldSuppressClick()) return;
-    setView("collapsedProjects", collapsed()
-      ? view.collapsedProjects.filter(id => id !== props.group.id) : [...view.collapsedProjects, props.group.id]);
+    if (props.shouldSuppressClick() || view.registry.filtered) return;
+    setView("expandedProjects", collapsed()
+      ? [...view.expandedProjects, props.group.id].slice(-1000) : view.expandedProjects.filter(id => id !== props.group.id));
+    document.dispatchEvent(new Event("abr:page-state"));
   };
   return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId}
     data-project-key={props.group.id} data-dragging={props.dragging || undefined}>

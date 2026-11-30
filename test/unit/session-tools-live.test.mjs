@@ -162,3 +162,24 @@ test("clearing and rebinding discard old debounces and late inspection results",
   assert.equal(f.reads.length, 3);
   assert.equal(sessionToolsView.slots.todos.data.rows[0].id, "fresh");
 });
+
+test("account switches invalidate cached models and reread visible quota only for the exact generation", async context => {
+  const f = fixture(context, "");
+  const session = { ...f.session, capabilities: { inspection: ["models", "quota", "accounts"] } };
+  setView("composerPanel", "model");
+  f.controller.setSession(session, true);
+  f.reply(0, [{ id: "old-model", name: "Old model" }]);
+  await f.tick();
+  setView("composerPanel", "usage");
+  f.controller.setSession(session, true);
+  f.controller.invalidateAccount({ ...session, generation: "other" });
+  assert.equal(f.reads.length, 2);
+  assert.equal(sessionToolsView.slots.models.data.rows[0].id, "old-model");
+  f.controller.invalidateAccount(session);
+  assert.equal(sessionToolsView.slots.models.data, null);
+  assert.equal(f.reads[1].signal.aborted, true);
+  f.reply(1, [{ id: "stale" }]);
+  f.reply(2, [{ id: "current" }]);
+  await f.tick();
+  assert.equal(sessionToolsView.slots.quota.data.rows[0].id, "current");
+});

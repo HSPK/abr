@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -9,6 +10,7 @@ async function control(request, action, data = {}) {
 async function login(page) {
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 

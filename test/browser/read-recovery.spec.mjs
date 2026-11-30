@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, expandBoardProjects } from "./fixtures.mjs";
 
 const message = "Recover this public response. ".repeat(150);
@@ -17,6 +18,7 @@ async function login(page, kind) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${kind === "message" ? DOCS : PAYMENTS}"]`).click();
 }
 async function retryControl(page, kind) {

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 import { openUserIndex } from "./panels.mjs";
 
@@ -9,6 +10,7 @@ for (const width of [1440, 390]) {
     await page.goto("/");
     await page.locator("#token").fill(TEST_TOKEN);
     await page.locator("#connect").click();
+    await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator(".event.user")).toHaveCount(2);
     await expect(page.locator(".tool-badge")).toHaveCount(12);
@@ -51,7 +53,7 @@ for (const width of [1440, 390]) {
         replyStyle: { radius: getComputedStyle(replies[0]).borderRadius, background: getComputedStyle(replies[0]).backgroundColor },
       };
     });
-    const expectedInset = width <= 820 ? 10 : 16;
+    const expectedInset = width <= 820 ? 16 : 24;
     expect(spacing.viewportPadding).toBe("0px");
     expect(spacing.sectionsFill).toBe(true);
     expect(spacing.textInset).toBe(expectedInset);

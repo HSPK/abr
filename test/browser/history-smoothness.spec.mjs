@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { writeFile } from "node:fs/promises";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 import { openUserIndex } from "./panels.mjs";
@@ -11,6 +12,7 @@ async function connect(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
   await page.evaluate(async () => { await document.fonts.ready; });
@@ -230,6 +232,7 @@ for (const width of [1440, 390]) {
       await page.goto("/");
       await page.locator("#token").fill(TEST_TOKEN);
       await page.locator("#connect").click();
+      await expandSessionProjects(page);
       await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
       await expect.poll(() => typeof releaseTail).toBe("function");
       await expect(page.locator("#history-empty")).toHaveText("Loading conversation…");

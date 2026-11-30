@@ -14,7 +14,7 @@ const LIVE_COOLDOWN_MS = 1200;
 interface Slot { data: InspectionSnapshot | null; loading: boolean; refreshing: boolean; error: string; updatedAt: number }
 const slot = (): Slot => ({ data: null, loading: false, refreshing: false, error: "", updatedAt: 0 });
 const slots = (): Record<InspectionKind, Slot> => ({
-  todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(), messages: slot(),
+  todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(), messages: slot(), accounts: slot(),
 });
 export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | "" {
   return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" ? "" : panel;
@@ -139,6 +139,15 @@ export class SessionToolsController {
   refresh(kind?: InspectionKind) {
     const target = kind ?? inspectionForPanel(view.sessionPanel);
     if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, { announce: target !== "models", manual: true });
+  }
+  invalidateAccount(target: Pick<Session, "id" | "generation">) {
+    if (target.id !== this.session?.id || target.generation !== this.session.generation) return;
+    for (const kind of ["models", "quota"] as const) {
+      this.pending.get(kind)?.abort(); this.pending.delete(kind);
+      this.nextRead.delete(kind); this.failures.delete(kind);
+      setTools("slots", kind, slot());
+    }
+    this.sync();
   }
   notifyLiveActivity() {
     const kind = this.livePanel();

@@ -2,6 +2,7 @@ import { Button, Modal, Notice } from "../../components/index.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { SessionRestartDialog } from "./restart.tsx";
+import { SessionUserSwitchDialog } from "./user-switch.tsx";
 import { TeamsDialog } from "./teams.tsx";
 import { InventoryAliasDialog } from "./inventory-aliases.tsx";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
@@ -39,6 +40,7 @@ function InspectorDialog(props: SessionDialogsProps) {
       <dl class="session-info-fields">
         <div><dt>Name</dt><dd id="inspector-session-title">{view.inspector.title}</dd></div>
         <div><dt>Status</dt><dd id="inspector-session-status">{view.inspector.status}</dd></div>
+        <div><dt>User</dt><dd id="inspector-session-user">{view.inspector.user}</dd></div>
         <div><dt>Source</dt><dd id="target-source">{view.inspector.source}</dd></div>
         <div><dt>Extension</dt><dd id="inspector-extension-version">{view.inspector.extensionVersion}</dd></div>
         <div><dt>Machine</dt><dd id="target-machine">{view.inspector.machine}</dd></div>
@@ -95,5 +97,6 @@ function AnnotationDialog(props: SessionDialogsProps) {
 export function SessionDialogs(props: SessionDialogsProps) {
   return <><InspectorDialog actions={props.actions} /><InterruptDialog actions={props.actions} />
     <AnnotationDialog actions={props.actions} /><InventoryAliasDialog controller={props.actions().aliases} />
+    <SessionUserSwitchDialog controller={props.actions().sessionUserSwitch} />
     <SessionRestartDialog controller={props.actions().sessionRestart} /><TeamsDialog controller={props.actions().teamsConnection} /></>;
 }

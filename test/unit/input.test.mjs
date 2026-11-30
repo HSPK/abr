@@ -6,6 +6,36 @@ import { modelReasoningOptions, inputCapabilities, dispatchSlash, validateInput 
 const builtin = (name, extra = {}) => ({ name, description: `${name} command`, kind: "builtin",
   allowDuringAgentExecution: true, ...extra });
 
+test("/user reports signed-in accounts and switches only an eligible live account by exact ID", async () => {
+  const base = { accountId: "a", login: "alice", host: "github.com", active: true, supportsInference: true };
+  const rows = [base, { ...base, accountId: "b:2", login: "bob", label: "Work", active: false },
+    { ...base, accountId: "c", active: false, switchable: false, statusMessage: "Policy disabled" },
+    { ...base, accountId: "d", active: false, supportsInference: false }];
+  const calls = [];
+  const accounts = { getActive: async () => ({ account: { ...base, login: "from-get-active" }, authInfo: { token: "private" } }),
+    list: async () => rows, switchActive: async params => { calls.push(params); } };
+  const session = { rpc: { accounts } }, caps = await inputCapabilities(session);
+  const dispatch = (input, signal) => dispatchSlash(session, validateInput({ kind: "slash", text: `/user ${input}` }, caps), caps, "idle", signal);
+  assert.match(caps.slashCommands.find(c => c.name === "user").usage, /switch/);
+  assert.match((await dispatch("")).output, /from-get-active/);
+  delete accounts.getActive;
+  assert.match((await dispatch("")).output, /alice/);
+  assert.match((await dispatch("list")).output, /bob · github.com · Work — inactive, switchable — b:2/);
+  assert.match((await dispatch("switch a")).output, /Already signed in as alice/);
+  assert.deepEqual(await dispatch("SWITCH b:2"), { status: "completed", output: "Switched active account to bob · github.com · Work" });
+  await assert.rejects(dispatch("switch B:2"), /Account not found/);
+  await assert.rejects(dispatch("switch c"), /Policy disabled/);
+  await assert.rejects(dispatch("switch d"), /cannot be selected/);
+  for (const input of ["switch", "login", "switch a\nb", `switch ${"a".repeat(257)}`]) await assert.rejects(dispatch(input), /Use \/user/);
+  await assert.rejects(dispatch("switch b:2", AbortSignal.abort()), /abort/i);
+  accounts.list = async () => ({ accounts: rows });
+  await assert.rejects(dispatch("switch b:2"), /Missing accounts list/);
+  delete accounts.switchActive;
+  assert.equal((await inputCapabilities(session)).slashCommands.find(c => c.name === "user").usage, "/user [list]");
+  await assert.rejects(dispatch("switch b:2"), /switching is unavailable/);
+  assert.deepEqual(calls, [{ accountId: "b:2" }]);
+});
+
 for (const name of ["restart", "exit"]) test(`${name} uses the native lifecycle route without creating a prompt or claiming completion`, async () => {
   const calls = [];
   let isRemote = false;

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -25,6 +26,7 @@ test("manual unread survives sync and refresh without selecting the session or l
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await select(page, DOCS);
   await page.locator("#message").fill("Keep this draft");
   await card(page, DOCS).click({ button: "right" });
@@ -54,6 +56,7 @@ for (const width of [1440, 390]) test(`completed unread replies are orange until
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await expect(card(page, PAYMENTS)).toBeVisible();
   await card(page, PAYMENTS).click();
   const dot = card(page, DOCS).locator(".session-indicator");

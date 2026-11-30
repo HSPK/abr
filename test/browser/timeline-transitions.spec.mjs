@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { openUserIndex } from "./panels.mjs";
 
@@ -13,6 +14,7 @@ async function login(page, content = "Retry strategy") {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await select(page, PAYMENTS);
   await expect(page.locator("#events")).toContainText(content);
   await expect(page.locator("#history-syncing")).toBeHidden();
@@ -279,6 +281,7 @@ for (const width of [1440, 390]) test.describe(`coherent timeline handoff at ${w
       await page.goto("/");
       await page.locator("#token").fill(TEST_TOKEN);
       await page.locator("#connect").click();
+      await expandSessionProjects(page);
       await select(page, PAYMENTS);
       await expect.poll(() => entered).toBe(true);
       await expect(page.locator("#events")).toHaveAttribute("data-navigating", "false");

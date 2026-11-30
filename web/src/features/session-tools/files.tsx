@@ -36,10 +36,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   let footerHost!: HTMLDivElement;
   let version = 0, refreshTimer: ReturnType<typeof setInterval> | undefined;
   let lastError = "";
-  const model = createFileWorkspace(props.actions(), machineId(), initialRoot, () => true);
+  const model = createFileWorkspace(props.actions(), machineId(), initialRoot, () => true, {
+    initialExpanded: saved?.expanded,
+    onExpandedChange: expanded => updateSessionFileState(sessionId, { root: model.root() || cwd(), mode: mode(), expanded }),
+  });
+  const savedExpanded = () => [...model.expanded()].filter(path => path !== (model.root() || cwd()));
   const setMode = (value: "changes" | "repository") => {
     setModeValue(value);
-    updateSessionFileState(sessionId, { root: model.root() || cwd(), mode: value });
+    updateSessionFileState(sessionId, { root: model.root() || cwd(), mode: value, expanded: savedExpanded() });
   };
   const decorations = createMemo(() => {
     const values = new Map<string, string>();
@@ -86,13 +90,13 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       return;
     }
     setFolder(model.root()); setShowDocument(false);
-    updateSessionFileState(sessionId, { root: model.root(), mode: mode() });
+    updateSessionFileState(sessionId, { root: model.root(), mode: mode(), expanded: [] });
     await refresh();
   }
   async function navigate(direction: -1 | 1) {
     if (!await model.navigateRoot(direction)) return;
     setFolder(model.root()); setShowDocument(false);
-    updateSessionFileState(sessionId, { root: model.root(), mode: mode() });
+    updateSessionFileState(sessionId, { root: model.root(), mode: mode(), expanded: [] });
     await refresh();
   }
   createEffect(() => {

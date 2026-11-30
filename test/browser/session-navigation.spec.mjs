@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE_HOSTNAME } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE_HOSTNAME, expandSessionProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -10,6 +10,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
@@ -330,6 +331,7 @@ for (const width of [1440, 320]) test(`header status and distinct session colors
   await control(request, "session", { id: PAYMENTS, patch: { activity: "unknown" } });
   await expect(status).toHaveText("Idle");
   await expect(indicator).toHaveAttribute("data-state", "idle");
+  await expect(indicator).not.toHaveCSS("border-color", workingColor);
   const idleColor = await indicator.evaluate(element => getComputedStyle(element).borderColor);
   expect(idleColor).not.toBe(workingColor);
   await control(request, "session", { id: PAYMENTS, patch: {

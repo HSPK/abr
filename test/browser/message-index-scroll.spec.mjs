@@ -1,5 +1,5 @@
 import { chromium, test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
 
 async function setup(page, request, turns = 1500) {
   const result = await request.post(`${CONTROL_URL}/reset`, {
@@ -7,6 +7,7 @@ async function setup(page, request, turns = 1500) {
   });
   expect(result.ok()).toBe(true);
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", String(turns));
 }

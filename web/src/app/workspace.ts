@@ -2,7 +2,7 @@ import { ComposerLayout } from "../features/composer/layout.ts";
 import { ResizeHandle } from "../shared/resize.ts";
 import { popupContains, type UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
-import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
+import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY } from "../shared/viewport.ts";
 
 function containFocus(event: KeyboardEvent, container: HTMLElement) {
   if (event.key !== "Tab") return;
@@ -17,6 +17,7 @@ function containFocus(event: KeyboardEvent, container: HTMLElement) {
 export class WorkspaceLayout {
   declare ui: UIElements;
   declare mobile: MediaQueryList;
+  declare coarse: MediaQueryList;
   declare resizeFrame: number | null;
   declare sidebarWidth: number | null;
   declare lastSidebarWidth?: number;
@@ -26,10 +27,12 @@ export class WorkspaceLayout {
   declare coordinateViewport: (change: () => void) => void;
   declare changingViewport: boolean;
   private composerFrame = 0;
+  private viewportSettleTimers: number[] = [];
 
   constructor(ui: UIElements) {
     this.ui = ui;
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
+    this.coarse = matchMedia(COARSE_POINTER_QUERY);
     this.resizeFrame = null;
     this.sidebarWidth = null;
     this.composer = new ComposerLayout(ui.message);
@@ -66,14 +69,35 @@ export class WorkspaceLayout {
       this.setFilters(false, false);
       this.updateViewport();
     });
-    const resize = () => {
-      this.composerResize.cancel();
+    this.coarse.addEventListener("change", () => this.updateViewport());
+    const scheduleResize = () => {
       if (!this.resizeFrame) this.resizeFrame = requestAnimationFrame(() => {
         this.resizeFrame = null;
         this.updateViewport();
       });
     };
+    const resize = () => {
+      this.composerResize.cancel();
+      scheduleResize();
+    };
+    const settle = () => {
+      if (!this.mobile.matches && !this.coarse.matches) return;
+      resize();
+      this.scheduleViewportSettle();
+    };
+    const settleFocus = (event: FocusEvent) => {
+      if (!this.mobile.matches && !this.coarse.matches) return;
+      if (!(event.target instanceof Element) || !event.target.matches("input,textarea,[contenteditable]:not([contenteditable=false])")) return;
+      // Only editable focus can change the keyboard viewport. Unlike an actual
+      // viewport resize, blurring the composer must not cancel a new grip drag.
+      scheduleResize();
+      this.scheduleViewportSettle();
+    };
     window.addEventListener("resize", resize);
+    window.addEventListener("scroll", resize, { passive: true });
+    window.addEventListener("orientationchange", settle);
+    document.addEventListener("focusin", settleFocus);
+    document.addEventListener("focusout", settleFocus);
     window.visualViewport?.addEventListener("resize", resize);
     window.visualViewport?.addEventListener("scroll", resize);
     ui.message.addEventListener("input", () => this.requestComposerResize());
@@ -102,9 +126,26 @@ export class WorkspaceLayout {
 
   get filtersOpen() { return view.filtersOpen; }
 
+  clearViewportSettle() {
+    for (const timer of this.viewportSettleTimers) window.clearTimeout(timer);
+    this.viewportSettleTimers = [];
+  }
+
+  scheduleViewportSettle() {
+    this.clearViewportSettle();
+    for (const delay of [120, 360]) {
+      this.viewportSettleTimers.push(window.setTimeout(() => this.updateViewport(), delay));
+    }
+  }
+
   close() {
     cancelAnimationFrame(this.composerFrame);
     this.composerFrame = 0;
+    if (this.resizeFrame) {
+      cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = null;
+    }
+    this.clearViewportSettle();
     this.composerResize.cancel();
     this.sidebarResize.cancel();
     this.setFilters(false, false);
@@ -184,18 +225,35 @@ export class WorkspaceLayout {
   updateViewport() {
     if (document.visibilityState !== "visible") return;
     setView("compact", this.mobile.matches);
-    document.documentElement.dataset.compact = String(this.mobile.matches);
-    const viewport = window.visualViewport;
-    // The visual viewport follows mobile keyboards; pinch zoom must remain native.
-    const visual = this.mobile.matches && viewport && Math.abs(viewport.scale - 1) < .01;
     const root = document.documentElement;
-    const height = `${visual ? viewport.height : innerHeight}px`;
-    const top = `${visual ? viewport.offsetTop : 0}px`;
-    const compact = String(this.mobile.matches && (visual ? viewport.height : innerHeight) < 520);
-    if (root.style.getPropertyValue("--viewport-height") !== height || root.style.getPropertyValue("--viewport-top") !== top || root.dataset.compactHeight !== compact) {
+    root.dataset.compact = String(this.mobile.matches);
+    const viewport = window.visualViewport;
+    // Follow virtual keyboards on compact screens and coarse-pointer tablets (e.g. iPad landscape); keep pinch zoom native.
+    const unscaled = Boolean(viewport && Math.abs(viewport.scale - 1) < .01);
+    const keyboardOpen = Boolean(unscaled && viewport && innerHeight - viewport.height > 40);
+    const visual = Boolean(unscaled && viewport && (this.mobile.matches || this.coarse.matches || keyboardOpen || viewport.offsetTop > 0));
+    const activeHeight = visual && viewport ? Math.round(viewport.height) : innerHeight;
+    const clampedTop = visual && viewport
+      ? Math.round(Math.max(0, Math.min(viewport.offsetTop, Math.max(0, innerHeight - viewport.height))))
+      : 0;
+    if (visual && !keyboardOpen && window.scrollY !== 0) window.scrollTo(0, 0);
+    const height = `${activeHeight}px`;
+    const top = `${clampedTop}px`;
+    const visualAttr = String(visual);
+    const keyboardAttr = String(keyboardOpen);
+    const compact = String(this.mobile.matches && activeHeight < 520);
+    if (
+      root.style.getPropertyValue("--viewport-height") !== height ||
+      root.style.getPropertyValue("--viewport-top") !== top ||
+      root.dataset.visualViewport !== visualAttr ||
+      root.dataset.keyboardOpen !== keyboardAttr ||
+      root.dataset.compactHeight !== compact
+    ) {
       this.changeViewport(() => {
         root.style.setProperty("--viewport-height", height);
         root.style.setProperty("--viewport-top", top);
+        root.dataset.visualViewport = visualAttr;
+        root.dataset.keyboardOpen = keyboardAttr;
         root.dataset.compactHeight = compact;
         this.applySidebarWidth();
         this.resizeComposer();

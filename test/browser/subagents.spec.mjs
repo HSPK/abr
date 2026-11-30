@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -10,6 +11,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator(".subagent-task").first()).toBeVisible();
 }
@@ -32,13 +34,16 @@ test("subagents render borderless single-line rows, open directly to prompt + co
   await expect(row.locator(".subagent-progress")).toHaveText("Checking query behavior.");
   await expect(row.locator(".subagent-elapsed")).toHaveText(ELAPSED_RE);
   expect(await row.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");
-  expect(await row.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).fontFamily)).toBe(
-    await page.evaluate(() => getComputedStyle(document.body).fontFamily),
-  );
-  const bodySize = await page.locator("#events").evaluate((el) => getComputedStyle(el).fontSize);
-  await expect(row).toHaveCSS("font-size", bodySize);
-  await expect(row.locator(".subagent-progress")).toHaveCSS("font-size", bodySize);
-  await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", bodySize);
+  const sessionTimer = page.locator("#events .running-elapsed").first();
+  await expect(sessionTimer).toBeVisible();
+  const sessionTimerStyle = await sessionTimer.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { fontFamily: s.fontFamily, fontSize: s.fontSize };
+  });
+  expect(await row.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).fontFamily)).toBe(sessionTimerStyle.fontFamily);
+  await expect(row).toHaveCSS("font-size", "13px");
+  await expect(row.locator(".subagent-progress")).toHaveCSS("font-size", "12px");
+  await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", sessionTimerStyle.fontSize);
   // Child events and subagent prompts stay collapsed out of the main conversation stream.
   await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
   await expect(page.locator('.speaker-row[data-agent-id="review-worker"]')).toHaveCount(0);

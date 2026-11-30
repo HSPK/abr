@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
+import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
@@ -195,7 +196,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
           <div class="machine-tab-actions">
             <DropdownMenu modal={false} placement="bottom-end" open={newTabOpen()} onOpenChange={setNewTabOpen}>
               <DropdownMenu.Trigger class="button icon-button" aria-label="New tab" title="New tab" disabled={!machine()?.connected || !details()}><Icon name="plus" /></DropdownMenu.Trigger>
-              <DropdownMenu.Portal><DropdownMenu.Content class="machine-new-tab-menu">
+              <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="machine-new-tab-menu">
                 <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("files")}><Icon name="folder" />Files</DropdownMenu.Item>
                 <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("terminal")}><Icon name="terminal" />Terminal</DropdownMenu.Item>
               </DropdownMenu.Content></DropdownMenu.Portal>

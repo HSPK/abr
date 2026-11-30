@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { expandSessionProjects } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 import { refreshWorkspace } from "./panels.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -11,6 +12,7 @@ async function login(page, request, options = {}) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toBeEditable();
 }
@@ -473,4 +475,35 @@ test("empty list panels share the centered EmptyState layout", async ({ page, re
   await expectCentered(panel, "No mcp reported");
   await open(page, "TODO");
   await expectCentered(panel, "No todo reported");
+});
+
+test("session files repository preserves expanded folders across refresh and page reload", async ({ page, request }) => {
+  await login(page, request);
+  const info = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
+  })).json();
+  await control(request, "session", { id: PAYMENTS, patch: { cwd: info.root } });
+  await open(page, "Files");
+  const panel = page.locator("#session-tools-panel");
+  await panel.getByRole("button", { name: "Repository", exact: true }).click();
+  const srcFolder = panel.getByRole("treeitem", { name: "src", exact: true });
+  await expect(srcFolder).toHaveAttribute("aria-expanded", "false");
+  await srcFolder.click();
+  await expect(srcFolder).toHaveAttribute("aria-expanded", "true");
+  const nestedFolder = panel.getByRole("treeitem", { name: "nested", exact: true });
+  await expect(nestedFolder).toBeVisible();
+  await nestedFolder.click();
+  await expect(panel.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Refresh files", exact: true }).click();
+  await expect(srcFolder).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(panel.getByRole("treeitem", { name: "src", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("treeitem", { name: "nested", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
+  await panel.getByRole("treeitem", { name: "src", exact: true }).click();
+  await expect(panel.getByRole("treeitem", { name: "src", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await page.reload();
+  await expect(panel.getByRole("treeitem", { name: "src", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.getByRole("treeitem", { name: "nested", exact: true })).toHaveCount(0);
 });

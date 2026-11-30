@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { expectDividerCentered, newMachineTab, openMachine } from "./panels.mjs";
@@ -7,6 +8,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Preserved during file browsing");
   await page.locator("#machines-tab").click();
@@ -17,6 +19,25 @@ async function login(page) {
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
+});
+test("file rows switch hover backgrounds immediately during a fast sweep", async ({ page }) => {
+  await login(page);
+  for (const name of ["src", "README.md", "README.txt", "src"]) {
+    const row = page.getByRole("treeitem", { name, exact: true });
+    await row.hover();
+    const feedback = await row.evaluate(element => ({
+      hovered: element.matches(":hover"), background: getComputedStyle(element).backgroundColor, animations: element.getAnimations().length,
+    }));
+    expect(feedback.hovered).toBe(true);
+    expect(feedback.background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(feedback.animations).toBe(0);
+  }
+  await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
+  const item = page.getByRole("menuitem", { name: "Set as top-level folder", exact: true });
+  await item.hover();
+  expect(await item.evaluate(element => element.getAnimations().length)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tree", { name: "Files", exact: true })).toBeFocused();
 });
 test("source preview highlights TypeScript syntax", async ({ page }) => {
   await login(page);

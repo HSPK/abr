@@ -276,6 +276,24 @@ test("timed-out model reads never publish late metadata or multiply SDK calls", 
   resolve({ list: [{ id: "fresh" }] }); assert.equal((await next).status, "ok"); assert.equal(published, 1);
   reads.close();
 });
+test("accounts inspection strictly projects bounded public rows without exposing credentials or altering targets", () => {
+  const account = { accountId: "work:1", login: "octocat", active: true, supportsInference: true };
+  const snapshot = projectInspection("accounts", [
+    { ...account, authInfo: { token: "hidden" }, derivedFrom: "hidden", token: "hidden", statusMessage: "test-secret", switchable: false },
+    null, { ...account, login: 1 }, { ...account, active: 1 }, { ...account, supportsInference: "true" },
+    ...["", "x".repeat(257), "line\nbreak", "hidden-test-secret"].map(accountId => ({ ...account, accountId })),
+  ], ["test-secret"]);
+  assert.ok(snapshot.kind === "accounts");
+  assert.deepEqual(snapshot.rows, [{ ...account, host: "", kind: "unknown", statusMessage: "[redacted]", switchable: false }]);
+  assert.equal(inspectionSnapshotSchema.safeParse(snapshot).success, true);
+  assert.equal(inspectionSnapshotSchema.safeParse({ ...snapshot, rows: [{ ...snapshot.rows[0], authInfo: {} }] }).success, false);
+  assert.throws(() => projectInspection("accounts", { accounts: [account] }), /Missing accounts list/);
+  const many = Array.from({ length: 70 }, (_, id) => ({ ...account, accountId: String(id) }));
+  assert.equal(projectInspection("accounts", many).rows.length, 64);
+  const large = projectInspection("accounts", many.map(row => ({ ...row, label: "界".repeat(256), statusMessage: "界".repeat(512) })));
+  assert.ok(large.rows.length < 64 && large.truncated && Buffer.byteLength(JSON.stringify(large)) <= 96 * 1024);
+});
+
 test("model projection bounds catalogs and refuses altered or malformed selectable IDs", () => {
   const result = projectInspection("models", { list: [{ id: "secret-model" }, { id: "bad\nid" }, ...Array.from({ length: 300 }, (_, id) => ({ id: `m-${id}` }))] }, ["secret-model"]);
   assert.ok(result.kind === "models");

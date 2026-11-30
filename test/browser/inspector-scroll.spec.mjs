@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
 const title = "Long recorded workspace title ".repeat(12);
@@ -23,6 +24,7 @@ for (const viewport of [{ width: 1440, height: 800 }, { width: 390, height: 844 
       await page.goto("/");
       await page.locator("#token").fill(TEST_TOKEN);
       await page.locator("#connect").click();
+      await expandSessionProjects(page);
       await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
       await page.locator("#message").fill("Keep draft through inspector scrolling.");
       await openInspector(page);

@@ -104,7 +104,7 @@ export interface UIState {
   machinePreview: boolean;
   machineRefresh: number;
   inventoryRevision: number;
-  collapsedProjects: string[];
+  expandedProjects: string[];
   projectOrder: string[];
   sessionOrder: string[];
   favoriteBusy: string[];
@@ -125,7 +125,7 @@ export interface UIState {
   runningMarkStyle: RunningMarkStyle;
   selected: boolean;
   target: TargetView;
-  inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string };
+  inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string; user?: string };
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
@@ -148,7 +148,7 @@ function initialView(): UIState { return {
   machinePreview: false,
   machineRefresh: 0,
   inventoryRevision: 0,
-  collapsedProjects: [],
+  expandedProjects: [],
   projectOrder: [],
   sessionOrder: [],
   favoriteBusy: [],

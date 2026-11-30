@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, TEST_LOGIN_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 async function login(page, token = TEST_TOKEN) {
   await page.goto("/");
   await page.locator("#token").fill(token);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft while restoring authentication.");
 }

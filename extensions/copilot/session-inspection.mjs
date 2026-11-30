@@ -3,11 +3,11 @@ import { detailSnapshot } from "./tool-details.mjs";
 import { createHash } from "node:crypto";
 import { projectEnvironment } from "./environment-inspection.mjs";
 import { projectContext } from "./context-inspection.mjs";
-import { modelReasoningOptions, modelContextOptions } from "./input.mjs";
+import { modelReasoningOptions, modelContextOptions, projectAccountOption } from "./input.mjs";
 import { readMessageControls, projectMessageControls } from "./message-controls.mjs";
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
-const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages"];
+const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages", "accounts"];
 export function projectInspection(kind, value, secrets = []) {
   let shortened = false;
   const clean = (value, limit) => {
@@ -20,10 +20,19 @@ export function projectInspection(kind, value, secrets = []) {
     const value = clean(source[key], limit);
     return value === undefined ? [] : [[key, value]];
   }));
-  if (!object(value)) throw new Error("Missing SDK snapshot");
+  if (kind !== "accounts" && !object(value)) throw new Error("Missing SDK snapshot");
   if (kind === "messages") return projectMessageControls(value, secrets);
   let rows, total, plan, notice, context;
-  if (kind === "models") {
+  if (kind === "accounts") {
+    if (!Array.isArray(value)) throw new Error("Missing accounts list");
+    total = value.length;
+    rows = [];
+    for (const item of value) {
+      const row = projectAccountOption(item, clean);
+      if (row) rows.push(row);
+      if (rows.length === 64) break;
+    }
+  } else if (kind === "models") {
     if (!Array.isArray(value.list)) throw new Error("Missing model catalog");
     total = value.list.length;
     const models = new Map();
@@ -171,6 +180,7 @@ export function projectInspection(kind, value, secrets = []) {
 export function createInspectionReads(session, secrets = [], timeoutMs = 3000, onSnapshot = () => {}) {
   const rpc = session.rpc;
   const readers = {
+    accounts: typeof rpc?.accounts?.list === "function" ? () => rpc.accounts.list() : undefined,
     messages: typeof rpc?.queue?.pendingItems === "function" ? () => readMessageControls(session) : undefined,
     todos: typeof rpc?.plan?.readSqlTodos === "function" ? () => rpc.plan.readSqlTodos() : undefined,
     schedules: typeof rpc?.schedule?.list === "function" ? () => rpc.schedule.list() : undefined,

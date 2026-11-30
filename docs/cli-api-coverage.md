@@ -31,7 +31,7 @@ Teams is server-only and inherits `--server`, `--token-file`.
 | Human-message index: GET `.../user-messages` | missing | `session messages`; same explicit paging |
 | Native text search: GET `.../search` | missing | `session search`; same explicit paging |
 | Full event and explicit tool detail: GET `.../events/:event`, `.../tool-calls/:tool` | missing | `session event/tool`; epoch and disambiguating identifiers |
-| Live advertised todos/schedules/tasks/quota/MCP/LSP/skills/context/models: GET `.../inspect` | missing | `session inspect <session> <kind>` |
+| Live advertised todos/schedules/tasks/quota/MCP/LSP/skills/context/models/accounts: GET `.../inspect` | missing | `session inspect <session> <kind>` |
 | Pending human requests: GET `.../interactions` | missing | `session requests` |
 | One-shot permission/question/form response: POST `/api/commands` kind `respond` | missing | `session respond --fingerprint ... --response '{...}'`; rechecks exact pending request |
 | Display name/tags/browser finish notifications: PUT `.../annotations` | missing | `session annotations`; explicit revision for updates |

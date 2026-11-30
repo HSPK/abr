@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
 async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#events").press("End");
   await expect(page.locator('.tool-call[data-tool-call-id="dense-319"]')).toBeVisible();
@@ -66,10 +68,10 @@ test("fine-pointer desktop keeps compact capsule geometry", async ({ page }) => 
   expect((await geometry(page)).width).toBeLessThan(44);
 });
 
-test("touch capability and screen density do not change the same desktop capsule", async ({ browser }) => {
+test("touch capability and screen density do not change the same desktop capsule", async ({ browser, baseURL }) => {
   const measurements = [];
   for (const options of [{ hasTouch: false, deviceScaleFactor: 1 }, { hasTouch: true, deviceScaleFactor: 1 }, { hasTouch: true, deviceScaleFactor: 2 }]) {
-    const context = await browser.newContext({ baseURL: "http://127.0.0.1:18789", viewport: { width: 1440, height: 1000 }, ...options });
+    const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, ...options });
     try {
       const page = await context.newPage();
       await login(page);

@@ -7,6 +7,7 @@ import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { Icon } from "../components/index.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
+import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
 const tabBars = "#navigation-rail,[role=tablist]";
@@ -23,9 +24,18 @@ function MenuLifecycle(props: { onInteractOutside: () => void; opener: () => HTM
   });
   createEffect(() => {
     if (!menu.isOpen()) return;
+    let retargeting = false;
+    const finishRetarget = () => { retargeting = false; };
     // The whole-app trigger is excluded by the default outside-interaction handler.
     const dismissOutside = (event: Event) => {
       if (event.target instanceof Node && menu.contentRef()?.contains(event.target)) return;
+      // A second right-click retargets the existing menu in contextmenu, rather
+      // than tearing down its focus scope on pointerdown or the ensuing focusin.
+      if (event instanceof PointerEvent) {
+        retargeting = event.button === 2;
+        if (retargeting) return;
+      }
+      if (event.type === "focusin" && retargeting) return;
       const opener = props.opener();
       if (event.target instanceof Node && opener?.contains(event.target) &&
           (event.type === "focusin" || opener.hasAttribute("data-context-trigger"))) return;
@@ -35,10 +45,14 @@ function MenuLifecycle(props: { onInteractOutside: () => void; opener: () => HTM
     const close = () => menu.close();
     document.addEventListener("pointerdown", dismissOutside, true);
     document.addEventListener("focusin", dismissOutside, true);
+    document.addEventListener("contextmenu", finishRetarget, true);
+    document.addEventListener("pointerup", finishRetarget, true);
     document.addEventListener("abr:close-context-menu", close);
     onCleanup(() => {
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("focusin", dismissOutside, true);
+      document.removeEventListener("contextmenu", finishRetarget, true);
+      document.removeEventListener("pointerup", finishRetarget, true);
       document.removeEventListener("abr:close-context-menu", close);
     });
   });
@@ -76,15 +90,21 @@ export function ContextSurface(props: ContextSurfaceProps) {
     const next = native ? null : props.actions.contextFor(target);
     setDisabled(Boolean(native || !next));
     if (tabBar && event.type === "contextmenu") event.preventDefault();
-    if (native || !next) { setContext(null); return; }
+    if (native || !next) {
+      restoreFocus = false;
+      document.dispatchEvent(new Event("abr:close-context-menu"));
+      setContext(null); return;
+    }
     restoreFocus = true;
+    if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", "false");
     opener = target?.closest<HTMLElement>("button,[tabindex]") ?? document.getElementById("events");
+    if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(view.contextOpen));
     setContext(next);
   }
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (["info", "restart", "close", "fork", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (["info", "restart", "close", "fork", "switch-user", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
@@ -104,22 +124,21 @@ export function ContextSurface(props: ContextSurfaceProps) {
       onContextMenu={prepare} onPointerDown={event => {
         pointerType = event.pointerType;
         if (event.pointerType !== "mouse") prepare(event);
-        doubleTap.start(event, messageTargetFor(event));
+        doubleTap.start(event, event.pointerType === "touch" ? messageTargetFor(event) : undefined);
       }}
       onPointerMove={doubleTap.move} onPointerCancel={doubleTap.reset}
-      onPointerUp={event => doubleTap.end(event, messageTargetFor(event))}
+      onPointerUp={event => { if (event.pointerType === "touch") doubleTap.end(event, messageTargetFor(event)); }}
       onKeyDown={event => {
         if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
         if (!(event.target instanceof Element)) return;
         if (event.target.closest(tabBars)) { event.preventDefault(); return; }
         if (event.target.closest(nativeControls)) return;
-        if (!props.actions.contextFor(event.target)) return;
-        event.preventDefault();
         const rect = event.target.getBoundingClientRect();
-        event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: rect.left + 12, clientY: rect.top + 16 }));
+        if (!event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 16 }))) event.preventDefault();
       }}>{props.children}</ContextMenu.Trigger>
     <ContextMenu.Portal>
-      <ContextMenu.Content class="context-menu" aria-label="Actions"
+      <ContextMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Actions"
+        onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => {
           event.preventDefault();
           if (view.contextOpen) return;
@@ -156,6 +175,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!sessionContext()?.switchUser} onSelect={() => run("switch-user")}><Icon name="user" />Switch user</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.restart} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.close} onSelect={() => run("close")}><Icon name="logout" />Close session</ContextMenu.Item>

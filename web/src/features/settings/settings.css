@@ -134,7 +134,6 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
 .running-style-option:focus-visible { outline: none; border-color: color-mix(in srgb, var(--text) 45%, var(--line)); background: var(--hover); }
 .running-style-option[aria-pressed="true"] {

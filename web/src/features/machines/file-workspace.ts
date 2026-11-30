@@ -13,7 +13,24 @@ export interface TreeRow { id: string; path: string; name: string; depth: number
 interface Branch { data?: Directory; entries: FileEntry[]; busy: boolean; error?: string }
 type SearchReply = Extract<WorkspaceReply, { operation: "search" }>;
 
-export function createFileWorkspace(actions: MachineActions, machineId: string, initialPath: string | undefined, hidden: () => boolean) {
+export interface FileWorkspaceOptions {
+  initialExpanded?: readonly string[];
+  onExpandedChange?: (expanded: string[]) => void;
+}
+
+function isWithinRoot(root: string, path: string) {
+  if (!root || !path || path === root) return false;
+  const separator = root.endsWith("/") || root.endsWith("\\") ? "" : root.includes("\\") ? "\\" : "/";
+  return path.startsWith(`${root}${separator}`);
+}
+
+export function createFileWorkspace(
+  actions: MachineActions,
+  machineId: string,
+  initialPath: string | undefined,
+  hidden: () => boolean,
+  options: FileWorkspaceOptions = {},
+) {
   const [root, setRoot] = createSignal(initialPath ?? "");
   const [rootHistory, setRootHistory] = createSignal<string[]>([]);
   const [rootPosition, setRootPosition] = createSignal(-1);
@@ -95,16 +112,20 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     const current = searchId; searchId = undefined;
     if (current) await actions.machineRequest(machineId, { operation: "search-cancel", id: current }).catch(() => {});
   }
-  function resetRoot(path: string, directory?: Directory) {
+  function resetRoot(path: string, directory?: Directory, preservedExpanded?: readonly string[]) {
     version++; fileVersion++; fileController?.abort(); void cancelSearch();
     for (const controller of requests.values()) controller.abort();
     requests.clear(); queue.length = 0; ids.clear();
+    const restored = (preservedExpanded ?? []).filter(candidate => isWithinRoot(path, candidate));
+    const nextExpanded = new Set([path, ...restored]);
     batch(() => {
       setBranches(new Map(directory ? [[path, { data: directory, entries: directory.entries, busy: false }]] : []));
-      setRoot(path); setExpanded(new Set([path])); setActivePath(path);
+      setRoot(path); setExpanded(nextExpanded); setActivePath(path);
       setDocument(undefined); setSearch(undefined); setError(""); setOpening(false); setOpeningPath("");
     });
     if (!directory) load(path);
+    for (const item of restored) load(item);
+    if (directory) options.onExpandedChange?.([]);
   }
   async function changeRoot(path: string, position?: number) {
     if (!enabled || disposed) { setError("Machine is offline. Reconnect before changing the folder."); return false; }
@@ -159,8 +180,11 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     setActivePath(row.path);
     if (row.kind === "more") { load(row.path, true); return; }
     if (row.kind === "directory") {
-      setExpanded(previous => { const next = new Set(previous); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; });
-      if (expanded().has(row.path)) load(row.path);
+      const next = new Set(expanded());
+      if (next.has(row.path)) next.delete(row.path); else next.add(row.path);
+      setExpanded(next);
+      options.onExpandedChange?.([...next].filter(path => path !== root()));
+      if (next.has(row.path)) load(row.path);
     } else if (row.kind !== "other") void open(row.path);
   }
   async function runSearch(query: string, options: { regex: boolean; caseSensitive: boolean; glob: string }) {
@@ -199,7 +223,7 @@ export function createFileWorkspace(actions: MachineActions, machineId: string, 
     activate(value: boolean) {
       enabled = value;
       if (value && !initialized) {
-        initialized = true; resetRoot(root());
+        initialized = true; resetRoot(root(), undefined, options.initialExpanded);
         void actions.machineRequest(machineId, { operation: "file-capabilities" }, capabilityController.signal).then(reply => {
           if (!disposed && reply.operation === "file-capabilities") setCapabilities(reply);
         }).catch(() => {});

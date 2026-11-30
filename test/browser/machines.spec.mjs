@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { openWorkspaceControls, openMachine, chooseSessionFilter, refreshWorkspace } from "./panels.mjs";
 
@@ -14,6 +15,7 @@ async function login(page, select = true) {
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
   if (select) {
+    await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
   }

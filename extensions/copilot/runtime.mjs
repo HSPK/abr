@@ -169,6 +169,7 @@ export async function startBridge({
   const modelNames = new Map();
   const metadataWarnings = new Set();
   const failedMetadata = new Set();
+  const unsettledFailures = new Map();
   let foregroundIdle = false;
   let backgroundRead;
   let backgroundReadAgain = false;
@@ -179,17 +180,22 @@ export async function startBridge({
   }
   if (!Number.isSafeInteger(metadataTimeoutMs) || metadataTimeoutMs <= 0) throw new Error("Invalid abr metadata timeout");
   async function readMetadata(owner, method, label, ...args) {
-    if (failedMetadata.has(label)) return undefined;
+    if (failedMetadata.has(label) || unsettledFailures.has(label)) return undefined;
     if (typeof owner?.[method] !== "function") {
       metadataWarning(label, "SDK API unsupported");
       return undefined;
     }
+    const read = Promise.resolve().then(() => owner[method](...args));
     try {
-      return await readWithTimeout(() => owner[method](...args), metadataTimeoutMs);
+      return await readWithTimeout(() => read, metadataTimeoutMs);
     } catch {
       // SDK errors can contain authentication details; never serialize them.
       metadataWarning(label, "SDK read failed or timed out");
       failedMetadata.add(label);
+      // Forced retries may recover failed reads, but never multiply a timed-out RPC still running in Copilot.
+      unsettledFailures.set(label, read);
+      const release = () => { if (unsettledFailures.get(label) === read) unsettledFailures.delete(label); };
+      void read.then(release, release);
       return undefined;
     }
   }
@@ -307,6 +313,7 @@ export async function startBridge({
   let requestedModel;
   let authRead;
   let authRefreshRequested = false;
+  let authForceRetry = false;
   let interactionUpdateQueued = false;
   const interactions = createInteractions({
     session, secrets, log,
@@ -406,23 +413,44 @@ export async function startBridge({
     } else metadataWarning("metadata.contextInfo", "invalid context counters");
   }
 
-  function refreshUser() {
-    if (authRead) { authRefreshRequested = true; return authRead; }
-    authRead = readMetadata(session.rpc?.gitHubAuth, "getStatus", "gitHubAuth.getStatus").then((status) => {
-      if (stopped) return;
-      const user = publicUser(status);
-      if (!user) metadataWarning("gitHubAuth.identity", "authenticated login not supplied");
-      const changed = JSON.stringify(registration.user) !== JSON.stringify(user);
-      delete registration.user;
-      if (user) registration.user = user;
-      if (changed) publishMetadata();
-    }).finally(() => {
-      authRead = undefined;
-      if (authRefreshRequested && !stopped) {
+  function refreshUser(force = false) {
+    if (authRead) {
+      authRefreshRequested = true;
+      authForceRetry ||= force;
+      return authRead;
+    }
+    authRefreshRequested = true;
+    authForceRetry = force;
+    authRead = (async () => {
+      while (authRefreshRequested) {
+        const retry = authForceRetry;
         authRefreshRequested = false;
-        void refreshUser();
+        authForceRetry = false;
+        if (retry) {
+          failedMetadata.delete("gitHubAuth.getStatus");
+          failedMetadata.delete("accounts.getActive");
+        }
+        let user;
+        let hasActiveAccount = false;
+        if (typeof session.rpc?.accounts?.getActive === "function") {
+          const active = await readMetadata(session.rpc.accounts, "getActive", "accounts.getActive");
+          if (active?.account) {
+            hasActiveAccount = true;
+            user = publicUser({ isAuthenticated: true, login: active.account.login, host: active.account.host });
+          }
+        }
+        if (!hasActiveAccount) {
+          user = publicUser(await readMetadata(session.rpc?.gitHubAuth, "getStatus", "gitHubAuth.getStatus"));
+        }
+        if (stopped) return;
+        if (authRefreshRequested) continue;
+        if (!user) metadataWarning("gitHubAuth.identity", "authenticated login not supplied");
+        const changed = JSON.stringify(registration.user) !== JSON.stringify(user);
+        delete registration.user;
+        if (user) registration.user = user;
+        if (changed) publishMetadata();
       }
-    });
+    })().finally(() => { authRead = undefined; });
     return authRead;
   }
 
@@ -592,8 +620,18 @@ export async function startBridge({
         }
         if (command.kind === "slash") {
           slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal,
-            () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1, closeHost).then(outcome => {
+            () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1, closeHost, secrets).then(async outcome => {
             if (parsedSlash.name === "model" && outcome.status === "completed") void refreshRootModel();
+            if (parsedSlash.name === "user" && /^switch\s/i.test(parsedSlash.input) && outcome.status === "completed") {
+              const switched = !/^Already signed in\b/i.test(outcome.output);
+              const hadModels = switched && registration.models !== undefined;
+              if (hadModels) delete registration.models;
+              const beforeUser = JSON.stringify(registration.user);
+              await refreshUser(true);
+              if (hadModels && JSON.stringify(registration.user) === beforeUser) publishMetadata();
+              failedMetadata.delete("model.getCurrent");
+              void refreshRootModel();
+            }
             return { ...resultFor(command, outcome.status), output: detailSnapshot(stripVTControlCharacters(outcome.output), secrets).text.slice(0, 8192) };
           });
           return await slashExecution;
@@ -835,7 +873,7 @@ export async function startBridge({
       return;
     }
     if (rootEvent && event.type === "session.info" && event.data.infoType === "authentication") {
-      void refreshUser();
+      void refreshUser(true);
       return;
     }
     if (event.type === "assistant.idle") {

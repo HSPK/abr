@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 const formulas = [
@@ -18,6 +19,7 @@ async function login(page, request, source = sample) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
 }
 async function copy(page, formula, format) {
@@ -158,13 +160,19 @@ test.describe("touch formulas", () => {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     });
 
-    const button = page.locator(".math-formula").nth(1).getByRole("button", { name: "Formula actions", exact: true });
+    const formula = page.locator(".math-formula").nth(1);
+    const button = formula.getByRole("button", { name: "Formula actions", exact: true });
+    await expect(button).toHaveCSS("opacity", "0");
+    await expect(button).toHaveCSS("pointer-events", "none");
+    await formula.locator(".katex-html").tap();
     await expect(button).toHaveCSS("opacity", "1");
+    await expect(button).toHaveCSS("pointer-events", "auto");
     await button.tap();
     await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();
     expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(formulas[1]);
     await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);
     await page.locator(".math-formula").last().locator(".katex-html").tap();
+    await expect(button).toHaveCSS("opacity", "0");
     await expect(page.getByRole("menu")).toBeHidden();
     await page.locator(".math-formula").last().locator(".katex-html").dispatchEvent("contextmenu", { bubbles: true });
     await page.getByRole("menuitem", { name: "Copy formula as LaTeX", exact: true }).tap();

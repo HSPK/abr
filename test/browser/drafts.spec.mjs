@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { openWorkspaceControls } from "./panels.mjs";
 
@@ -17,6 +18,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await expect(page.locator("#app")).toBeVisible();
   await select(page, PAYMENTS);
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");

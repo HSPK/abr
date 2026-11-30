@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 import { openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
 
@@ -13,6 +14,7 @@ async function login(page) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => {
   await control(request, "reset", { duplicateSources: true });

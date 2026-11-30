@@ -1,0 +1,6 @@
+.user-switch-body { min-height: 0; overflow: auto; padding: 0 16px 12px; overflow-wrap: anywhere; }
+.user-switch-body p { margin: 8px 0; }
+.user-switch-body .user-switch-option { padding: 8px; font-size: 13px; cursor: pointer; }
+.user-switch-body .user-switch-option:has(input:disabled) { opacity: 0.6; cursor: not-allowed; }
+.user-switch-dialog .dialog-actions { flex-shrink: 0; flex-wrap: wrap; }
+.user-switch-dialog .dialog-actions > :first-child { margin-right: auto; }

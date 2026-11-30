@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 import { refreshWorkspace } from "./panels.mjs";
 
@@ -69,6 +70,7 @@ test("projects start collapsed without history reads; expansion survives refresh
 test("collapsed projects unsubscribe, ignore reconnect and generation changes, then catch up read-only", async ({ page, request }) => {
   const { reads, subscriptions } = monitor(page);
   await login(page, request);
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#events")).toContainText("Documentation build is complete");
   await page.locator("#boards-tab").click();

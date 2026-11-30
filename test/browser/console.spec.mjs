@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { openUserIndex, openWorkspaceControls, refreshWorkspace } from "./panels.mjs";
 
@@ -12,6 +13,7 @@ async function login(page) {
   await page.getByLabel("Server access token", { exact: true }).fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
   await expect(page.locator("#timeline-options")).toHaveCount(0);
 }
 async function select(page, name = "Payments API") {
@@ -116,6 +118,7 @@ test("operator console signs in without storing the bearer token and provides us
   await page.getByLabel("Server access token", { exact: true }).fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
   await expect(page.locator(".topbar")).toBeVisible();
   await page.screenshot({ path: info.outputPath("console-empty-workspace.png"), fullPage: true });
   await expect(page.locator(".session-card")).toHaveCount(5);

@@ -9,6 +9,13 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export async function expandSessionProjects(page) {
+  await page.locator("#app").waitFor({ state: "visible" });
+  for (const toggle of await page.locator("#session-list .project-toggle").all()) {
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  }
+}
+
 export async function setCompletionWatch(page, enabled) {
   const inventory = await (await page.request.get("/api/sessions")).json();
   const previous = inventory.annotations[PAYMENTS] ?? { name: "", tags: [], revision: 0 };

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, MACHINE, expandSessionProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -11,8 +11,44 @@ async function login(page, count = 3) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator(".session-card")).toHaveCount(count);
+  await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("star and tag filters reveal matches without saving implicit project expansion", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expect(page.locator('.project-toggle[aria-expanded="false"]')).toHaveCount(3);
+  await page.locator("#session-search").fill("Documentation");
+  const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  await docs.locator("..").hover();
+  await docs.locator("..").getByRole("button", { name: "Star session Documentation build", exact: true }).click();
+  await expect(docs).toHaveAttribute("data-starred", "true");
+  await page.locator("#session-search").fill("");
+  await expect(docs).toBeHidden();
+  await page.locator("#filter-toggle").click();
+  await page.locator("#starred-filter").click();
+  await page.keyboard.press("Escape");
+  await expect(docs).toBeVisible();
+  await page.locator("#clear-starred-filter").click();
+  await expect(docs).toBeHidden();
+  const response = await page.request.put(`/api/sessions/${encodeURIComponent(DOCS)}/annotations`, {
+    headers: { origin: new URL(page.url()).origin }, data: { name: "", tags: ["triage"], revision: 0 },
+  });
+  expect(response.ok()).toBe(true);
+  await page.locator("#filter-toggle").click();
+  await page.locator("#tag-filter").click();
+  await page.getByRole("option", { name: "triage", exact: true }).click();
+  await page.locator("#filter-toggle").click();
+  await expect(page.getByRole("dialog", { name: "Session filters", exact: true })).toBeHidden();
+  await expect(docs).toBeVisible();
+  await docs.click();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+  await page.locator("#clear-tag-filter").click();
+  await expect(page.locator(".session-card:visible")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.expandedProjects)).toEqual([]);
+});
 
 for (const width of [1440, 390, 320]) {
   test.describe(`stars and filter popup at ${width}px`, () => {

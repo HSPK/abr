@@ -49,6 +49,7 @@ export class PageState {
     document.addEventListener("abr:page-state", () => this.schedule());
     document.addEventListener("scroll", () => this.schedule(), true);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
+    window.addEventListener("pagehide", () => this.flush());
     for (const event of ["wheel", "pointerdown", "keydown"]) options.ui.events.addEventListener(event, () => {
       if (this.reading && options.timeline.reading.restoring) {
         options.timeline.reading.changed();
@@ -66,6 +67,7 @@ export class PageState {
     this.ready = false;
     this.saved = this.storage.read(scope);
     this.progress = this.progressStorage.read(scope);
+    setView("expandedProjects", [...(this.saved?.expandedProjects ?? [])]);
     setView("boards", "workspace", reconcile(this.saved?.boardWorkspace ?? defaultBoardWorkspace(this.saved?.boardPreferences)));
     this.options.state.readResponses = new Map(this.progress?.readResponses ?? this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.progress?.manualUnread ?? this.saved?.manualUnread ?? []);
@@ -86,7 +88,6 @@ export class PageState {
       state.status = saved.status;
       state.starredOnly = saved.starredOnly ?? false;
       state.visibleSessions = saved.visibleSessions; state.visibleMachines = saved.visibleMachines;
-      setView("collapsedProjects", saved.collapsedProjects);
       setView("machinePinned", saved.machinePinned ?? true);
       setView("machinePanelWidth", saved.machinePanelWidth ?? null);
       setView("sessionPanel", saved.sessionPanel ?? "");
@@ -163,7 +164,7 @@ export class PageState {
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     this.options.state.readResponses.clear();
     this.options.state.manualUnread.clear();
-    if (!preserve) { setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
+    if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
   }
   private capture(scope: string): SavedPageState {
     const { state, ui, input, layout, timeline } = this.options;
@@ -207,7 +208,7 @@ export class PageState {
       boardWorkspace: view.boards.workspace,
       machinePinned: view.machinePinned,
       machinePanelWidth: view.machinePanelWidth,
-      filtersOpen: layout.filtersOpen, collapsedProjects: [...view.collapsedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
+      filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
       query: ui["session-search"].value, machine: state.machineFilter, tag: state.tagFilter, status: state.status,

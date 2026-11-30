@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -13,6 +14,7 @@ for (const width of [1440, 390]) test(`scheduled inputs collapse and system noti
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   const scheduled = page.locator('[data-input-kind="scheduled"]');
   const notification = page.locator('[data-input-kind="notification"]');

@@ -10,9 +10,21 @@ export interface CopilotEvent {
   agentId?: string;
 }
 
+interface Account {
+  accountId: string; host: string; login: string; label?: string;
+  kind: "gitHub" | "gitHubEnterpriseCloud" | "entraEmu" | "entra" | "microsoft365Copilot";
+  supportsInference: boolean; authSource?: string; derivedFrom?: string; active: boolean; switchable?: boolean;
+  health?: "available" | "unavailable" | "warning" | "error"; statusMessage?: string;
+}
+
 export interface JoinedSession {
   readonly sessionId: string;
   readonly rpc?: InteractionRpc & {
+    accounts?: {
+      list?(params?: { refresh?: boolean }): Promise<Account[]>;
+      getActive?(): Promise<{ account: Account | null; authInfo?: unknown }>;
+      switchActive?(params: { accountId: string }): Promise<void>;
+    };
     queue?: {
       pendingItems(): Promise<{ items: { id: string; kind: string; displayText: string; messageId?: string; source?: string }[]; steeringMessages?: string[] }>;
       updateText(options: { id: string; prompt: string; displayPrompt: string }): Promise<{ updated: boolean }>;

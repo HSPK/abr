@@ -13,6 +13,7 @@ import { SessionFiles } from "./files.tsx";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
 import "./panel.css";
+import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 
 const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
   { id: "tasks", label: "Tasks", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
@@ -37,7 +38,7 @@ export function SessionToolsToggle(props: { actions: () => ApplicationActions })
 export function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
   return <DropdownMenu placement="bottom-start" modal={false}>
     <DropdownMenu.Trigger id={props.id} class="button session-panel-choice" aria-label="Choose session panel" title={panelTitle()}><span>{panelTitle()}</span><Icon name="chevron" /></DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content class="context-menu" aria-label="Session panels" onCloseAutoFocus={event => {
+    <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Session panels" onCloseAutoFocus={event => {
       event.preventDefault();
       const focused = document.activeElement;
       if (view.contextOpen || (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".context-menu[data-closed]"))) return;

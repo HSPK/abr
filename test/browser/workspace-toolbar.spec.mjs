@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 
 test.setTimeout(60000);
@@ -14,6 +15,7 @@ async function login(page, select = true) {
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
   if (select) {
+    await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#events")).toHaveAttribute("data-total-items", /[1-9]/);
   }

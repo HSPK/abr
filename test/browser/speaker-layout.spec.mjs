@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, expandBoardProjects } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, expandBoardProjects, expandSessionProjects } from "./fixtures.mjs";
 
 async function start(page, request, extra = {}) {
   await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { speakerLayout: true, ...extra } });
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator(".speaker-row")).toHaveCount(1);
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
@@ -17,6 +18,36 @@ async function avatarAvailable(page, source) {
     try { await image.decode(); return true; }
     catch { return false; }
   }, source);
+}
+
+for (const width of [1440, 390]) for (const style of ["dots", "beacon", "arc", "shimmer"]) {
+  test(`the ${style} running indicator has optical inset in main and board timelines at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.addInitScript(style => localStorage.setItem("abr.running-mark-style.v1", style), style);
+    await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    await expandSessionProjects(page);
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    async function checkInset(root, expectedBase) {
+      const row = root.locator(".running-row");
+      await expect(row).toHaveAttribute("data-running-style", style);
+      await expect(row).toBeVisible();
+      const inset = await row.evaluate(element => {
+        const events = element.closest(".events");
+        const mark = element.querySelector(".running-mark");
+        return { base: Number.parseFloat(getComputedStyle(events).getPropertyValue("--message-inset-start")),
+          offset: mark.getBoundingClientRect().left - events.getBoundingClientRect().left };
+      });
+      expect(inset.base).toBe(expectedBase);
+      expect(inset.offset).toBe(expectedBase + 4);
+    }
+    await checkInset(page.locator("#events"), width === 390 ? 16 : 24);
+    await page.locator("#boards-tab").click();
+    await expandBoardProjects(page);
+    await checkInset(page.locator(`.board-panel[data-session-id="${PAYMENTS}"]`), 12);
+  });
 }
 
 for (const width of [1440, 390]) {
@@ -32,14 +63,14 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".message-avatar img")).toHaveCount(0);
     const geometry = await page.locator("#events").evaluate((viewport) => {
       const user = viewport.querySelector(".event.user"), header = viewport.querySelector(".speaker-row");
-      const avatar = user.querySelector(".message-avatar"), name = user.querySelector(".event-label"), time = user.querySelector("time"), content = user.querySelector(".event-content");
+      const avatar = user.querySelector(".message-avatar"), userCircle = user.querySelector(".user-avatar .avatar-initial"), name = user.querySelector(".event-label"), time = user.querySelector("time"), content = user.querySelector(".event-content");
       const tools = [...viewport.querySelectorAll(".tool-badge")];
       const reply = [...viewport.querySelectorAll(".event.assistant")][0];
       const rect = (element) => element.getBoundingClientRect();
       return {
         firstKind: [...viewport.querySelector(".virtual-rows").children].slice(0, 3).map((row) => row.firstElementChild.className),
         avatarColumn: rect(avatar).right < rect(name).left,
-        avatarBodyAligned: Math.abs(rect(avatar).left - rect(content).left) < 0.5,
+        avatarBodyAligned: Math.abs(rect(avatar).left - rect(content).left) < 0.5 && Math.abs(rect(userCircle).left - rect(content).left) < 0.5,
         belowName: rect(content).top >= rect(user.querySelector(".event-header")).bottom,
         adjacentTime: time.previousElementSibling === name && rect(time).left >= rect(name).right,
         nameSize: parseFloat(getComputedStyle(name).fontSize),
@@ -167,6 +198,7 @@ for (const width of [1440, 390]) test(`avatars are reused across messages and se
   expect(await avatarAvailable(page, avatar)).toBe(false);
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(images.first()).toBeVisible();
   await expect(images.first()).not.toHaveAttribute("src", avatar);

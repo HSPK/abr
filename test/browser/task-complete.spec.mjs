@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { NativeEventMapper } from "../../dist/history/native-events.js";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
@@ -32,6 +33,7 @@ for (const width of [1440, 390]) test(`task_complete renders as a sanitized assi
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   const reply = page.locator(".event.assistant").filter({ hasText: "Task finished" });
   await expect(reply).toHaveCount(1);

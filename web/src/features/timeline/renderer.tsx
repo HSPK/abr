@@ -56,6 +56,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   const domId = (id: string) => idPrefix ? `${idPrefix}-${id}` : id;
   const dialogId = domId("tool-dialog");
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
+  const messageContents = new WeakMap<HTMLElement, { text: Accessor<string>; automatic: Accessor<AutomaticInput | undefined> }>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
   const markdownCache = new MarkdownCache();
   const formulaCache = new FormulaCache();
@@ -194,6 +195,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     const context = () => props.entry.ownerAgent?.description ?? props.entry.event.data.agentDescription;
     const readState = () => messageReadState(props.entry, content().length);
     return <article class={`event ${assistant() ? "assistant" : props.entry.isUserMessage ? "user" : "agent-message"}${notification() ? " compact-notification" : !showHeader() ? " continuation" : ""}${props.entry.activeAnchor ? " user-anchor-active" : ""}`}
+      ref={element => messageContents.set(element, { text: content, automatic })}
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
       data-speaker={assistant() ? props.entry.event.data.agentId ? "subagent" : "copilot" : props.entry.isUserMessage ? "user" : "agent"}
       data-user-message={props.entry.isUserMessage ? "true" : undefined}>
@@ -288,14 +290,14 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     if (!(element instanceof HTMLElement)) return null;
     const entry = roots.get(element)?.read?.();
     if (!entry || !["assistant.message", "user.message"].includes(entry.event.type)) return null;
-    return safe(entry.messageText ?? messageText(entry.event.data));
+    return messageContents.get(element)?.text() ?? null;
   }
   function messageTarget(element: HTMLElement) {
     const entry = roots.get(element)?.read();
     if (!entry?.isUserMessage || entry.localCommandId || entry.event.type !== "user.message" ||
         entry.event.data.agentId || entry.event.data.parentToolCallId) return undefined;
     const text = messageFor(element) ?? "";
-    if (automaticInput(text)) return undefined;
+    if (messageContents.get(element)?.automatic()) return undefined;
     return { sessionId: entry.event.sessionId, eventId: entry.event.id, text,
       editable: text.length > 0 && text.length <= 65536 && !entry.event.data.contentTruncated && !entry.event.data.contentRedacted &&
         !entry.event.data.attachmentCount && !messageImages(entry.event.data).length };

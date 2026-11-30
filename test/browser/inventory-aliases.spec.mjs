@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { openMachine } from "./panels.mjs";
 
@@ -107,6 +108,7 @@ for (const width of [1440, 390, 320]) test(`short aliases release label space in
 test("project and machine aliases persist across browsers without retargeting drafts or changing native identities", async ({ page, browser, request }) => {
   await control(request, "session", { id: `${OTHER_MACHINE}:extension:archive`, patch: { cwd: "/workspace/docs" } });
   await login(page);
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this Payments draft.");
   const docs = project(page, MACHINE, "/workspace/docs");

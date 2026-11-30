@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 import { chooseSessionFilter } from "./panels.mjs";
 
 async function annotate(request, id, tags, revision = 0) {
-  const response = await request.put(`http://127.0.0.1:18789/api/sessions/${encodeURIComponent(id)}/annotations`, {
+  const response = await request.put(`/api/sessions/${encodeURIComponent(id)}/annotations`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { name: "", tags, revision },
   });
   expect(response.ok()).toBe(true);
@@ -11,6 +12,7 @@ async function annotate(request, id, tags, revision = 0) {
 async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft while filtering");
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
@@ -86,13 +88,12 @@ for (const width of [1440, 390, 320]) {
   });
 }
 
-test("removed tags clear their filter and disable the custom selector without leaving a floating menu", async ({ page, request }) => {
+test("removed tags clear their filter and remove the custom selector without leaving a floating menu", async ({ page, request }) => {
   await login(page);
   await chooseSessionFilter(page, "tag", "release");
   await page.locator("#tag-filter").click();
   await annotate(request, PAYMENTS, [], 1); await annotate(request, DOCS, [], 1);
-  await expect(page.locator("#tag-filter")).toBeDisabled();
-  await expect(page.locator("#tag-filter")).toHaveAttribute("data-value", "");
+  await expect(page.locator("#tag-filter")).toHaveCount(0);
   await expect(page.getByRole("listbox", { name: "Filter by tag" })).toBeHidden();
   await expect(page.getByRole("dialog", { name: "Session filters", exact: true })).toBeVisible();
   await expect(page.locator("#tag-scope")).toBeHidden();

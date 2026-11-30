@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
 
 const key = "abr.page-state.v1";
 async function control(request, action, data = {}) {
@@ -11,15 +11,78 @@ async function login(page, expected = "Retry strategy") {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText(expected);
 }
 async function select(page, id) {
   const card = page.locator(`.session-card[data-session-id="${id}"]`);
-  if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+  const panel = page.locator("#session-panel");
+  if (!await panel.isVisible() || await panel.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+  await expandSessionProjects(page);
   await card.click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+for (const width of [1440, 390]) test(`projects start collapsed, filters reveal matches, and only manual expansion persists at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expect(page.locator(".project-toggle")).toHaveCount(3);
+  await expect(page.locator('.project-toggle[aria-expanded="false"]')).toHaveCount(3);
+  await expect(page.locator(".session-card:visible")).toHaveCount(0);
+  await page.locator("#session-search").fill("Documentation");
+  const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  await expect(docs).toBeVisible();
+  await expect(page.locator(".project-toggle")).toHaveAttribute("aria-expanded", "true");
+  await docs.click();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+  if (width === 390) await page.locator("#sessions-tab").click();
+  await page.locator("#session-search").fill("");
+  await expect(page.locator(".session-card:visible")).toHaveCount(0);
+  const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
+  await docsToggle.click();
+  await page.locator("#filter-toggle").click();
+  await page.locator('#status-filters [data-status="working"]').click();
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toBeVisible();
+  await page.locator("#clear-status-filter").click();
+  await expect(docs).toBeVisible();
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toBeHidden();
+  const projectKey = await docsToggle.locator("..").locator("..").getAttribute("data-project-key");
+  await expect.poll(() => page.evaluate(key => JSON.parse(sessionStorage.getItem(key))?.expandedProjects, key)).toEqual([projectKey]);
+  await page.reload();
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator('.project-toggle[aria-expanded="false"]')).toHaveCount(2);
+  await control(request, "session", { id: PAYMENTS, patch: { cwd: "/workspace/new-project" } });
+  await expect(page.locator('.project-group[data-project="/workspace/new-project"] .project-toggle')).toHaveAttribute("aria-expanded", "false");
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "true");
+  // Reload immediately after collapsing without waiting for the 100ms debounce timer.
+  const newProjectToggle = page.locator('.project-group[data-project="/workspace/new-project"] .project-toggle');
+  await newProjectToggle.click();
+  await docsToggle.click();
+  await page.reload();
+  await expect(newProjectToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("legacy collapse-only snapshots restore without warning and use the new collapsed default", async ({ page }) => {
+  await login(page);
+  await page.locator("#message").fill("Keep legacy draft");
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Keep legacy draft");
+  const warnings = [];
+  page.on("console", message => { if (message.text().startsWith("[abr page state]")) warnings.push(message.text()); });
+  await page.addInitScript(key => {
+    const value = JSON.parse(sessionStorage.getItem(key));
+    delete value.expandedProjects;
+    value.collapsedProjects = [];
+    sessionStorage.setItem(key, JSON.stringify(value));
+  }, key);
+  await page.goto("/?legacy-page-state");
+  await expect(page.locator("#message")).toHaveValue("Keep legacy draft");
+  await expect(page.locator('.project-toggle[aria-expanded="true"]')).toHaveCount(0);
+  expect(warnings).toEqual([]);
+});
 
 for (const width of [1440, 390]) test(`mobile rubber-band offsets preserve a small page and draft at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
@@ -108,12 +171,13 @@ test("panel sizes, sidebar, filters and active page survive refresh", async ({ p
   await page.locator("#composer-resize").press("End");
   const composer = await page.locator("#composer-resize").getAttribute("aria-valuenow");
   await page.locator("#message").fill("Keep size and view.");
-  await page.locator("#sessions-tab").click();
+  await page.locator("#session-pin").click();
   await page.reload();
   await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator("#message")).toHaveValue("Keep size and view.");
   await expect(page.locator("#composer-resize")).toHaveAttribute("aria-valuenow", composer);
-  await page.locator("#sessions-tab").click();
+  await page.locator("#sessions-tab").hover();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#sidebar-resize")).toHaveAttribute("aria-valuenow", sidebar);
   await page.locator("#filter-toggle").click();
   await page.locator("#session-search").fill("Payments");
@@ -165,6 +229,8 @@ test("sign-out removes saved private state and another login cannot restore it",
   }, { key, old, progress });
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expect(page.locator('.project-toggle[aria-expanded="true"]')).toHaveCount(0);
+  await expandSessionProjects(page);
   await select(page, PAYMENTS);
   await expect(page.locator("#message")).toHaveValue("");
   expect(await page.evaluate(key => sessionStorage.getItem(key) ?? "", key)).not.toContain("Private saved draft");
@@ -286,6 +352,7 @@ test("separate tabs keep independent selections and drafts", async ({ page, cont
   await page.locator("#message").fill("First tab draft");
   const other = await context.newPage();
   await other.goto("/");
+  await expandSessionProjects(other);
   await other.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await other.locator("#message").fill("Second tab draft");
   await page.reload();

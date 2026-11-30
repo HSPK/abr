@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { expectDividerCentered } from "./panels.mjs";
 
@@ -11,6 +12,7 @@ async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
@@ -385,6 +387,7 @@ for (const width of [1440, 390]) test(`cached reading anchors survive session sw
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Response 0099");
   await page.evaluate(() => document.fonts.ready);
@@ -420,6 +423,7 @@ test("cached windows and pending prompts are private to the signed-in tab", asyn
   await expect(page.locator("#events")).not.toContainText("Private pending text");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
+  await expandSessionProjects(page);
   await select(page, PAYMENTS);
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#events")).not.toContainText("Private pending text");

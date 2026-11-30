@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { expandSessionProjects } from "./fixtures.mjs";
 import { createInteractions } from "../../extensions/copilot/interactions.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
@@ -50,6 +51,7 @@ for (const width of [1440, 390]) for (const example of examples) {
     await page.goto("/");
     await page.locator("#token").fill(TEST_TOKEN);
     await page.locator("#connect").click();
+    await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     const panel = page.getByTestId("interaction-panel");
     await expect(panel).toContainText(example.message);
@@ -106,6 +108,7 @@ for (const width of [1440, 390]) test(`short choices stay inline and custom drop
     await page.goto("/");
     await page.locator("#token").fill(TEST_TOKEN);
     await page.locator("#connect").click();
+    await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     const panel = page.getByTestId("interaction-panel");
     const modes = panel.getByRole("radiogroup", { name: "Mode", exact: true });

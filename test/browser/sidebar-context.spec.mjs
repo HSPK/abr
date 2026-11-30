@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, setCompletionWatch } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, setCompletionWatch, expandSessionProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -11,10 +11,12 @@ async function login(page, select = true) {
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
+  await expandSessionProjects(page);
   if (select) await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
 }
 async function menu(page, id, action) {
   if (!await page.locator("#session-panel").isVisible()) await page.locator("#sessions-tab").click();
+  await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
   await page.getByRole("menuitem", { name: action, exact: true }).click();
 }
