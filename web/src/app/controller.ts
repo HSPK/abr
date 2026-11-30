@@ -268,6 +268,7 @@ export function startApplication(): ApplicationActions {
         unread: unreadResponse(session, state.readResponses, state.manualUnread), manualUnread: state.manualUnread.has(session.id) };
     });
     state.inventory = new SessionInventory(state.sessions, state.machineRegistry.map(machine => ({ ...machine, alias: aliases.name({ kind: "machine", machineId: machine.id }) })));
+    sessionUserSwitch.syncSessions();
   }
 
   function markCurrentResponseRead() {

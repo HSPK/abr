@@ -31,10 +31,11 @@ for (const width of [1440, 390]) test(`switch user updates only the menu session
   await login(page, request);
   await page.locator("#message").fill("Keep my draft.");
   const dialog = await open(page);
-  await expect(dialog).toContainText("Payments API");
+  await expect(dialog).not.toContainText("Current user:");
+  await expect(dialog).not.toContainText("keyring");
   await expect(dialog.getByRole("radio", { name: /fixture-user.*Active/ })).toBeChecked();
   await expect(dialog.getByRole("radio", { name: /restricted-user/ })).toBeDisabled();
-  await expect(dialog).toContainText("Inference is unavailable");
+  await expect(dialog.locator(".user-switch-option", { hasText: "restricted-user" })).toHaveAttribute("title", /Inference is unavailable/);
   const submit = dialog.getByRole("button", { name: "Switch user", exact: true });
   await expect(submit).toBeDisabled();
   await dialog.getByRole("radio", { name: /work-user/ }).check();
@@ -85,7 +86,6 @@ test("a live account rejection stays in the dialog for the unselected session", 
   await card.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Switch user" }).click();
   const dialog = page.locator("#user-switch-dialog");
-  await expect(dialog).toContainText("Switch target");
   await dialog.getByRole("radio", { name: /work-user/ }).check();
   await control(request, "inspection", { id: DOCS, snapshot: { kind: "accounts", truncated: false, total: 0, rows: [] } });
   await dialog.getByRole("button", { name: "Switch user", exact: true }).click();
@@ -117,4 +117,39 @@ test("switch user requires both capabilities and rechecks the menu generation be
     await expect(page.getByRole("menuitem", { name: "Switch user" })).toBeDisabled();
     await page.keyboard.press("Escape");
   }
+});
+
+test("extension reload during user switch confirms after reconnect without resending", async ({ page, request }) => {
+  await login(page, request);
+  const dialog = await open(page);
+  await dialog.getByRole("radio", { name: /work-user/ }).check();
+  let submissions = 0;
+  await page.route("**/api/commands", async route => {
+    submissions++;
+    const body = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        result: {
+          commandId: body.id,
+          sessionId: body.sessionId,
+          generation: body.generation,
+          status: "delivery_unknown",
+          error: "Extension disconnected before confirming delivery; no automatic retry",
+        },
+      },
+    });
+  });
+  await dialog.getByRole("button", { name: "Switch user", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Confirming switch");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await control(request, "session", {
+    id: PAYMENTS,
+    patch: { generation: "generation-2", connected: true, user: { login: "work-user", host: "github.example" } },
+  });
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#toast")).toContainText("Switched user: work-user");
+  await page.locator("#session-actions-toggle").click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
+  await expect(page.locator("#inspector-session-user")).toHaveText("work-user (github.example)");
+  expect(submissions).toBe(1);
 });
