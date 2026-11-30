@@ -14,6 +14,8 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
   const continuous = t.mainTail || t.windowReady && t.historyAfter?.newest === t.window.newest &&
     t.historyAfter.cursor >= t.liveCursor;
 
+  const previousCursor = t.liveCursor;
+  const previousEpoch = t.historyEpoch;
   t.historyEpoch = epoch;
   t.liveCursor = Math.max(t.liveCursor, liveCursor);
   t.userCursor = Math.max(t.userCursor, userCursor);
@@ -53,6 +55,9 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
     t.paintUsers();
   }
   if (changed || refresh || agentsChanged) t.paint(follows);
+  if (t.liveCursor !== previousCursor || t.historyEpoch !== previousEpoch) {
+    t.onLiveCursorChange?.(t.liveCursor, t.historyEpoch);
+  }
   if (detailUpdates.length) {
     const detail = t.refreshToolDialog();
     if (detail) t.loadTool(detail);

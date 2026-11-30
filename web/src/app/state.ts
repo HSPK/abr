@@ -2,7 +2,13 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { BoardSession } from "../features/boards/model.ts";
 import { defaultBoardWorkspace, type BoardWorkspace } from "../features/boards/tabs.ts";
-import { readRunningMarkStyle, writeRunningMarkStyle, type RunningMarkStyle } from "../shared/running-style.ts";
+import {
+  readHideToolCalls,
+  readRunningMarkStyle,
+  writeHideToolCalls,
+  writeRunningMarkStyle,
+  type RunningMarkStyle,
+} from "../shared/running-style.ts";
 
 export type WorkspacePage = "notifications" | "sessions" | "boards" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
@@ -123,6 +129,7 @@ export interface UIState {
   notices: Record<string, string>;
   theme: "light" | "dark";
   runningMarkStyle: RunningMarkStyle;
+  hideToolCalls: boolean;
   selected: boolean;
   target: TargetView;
   inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string; user?: string };
@@ -167,6 +174,7 @@ function initialView(): UIState { return {
   notices: {},
   theme: "light",
   runningMarkStyle: typeof window === "undefined" ? "dots" : readRunningMarkStyle(),
+  hideToolCalls: typeof window === "undefined" ? false : readHideToolCalls(),
   selected: false,
   target: {},
   inspector: {},
@@ -193,8 +201,19 @@ export function setRunningMarkStyle(style: RunningMarkStyle) {
   writeRunningMarkStyle(style);
 }
 
+export function setHideToolCalls(hidden: boolean) {
+  setView("hideToolCalls", hidden);
+  writeHideToolCalls(hidden);
+}
+
 export function resetView() {
-  setView(reconcile({ ...initialView(), theme: view.theme, runningMarkStyle: view.runningMarkStyle, compact: view.compact }));
+  setView(reconcile({
+    ...initialView(),
+    theme: view.theme,
+    runningMarkStyle: view.runningMarkStyle,
+    hideToolCalls: view.hideToolCalls,
+    compact: view.compact,
+  }));
 }
 
 type RowUpdate =

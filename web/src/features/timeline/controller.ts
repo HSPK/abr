@@ -2,11 +2,12 @@ import { OrderedWindow, BoundedCache, estimatedBytes } from "./state.ts";
 import type { Direction } from "./state.ts";
 import { VirtualList } from "./virtual-list.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
-import { projectTimeline, messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
+import { messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
 import { COMPACT_LAYOUT_QUERY } from "../../shared/viewport.ts";
 import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem } from "../../domain/model.ts";
 import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
-import { historyEpoch, timelinePage, userPage, validObject, cancelled } from "./history-validation.ts";
+import { openTool, closeTool, observeSubagentToolEvents, refreshToolDialog, loadTool, queueDetail, drainDetails } from "./tool-details.ts";
+import { historyEpoch, timelinePage, userPage, validObject } from "./history-validation.ts";
 import { ReadingView } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { rebind, reloadSource } from "./source-handoff.ts";
@@ -18,7 +19,7 @@ import { UserNavigation } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
 import { TimelineScrollState } from "./scroll-state.ts";
-import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail, ToolDetailResponse } from "./types.ts";
+import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
 const USER_ROW_HEIGHT = 78;
@@ -34,6 +35,7 @@ export class TimelineController {
   declare onChange: TimelineOptions["onChange"];
   declare onHistoryReset: TimelineOptions["onHistoryReset"];
   readonly onAgentsChange?: TimelineOptions["onAgentsChange"];
+  readonly onLiveCursorChange?: TimelineOptions["onLiveCursorChange"];
   agentsRevision = 0;
   agentsSignature = "";
   fullEventsVersion = 0;
@@ -117,6 +119,7 @@ export class TimelineController {
   readonly sessions = new SessionCache();
   readonly outbox: Outbox;
   readonly navigationEnabled: boolean;
+  hideToolCalls = false;
   private readonly ownsOutbox: boolean;
   private readonly listeners = new AbortController();
   readonly messageRecovery = new MessageRecovery(this);
@@ -144,8 +147,9 @@ export class TimelineController {
   fillViewport = fillViewport;
   cancelHistory = cancelHistory;
   readonly onLoadingChange?: () => void;
-  constructor({ ui, request, render, notify, onError, onChange, onLoadingChange, onHistoryReset, onAgentsChange, navigation = true, outbox }: TimelineOptions) {
+  constructor({ ui, request, render, notify, onError, onChange, onLoadingChange, onHistoryReset, onAgentsChange, onLiveCursorChange, navigation = true, hideToolCalls = false, outbox }: TimelineOptions) {
     this.navigationEnabled = navigation;
+    this.hideToolCalls = hideToolCalls;
     this.outbox = outbox ?? new Outbox();
     this.ownsOutbox = !outbox;
     this.ui = ui;
@@ -157,6 +161,7 @@ export class TimelineController {
     this.onLoadingChange = onLoadingChange;
     this.onHistoryReset = onHistoryReset;
     this.onAgentsChange = onAgentsChange;
+    this.onLiveCursorChange = onLiveCursorChange;
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.window = new OrderedWindow<TimelineEntry>(navigation ? 10000 : 1500, { maxWeight: (navigation ? 24 : 4) * MiB, weigh: estimatedBytes });
     this.live = new OrderedWindow<TimelineEntry>(navigation ? 1000 : 500, { maxWeight: (navigation ? 4 : 2) * MiB, weigh: estimatedBytes });
@@ -269,6 +274,24 @@ export class TimelineController {
   }
 
   scope() { return this.session?.adapter === "extension" ? "" : `&generation=${encode(this.session!.generation)}`; }
+  toolsQuery() { return this.hideToolCalls ? "&excludeTools=true" : ""; }
+  setHideToolCalls(hidden: boolean) {
+    if (this.hideToolCalls === hidden) return;
+    this.hideToolCalls = hidden;
+    this.sessions.clear();
+    this.historyPages.clear();
+    this.toolUpdates.clear();
+    this.window.clear();
+    this.live.clear();
+    this.windowReady = false;
+    this.booted = false;
+    this.usersBooted = false;
+    this.liveCursor = 0;
+    this.userCursor = 0;
+    this.historyEpoch = null;
+    this.list.invalidateItems();
+    if (this.session) reloadSource(this);
+  }
   path(suffix: string, epoch: string | null = this.historyEpoch) {
     const source = epoch ? `${suffix.includes("?") ? "&" : "?"}historyEpoch=${encode(epoch)}` : "";
     return `/api/sessions/${encode(this.session!.id)}/${suffix}${source}`;
@@ -631,117 +654,13 @@ export class TimelineController {
     });
   }
 
-  openTool(item: TimelineItem, force = false, load = false) {
-    if (!this.visible && !this.panelActive) { this.render.closeToolDialog(false); return; }
-    if (!this.session || item.event.sessionId !== this.session.id) {
-      this.render.closeToolDialog(false);
-      this.onError(new Error("This task belongs to a different session."));
-      return;
-    }
-    this.detailAgentKey = item.agentTask?.key ?? null;
-    if (!item.tool) {
-      this.detailKey = null;
-      this.detailBase = item;
-      this.detailEvents.clear();
-      this.refreshToolDialog();
-      return;
-    }
-    const key = this.callKey(item.event);
-    if (key !== this.detailKey) {
-      this.detailKey = key;
-      this.detailBase = { ...item, toolRevision: item.toolRevision ?? item.sourceRevision ?? item.revision };
-      this.detailEvents.replace([...this.window.entries, ...this.toolUpdates.values()].filter((entry) =>
-        ["tool.execution_start", "tool.execution_complete"].includes(entry.event.type) && this.callKey(entry.event) === key));
-    }
-    const source = this.refreshToolDialog();
-    if (source && load) this.loadTool(source, force || this.toolDetails.peek(key)?.tool?.detailsCaptured === false);
-  }
-
-  closeTool() {
-    this.detailKey = null;
-    this.detailBase = null;
-    this.detailAgentKey = null;
-    this.detailEvents.clear();
-  }
-
-  refreshToolDialog() {
-    if ((!this.visible && !this.panelActive) || !this.detailBase || !this.render.selectedTool()) return null;
-    const agentTask = this.detailAgentKey ? this.agents.records.get(this.detailAgentKey) ?? this.detailBase.agentTask : undefined;
-    if (!this.detailBase.tool) {
-      const source = { ...this.detailBase, agentTask, revision: `agent:${agentTask?.key}:${agentTask?.version}` };
-      this.render.updateToolDialog(source);
-      return source;
-    }
-    const current = projectTimeline(this.detailEvents.entries, { mergeConnectionGenerations: this.session?.adapter === "extension", agents: this.agents, collapseSubagentChildren: false })
-      .find((item) => item.tool && this.callKey(item.event) === this.detailKey) ?? this.detailBase;
-    const spawnedAgents = this.detailBase.spawnedAgents?.map((agent) => this.agents.records.get(agent.key) ?? agent);
-    const source = {
-      ...current, agentTask, spawnedAgents,
-      revision: `${current.revision}:tasks-${agentTask?.version ?? spawnedAgents?.map((agent) => agent.version).join(",") ?? ""}`,
-    };
-    this.detailBase = source;
-    this.render.updateToolDialog(this.decorate(source, true));
-    return source;
-  }
-  loadTool(item: TimelineItem, force = false) {
-    if ((!this.visible && !this.panelActive) || !this.session || !item.tool || !this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) return;
-    if (this.sourcePending) { this.notify("Native history is refreshing. Retry details when the reading window is ready."); return; }
-    const key = this.callKey(item.event);
-    const tool = item.tool;
-    const revision = item.toolRevision ?? item.sourceRevision ?? item.revision;
-    const cached = this.toolDetails.get(key);
-    if (!force && cached?.revision === revision) return;
-    if (this.pendingDetails.has(`tool:${key}`)) { this.toolRefresh.set(`tool:${key}`, item); return; }
-    const stamp = ++this.viewRevision;
-    this.toolDetails.set(key, { revision, loading: true, version: stamp });
-    this.queueDetail(`tool:${key}`, async () => {
-      if (!this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) { this.toolDetails.delete(key); return; }
-      const version = this.version;
-      try {
-        const agent = tool.agentId ? `&agentId=${encode(tool.agentId)}` : "";
-        const anchor = this.rangedHistory && ["tool.execution_start", "tool.execution_complete"].includes(item.event.type)
-          ? `&eventId=${encode(item.event.id)}` : "";
-        const result = await this.request<ToolDetailResponse>(this.path(`tool-calls/${encode(tool.toolCallId!)}?detail=true${agent}${anchor}${this.scope()}`), { signal: this.signal() });
-        if (!this.active(version)) return;
-        if (!result) throw new Error("Invalid tool detail response");
-        this.acceptSource(result);
-        if (!["found", "missing", "unavailable"].includes(result.status) || (result.tool && result.tool.toolCallId !== tool.toolCallId)) throw new Error("Invalid tool detail response");
-        this.toolDetails.set(key, { revision, tool: result.tool ?? {}, error: result.status === "found" && result.tool ? undefined : result.error ?? "No recorded tool details are available.", loading: false, version: ++this.viewRevision });
-      } catch (error) {
-        if (!this.active(version) || cancelled(error)) return;
-        this.toolDetails.set(key, { revision, tool: {}, error: "Could not load tool details. Use Retry details to try again.", loading: false, version: ++this.viewRevision });
-        this.onError(error, { handledLocally: true });
-      } finally {
-        if (this.active(version)) this.refreshToolDialog();
-      }
-    });
-    this.refreshToolDialog();
-  }
-  queueDetail(key: string, run: () => Promise<void>) {
-    if (this.pendingDetails.has(key)) return;
-    this.pendingDetails.set(key, true);
-    this.detailQueue.push({ key, run, version: this.version });
-    this.drainDetails();
-  }
-  drainDetails() {
-    if (!this.visible && !this.panelActive) return;
-    while (this.detailActive < 4 && this.detailQueue.length) {
-      const task = this.detailQueue.shift()!;
-      if (task.version !== this.version) { this.pendingDetails.delete(task.key); continue; }
-      this.detailActive++;
-      void task.run().catch((error) => { if (this.active(task.version) && !cancelled(error)) this.onError(error); }).finally(() => {
-        this.detailActive--;
-        if (task.version === this.version) this.pendingDetails.delete(task.key);
-        if (task.version === this.version && this.toolRefresh.has(task.key)) {
-          const item = this.toolRefresh.get(task.key)!;
-          this.toolRefresh.delete(task.key);
-          this.loadTool(item);
-        }
-        if (task.version === this.version) this.messageRecovery.refresh();
-        this.drainDetails();
-      });
-    }
-  }
+  openTool = openTool;
+  closeTool = closeTool;
+  observeSubagentToolEvents = observeSubagentToolEvents;
+  refreshToolDialog = refreshToolDialog;
+  loadTool = loadTool;
+  queueDetail = queueDetail;
+  drainDetails = drainDetails;
 
   dispose() {
     this.setVisible(false);

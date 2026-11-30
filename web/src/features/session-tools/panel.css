@@ -178,9 +178,15 @@ span.subagent-model-icon { width: 13px; height: 13px; flex: 0 0 13px; display: i
 }
 .subagent-detail-actions { display: flex; align-items: center; padding-top: 4px; }
 .subagent-detail-actions .subagent-launch-button { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
-.subagent-history { --panel-scrollbar-thumb: color-mix(in srgb, var(--muted) 24%, transparent); flex: 1 1 0; min-height: 120px; }
+.subagent-history { --panel-scrollbar-thumb: color-mix(in srgb, var(--muted) 24%, transparent); flex: 1 1 0; flex-direction: column; min-height: 120px; }
 .subagent-history:is(:hover, :focus-within) { --panel-scrollbar-thumb: color-mix(in srgb, var(--muted) 50%, transparent); }
-.subagent-history .subagent-events { position: relative; background: var(--copilot-section); }
+.subagent-history-banner {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex: 0 0 auto;
+  padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 11px; color: var(--muted);
+}
+.subagent-history-error { justify-content: space-between; color: light-dark(#a33a32, #e7a9a5); }
+.subagent-earlier-button { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.subagent-history .subagent-events { position: relative; flex: 1 1 0; min-height: 0; background: var(--copilot-section); }
 .subagent-history .subagent-empty { padding: 20px 16px; }
 @media (hover: hover) and (pointer: fine) {
   .agent-list-row:hover { background: var(--hover); }

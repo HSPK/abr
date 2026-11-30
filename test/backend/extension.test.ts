@@ -138,6 +138,60 @@ test("root usage snapshots and the model catalog stay bounded and survive reconn
   assert.ok(f.logs.some(message => message.includes("invalid request duration")));
 });
 
+test("extension tracks cumulative current-turn tool progress and tokens (including cache) without child pollution", async context => {
+  const f = await fixture(context);
+  f.session.emit("user.message", { content: "Run checks" });
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 0);
+  assert.equal(f.bridge.registration.usage?.turn?.activeToolCount, 0);
+  assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 0);
+  assert.equal(f.bridge.registration.usage?.turn?.outputTokens, 0);
+
+  f.session.emit("assistant.usage", { inputTokens: 10000, outputTokens: 400, cacheReadTokens: 8500, cacheWriteTokens: 500 });
+  assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 10000);
+  assert.equal(f.bridge.registration.usage?.turn?.outputTokens, 400);
+
+  f.session.emit("tool.execution_start", { toolCallId: "tc-1", toolName: "grep" });
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.activeToolCount, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolIndex, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolName, "grep");
+
+  // Child subagent tool and usage must not alter root turn counters.
+  f.session.emit("tool.execution_start", { toolCallId: "child-tc", toolName: "view", parentToolCallId: "tc-1" }, "child-agent");
+  f.session.emit("assistant.usage", { inputTokens: 99999, outputTokens: 9999 }, "child-agent");
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 10000);
+
+  // Parallel second root tool call and second usage call accumulate cleanly.
+  f.session.emit("tool.execution_start", { toolCallId: "tc-2", toolName: "bash" });
+  f.session.emit("assistant.usage", { inputTokens: 2400, outputTokens: 1400, cacheReadTokens: 2000 });
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 2);
+  assert.equal(f.bridge.registration.usage?.turn?.activeToolCount, 2);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolIndex, 2);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolName, "bash");
+  assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 12400);
+  assert.equal(f.bridge.registration.usage?.turn?.outputTokens, 1800);
+
+  // Finishing tc-2 falls back to remaining active tool tc-1; finishing tc-1 leaves 0 active.
+  f.session.emit("tool.execution_complete", { toolCallId: "tc-2", toolName: "bash", success: true });
+  assert.equal(f.bridge.registration.usage?.turn?.activeToolCount, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolIndex, 1);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolName, "grep");
+
+  f.session.emit("tool.execution_complete", { toolCallId: "tc-1", toolName: "grep", success: true });
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 2);
+  assert.equal(f.bridge.registration.usage?.turn?.activeToolCount, 0);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolIndex, undefined);
+  assert.equal(f.bridge.registration.usage?.turn?.currentToolName, undefined);
+
+  // New user turn resets counters; session.idle clears turn metadata.
+  f.session.emit("user.message", { content: "Next turn" });
+  assert.equal(f.bridge.registration.usage?.turn?.toolCount, 0);
+  assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 0);
+  f.session.emit("session.idle", {});
+  assert.equal(f.bridge.registration.usage?.turn, undefined);
+});
+
 test("initial context reads use the reported display limit and never overwrite a newer usage event", async context => {
   const f = await fixture(context, {}, session => {
     session.rpc = { metadata: { contextInfo: async options => {

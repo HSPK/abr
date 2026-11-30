@@ -103,14 +103,22 @@ export function startApplication(): ApplicationActions {
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
   const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
   const timeline = new TimelineController({
-    ui, request, render, notify, onChange: () => { controls(); pageState?.schedule(); },
-    onAgentsChange: snapshot => setSubagentSnapshot(snapshot),
+    ui, request, render, notify, hideToolCalls: view.hideToolCalls, onChange: () => { controls(); pageState?.schedule(); },
+    onAgentsChange: snapshot => {
+      setSubagentSnapshot(snapshot);
+      sessionTools.setSubagentHistoryContext(snapshot.historyEpoch, snapshot.liveCursor);
+    },
+    onLiveCursorChange: (cursor, epoch) => sessionTools.setSubagentHistoryContext(epoch, cursor),
     onHistoryReset: () => historyReader.request(),
     onError: (error, { handledLocally = false } = {}) => {
       if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
       else if (timeline.handleSourceError(error)) return;
       else if (!handledLocally) notice("action-error", error instanceof RequestFailure ? failureMessage(error) : "Conversation data could not be loaded. Retry the operation.");
     },
+  });
+  sessionTools.setSubagentHooks({
+    onEventsLoaded: entries => timeline.observeSubagentToolEvents(entries),
+    onHistoryChanged: () => { timeline.handleSourceError({ code: "history_changed" }); },
   });
   setSubagentConversationHost({
     openTool: (item) => {
@@ -753,6 +761,7 @@ export function startApplication(): ApplicationActions {
     },
     { defer: true },
   ));
+  createEffect(on(() => view.hideToolCalls, hidden => timeline.setHideToolCalls(hidden), { defer: true }));
   const { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, requestSync,

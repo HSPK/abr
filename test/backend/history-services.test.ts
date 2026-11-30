@@ -553,6 +553,123 @@ test("history trust boundary rejects oversized, malformed, wrong-target and mism
   assert.throws(() => validateHistoryReply(session, query, { historyEpoch: "epoch", data: { events: [] } }), /Invalid native history response/);
   assert.throws(() => validateHistoryReply(session, { ...query, historyEpoch: "stale" }, empty()),
     (error: unknown) => error instanceof HistorySourceError && error.code === "history_changed");
+
+  const childEvent = { sequence: 1, event: {
+    id: "child-1", sessionId: session.id, generation: "native", type: "assistant.message",
+    timestamp: new Date().toISOString(), data: { agentId: "worker-1", content: "child body" },
+  } };
+  const childPage = { events: [childEvent], cursor: 1, oldestCursor: 1, highWatermark: 1, hasEarlier: false, hasMore: false };
+  assert.throws(() => validateHistoryReply(session, { operation: "history", options: { excludeSubagents: true } },
+    { historyEpoch: "epoch", data: childPage }), /Invalid native history response/);
+  assert.throws(() => validateHistoryReply(session, { operation: "history", options: { agentId: "worker-2" } },
+    { historyEpoch: "epoch", data: childPage }), /Invalid native history response/);
+  assert.doesNotThrow(() => validateHistoryReply(session, { operation: "history", options: { agentId: "worker-1" } },
+    { historyEpoch: "epoch", data: childPage }));
+
+  const toolEvent = { sequence: 1, event: {
+    id: "tool-1", sessionId: session.id, generation: "native", type: "tool.execution_start",
+    timestamp: new Date().toISOString(), data: { toolCallId: "tc-1", toolName: "bash" },
+  } };
+  const toolPage = { events: [toolEvent], cursor: 1, oldestCursor: 1, highWatermark: 1, hasEarlier: false, hasMore: false };
+  assert.throws(() => validateHistoryReply(session, { operation: "history", options: { excludeTools: true } },
+    { historyEpoch: "epoch", data: toolPage }), /Invalid native history response/);
+  assert.throws(() => validateHistoryReply(session, { operation: "sync", options: { after: 0, usersAfter: 0, excludeTools: true } },
+    { historyEpoch: "epoch", data: {
+      events: toolPage,
+      users: { messages: [], cursor: 0, oldestCursor: null, highWatermark: 1, hasEarlier: false, hasMore: false },
+      highWatermark: 1,
+    } }), /Invalid native history response/);
+});
+
+test("HTTP history endpoints validate and forward subagent filters, and BridgeStore enforces subagent filtering", async (context) => {
+  const store = new BridgeStore(":memory:");
+  context.after(() => store.close());
+  const local: Session = {
+    ...target("machine", "local-subagent"),
+    adapter: "process",
+    id: "machine:process:local-subagent",
+  };
+  store.putSession(local);
+  store.addEvent({ id: "u1", sessionId: local.id, generation: local.generation, type: "user.message", timestamp: new Date().toISOString(), data: { content: "Root" } });
+  store.addEvent({ id: "t1", sessionId: local.id, generation: local.generation, type: "tool.execution_start", timestamp: new Date().toISOString(), data: { toolCallId: "root-tc", toolName: "bash" } });
+  store.addEvent({ id: "t2", sessionId: local.id, generation: local.generation, type: "tool.execution_complete", timestamp: new Date().toISOString(), data: { toolCallId: "root-tc", toolName: "bash", success: true } });
+  store.addEvent({ id: "s1", sessionId: local.id, generation: local.generation, type: "subagent.started", timestamp: new Date().toISOString(), data: { agentId: "a1", toolCallId: "tc1" } });
+  store.addEvent({ id: "c1", sessionId: local.id, generation: local.generation, type: "assistant.message", timestamp: new Date().toISOString(), data: { agentId: "a1", content: "Child reply" } });
+  store.addEvent({ id: "c2", sessionId: local.id, generation: local.generation, type: "user.message", timestamp: new Date().toISOString(), data: { parentToolCallId: "tc1", content: "Child prompt" } });
+  store.addEvent({ id: "n1", sessionId: local.id, generation: local.generation, type: "subagent.started", timestamp: new Date().toISOString(), data: { agentId: "a2", parentId: "a1" } });
+  store.addEvent({ id: "n2", sessionId: local.id, generation: local.generation, type: "assistant.message", timestamp: new Date().toISOString(), data: { agentId: "a2", content: "Nested reply" } });
+
+  const excluded = store.history(local.id, { tail: true, excludeSubagents: true });
+  assert.deepEqual(excluded.events.map(item => item.event.id), ["u1", "t1", "t2", "s1", "n1"]);
+  assert.equal(excluded.highWatermark, 8);
+
+  const withoutTools = store.history(local.id, { tail: true, excludeSubagents: true, excludeTools: true });
+  assert.deepEqual(withoutTools.events.map(item => item.event.id), ["u1", "s1", "n1"]);
+  assert.equal(withoutTools.highWatermark, 8);
+
+  const syncedNoTools = store.sync(local.id, { after: 0, usersAfter: 0, tail: true, excludeSubagents: true, excludeTools: true });
+  assert.deepEqual(syncedNoTools.events.events.map(item => item.event.id), ["u1", "s1", "n1"]);
+  assert.equal(syncedNoTools.highWatermark, 8);
+
+  const synced = store.sync(local.id, { after: 7, usersAfter: 7, excludeSubagents: true });
+  assert.equal(synced.events.events.length, 0);
+  assert.equal(synced.highWatermark, 8);
+
+  const detail = store.history(local.id, { tail: true, agentId: "a1", parentToolCallId: "tc1" });
+  assert.deepEqual(detail.events.map(item => item.event.id), ["c1", "c2", "n1"]);
+  assert.equal(detail.highWatermark, 8);
+
+  const home = await directory();
+  const service = await startServer({ host: "127.0.0.1", port: 0, token, home, historyTimeoutMs: 2000 });
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const session = target("machine", "http-subagent");
+  const base = origin(service.server);
+  const owner = await peer(context, base, [session]);
+  await until(() => Boolean(service.store.getSession(session.id)));
+  const headers = { authorization: `Bearer ${token}` };
+  const id = encodeURIComponent(session.id);
+
+  for (const invalid of [
+    `/api/sessions/${id}/events?excludeSubagents=true&agentId=a1`,
+    `/api/sessions/${id}/events?excludeSubagents=true&parentToolCallId=tc1`,
+    `/api/sessions/${id}/events?agentId=%20%20`,
+    `/api/sessions/${id}/events?excludeSubagents=maybe`,
+    `/api/sessions/${id}/events?excludeTools=maybe`,
+    `/api/sessions/${id}/user-messages?excludeSubagents=true`,
+    `/api/sessions/${id}/user-messages?excludeTools=true`,
+    `/api/sessions/${id}/user-messages?agentId=a1`,
+    `/api/sessions/${id}/sync?excludeSubagents=maybe`,
+    `/api/sessions/${id}/sync?excludeTools=maybe`,
+  ]) {
+    const response = await fetch(`${base}${invalid}`, { headers });
+    assert.equal(response.status, 400, `expected 400 for ${invalid}`);
+  }
+  assert.equal(requests(owner.messages).length, 0, "invalid queries fail before RPC dispatch");
+
+  const forwardDetail = fetch(`${base}/api/sessions/${id}/events?tail=true&agentId=a1&parentToolCallId=tc1`, { headers });
+  await until(() => requests(owner.messages).length === 1);
+  const detailReq = requests(owner.messages)[0]!;
+  assert.equal(detailReq.query.operation, "history");
+  assert.equal(detailReq.query.options.agentId, "a1");
+  assert.equal(detailReq.query.options.parentToolCallId, "tc1");
+  reply(owner.socket, detailReq);
+  assert.equal((await forwardDetail).status, 200);
+
+  const forwardSync = fetch(`${base}/api/sessions/${id}/bootstrap?limit=40&excludeSubagents=true&excludeTools=true`, { headers });
+  await until(() => requests(owner.messages).length === 2);
+  const syncReq = requests(owner.messages)[1]!;
+  assert.equal(syncReq.query.operation, "sync");
+  assert.equal(syncReq.query.options.excludeSubagents, true);
+  assert.equal(syncReq.query.options.excludeTools, true);
+  reply(owner.socket, syncReq, {
+    historyEpoch: "native-epoch",
+    data: {
+      events: { events: [], cursor: 0, oldestCursor: null, highWatermark: 0, hasEarlier: false, hasMore: false },
+      users: { messages: [], cursor: 0, oldestCursor: null, highWatermark: 0, hasEarlier: false, hasMore: false },
+      highWatermark: 0,
+    },
+  });
+  assert.equal((await forwardSync).status, 200);
 });
 
 test("daemon accepts large legacy SDK frames but only sends coalesced hints and persists no conversation bodies", async (context) => {

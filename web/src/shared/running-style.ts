@@ -15,6 +15,7 @@ export const RUNNING_MARK_OPTIONS: readonly RunningMarkOption[] = [
 ];
 
 const STORAGE_KEY = "abr.running-mark-style.v1";
+const HIDE_TOOL_CALLS_KEY = "abr.hide-tool-calls.v1";
 
 export function isRunningMarkStyle(value: unknown): value is RunningMarkStyle {
   return value === "dots" || value === "beacon" || value === "arc" || value === "shimmer";
@@ -31,5 +32,19 @@ export function readRunningMarkStyle(): RunningMarkStyle {
 export function writeRunningMarkStyle(style: RunningMarkStyle): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, style);
+  } catch { /* ignore unavailable storage */ }
+}
+
+export function readHideToolCalls(): boolean {
+  try {
+    return window.localStorage.getItem(HIDE_TOOL_CALLS_KEY) === "true";
+  } catch { /* ignore unavailable storage */ }
+  return false;
+}
+
+export function writeHideToolCalls(hidden: boolean): void {
+  try {
+    if (hidden) window.localStorage.setItem(HIDE_TOOL_CALLS_KEY, "true");
+    else window.localStorage.removeItem(HIDE_TOOL_CALLS_KEY);
   } catch { /* ignore unavailable storage */ }
 }

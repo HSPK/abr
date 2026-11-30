@@ -21,6 +21,42 @@ const SUBAGENT_FIELDS: Record<string, readonly string[]> = {
   "subagent.deselected": [],
 };
 
+export interface SubagentEventFilter {
+  excludeSubagents?: boolean;
+  excludeTools?: boolean;
+  agentId?: string;
+  parentToolCallId?: string;
+}
+
+function nonEmptyAgentRef(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 256 ? value : undefined;
+}
+
+export function isToolExecutionEvent(event: Pick<BridgeEvent, "type">): boolean {
+  return event.type === "tool.execution_start" || event.type === "tool.execution_complete";
+}
+
+export function isSubagentChildEvent(event: Pick<BridgeEvent, "type" | "data">): boolean {
+  if (event.type.startsWith("subagent.")) return false;
+  return nonEmptyAgentRef(event.data.agentId) !== undefined || nonEmptyAgentRef(event.data.parentToolCallId) !== undefined;
+}
+
+export function matchesSubagentFilter(event: Pick<BridgeEvent, "type" | "data">, filter: SubagentEventFilter): boolean {
+  if (filter.excludeTools && isToolExecutionEvent(event)) return false;
+  if (filter.excludeSubagents) return !isSubagentChildEvent(event);
+  const targetAgentId = nonEmptyAgentRef(filter.agentId);
+  const targetParentCallId = nonEmptyAgentRef(filter.parentToolCallId);
+  if (!targetAgentId && !targetParentCallId) return true;
+  const eventAgentId = nonEmptyAgentRef(event.data.agentId);
+  if (event.type.startsWith("subagent.")) {
+    return Boolean(targetAgentId) && nonEmptyAgentRef(event.data.parentId) === targetAgentId && eventAgentId !== targetAgentId;
+  }
+  if (targetAgentId && eventAgentId === targetAgentId) return true;
+  return !eventAgentId && Boolean(targetParentCallId) && nonEmptyAgentRef(event.data.parentToolCallId) === targetParentCallId;
+}
+
 export interface EventProjection {
   event: BridgeEvent;
   compactEvent: BridgeEvent;

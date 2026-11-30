@@ -20,9 +20,10 @@ export type BootstrapData = ReturnType<typeof validateBootstrap>;
 
 export const responseRevision = (session: Session) => JSON.stringify([session.lastResponse?.id, session.lastResponse?.completed]);
 
-export async function readBootstrap(request: TimelineRequest, session: Session, signal: AbortSignal) {
+export async function readBootstrap(request: TimelineRequest, session: Session, signal: AbortSignal, excludeTools = false) {
   let legacy = false;
-  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}`,
+  const tools = excludeTools ? "&excludeTools=true" : "";
+  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}&excludeSubagents=true${tools}`,
     { signal }).catch(error => {
     if (validObject(error) && error.kind === "http" && error.status === 404) { legacy = true; return null; }
     throw error;

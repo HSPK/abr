@@ -73,11 +73,12 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   const available = () => { const selected = kind(); return selected !== "" && sessionToolsView.available.includes(selected); };
   const agentDetailOpen = () => view.sessionPanel === "agents" && Boolean(sessionToolsView.selectedAgent);
   const panelLoading = () => {
+    if (agentDetailOpen()) return props.actions().sessionTools.subagentHistory.state().loading;
     if (view.sessionPanel === "memory" || view.sessionPanel === "files" || !sessionToolsView.online || !available()) return false;
     const current = slot();
     if (!current) return false;
     if (current.refreshing) return true;
-    if (view.sessionPanel === "agents" && (hasObservedAgents() || agentDetailOpen())) return false;
+    if (view.sessionPanel === "agents" && hasObservedAgents()) return false;
     return !current.data && current.loading;
   };
   const status = () => {
@@ -159,9 +160,13 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         <div class="session-tools-actions">
           <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
-          <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"} disabled={!available() || !sessionToolsView.online || slot()?.loading}
-            aria-busy={Boolean(slot()?.loading)}
-            onClick={() => props.actions().sessionTools.refresh()}><Icon name="refresh" /></Button>
+          <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"}
+            disabled={agentDetailOpen() ? props.actions().sessionTools.subagentHistory.state().loading : (!available() || !sessionToolsView.online || slot()?.loading)}
+            aria-busy={Boolean(agentDetailOpen() ? props.actions().sessionTools.subagentHistory.state().loading : slot()?.loading)}
+            onClick={() => {
+              if (agentDetailOpen()) props.actions().sessionTools.subagentHistory.retry();
+              else props.actions().sessionTools.refresh();
+            }}><Icon name="refresh" /></Button>
           <Button class="button icon-button" aria-label="Close session tools" hidden={sessionToolsView.singlePanel} onClick={() => props.actions().sessionTools.setPanel("")}><Icon name="close" /></Button>
         </div>
       </header>

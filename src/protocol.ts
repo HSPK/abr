@@ -60,6 +60,16 @@ export const sessionMetadataSchema = z.object({
       cacheWriteTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
       reportedAt: z.string().datetime(),
     }).optional(),
+    turn: z.object({
+      startedAt: z.string().datetime(),
+      toolCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      activeToolCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      currentToolIndex: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+      currentToolName: z.string().min(1).max(128).optional(),
+      inputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      outputTokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      reportedAt: z.string().datetime(),
+    }).optional(),
   }).optional(),
 });
 export const sessionUpdateMetadataSchema = sessionMetadataSchema.extend({
@@ -191,6 +201,7 @@ export const terminalReadResultSchema = z.discriminatedUnion("status", [
   }),
 ]);
 const sequenceSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const agentRefSchema = z.string().min(1).max(256).refine((value) => value.trim().length > 0, "Identifier cannot be blank");
 const historyOptionsSchema = z.object({
   after: sequenceSchema.optional(), before: sequenceSchema.min(1).optional(),
   tail: z.boolean().optional(), generation: z.string().min(1).max(128).optional(),
@@ -211,7 +222,12 @@ export const historyQuerySchema = z.discriminatedUnion("operation", [
     options: historyOptionsSchema.extend({
       view: z.enum(["all", "conversation", "activity", "terminal", "user"]).optional(),
       visible: z.boolean().optional(), compact: z.boolean().optional(),
-    }),
+      excludeSubagents: z.boolean().optional(),
+      excludeTools: z.boolean().optional(),
+      agentId: agentRefSchema.optional(),
+      parentToolCallId: agentRefSchema.optional(),
+    }).refine((options) => !(options.excludeSubagents && (options.agentId !== undefined || options.parentToolCallId !== undefined)),
+      "Subagent exclusion cannot be combined with a subagent filter"),
   }).strict(),
   z.object({
     operation: z.literal("user-messages"), historyEpoch: epochSchema.optional(),
@@ -228,6 +244,8 @@ export const historyQuerySchema = z.discriminatedUnion("operation", [
       tail: z.boolean().optional(),
       q: z.string().trim().min(1).max(256).optional(),
       generation: z.string().min(1).max(128).optional(), limit: z.number().int().min(1).max(500).optional(),
+      excludeSubagents: z.boolean().optional(),
+      excludeTools: z.boolean().optional(),
     }).strict().refine(options => !options.tail || (options.after === 0 && options.usersAfter === 0 &&
       options.searchAfter === undefined && options.q === undefined), "Tail sync cannot include forward cursors or search"),
   }).strict(),

@@ -60,7 +60,9 @@ export interface TimelineOptions {
   onLoadingChange?: () => void;
   onHistoryReset?: () => void;
   onAgentsChange?: (snapshot: TimelineAgentsSnapshot) => void;
+  onLiveCursorChange?: (cursor: number, epoch: string | null) => void;
   navigation?: boolean;
+  hideToolCalls?: boolean;
   outbox?: import("./outbox.ts").Outbox;
 }
 export interface HistorySource { historyEpoch?: unknown }

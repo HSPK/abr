@@ -19,9 +19,22 @@ test.beforeEach(async ({ request }) => { await control(request, "reset", { subag
 
 const ELAPSED_RE = /^(?:\d+h \d+m )?(?:\d+m )?\d+s$/;
 
-test("subagents render borderless single-line rows, open directly to prompt + conversation history, and show details in a header popover", async ({ page, request }, info) => {
+test("subagents render borderless single-line rows, lazy-load conversation history on open, and show details in a header popover", async ({ page, request }, info) => {
   const detailRequests = [];
-  page.on("request", (request) => { if (request.url().includes("/tool-calls/")) detailRequests.push(request.url()); });
+  const subagentHistoryRequests = [];
+  const mainTimelineResponses = [];
+  page.on("request", (req) => {
+    const url = req.url();
+    if (url.includes("/tool-calls/")) detailRequests.push(url);
+    if (url.includes("/events?") && (url.includes("agentId=") || url.includes("parentToolCallId="))) subagentHistoryRequests.push(url);
+  });
+  page.on("response", async (res) => {
+    const url = res.url();
+    if ((url.includes("/bootstrap?") || url.includes("/sync?")) && res.status() === 200) {
+      const body = await res.json().catch(() => null);
+      if (body?.events?.events) mainTimelineResponses.push({ url, events: body.events.events });
+    }
+  });
   await login(page);
   const task = page.locator(".subagent-task");
   const row = task.locator(".subagent-row-button");
@@ -31,8 +44,14 @@ test("subagents render borderless single-line rows, open directly to prompt + co
   expect(await task.getAttribute("data-tool-call-id")).toBeNull();
   await expect(row.locator(".subagent-icon")).toHaveCount(1);
   await expect(row.locator(".subagent-name")).toHaveText("API reviewer");
-  await expect(row.locator(".subagent-progress")).toHaveText("Checking query behavior.");
+  await expect(row.locator(".subagent-progress")).toHaveText("Review data access and API behavior");
   await expect(row.locator(".subagent-elapsed")).toHaveText(ELAPSED_RE);
+  expect(mainTimelineResponses.length).toBeGreaterThan(0);
+  for (const response of mainTimelineResponses) {
+    expect(response.url).toContain("excludeSubagents=true");
+    expect(response.events.filter((entry) => !entry.event.type.startsWith("subagent.") && (entry.event.data?.agentId || entry.event.data?.parentToolCallId))).toHaveLength(0);
+  }
+  expect(subagentHistoryRequests).toHaveLength(0);
   expect(await row.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");
   const sessionTimer = page.locator("#events .running-elapsed").first();
   await expect(sessionTimer).toBeVisible();
@@ -77,6 +96,8 @@ test("subagents render borderless single-line rows, open directly to prompt + co
   await expect(subagentStream.locator(".tool-call .tool-name")).toHaveText(["view"]);
   await expect(subagentStream.locator(".event.assistant .markdown")).toContainText("Checking query behavior.");
   await expect(subagentStream.locator(".running-row")).toHaveCount(1);
+  expect(subagentHistoryRequests.length).toBeGreaterThanOrEqual(1);
+  expect(subagentHistoryRequests[0]).toContain("agentId=review-worker");
   expect(detailRequests).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("subagent-panel-desktop.png"), animations: "disabled" });
 
@@ -128,14 +149,19 @@ test("subagents render borderless single-line rows, open directly to prompt + co
 });
 
 for (const width of [1440, 390]) {
-  test(`subagent child activity updates live progress and stays inside the Agents panel at ${width}px`, async ({ page, request }, info) => {
+  test(`subagent child messages load lazily on open, stream live while open, and stop fetching when closed at ${width}px`, async ({ page, request }, info) => {
+    const subagentRequests = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.includes("/events?") && (url.includes("agentId=") || url.includes("parentToolCallId="))) subagentRequests.push(url);
+    });
     await page.setViewportSize({ width, height: 900 });
     await login(page);
     await control(request, "events", { type: "tool.execution_start", data: {
       agentId: "review-worker", toolCallId: "child-grep", toolName: "grep",
     } });
     const row = page.locator('.subagent-task[data-agent-id="review-worker"] .subagent-row-button');
-    await expect(row.locator(".subagent-progress")).toHaveText("grep");
+    await expect(row.locator(".subagent-progress")).toHaveText("Review data access and API behavior");
     await control(request, "events", { type: "tool.execution_complete", data: {
       agentId: "review-worker", toolCallId: "child-grep", success: true,
     } });
@@ -148,7 +174,9 @@ for (const width of [1440, 390]) {
     await control(request, "events", { type: "assistant.message", prefix: "**Final child reply** with `inline_code`", data: {
       agentId: "review-worker", agentName: "general-purpose", agentDisplayName: "API reviewer", phase: "final",
     } });
-    await expect(row.locator(".subagent-progress")).toContainText("**Final child reply**");
+    const latest = await (await page.request.get(`/api/sessions/${encodeURIComponent(PAYMENTS)}/events?tail=true&compact=true&limit=1`)).json();
+    await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-synced-through"))).toBeGreaterThanOrEqual(latest.highWatermark);
+    expect(subagentRequests).toHaveLength(0);
     await expect(page.locator("#events .event.assistant").filter({ hasText: "Final child reply" })).toHaveCount(0);
     await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -160,6 +188,7 @@ for (const width of [1440, 390]) {
     await expect(stream.locator(".event.assistant .markdown strong").last()).toHaveText("Final child reply");
     await expect(stream.locator(".event.assistant .markdown code").last()).toHaveText("inline_code");
     await expect(stream.locator(".tool-call .tool-name")).toHaveText(["view", "grep", "glob"]);
+    expect(subagentRequests.length).toBeGreaterThanOrEqual(1);
     // Consecutive tool calls pack inline horizontally just like the main conversation.
     const packedInline = await stream.locator(".virtual-inline .tool-call").evaluateAll((elements) => {
       const grep = elements.find((el) => el.dataset.toolCallId === "child-grep")?.getBoundingClientRect();
@@ -169,6 +198,22 @@ for (const width of [1440, 390]) {
     expect(packedInline).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`subagent-detail-${width}.png`), animations: "disabled" });
+
+    // Live child messages stream while the detail panel is open.
+    await control(request, "events", { type: "assistant.message", prefix: "Live streamed while open", data: {
+      agentId: "review-worker", agentName: "general-purpose", agentDisplayName: "API reviewer",
+    } });
+    await expect(stream.locator(".event.assistant .markdown").last()).toContainText("Live streamed while open");
+
+    // Closing back to the Agents list stops background subagent detail fetches.
+    await page.getByRole("button", { name: "Back to all agents", exact: true }).click();
+    const countAfterClose = subagentRequests.length;
+    await control(request, "events", { type: "assistant.message", prefix: "Emitted after close", data: {
+      agentId: "review-worker", agentName: "general-purpose", agentDisplayName: "API reviewer",
+    } });
+    const afterClose = await (await page.request.get(`/api/sessions/${encodeURIComponent(PAYMENTS)}/events?tail=true&compact=true&limit=1`)).json();
+    await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-synced-through"))).toBeGreaterThanOrEqual(afterClose.highWatermark);
+    expect(subagentRequests).toHaveLength(countAfterClose);
   });
 }
 

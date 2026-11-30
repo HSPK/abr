@@ -215,7 +215,8 @@ export async function startBridge({
     return model ? { model, ...(modelNames.has(model) ? { modelName: modelNames.get(model) } : {}) } : {};
   }
   function setActivity(activity) {
-    if (registration.activity === activity) return;
+    const turnCleared = activity === "idle" && clearTurn();
+    if (registration.activity === activity && !turnCleared) return;
     registration.activity = activity;
     publishMetadata();
   }
@@ -290,6 +291,8 @@ export async function startBridge({
   const commandIds = new Set();
   const activeCommands = new Map();
   const storageFailures = new Map();
+  const activeTurnTools = new Map();
+  let turnState;
   let pendingBytes = 0;
   let droppedEvents = 0;
   let sessionId;
@@ -357,6 +360,44 @@ export async function startBridge({
 
   function publishMetadata() {
     if (ready && !stopped) send({ type: "session-metadata", sessionId, generation, metadata: currentMetadata() });
+  }
+
+  function syncTurnUsage() {
+    if (!turnState) {
+      delete registration.usage.turn;
+      return;
+    }
+    const latest = activeTurnTools.size ? [...activeTurnTools.values()].at(-1) : undefined;
+    registration.usage.turn = {
+      startedAt: turnState.startedAt,
+      toolCount: turnState.toolCount,
+      activeToolCount: activeTurnTools.size,
+      ...(latest ? {
+        currentToolIndex: latest.index,
+        ...(latest.name ? { currentToolName: latest.name } : {}),
+      } : {}),
+      inputTokens: turnState.inputTokens,
+      outputTokens: turnState.outputTokens,
+      reportedAt: turnState.reportedAt,
+    };
+  }
+
+  function startTurn(at) {
+    activeTurnTools.clear();
+    turnState = { startedAt: at, toolCount: 0, inputTokens: 0, outputTokens: 0, reportedAt: at };
+    syncTurnUsage();
+  }
+
+  function ensureTurn(at) {
+    if (!turnState) startTurn(at);
+  }
+
+  function clearTurn() {
+    if (!turnState && !activeTurnTools.size && !registration.usage.turn) return false;
+    activeTurnTools.clear();
+    turnState = undefined;
+    delete registration.usage.turn;
+    return true;
   }
 
   function setRootModel(model, effort, updateEffort = false, contextTier, updateContext = false) {
@@ -868,6 +909,15 @@ export async function startBridge({
         if (!Object.keys(counts).length && durationMs === undefined) return;
         const model = publicModel(event.data.model);
         registration.usage.lastCall = { ...counts, ...(model ? { model } : {}), ...(durationMs === undefined ? {} : { durationMs }), reportedAt };
+        const callInput = counts.inputTokens ?? ((counts.cacheReadTokens ?? 0) + (counts.cacheWriteTokens ?? 0));
+        const callOutput = counts.outputTokens ?? 0;
+        if (callInput > 0 || callOutput > 0) {
+          ensureTurn(reportedAt);
+          turnState.inputTokens = Math.min(Number.MAX_SAFE_INTEGER, turnState.inputTokens + callInput);
+          turnState.outputTokens = Math.min(Number.MAX_SAFE_INTEGER, turnState.outputTokens + callOutput);
+          turnState.reportedAt = reportedAt;
+          syncTurnUsage();
+        }
       }
       publishMetadata();
       return;
@@ -894,6 +944,9 @@ export async function startBridge({
       const model = publicModel(event.data.model) ?? (rootEvent ? registration.model : agentContexts.get(event.agentId)?.model);
       activeTurns.set(turnKey, { ...modelMetadata(model), turnId: event.data.turnId });
       if (rootEvent) {
+        const at = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
+          ? new Date(event.timestamp).toISOString() : new Date().toISOString();
+        ensureTurn(at);
         foregroundIdle = false;
         registration.activity = "running";
         publishMetadata();
@@ -1004,6 +1057,40 @@ export async function startBridge({
     }
     const timestamp = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
       ? new Date(event.timestamp).toISOString() : new Date().toISOString();
+    let turnMetadataChanged = false;
+    if (rootEvent) {
+      if (event.type === "user.message") {
+        startTurn(timestamp);
+        turnMetadataChanged = true;
+      } else if (event.type === "tool.execution_start") {
+        ensureTurn(timestamp);
+        turnState.toolCount = Math.min(Number.MAX_SAFE_INTEGER, turnState.toolCount + 1);
+        const callKey = text(data.toolCallId, 256) ? data.toolCallId : `tool-${turnState.toolCount}`;
+        const rawName = text(data.mcpToolName, 128) ? data.mcpToolName.trim()
+          : text(data.toolName, 128) ? data.toolName.trim() : "";
+        if (activeTurnTools.size >= 64) activeTurnTools.delete(activeTurnTools.keys().next().value);
+        activeTurnTools.set(callKey, { index: turnState.toolCount, ...(rawName ? { name: rawName.slice(0, 128) } : {}) });
+        turnState.reportedAt = timestamp;
+        syncTurnUsage();
+        turnMetadataChanged = true;
+      } else if (event.type === "tool.execution_complete") {
+        if (turnState) {
+          const callKey = text(data.toolCallId, 256) ? data.toolCallId : undefined;
+          if (callKey) activeTurnTools.delete(callKey);
+          turnState.reportedAt = timestamp;
+          syncTurnUsage();
+          turnMetadataChanged = true;
+        }
+      } else if (event.type === "session.idle" || event.type === "session.shutdown") {
+        turnMetadataChanged = clearTurn();
+      } else if (event.type === "session.error" && turnState && activeTurnTools.size > 0) {
+        activeTurnTools.clear();
+        turnState.reportedAt = timestamp;
+        syncTurnUsage();
+        turnMetadataChanged = true;
+      }
+    }
+    if (turnMetadataChanged) publishMetadata();
     enqueue(event.type, data, timestamp);
     if (rootEvent && event.type === "session.shutdown") void stop(false);
   });
@@ -1017,6 +1104,7 @@ export async function startBridge({
     inspectionReads.close();
     interactions.close();
     activeTurns.clear();
+    clearTurn();
     clearTimeout(retry);
     clearTimeout(handshake);
     clearInterval(heartbeat);

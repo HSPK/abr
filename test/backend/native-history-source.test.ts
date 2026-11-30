@@ -805,3 +805,141 @@ test("total bounded guard eviction resets the epoch instead of adopting an old c
   assert.equal((fresh.data as HistoryPage).events[1]?.event.data.content, "Rewritten later bytes");
   assert.equal((await reader.read(f.session, { operation: "history", historyEpoch: fresh.historyEpoch, options: {} })).historyEpoch, fresh.historyEpoch);
 });
+
+test("subagent event filtering separates root timeline, subagent detail, nested subagents, and preserves highWatermark", async (context) => {
+  const f = await fixture(context);
+  const events = [
+    event("user.message", { content: "Root question" }),
+    event("tool.execution_start", { toolCallId: "launch-1", toolName: "task" }),
+    event("tool.execution_complete", { toolCallId: "launch-1", toolName: "task", success: true }),
+    event("subagent.started", { agentId: "agent-1", toolCallId: "launch-1", agentDisplayName: "Reviewer" }),
+    event("user.message", { agentId: "agent-1", content: "Inspect module" }),
+    event("tool.execution_start", { agentId: "agent-1", toolCallId: "child-view", toolName: "view" }),
+    event("tool.execution_complete", { agentId: "agent-1", toolCallId: "child-view", toolName: "view", success: true }),
+    event("assistant.message", { parentToolCallId: "launch-1", content: "Parent-tool-matched reply" }),
+    event("subagent.started", { agentId: "nested-1", parentId: "agent-1", agentDisplayName: "Nested worker" }),
+    event("assistant.message", { agentId: "nested-1", content: "Nested worker reply" }),
+    event("user.message", { agentId: "handoff-1", content: "Handoff payload" }),
+  ];
+  await f.write(events);
+
+  const unfiltered = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true },
+  })).data as HistoryPage;
+
+  const root = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true, excludeSubagents: true },
+  })).data as HistoryPage;
+  assert.deepEqual(
+    root.events.map(item => item.event.id),
+    [events[0]!.id, events[1]!.id, events[2]!.id, events[3]!.id, events[8]!.id],
+  );
+  assert.equal(root.highWatermark, unfiltered.highWatermark);
+
+  const agentDetail = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true, agentId: "agent-1", parentToolCallId: "launch-1" },
+  })).data as HistoryPage;
+  assert.deepEqual(
+    agentDetail.events.map(item => item.event.id),
+    [events[4]!.id, events[5]!.id, events[6]!.id, events[7]!.id, events[8]!.id],
+  );
+  assert.equal(agentDetail.highWatermark, unfiltered.highWatermark);
+
+  const bootstrap = (await f.reader.read(f.session, {
+    operation: "sync",
+    options: { after: 0, usersAfter: 0, tail: true, excludeSubagents: true },
+  })).data as SyncPage;
+  assert.equal(bootstrap.highWatermark, unfiltered.highWatermark);
+  assert.deepEqual(bootstrap.events.events.map(item => item.event.id), root.events.map(item => item.event.id));
+
+  const trailingChild = event("assistant.message", { agentId: "agent-1", content: "Appended child message" });
+  await appendFile(f.path, JSON.stringify(trailingChild) + "\n");
+  const incremental = (await f.reader.read(f.session, {
+    operation: "sync",
+    options: { after: bootstrap.highWatermark, usersAfter: bootstrap.highWatermark, excludeSubagents: true },
+  })).data as SyncPage;
+  assert.equal(incremental.events.events.length, 0);
+  assert.ok(incremental.highWatermark > bootstrap.highWatermark);
+  assert.equal(incremental.events.highWatermark, incremental.highWatermark);
+
+  const incrementalAgent = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { after: agentDetail.highWatermark, visible: true, compact: true, agentId: "agent-1", parentToolCallId: "launch-1" },
+  })).data as HistoryPage;
+  assert.deepEqual(incrementalAgent.events.map(item => item.event.id), [trailingChild.id]);
+  assert.equal(incrementalAgent.highWatermark, incremental.highWatermark);
+});
+
+test("subagent filtering works across large ranged journals and preserves highWatermark", async (context) => {
+  const f = await fixture(context);
+  const earlyChild = event("assistant.message", { agentId: "early-agent", content: "Early subagent finding" });
+  const filler = "x".repeat(40 * 1024);
+  const records = [
+    event("user.message", { content: "Start" }),
+    event("subagent.started", { agentId: "early-agent", agentDisplayName: "Early worker" }),
+    earlyChild,
+    ...Array.from({ length: 220 }, (_, index) => event("assistant.message", { content: `Root message ${index} ${filler}` })),
+    event("assistant.message", { agentId: "late-agent", content: "Trailing subagent output" }),
+  ];
+  await f.write(records);
+
+  const rootTail = (await f.reader.read(f.session, {
+    operation: "sync",
+    options: { after: 0, usersAfter: 0, tail: true, limit: 40, excludeSubagents: true },
+  })).data as SyncPage;
+  assert.ok(rootTail.events.scanBefore !== undefined, "large journal uses ranged reads");
+  assert.ok(rootTail.events.events.every(item => item.event.data.agentId !== "late-agent"));
+
+  let page = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true, limit: 50, agentId: "early-agent" },
+  })).data as HistoryPage;
+  const found: string[] = page.events.map(item => item.event.id);
+  for (let step = 0; step < 16 && !found.length && page.hasEarlier && page.scanBefore !== undefined; step++) {
+    page = (await f.reader.read(f.session, {
+      operation: "history",
+      options: { before: page.scanBefore, visible: true, compact: true, limit: 50, agentId: "early-agent" },
+    })).data as HistoryPage;
+    found.push(...page.events.map(item => item.event.id));
+  }
+  assert.deepEqual(found, [earlyChild.id]);
+});
+
+test("native history excludeTools omits tool execution events while preserving messages, subagents, errors, and highWatermark", async (context) => {
+  const f = await fixture(context);
+  const records = [
+    event("user.message", { content: "Check files" }),
+    event("tool.execution_start", { toolCallId: "tc-1", toolName: "bash" }),
+    event("tool.execution_complete", { toolCallId: "tc-1", toolName: "bash", success: true, result: { content: "ok" } }),
+    event("subagent.started", { agentId: "agent-1", toolCallId: "tc-sub", agentDisplayName: "Reviewer" }),
+    event("assistant.message", { content: "All checked." }),
+    event("session.error", { message: "Transient warning" }),
+    event("tool.execution_start", { toolCallId: "tc-2", toolName: "view" }),
+  ];
+  await f.write(records);
+
+  const unfiltered = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true },
+  })).data as HistoryPage;
+
+  const filtered = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true, excludeSubagents: true, excludeTools: true },
+  })).data as HistoryPage;
+  assert.deepEqual(
+    filtered.events.map(item => item.event.id),
+    [records[0]!.id, records[3]!.id, records[4]!.id, records[5]!.id],
+  );
+  assert.equal(filtered.highWatermark, unfiltered.highWatermark);
+
+  const synced = (await f.reader.read(f.session, {
+    operation: "sync",
+    options: { after: 0, usersAfter: 0, tail: true, excludeSubagents: true, excludeTools: true },
+  })).data as SyncPage;
+  assert.deepEqual(synced.events.events.map(item => item.event.id), filtered.events.map(item => item.event.id));
+  assert.equal(synced.highWatermark, unfiltered.highWatermark);
+});

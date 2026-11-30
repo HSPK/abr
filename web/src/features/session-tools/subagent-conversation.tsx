@@ -1,4 +1,5 @@
-import { createEffect, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
+import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
 import "../timeline/panel.css";
@@ -8,7 +9,13 @@ export function SubagentConversation(props: {
   agentKey: string;
   items: readonly TimelineItem[];
   active: boolean;
+  loading?: boolean;
+  loadingEarlier?: boolean;
+  hasEarlier?: boolean;
+  error?: string;
   emptyText: string;
+  onLoadEarlier?: () => void;
+  onRetry?: () => void;
 }) {
   let viewport!: HTMLDivElement;
   let emptyEl!: HTMLDivElement;
@@ -71,14 +78,45 @@ export function SubagentConversation(props: {
 
   return (
     <div class="panel-history subagent-history">
+      <Show when={props.hasEarlier}>
+        <div class="subagent-history-banner">
+          <Button
+            class="button compact subagent-earlier-button"
+            disabled={props.loadingEarlier}
+            aria-busy={Boolean(props.loadingEarlier)}
+            onClick={() => props.onLoadEarlier?.()}
+          >
+            {props.loadingEarlier ? "Loading earlier\u2026" : "Load earlier messages"}
+          </Button>
+        </div>
+      </Show>
+      <Show when={props.error && props.items.length > 0}>
+        <div class="subagent-history-banner subagent-history-error" role="alert">
+          <span>{props.error}</span>
+          <Show when={props.onRetry}>
+            <Button class="button compact" onClick={() => props.onRetry?.()}>Retry</Button>
+          </Show>
+        </div>
+      </Show>
       <div
         ref={viewport}
         class="events subagent-events"
         role="log"
         aria-label="Subagent conversation"
+        aria-busy={Boolean(props.loading || props.loadingEarlier)}
         tabindex="0"
       >
-        <div ref={emptyEl} class="empty-state empty-copy empty-state-overlay subagent-empty">{props.emptyText}</div>
+        <div ref={emptyEl} class="empty-state empty-copy empty-state-overlay subagent-empty">
+          {props.loading || props.error ? "" : props.emptyText}
+        </div>
+        <Show when={!props.loading && props.error && !props.items.length}>
+          <EmptyState
+            layout="overlay"
+            role="alert"
+            message={props.error}
+            actions={props.onRetry ? <Button class="button compact" onClick={() => props.onRetry?.()}>Retry</Button> : undefined}
+          />
+        </Show>
       </div>
     </div>
   );

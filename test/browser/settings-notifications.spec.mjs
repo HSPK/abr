@@ -164,3 +164,92 @@ test("notification deep links survive sign-in and the PWA shows a public offline
     await expect(page.locator("body")).not.toContainText("Documentation build");
   } finally { await context.setOffline(false); }
 });
+
+test("hide tool calls toggle skips loading tool events and running marker shows live turn tool and token progress", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const historyRequests = [];
+  page.on("request", (req) => {
+    const url = req.url();
+    if (/\/api\/sessions\/[^/]+\/(bootstrap|sync|events)\?/.test(url)) historyRequests.push(url);
+  });
+
+  await login(page);
+  await expect(page.locator("#events .tool-call").first()).toBeVisible();
+
+  await control(request, "session", {
+    id: PAYMENTS,
+    patch: {
+      activity: "running",
+      usage: {
+        turn: {
+          startedAt: new Date(Date.now() - 83_000).toISOString(),
+          toolCount: 5,
+          activeToolCount: 1,
+          currentToolIndex: 5,
+          currentToolName: "bash",
+          inputTokens: 12400,
+          outputTokens: 1800,
+          reportedAt: new Date().toISOString(),
+        },
+      },
+    },
+  });
+
+  const runningRow = page.locator("#events .running-row");
+  await expect(runningRow).toBeVisible();
+  await expect(runningRow.locator(".running-tool")).toHaveText("#5 bash");
+  await expect(runningRow.locator(".running-tokens")).toHaveText("\u219112.4k \u21931.8k");
+  await page.screenshot({ path: info.outputPath("running-row-with-tools-desktop.png"), animations: "disabled" });
+
+  // Open Settings -> Appearance and enable Hide tool calls.
+  await page.locator("#workspace-menu-toggle").click();
+  await expect(page.locator("#settings-page")).toBeVisible();
+  const toggle = page.locator("#hide-tool-calls-toggle");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  historyRequests.length = 0;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings-page")).toBeHidden();
+
+  // Timeline reloads with excludeTools=true and renders zero tool capsules (no placeholders).
+  await expect.poll(() => historyRequests.some((url) => url.includes("excludeTools=true"))).toBe(true);
+  await expect(page.locator("#events .tool-call")).toHaveCount(0);
+  await expect(page.locator("#events article").first()).toBeVisible();
+  await expect(runningRow.locator(".running-tool")).toHaveText("#5 bash");
+  await expect(runningRow.locator(".running-tokens")).toHaveText("\u219112.4k \u21931.8k");
+
+  // When tools finish and tokens increase, running marker updates reactively to "5 tools · ↑24.8k ↓3.1k".
+  await control(request, "session", {
+    id: PAYMENTS,
+    patch: {
+      activity: "running",
+      usage: {
+        turn: {
+          startedAt: new Date(Date.now() - 95_000).toISOString(),
+          toolCount: 5,
+          activeToolCount: 0,
+          inputTokens: 24800,
+          outputTokens: 3100,
+          reportedAt: new Date().toISOString(),
+        },
+      },
+    },
+  });
+  await expect(runningRow.locator(".running-tool")).toHaveText("5 tools");
+  await expect(runningRow.locator(".running-tokens")).toHaveText("\u219124.8k \u21933.1k");
+  await page.screenshot({ path: info.outputPath("running-row-hidden-tools-desktop.png"), animations: "disabled" });
+
+  // Persists across reload and fits cleanly on 390px mobile viewport without horizontal overflow.
+  historyRequests.length = 0;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator("#events article").first()).toBeVisible();
+  await expect(page.locator("#events .tool-call")).toHaveCount(0);
+  expect(historyRequests.length).toBeGreaterThan(0);
+  expect(historyRequests.every((url) => url.includes("excludeTools=true"))).toBe(true);
+  await expect(runningRow.locator(".running-tool")).toHaveText("5 tools");
+  await expect(runningRow.locator(".running-tokens")).toHaveText("\u219124.8k \u21933.1k");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("running-row-hidden-tools-mobile.png"), animations: "disabled" });
+});

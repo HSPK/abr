@@ -133,6 +133,14 @@ export interface ToolView extends EventData {
   detailError?: string;
   detailLoading?: boolean;
 }
+export interface TurnProgress {
+  toolCount: number;
+  activeToolCount: number;
+  currentToolIndex?: number;
+  currentToolName?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
 export interface TimelineItem extends TimelineEntry {
   localStatus?: "Sending" | "Pending";
   localDeliveryUnconfirmed?: boolean;
@@ -161,7 +169,12 @@ export interface TimelineItem extends TimelineEntry {
   sourceRevision?: string;
   highlightRevision?: string;
   activeAnchor?: boolean;
-  runningRow?: { startedAt: string; forceShow?: boolean };
+  runningRow?: {
+    startedAt: string;
+    forceShow?: boolean;
+    showTurnProgress?: boolean;
+    fallbackProgress?: TurnProgress;
+  };
 }
 export interface ConversationItem {
   isUserMessage?: boolean;
@@ -187,6 +200,8 @@ export interface UserMessageItem extends UserMessage {
 export interface TimelineAgentsSnapshot {
   sessionId: string;
   generation: string;
+  historyEpoch: string | null;
+  liveCursor: number;
   session: Session | null;
   mergeConnectionGenerations: boolean;
   sessionIdle: boolean;

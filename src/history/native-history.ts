@@ -8,7 +8,7 @@ import { detailSnapshot, textSnapshot } from "../../extensions/copilot/tool-deta
 import { isUserMessage, messageContent } from "../../extensions/copilot/message-content.mjs";
 import { sessionKey, type Session, type ToolDetails } from "../protocol.js";
 import { HistorySourceError, HISTORY_REPLY_BUDGET, type HistoryQuery, type HistoryReply, type HistoryToolResult } from "./history-source.js";
-import { projectEvent, preview } from "./event-public.js";
+import { matchesSubagentFilter, projectEvent, preview } from "./event-public.js";
 import { NativeEventMapper } from "./native-events.js";
 import { NativeRecordDecoder, NativeJsonLimitError, NATIVE_JSON_BUFFER_BYTES, type ParsedNativeRecord } from "./native-json.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncPage, UserMessagesPage, UserMessageEntry } from "../storage/store.js";
@@ -649,7 +649,11 @@ export class NativeHistoryReader {
         else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
         else if (query.operation === "sync") {
           const limit = query.options.limit ?? 200;
-          collectors.push(new PageCollector({ after: query.options.after, tail: query.options.tail === true, limit, compact: true, visible: true }, budget));
+          collectors.push(new PageCollector({
+            after: query.options.after, tail: query.options.tail === true, limit, compact: true, visible: true,
+            ...(query.options.excludeSubagents ? { excludeSubagents: true } : {}),
+            ...(query.options.excludeTools ? { excludeTools: true } : {}),
+          }, budget));
           collectors.push(new PageCollector({ after: query.options.usersAfter, tail: query.options.tail === true, limit, view: "user", compact: true, visible: true }, budget, true));
           if (query.options.q?.trim()) collectors.push(searchCollector({ q: query.options.q, after: query.options.searchAfter ?? 0, limit }, budget));
         }
@@ -775,14 +779,15 @@ export class NativeHistoryReader {
     const end = options.before === undefined ? page.highWatermark : Math.min(page.highWatermark, options.before - 1);
     const weight = (item: StoredEvent) => Buffer.byteLength(JSON.stringify(item)) + 1;
     let bytes = page.events.reduce((sum, item) => sum + weight(item), 0);
-    let scanRecords = Math.min(500, limit);
+    const subagentScoped = Boolean(options.excludeSubagents || options.excludeTools || options.agentId || options.parentToolCallId);
+    let scanRecords = subagentScoped ? 4096 : Math.min(500, limit);
     // Sparse tool/internal records should not cost one network round trip per byte-limited slice.
     for (let batch = 1; batch < 8 && page.hasEarlier && page.events.length < limit; batch++) {
       const before = page.scanBefore;
       if (before === undefined || before <= 1 || performance.now() - started >= 100) break;
       const remainingBytes = RANGE_BYTES * 2 - (end - (before - 1));
       if (remainingBytes <= 0) break;
-      scanRecords = Math.min(500, scanRecords * 2);
+      scanRecords = subagentScoped ? 4096 : Math.min(500, scanRecords * 2);
       const next = await this.readRange(session, { ...query, options: {
         ...options, tail: false, before, limit: limit - page.events.length,
       } }, index, journal, scanRecords, Math.min(RANGE_BYTES, remainingBytes));
@@ -820,9 +825,12 @@ export class NativeHistoryReader {
       query.operation === "search" && options.tail === undefined && options.after === undefined;
     const highWatermark = Math.min(index.indexedBytes, options.snapshot ?? index.indexedBytes);
     const end = options.snapshot === undefined ? index.indexedBytes : await afterRecord(journal.file, options.snapshot, index.indexedBytes, this.readBytes);
-    const rangeBudget = query.operation === "search" || query.operation === "user-messages" ? RANGE_BYTES
+    const subagentScoped = query.operation === "history"
+      ? Boolean(options.excludeSubagents || options.excludeTools || options.agentId || options.parentToolCallId)
+      : query.operation === "sync" && (query.options.excludeSubagents === true || query.options.excludeTools === true);
+    const rangeBudget = query.operation === "search" || query.operation === "user-messages" || subagentScoped ? byteBudget
       : Math.min(byteBudget, Math.max(readChunkBytes, (scanRecords ?? query.options.limit ?? 200) * 4096));
-    const recordLimit = query.operation === "history" && (!options.view || options.view === "all")
+    const recordLimit = query.operation === "history" && (!options.view || options.view === "all") && !subagentScoped
       ? scanRecords ?? Math.min(500, options.limit ?? 100) : 4096;
     const range = reversed
       ? await backwardRange(journal.file, options.before === undefined ? end :
@@ -861,7 +869,11 @@ export class NativeHistoryReader {
     const budget = query.operation === "sync" ? Math.floor((HISTORY_REPLY_BUDGET - 4096) / 3) : HISTORY_REPLY_BUDGET - 4096;
     const collectors: PageCollector[] = [];
     if (query.operation === "sync") {
-      collectors.push(new PageCollector({ after: query.options.after, tail: query.options.tail === true, limit: query.options.limit ?? 200, compact: true, visible: true }, budget));
+      collectors.push(new PageCollector({
+        after: query.options.after, tail: query.options.tail === true, limit: query.options.limit ?? 200, compact: true, visible: true,
+        ...(query.options.excludeSubagents ? { excludeSubagents: true } : {}),
+        ...(query.options.excludeTools ? { excludeTools: true } : {}),
+      }, budget));
       collectors.push(new PageCollector({ after: query.options.usersAfter, tail: query.options.tail === true, limit: query.options.limit ?? 200, view: "user", compact: true, visible: true }, budget, true));
     } else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...options, view: "user", compact: true, visible: true }, budget, true));
     else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
@@ -1284,6 +1296,7 @@ class PageCollector {
     if (this.options.visible && !projection.visible) return;
     if (view === "user" ? !projection.isUserIndex : view && view !== "all" && projection.category !== view) return;
     this.highWatermark = sequence;
+    if (!matchesSubagentFilter(projection.event, this.options)) return;
     if (this.search !== undefined && !projection.searchText.includes(this.search)) return;
     if (this.options.before !== undefined && sequence >= this.options.before) return;
     if (!this.reversed && sequence <= (this.options.after ?? 0)) { this.preceding = true; return; }

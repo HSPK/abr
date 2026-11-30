@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
-import { view, setRunningMarkStyle } from "../../app/state.ts";
+import { view, setHideToolCalls, setRunningMarkStyle } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
 import { RUNNING_MARK_OPTIONS } from "../../shared/running-style.ts";
 import { RunningMark } from "../timeline/running-mark.tsx";
@@ -53,6 +53,26 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                     <Icon id="theme-moon" name="moon" hidden={view.theme !== "dark"} />
                     <span>{view.theme === "dark" ? "Dark" : "Light"}</span>
                   </Button>
+                </div>
+              </div>
+
+              <div class="settings-row">
+                <div class="settings-row-copy">
+                  <strong>Hide tool calls</strong>
+                  <p class="settings-desc">Skip loading tool calls in conversations. Approvals and errors remain visible.</p>
+                </div>
+                <div class="settings-row-control">
+                  <button
+                    id="hide-tool-calls-toggle"
+                    type="button"
+                    role="switch"
+                    class="settings-switch"
+                    aria-checked={view.hideToolCalls}
+                    aria-label="Hide tool calls"
+                    onClick={() => setHideToolCalls(!view.hideToolCalls)}
+                  >
+                    <span class="settings-switch-thumb" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 

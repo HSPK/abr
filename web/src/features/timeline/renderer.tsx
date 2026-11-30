@@ -256,7 +256,14 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
       const [active, setActive] = createSignal(true);
       const showRunning = () => Boolean(item().runningRow?.forceShow || running());
       const element = entry.runningRow
-        ? <div class="running-row-host"><Show when={showRunning()}><RunningRow active={() => active() && showRunning()} startedAt={item().runningRow!.startedAt} entryKey={item().key} sequence={item().sequence} /></Show></div>
+        ? <div class="running-row-host"><Show when={showRunning()}><RunningRow
+            active={() => active() && showRunning()}
+            startedAt={item().runningRow!.startedAt}
+            entryKey={item().key}
+            sequence={item().sequence}
+            showTurnProgress={item().runningRow!.showTurnProgress}
+            fallbackProgress={item().runningRow!.fallbackProgress}
+          /></Show></div>
         : entry.speakerHeader
           ? <article class="speaker-row" data-entry-key={item().key} data-sequence={item().sequence} data-agent-id={item().speaker?.agentId}><Speaker entry={item()} /></article>
           : entry.agentTask

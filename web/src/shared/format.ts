@@ -37,3 +37,11 @@ export function formatElapsedHMS(milliseconds: number | undefined): string {
   if (minutes > 0) return `${minutes}m ${seconds}s`;
   return `${seconds}s`;
 }
+
+export function formatCompactTokens(tokens: number | undefined): string {
+  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return "";
+  const rounded = Math.round(tokens);
+  if (rounded < 1000) return String(rounded);
+  if (rounded < 999_950) return `${(rounded / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return `${(rounded / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}

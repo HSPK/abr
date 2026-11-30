@@ -1,4 +1,4 @@
-import { activeTurnStartedAt, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
+import { activeTurnStartedAt, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 
@@ -14,6 +14,8 @@ export function publishAgentsSnapshot(
     t.onAgentsChange({
       sessionId: "",
       generation: "",
+      historyEpoch: null,
+      liveCursor: 0,
       session: null,
       mergeConnectionGenerations: false,
       sessionIdle: false,
@@ -32,6 +34,7 @@ export function publishAgentsSnapshot(
   const signature = JSON.stringify([
     t.session.id,
     t.session.generation,
+    t.historyEpoch ?? "",
     t.session.model ?? "",
     t.session.modelName ?? "",
     t.session.models?.length ?? 0,
@@ -61,6 +64,8 @@ export function publishAgentsSnapshot(
   t.onAgentsChange({
     sessionId: t.session.id,
     generation: t.session.generation,
+    historyEpoch: t.historyEpoch,
+    liveCursor: t.liveCursor,
     session: { ...t.session },
     mergeConnectionGenerations: merge,
     sessionIdle,
@@ -123,7 +128,9 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
 
   const startupOnly = !this.hasEarlier && this.mainTail && projected.every(item =>
     ["session.start", "session.model_change", "session.title_changed"].includes(item.event.type));
-  const items = presentTimeline(startupOnly ? [] : publishCount < projected.length ? projected.slice(0, publishCount) : projected, this.session);
+  const published = startupOnly ? [] : publishCount < projected.length ? projected.slice(0, publishCount) : projected;
+  const visibleItems = this.hideToolCalls ? published.filter(item => !(item.tool && !item.agentTask)) : published;
+  const items = presentTimeline(visibleItems, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
   const keys = new Map<string, TimelineItem>();
   const replacements = this.outbox.reconcile(items, (key, item) => keys.set(key, item));
@@ -134,13 +141,17 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const showRunning = Boolean(this.render.isRunning?.()) && liveTail && !this.outbox.awaitingNative(this.session) && Boolean(tail);
   this.render.setRunningEntry(showRunning && tail ? tail.key : null);
   if (showRunning && tail) {
-    const startedAt = activeTurnStartedAt(entries) ?? tail.event.timestamp;
+    const startedAt = activeTurnStartedAt(entries) ?? this.session?.usage?.turn?.startedAt ?? tail.event.timestamp;
+    const fallbackProgress = this.hideToolCalls ? undefined : currentTurnToolProgress(entries);
+    const fallbackRev = fallbackProgress
+      ? `${fallbackProgress.toolCount}:${fallbackProgress.activeToolCount}:${fallbackProgress.currentToolIndex ?? ""}:${fallbackProgress.currentToolName ?? ""}`
+      : "";
     items.push({
       key: "running:turn",
-      revision: `running:${startedAt}`,
+      revision: `running:${startedAt}:${fallbackRev}`,
       sequence: tail.sequence,
       event: tail.event,
-      runningRow: { startedAt },
+      runningRow: { startedAt, showTurnProgress: true, ...(fallbackProgress ? { fallbackProgress } : {}) },
     });
   }
   items.push(...this.outbox.project(this.session, outgoingWindow));

@@ -6,7 +6,9 @@ import { view, setView, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { isRecord } from "../../shared/guards.ts";
+import type { TimelineEntry } from "../../domain/model.ts";
 import type { AgentSelectionTarget } from "./subagent-store.ts";
+import { SubagentHistoryController, type SubagentHistoryTarget } from "./subagent-history.ts";
 
 const LIVE_DEBOUNCE_MS = 600;
 const LIVE_COOLDOWN_MS = 1200;
@@ -41,10 +43,19 @@ export class SessionToolsController {
   declare private layout: WorkspaceLayout;
   declare private disconnect: (message: string) => void;
   declare private notify: (message: string) => void;
+  readonly subagentHistory: SubagentHistoryController;
+  private onSubagentEvents?: (entries: readonly TimelineEntry[]) => void;
+  private onSubagentHistoryChanged?: () => void;
   constructor(request: Request, layout: WorkspaceLayout,
     disconnect: (message: string) => void, notify: (message: string) => void) {
     this.request = request; this.layout = layout;
     this.disconnect = disconnect; this.notify = notify;
+    this.subagentHistory = new SubagentHistoryController({
+      request,
+      disconnect,
+      onEventsLoaded: entries => this.onSubagentEvents?.(entries),
+      onHistoryChanged: () => this.onSubagentHistoryChanged?.(),
+    });
     createEffect(() => {
       view.sessionPanel; view.composerPanel; view.usagePage; view.page; view.signedIn;
       if (view.composerPanel !== "usage" && view.usagePage !== "summary") setView("usagePage", "summary");
@@ -68,7 +79,21 @@ export class SessionToolsController {
     setTools("online", Boolean(session?.connected && ready));
     setTools("available", reconcile(session?.capabilities.inspection ?? []));
     setTools("models", reconcile((session?.models ?? []).map(({ id, name }) => ({ id, name })), { key: "id" }));
+    this.subagentHistory.setSession(session);
     this.sync();
+  }
+  setSubagentHooks(hooks: {
+    onEventsLoaded?: (entries: readonly TimelineEntry[]) => void;
+    onHistoryChanged?: () => void;
+  }) {
+    this.onSubagentEvents = hooks.onEventsLoaded;
+    this.onSubagentHistoryChanged = hooks.onHistoryChanged;
+  }
+  setSubagentHistoryContext(epoch: string | null, liveCursor: number) {
+    this.subagentHistory.setHistoryContext(epoch, liveCursor);
+  }
+  setActiveSubagent(target: SubagentHistoryTarget | null, active: boolean) {
+    this.subagentHistory.setActiveTarget(target, active);
   }
   setPanel(kind: SessionPanelKind) {
     if (kind !== "agents") setTools("selectedAgent", null);
@@ -150,6 +175,7 @@ export class SessionToolsController {
     this.sync();
   }
   notifyLiveActivity() {
+    this.subagentHistory.notifyLiveActivity();
     const kind = this.livePanel();
     if (!kind) { this.clearLiveActivity(); return; }
     this.liveKind = kind;
@@ -231,6 +257,7 @@ export class SessionToolsController {
     for (const controller of this.pending.values()) controller.abort();
     this.pending.clear(); this.nextRead.clear(); this.failures.clear();
     this.session = null; this.ready = false;
+    this.subagentHistory.clear();
     setTools({ binding: "", machineId: "", root: "", available: [], online: false, selectedAgent: null, models: [], slots: slots() });
   }
 }

@@ -74,6 +74,38 @@
 }
 .settings-action:focus-visible { outline: none; background: var(--hover); }
 .settings-action .ui-icon { width: 14px; height: 14px; }
+.settings-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 75%, var(--panel));
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.settings-switch[aria-checked="true"] {
+  background: var(--text);
+  border-color: var(--text);
+}
+.settings-switch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 35%, transparent);
+  outline-offset: 2px;
+}
+.settings-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+.settings-switch[aria-checked="true"] .settings-switch-thumb {
+  transform: translateX(16px);
+  background: var(--bg);
+}
 .settings-status-value { font-weight: 500; color: var(--text); }
 .settings-status-value[data-state="granted"] { color: var(--connected); }
 .settings-status-value[data-state="denied"] { color: light-dark(#b42318, #f48771); }
@@ -187,5 +219,5 @@
   .running-style-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .running-style-option { transition: none; }
+  .running-style-option, .settings-switch, .settings-switch-thumb { transition: none; }
 }

@@ -574,13 +574,21 @@ export function createHttpService(options: HttpOptions): Server {
       if (q !== undefined && (q.trim().length === 0 || q.length > 256)) throw new HttpError(400, "Invalid search");
       const tailValue = url.searchParams.get("tail");
       const tail = sync[2] === "bootstrap" || tailValue === "true";
+      const excludeSubagentsValue = url.searchParams.get("excludeSubagents");
+      const excludeSubagents = excludeSubagentsValue === "true";
+      const excludeToolsValue = url.searchParams.get("excludeTools");
+      const excludeTools = excludeToolsValue === "true";
       if ((tailValue !== null && tailValue !== "true" && tailValue !== "false") ||
+          (excludeSubagentsValue !== null && excludeSubagentsValue !== "true" && excludeSubagentsValue !== "false") ||
+          (excludeToolsValue !== null && excludeToolsValue !== "true" && excludeToolsValue !== "false") ||
           (tail && (url.searchParams.has("after") || url.searchParams.has("usersAfter") || searchAfter !== undefined || q !== undefined))) {
         throw new HttpError(400, "Invalid sync pagination");
       }
       await json(response, 200, await readHistory(id, { operation: "sync", options: {
         after, usersAfter, limit,
         ...(tail ? { tail: true } : {}),
+        ...(excludeSubagents ? { excludeSubagents: true } : {}),
+        ...(excludeTools ? { excludeTools: true } : {}),
         ...(searchAfter === undefined ? {} : { searchAfter }),
         ...(generation === undefined ? {} : { generation }),
         ...(q === undefined ? {} : { q }),
@@ -603,11 +611,23 @@ export function createHttpService(options: HttpOptions): Server {
       const visibleValue = url.searchParams.get("visible");
       const compactValue = url.searchParams.get("compact");
       const compact = compactValue === "true";
+      const excludeSubagentsValue = url.searchParams.get("excludeSubagents");
+      const excludeSubagents = excludeSubagentsValue === "true";
+      const excludeToolsValue = url.searchParams.get("excludeTools");
+      const excludeTools = excludeToolsValue === "true";
+      const agentId = optionalBounded(url.searchParams.get("agentId"), 256, "agentId");
+      const parentToolCallId = optionalBounded(url.searchParams.get("parentToolCallId"), 256, "parentToolCallId");
       if ((tailValue !== null && tailValue !== "true" && tailValue !== "false") ||
           (Number(url.searchParams.has("after")) + Number(before !== undefined) + Number(tail) > 1) ||
           !["all", "conversation", "activity", "terminal", "user"].includes(view) ||
           (visibleValue !== null && visibleValue !== "true" && visibleValue !== "false") ||
-          (compactValue !== null && compactValue !== "true" && compactValue !== "false")) {
+          (compactValue !== null && compactValue !== "true" && compactValue !== "false") ||
+          (excludeSubagentsValue !== null && excludeSubagentsValue !== "true" && excludeSubagentsValue !== "false") ||
+          (excludeToolsValue !== null && excludeToolsValue !== "true" && excludeToolsValue !== "false") ||
+          (agentId !== undefined && agentId.trim().length === 0) ||
+          (parentToolCallId !== undefined && parentToolCallId.trim().length === 0) ||
+          (excludeSubagents && (agentId !== undefined || parentToolCallId !== undefined)) ||
+          (userMessages && (excludeSubagentsValue !== null || excludeToolsValue !== null || agentId !== undefined || parentToolCallId !== undefined))) {
         throw new HttpError(400, "Invalid pagination");
       }
       if (userMessages) {
@@ -624,6 +644,10 @@ export function createHttpService(options: HttpOptions): Server {
         view: userMessages ? "user" : view === "conversation" || view === "activity" || view === "terminal" || view === "user" ? view : "all",
         visible: userMessages || visibleValue === "true",
         compact,
+        ...(excludeSubagents ? { excludeSubagents: true } : {}),
+        ...(excludeTools ? { excludeTools: true } : {}),
+        ...(agentId === undefined ? {} : { agentId }),
+        ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
         ...(before === undefined ? {} : { before }),
         ...(snapshot === undefined ? {} : { snapshot }),
         ...(generation === undefined ? {} : { generation }),

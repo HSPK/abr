@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -242,6 +242,31 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   });
 
   const panelVisible = () => view.page === "sessions" && view.sessionPanel === "agents";
+  const [docHidden, setDocHidden] = createSignal(document.hidden);
+
+  onMount(() => {
+    const onVisibility = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    onCleanup(() => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      props.actions().sessionTools.setActiveSubagent(null, false);
+    });
+  });
+
+  createEffect(() => {
+    const visible = panelVisible() && !docHidden();
+    const current = activeAgent();
+    props.actions().sessionTools.setActiveSubagent(
+      current ? { key: current.selectionKey, id: current.id, toolCallId: current.toolCallId } : null,
+      visible && Boolean(current),
+    );
+  });
+
+  const activeHistory = createMemo(() => {
+    const current = activeAgent();
+    const state = props.actions().sessionTools.subagentHistory.state();
+    return current && state.targetKey === current.selectionKey ? state : null;
+  });
 
   const hasVisibleRunning = () => {
     if (!panelVisible()) return false;
@@ -255,23 +280,30 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   const observedAgents = createMemo(() => {
     const snapshot = activeSnapshot();
     if (!snapshot) return undefined;
-    const directory = new AgentDirectory(Math.max(64, snapshot.entries.length + snapshot.agents.length + 16));
+    const subagentEntries = activeHistory()?.entries ?? [];
+    const directory = new AgentDirectory(Math.max(64, snapshot.entries.length + subagentEntries.length + snapshot.agents.length + 16));
     directory.observe(snapshot.entries, snapshot.mergeConnectionGenerations);
+    if (subagentEntries.length) directory.observe(subagentEntries, snapshot.mergeConnectionGenerations);
     return directory;
   });
 
   const conversationItems = createMemo<TimelineItem[]>(() => {
     const current = activeAgent();
     const snapshot = activeSnapshot();
+    const history = activeHistory();
     if (!current || !snapshot) return [];
+    const subagentEntries = history?.entries ?? [];
     const agents = observedAgents();
-    if (agents && current.timelineRecord?.key && current.model) {
-      const record = agents.records.get(current.timelineRecord.key);
+    if (agents && current.model) {
+      const record = current.timelineRecord?.key
+        ? agents.records.get(current.timelineRecord.key)
+        : [...agents.records.values()].find(candidate =>
+            (current.id && candidate.id === current.id) || (current.toolCallId && candidate.toolCallId === current.toolCallId));
       if (record && !record.model) record.model = current.model;
     }
     const host = subagentConversationHost();
     const projected = projectSubagentTimeline(
-      snapshot.entries,
+      subagentEntries,
       { id: current.id, toolCallId: current.toolCallId },
       {
         mergeConnectionGenerations: snapshot.mergeConnectionGenerations,
@@ -280,7 +312,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
       },
     ).map(item => host ? host.decorate(item) : item);
     const items = presentTimeline(projected, snapshot.session, { preferModelSpeaker: true });
-    if (current.progressState === "running") {
+    if (current.progressState === "running" && (items.length > 0 || (history?.loaded && !history.loading))) {
       const tail = items.at(-1);
       const startedAt = current.startedAt ?? tail?.event.timestamp;
       if (startedAt) {
@@ -497,7 +529,13 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                   agentKey={agent().selectionKey}
                   items={conversationItems()}
                   active={panelVisible()}
+                  loading={Boolean(activeHistory()?.loading || (activeHistory() === null && Boolean(agent().id || agent().toolCallId)))}
+                  loadingEarlier={Boolean(activeHistory()?.loadingEarlier)}
+                  hasEarlier={Boolean(activeHistory()?.hasEarlier)}
+                  error={activeHistory()?.error ?? ""}
                   emptyText={emptyText()}
+                  onLoadEarlier={() => { void props.actions().sessionTools.subagentHistory.loadEarlier(); }}
+                  onRetry={() => props.actions().sessionTools.subagentHistory.retry()}
                 />
               </div>
             </div>

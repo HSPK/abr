@@ -4,6 +4,7 @@ import { z } from "zod";
 import { eventSchema, historyQuerySchema, toolDetailsSchema, type HistoryReadResult, type Session } from "../protocol.js";
 import { HISTORY_REPLY_BUDGET, HistorySourceError, historyBinding, historyFailure, historySession,
   type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
+import { matchesSubagentFilter, type SubagentEventFilter } from "./event-public.js";
 import { sendWire } from "../shared/transport.js";
 import { userOverviewSchema as overview, userWindowSchema as userWindow } from "../protocol/navigation-protocol.js";
 import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
@@ -69,13 +70,16 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
         }
       } else if (data.status === "pending" && data.before >= (query.before ?? query.sequence - 1)) throw new Error("Image scan did not advance");
     }
-    const checkEvents = (list: z.infer<typeof events>): void => {
+    const checkEvents = (list: z.infer<typeof events>, subagentFilter?: SubagentEventFilter): void => {
       if (list.events.length > (("options" in query && query.options.limit) || 500)) throw new Error("Reply exceeds requested page");
       let previous = 0;
       for (const item of list.events) {
         if (item.event.sessionId !== session.id || item.sequence <= previous || item.sequence > list.highWatermark) throw new Error("History target or ordering mismatch");
         if ("options" in query && "generation" in query.options && query.options.generation !== undefined && item.event.generation !== query.options.generation) {
           throw new Error("History generation filter mismatch");
+        }
+        if (subagentFilter && !matchesSubagentFilter(item.event, subagentFilter)) {
+          throw new Error("History subagent filter mismatch");
         }
         previous = item.sequence;
       }
@@ -98,10 +102,17 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
     if ("event" in data && (data.event.sessionId !== session.id || query.operation !== "event" || data.event.id !== query.eventId ||
         query.sequence !== undefined && data.sequence !== query.sequence)) throw new Error("Event target mismatch");
     if ("events" in data) {
-      if (Array.isArray(data.events)) checkEvents(data as z.infer<typeof events>);
-      else {
+      if (Array.isArray(data.events)) {
+        const filter = query.operation === "history" ? query.options : undefined;
+        checkEvents(data as z.infer<typeof events>, filter);
+      } else {
         const result = data as z.infer<typeof sync>;
-        checkEvents(result.events); checkUsers(result.users);
+        const filter = query.operation === "sync" && (query.options.excludeSubagents || query.options.excludeTools)
+          ? {
+            ...(query.options.excludeSubagents ? { excludeSubagents: true } : {}),
+            ...(query.options.excludeTools ? { excludeTools: true } : {}),
+          } : undefined;
+        checkEvents(result.events, filter); checkUsers(result.users);
         if (result.search) checkEvents(result.search);
         if (result.events.highWatermark > result.highWatermark || result.users.highWatermark > result.highWatermark ||
             result.search && result.search.highWatermark > result.highWatermark) throw new Error("Invalid sync watermark");

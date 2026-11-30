@@ -79,6 +79,10 @@ export interface HistoryOptions {
   compact?: boolean;
   snapshot?: number;
   limit?: number;
+  excludeSubagents?: boolean;
+  excludeTools?: boolean;
+  agentId?: string;
+  parentToolCallId?: string;
 }
 export interface HistoryPage {
   events: StoredEvent[];
@@ -123,6 +127,8 @@ export interface SyncOptions {
   searchAfter?: number;
   generation?: string;
   limit?: number;
+  excludeSubagents?: boolean;
+  excludeTools?: boolean;
 }
 export interface SyncPage {
   events: HistoryPage;
@@ -596,16 +602,19 @@ export class BridgeStore {
     this.requireHistory();
     const limit = options.limit ?? 100;
     const reversed = options.tail === true || options.before !== undefined;
-    const scope = this.projectionScope(sessionId, options);
-    const upper = this.capturedHighWatermark(scope, options.snapshot);
+    const baseScope = this.projectionScope(sessionId, options);
+    const upper = this.capturedHighWatermark(baseScope, options.snapshot);
+    const filter = this.subagentSqlScope(options);
+    const sql = filter ? `${baseScope.sql} AND ${filter.sql}` : baseScope.sql;
+    const scopeValues = filter ? [...baseScope.values, ...filter.values] : baseScope.values;
     const boundary = options.before !== undefined ? " AND p.sequence<?" : options.tail ? "" : " AND p.sequence>?";
-    const values: (string | number)[] = [...scope.values, upper];
+    const values: (string | number)[] = [...scopeValues, upper];
     if (options.before !== undefined) values.push(options.before);
     else if (!options.tail) values.push(options.after ?? 0);
     // Older compact rows omitted lifecycle reasons. Repair only selected rows in memory, without a journal migration.
     const bodyColumn = options.compact
       ? `CASE WHEN p.type IN (${LIFECYCLE_REPROJECT_SQL}) THEN e.body ELSE p.compact_body END` : "e.body";
-    const rows = this.db.prepare(`SELECT p.sequence,${bodyColumn} AS body FROM event_projection p JOIN events e ON e.sequence=p.sequence WHERE ${scope.sql} AND p.sequence<=?${boundary} ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
+    const rows = this.db.prepare(`SELECT p.sequence,${bodyColumn} AS body FROM event_projection p JOIN events e ON e.sequence=p.sequence WHERE ${sql} AND p.sequence<=?${boundary} ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
       .all(...values, limit + 1);
     const selected = rows.slice(0, limit);
     if (reversed) selected.reverse();
@@ -615,8 +624,9 @@ export class BridgeStore {
         ? LIFECYCLE_REPROJECT_TYPES.has(event.type) ? compactPublicEvent(publicEvent(event)) : event : publicEvent(event) };
     });
     const oldestCursor = events[0]?.sequence ?? null;
+    const hasEarlierFrom = filter ? "event_projection p JOIN events e ON e.sequence=p.sequence" : "event_projection p";
     const hasEarlier = reversed ? rows.length > limit : oldestCursor !== null &&
-      Boolean(this.db.prepare(`SELECT 1 FROM event_projection p WHERE ${scope.sql} AND p.sequence<=? AND p.sequence<? LIMIT 1`).get(...scope.values, upper, oldestCursor));
+      Boolean(this.db.prepare(`SELECT 1 FROM ${hasEarlierFrom} WHERE ${sql} AND p.sequence<=? AND p.sequence<? LIMIT 1`).get(...scopeValues, upper, oldestCursor));
     return {
       events, cursor: events.at(-1)?.sequence ?? options.after ?? 0,
       oldestCursor, hasEarlier, hasMore: !reversed && rows.length > limit,
@@ -703,6 +713,8 @@ export class BridgeStore {
       visible: true,
       compact: true,
       snapshot: highWatermark,
+      ...(options.excludeSubagents ? { excludeSubagents: true } : {}),
+      ...(options.excludeTools ? { excludeTools: true } : {}),
       ...generationOption,
     });
     const users = this.userMessages(sessionId, {
@@ -943,6 +955,40 @@ export class BridgeStore {
       this.db.prepare("INSERT INTO event_search(event_search,rowid,search_text) VALUES('delete',?,?)").run(sequence, previousSearchText);
     }
     if (projection.searchText.length > 0 && previousSearchText !== projection.searchText) writer.insertSearch.run(sequence, projection.searchText);
+  }
+
+  private subagentSqlScope(
+    options: Pick<HistoryOptions, "excludeSubagents" | "excludeTools" | "agentId" | "parentToolCallId">,
+  ): { sql: string; values: (string | number)[] } | undefined {
+    const clauses: string[] = [];
+    const values: (string | number)[] = [];
+    if (options.excludeTools) {
+      clauses.push("p.type NOT IN ('tool.execution_start','tool.execution_complete')");
+    }
+    const agentExpr = "CASE WHEN json_type(e.body, '$.data.agentId')='text' THEN json_extract(e.body, '$.data.agentId') ELSE '' END";
+    const parentCallExpr = "CASE WHEN json_type(e.body, '$.data.parentToolCallId')='text' THEN json_extract(e.body, '$.data.parentToolCallId') ELSE '' END";
+    const parentIdExpr = "CASE WHEN json_type(e.body, '$.data.parentId')='text' THEN json_extract(e.body, '$.data.parentId') ELSE '' END";
+    if (options.excludeSubagents) {
+      clauses.push(`(p.type LIKE 'subagent.%' OR (TRIM(${agentExpr})='' AND TRIM(${parentCallExpr})=''))`);
+    } else {
+      const agentId = typeof options.agentId === "string" && options.agentId.trim() ? options.agentId : undefined;
+      const parentToolCallId = typeof options.parentToolCallId === "string" && options.parentToolCallId.trim() ? options.parentToolCallId : undefined;
+      if (agentId || parentToolCallId) {
+        const branches: string[] = [];
+        if (agentId) {
+          branches.push(`(p.type LIKE 'subagent.%' AND ${parentIdExpr}=? AND ${agentExpr}<>?)`);
+          values.push(agentId, agentId);
+          branches.push(`(p.type NOT LIKE 'subagent.%' AND ${agentExpr}=?)`);
+          values.push(agentId);
+        }
+        if (parentToolCallId) {
+          branches.push(`(p.type NOT LIKE 'subagent.%' AND TRIM(${agentExpr})='' AND ${parentCallExpr}=?)`);
+          values.push(parentToolCallId);
+        }
+        clauses.push(`(${branches.join(" OR ")})`);
+      }
+    }
+    return clauses.length ? { sql: clauses.join(" AND "), values } : undefined;
   }
 
   private projectionScope(sessionId: string, options: Pick<HistoryOptions, "generation" | "view" | "visible">): { sql: string; values: (string | number)[] } {

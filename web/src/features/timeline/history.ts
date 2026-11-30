@@ -86,7 +86,7 @@ export async function sync(this: TimelineController, session: Session, externalS
       await bootstrap(this, version, signal);
       return;
     }
-    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200${this.scope()}`), readOptions(signal));
+    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200&excludeSubagents=true${this.toolsQuery()}${this.scope()}`), readOptions(signal));
     if (!this.active(version) || signal.aborted) return;
     if (!result) throw new Error("Invalid timeline sync response");
     const source = validateBootstrap(result, this.session, this.historyEpoch, this.booted || this.usersBooted);
@@ -103,7 +103,7 @@ export function historyPath(this: TimelineController, direction: Direction | nul
   const boundary = sequence !== undefined ? `after=${Math.max(0, sequence - 1)}`
     : direction === "older" ? `before=${this.historyBefore?.oldest === this.window.oldest ? this.historyBefore.cursor : this.window.oldest}`
       : `after=${this.historyAfter?.newest === this.window.newest ? this.historyAfter.cursor : this.window.newest}`;
-  return this.path(`events?${boundary}&compact=true&visible=true&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${this.scope()}`);
+  return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true${this.toolsQuery()}&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${this.scope()}`);
 }
 
 export async function loadHistory(this: TimelineController, direction: Direction | null, sequence?: number,
@@ -151,7 +151,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
       if (retained) page = retained;
       else if (page.hasEarlier && page.oldestCursor !== null) {
         const response = await this.request(this.path(
-          `events?before=${page.oldestCursor}&compact=true&visible=true&limit=${pageSize(this)}${this.scope()}`),
+          `events?before=${page.oldestCursor}&compact=true&visible=true&excludeSubagents=true${this.toolsQuery()}&limit=${pageSize(this)}${this.scope()}`),
         readOptions(this.signal(controller.signal)));
         if (!this.active(version) || revision !== this.historyRevision || intent !== this.reading.revision) return;
         const before = this.validatePage(response);

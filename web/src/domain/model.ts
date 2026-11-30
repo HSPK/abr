@@ -692,6 +692,42 @@ export function activeTurnStartedAt(entries: readonly TimelineEntry[]): string |
   return earliestWorkTimestamp;
 }
 
+export function currentTurnToolProgress(entries: readonly TimelineEntry[]): import("./types.ts").TurnProgress | undefined {
+  let startIndex = 0;
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const { event } = entries[index];
+    if (publicId(event.data.agentId) || publicId(event.data.parentToolCallId)) continue;
+    if ((event.type === "user.message" && isUserMessage(event)) || event.type === "session.idle") {
+      startIndex = index + 1;
+      break;
+    }
+  }
+  let toolCount = 0;
+  const active = new Map<string, { index: number; name?: string }>();
+  for (let index = startIndex; index < entries.length; index++) {
+    const { event } = entries[index];
+    if (publicId(event.data.agentId) || publicId(event.data.parentToolCallId)) continue;
+    if (event.type === "tool.execution_start") {
+      toolCount++;
+      const callId = publicId(event.data.toolCallId) ?? `tool-${toolCount}`;
+      const name = (typeof event.data.mcpToolName === "string" && event.data.mcpToolName.trim())
+        || (typeof event.data.toolName === "string" && event.data.toolName.trim())
+        || undefined;
+      active.set(callId, { index: toolCount, ...(name ? { name } : {}) });
+    } else if (event.type === "tool.execution_complete") {
+      const callId = publicId(event.data.toolCallId);
+      if (callId) active.delete(callId);
+    }
+  }
+  if (toolCount === 0) return undefined;
+  const latest = active.size ? [...active.values()].at(-1) : undefined;
+  return {
+    toolCount,
+    activeToolCount: active.size,
+    ...(latest ? { currentToolIndex: latest.index, ...(latest.name ? { currentToolName: latest.name } : {}) } : {}),
+  };
+}
+
 export function readablePath(path: string) {
   return path.replace(/\\/g, "/").replace(/\/$/, "").split("/").filter(Boolean).slice(-2).join("/") || path || "No workspace";
 }
