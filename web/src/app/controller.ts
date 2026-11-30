@@ -2,7 +2,7 @@ import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filter
 import { createRenderer } from "../features/timeline/renderer.tsx";
 import { view, setView, resetView, updateRows, closeDialog, dialogOpen } from "./state.ts";
 import { BrowserConnection } from "../shared/connection.ts";
-import { isNetworkConstrained } from "../shared/network-profile.ts";
+import { getNetworkConstraintReason, isNetworkConstrained } from "../shared/network-profile.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
 import { ActiveReader } from "../features/timeline/active-reader.ts";
@@ -213,13 +213,20 @@ export function startApplication(): ApplicationActions {
     const socket = state.socketStatus;
     const fresh = socket.measuredAt && Date.now() - socket.measuredAt < 35000;
     const connected = state.authenticated && state.online && socket.state === "connected" && fresh;
-    const degraded = Boolean(connected && (socket.quality === "degraded" || isNetworkConstrained()));
+    const profileReason = getNetworkConstraintReason();
+    const reason = !connected ? ""
+      : profileReason === "timeout" ? "timeout"
+        : (socket.quality === "degraded" || profileReason === "latency") ? "latency"
+          : profileReason ?? "";
+    const degraded = Boolean(reason);
     const latency = socket.latencyMs === null ? "" : `WebSocket latency: ${Math.round(socket.latencyMs)} ms`;
-    const slow = socket.latencyMs === null ? "Slow connection" : `Slow connection (${Math.round(socket.latencyMs)} ms)`;
+    const slow = socket.latencyMs === null
+      ? `Slow connection (${reason})`
+      : `Slow connection (${reason}, ${Math.round(socket.latencyMs)} ms)`;
     const label = !state.authenticated ? state.restoring ? "Connecting" : "Sign in to connect"
       : connected ? degraded ? slow : latency : socket.state === "checking" ? "Checking server connection"
         : state.connectionMessage === "Connected" ? "Reconnecting" : state.connectionMessage;
-    setView("connection", { connected: Boolean(connected), reconnecting: state.authenticated && !connected, degraded, label });
+    setView("connection", { connected: Boolean(connected), reconnecting: state.authenticated && !connected, degraded, reason, label });
   }
 
   function renderAuth() {

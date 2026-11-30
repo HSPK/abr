@@ -91,7 +91,8 @@ export function App() {
             <div class="system-bar">
               <span id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
                 hidden={view.connection.connected && !view.connection.degraded} tabIndex={0}
-                title={view.connection.label} aria-label={view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
+                title={view.connection.degraded ? view.connection.reason : view.connection.label}
+                aria-label={view.connection.degraded ? view.connection.reason : view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
               <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>

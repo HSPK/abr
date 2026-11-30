@@ -74,3 +74,21 @@ test("offline/online transitions show non-shifting network chip and recover clea
   await expect(chip).toBeHidden({ timeout: 10000 });
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
 });
+
+test("degraded connection status hover title shows single-word reason", async ({ page, request }) => {
+  await control(request, "reset");
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { effectiveType: "3g", rtt: 120, saveData: false },
+    });
+  });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  const status = page.locator("#connection-status");
+  await expect(status).toBeVisible();
+  await expect(status).toHaveClass(/degraded/);
+  await expect(status).toHaveAttribute("title", "3g");
+  await expect(status).toHaveAttribute("aria-label", "3g");
+});

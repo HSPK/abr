@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  getNetworkProfile, isNetworkConstrained, reportSocketLatency, reportRequestTimeout,
+  getNetworkConstraintReason, getNetworkProfile, isNetworkConstrained, reportSocketLatency, reportRequestTimeout,
   reportRequestSuccess, resetNetworkProfileForTests,
 } from "../../web/src/shared/network-profile.ts";
 import { BrowserConnection } from "../../web/src/shared/connection.ts";
@@ -132,16 +132,32 @@ test("timeout degradation expires or recovers after two consecutive successes", 
   reportRequestTimeout();
   reportRequestSuccess();
   assert.equal(isNetworkConstrained(), true);
+  assert.equal(getNetworkConstraintReason(), "timeout");
   reportRequestTimeout();
   reportRequestSuccess();
   assert.equal(isNetworkConstrained(), true);
   reportRequestSuccess();
   assert.equal(isNetworkConstrained(), false);
+  assert.equal(getNetworkConstraintReason(), null);
   reportRequestTimeout();
   tick(29999);
   assert.equal(isNetworkConstrained(), true);
   tick(1);
   assert.equal(isNetworkConstrained(), false);
+});
+
+test("network constraint reason returns a single word in priority order", t => {
+  const connection = { effectiveType: "4g", rtt: 100, saveData: false };
+  globalValue(t, "navigator", { connection });
+  assert.equal(getNetworkConstraintReason(), null);
+  connection.effectiveType = "3g";
+  assert.equal(getNetworkConstraintReason(), "3g");
+  connection.saveData = true;
+  assert.equal(getNetworkConstraintReason(), "savedata");
+  reportSocketLatency(900);
+  assert.equal(getNetworkConstraintReason(), "latency");
+  reportRequestTimeout();
+  assert.equal(getNetworkConstraintReason(), "timeout");
 });
 
 test("browser aborts a blackholed handshake after 12 seconds and reconnects", t => {

@@ -124,7 +124,7 @@ export interface UIState {
   notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
   auth: { busy: boolean; required: boolean; label: string; signout: string; signingOut?: boolean };
-  connection: { connected: boolean; reconnecting: boolean; degraded: boolean; label: string };
+  connection: { connected: boolean; reconnecting: boolean; degraded: boolean; reason: string; label: string };
   refreshing: string;
   notices: Record<string, string>;
   theme: "light" | "dark";
@@ -169,7 +169,7 @@ function initialView(): UIState { return {
   notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
   auth: { busy: true, required: false, label: "Connecting", signout: "Sign in" },
-  connection: { connected: false, reconnecting: false, degraded: false, label: "Connecting" },
+  connection: { connected: false, reconnecting: false, degraded: false, reason: "", label: "Connecting" },
   refreshing: "",
   notices: {},
   theme: "light",
