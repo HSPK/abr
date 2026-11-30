@@ -106,14 +106,18 @@ test("network profile works without navigator and smooths valid socket RTT sampl
   assert.equal(isNetworkConstrained(), false);
 });
 
-test("network hints constrain reads and images even when the socket has low RTT", t => {
+test("network hints constrain reads and images for slow-2g/2g/saveData without false-positive 3g", t => {
   const connection = { effectiveType: "4g", rtt: 900 };
   globalValue(t, "navigator", { connection });
   assert.equal(getNetworkProfile().rttMs, 900);
   assert.equal(isNetworkConstrained(), true);
   reportSocketLatency(100);
   assert.equal(isNetworkConstrained(), false);
-  for (const effectiveType of ["slow-2g", "2g", "3g"]) {
+  connection.effectiveType = "3g";
+  assert.equal(isNetworkConstrained(), false);
+  assert.equal(getNetworkProfile().suggestedHistoryPage, 40);
+  assert.equal(getNetworkProfile().maxConcurrentImages, 2);
+  for (const effectiveType of ["slow-2g", "2g"]) {
     connection.effectiveType = effectiveType;
     assert.equal(getNetworkProfile().suggestedHistoryPage, 18);
     assert.equal(getNetworkProfile().maxConcurrentImages, 1);
@@ -151,7 +155,11 @@ test("network constraint reason returns a single word in priority order", t => {
   globalValue(t, "navigator", { connection });
   assert.equal(getNetworkConstraintReason(), null);
   connection.effectiveType = "3g";
-  assert.equal(getNetworkConstraintReason(), "3g");
+  assert.equal(getNetworkConstraintReason(), null);
+  connection.effectiveType = "2g";
+  assert.equal(getNetworkConstraintReason(), "2g");
+  connection.effectiveType = "slow-2g";
+  assert.equal(getNetworkConstraintReason(), "slow-2g");
   connection.saveData = true;
   assert.equal(getNetworkConstraintReason(), "savedata");
   reportSocketLatency(900);

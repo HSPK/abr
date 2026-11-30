@@ -1,4 +1,4 @@
-import { activeTurnStartedAt, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
+import { activeTurnStartedAt, assistantSpeakerHeader, collapseHiddenTools, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 
@@ -129,22 +129,31 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const startupOnly = !this.hasEarlier && this.mainTail && projected.every(item =>
     ["session.start", "session.model_change", "session.title_changed"].includes(item.event.type));
   const published = startupOnly ? [] : publishCount < projected.length ? projected.slice(0, publishCount) : projected;
-  const visibleItems = this.hideToolCalls ? published.filter(item => !(item.tool && !item.agentTask)) : published;
+  const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
+    (this.live.newest === null || this.window.newest >= this.live.newest);
+  const rawTail = published.at(-1);
+  const visibleItems = this.hideToolCalls ? collapseHiddenTools(published) : published;
   const items = presentTimeline(visibleItems, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
   const keys = new Map<string, TimelineItem>();
   const replacements = this.outbox.reconcile(items, (key, item) => keys.set(key, item));
   if (keys.size) this.list.reconcileKeys(keys);
-  const tail = items.at(-1);
-  const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
-    (this.live.newest === null || this.window.newest >= this.live.newest);
-  const showRunning = Boolean(this.render.isRunning?.()) && liveTail && !this.outbox.awaitingNative(this.session) && Boolean(tail);
+  const confirmedTail = liveTail && !this.outbox.awaitingNative(this.session);
+  const showRunning = Boolean(this.render.isRunning?.()) && confirmedTail && Boolean(rawTail);
+  const tail = items.at(-1) ?? rawTail;
+  // The progress row replaces the active tool group, not its speaker header.
+  if (showRunning && this.hideToolCalls && tail?.toolGroup) items.pop();
+  if (confirmedTail && this.mainTail && !this.cached && !this.moreSync && this.session?.connected &&
+      rawTail?.isUserMessage && rawTail.event.generation === this.session.generation &&
+      activeTurnStartedAt(entries) === rawTail.event.timestamp) {
+    items.push(assistantSpeakerHeader(rawTail, this.session));
+  }
   this.render.setRunningEntry(showRunning && tail ? tail.key : null);
   if (showRunning && tail) {
     const startedAt = activeTurnStartedAt(entries) ?? this.session?.usage?.turn?.startedAt ?? tail.event.timestamp;
-    const fallbackProgress = this.hideToolCalls ? undefined : currentTurnToolProgress(entries);
+    const fallbackProgress = currentTurnToolProgress(entries);
     const fallbackRev = fallbackProgress
-      ? `${fallbackProgress.toolCount}:${fallbackProgress.activeToolCount}:${fallbackProgress.currentToolIndex ?? ""}:${fallbackProgress.currentToolName ?? ""}`
+      ? `${fallbackProgress.toolCount}:${fallbackProgress.activeToolCount}:${fallbackProgress.currentToolIndex ?? ""}:${fallbackProgress.currentToolName ?? ""}:${fallbackProgress.inputTokens ?? 0}:${fallbackProgress.outputTokens ?? 0}`
       : "";
     items.push({
       key: "running:turn",

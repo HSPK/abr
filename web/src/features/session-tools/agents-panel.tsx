@@ -7,10 +7,12 @@ import { Button, EmptyState, Icon } from "../../components/index.ts";
 import {
   AgentDirectory,
   cleanText as safe,
+  collapseHiddenTools,
   presentTimeline,
   projectSubagentTimeline,
   resolveModelDisplayName,
   resolveModelProvider,
+  subagentTurnProgress,
   type AgentRecord,
   type ModelProvider,
   type TimelineItem,
@@ -311,11 +313,18 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         agents,
       },
     ).map(item => host ? host.decorate(item) : item);
-    const items = presentTimeline(projected, snapshot.session, { preferModelSpeaker: true });
-    if (current.progressState === "running" && (items.length > 0 || (history?.loaded && !history.loading))) {
-      const tail = items.at(-1);
+    const isRunning = current.progressState === "running";
+    const visibleItems = view.hideToolCalls ? collapseHiddenTools(projected) : projected;
+    const items = presentTimeline(visibleItems, snapshot.session, { preferModelSpeaker: true });
+    if (isRunning && view.hideToolCalls && items.at(-1)?.toolGroup) items.pop();
+    if (isRunning && (items.length > 0 || projected.length > 0 || (history?.loaded && !history.loading))) {
+      const tail = items.at(-1) ?? projected.at(-1);
       const startedAt = current.startedAt ?? tail?.event.timestamp;
       if (startedAt) {
+        const progress = subagentTurnProgress(subagentEntries, { id: current.id, toolCallId: current.toolCallId });
+        const progressRev = progress
+          ? `${progress.toolCount}:${progress.activeToolCount}:${progress.currentToolIndex ?? ""}:${progress.currentToolName ?? ""}:${progress.inputTokens ?? 0}:${progress.outputTokens ?? 0}`
+          : "";
         const anchorEvent = tail?.event ?? current.launchTool?.event ?? {
           id: `running:${current.selectionKey}`,
           sessionId: snapshot.sessionId,
@@ -326,10 +335,10 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         };
         items.push({
           key: `running:subagent:${current.selectionKey}`,
-          revision: `running:${startedAt}`,
+          revision: `running:${startedAt}:${progressRev}`,
           sequence: tail?.sequence ?? current.launchTool?.sequence ?? 0,
           event: anchorEvent,
-          runningRow: { startedAt, forceShow: true },
+          runningRow: { startedAt, forceShow: true, showTurnProgress: true, turnProgress: progress ?? null },
         });
       }
     }

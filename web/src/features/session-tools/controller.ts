@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
 import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
@@ -53,9 +53,11 @@ export class SessionToolsController {
     this.subagentHistory = new SubagentHistoryController({
       request,
       disconnect,
+      hideToolCalls: view.hideToolCalls,
       onEventsLoaded: entries => this.onSubagentEvents?.(entries),
       onHistoryChanged: () => this.onSubagentHistoryChanged?.(),
     });
+    createEffect(on(() => view.hideToolCalls, hidden => this.subagentHistory.setHideToolCalls(hidden), { defer: true }));
     createEffect(() => {
       view.sessionPanel; view.composerPanel; view.usagePage; view.page; view.signedIn;
       if (view.composerPanel !== "usage" && view.usagePage !== "summary") setView("usagePage", "summary");

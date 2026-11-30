@@ -53,7 +53,7 @@ function InspectorDialog(props: SessionDialogsProps) {
           <Button id="copy-session" class="button text-button compact" aria-label="Copy session ID" onClick={() => props.actions().copyInspectorField("session")}>Copy</Button>
         </div><Notice id="session-copy-feedback" class="field-help inspector-copy-feedback" /></dd></div>
         <div><dt>Generation</dt><dd id="target-generation">{view.inspector.generation}</dd></div>
-        <div><dt>Launch method</dt><dd class="info-launch-record"><div id="inspector-launch-method">
+        <div><dt>Launch</dt><dd class="info-launch-record"><div id="inspector-launch-method">
           <Show when={!loading()} fallback={<span role="status">Loading…</span>}>
             <Show when={!error()} fallback={<span role="alert">{error()} <Button class="button text-button compact" onClick={() => setRevision(value => value + 1)}>Retry</Button></span>}>
               {launch()?.launcher === "herdr" ? "Herdr" : launch()?.launcher ?? "Not recorded"}

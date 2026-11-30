@@ -12,7 +12,22 @@ type Read = (file: FileHandle, buffer: Buffer, offset: number, length: number, p
 export const readBytes: Read = async (file, buffer, offset, length, position) =>
   (await file.read(buffer, offset, length, position)).bytesRead;
 
+export async function hashPrefix(file: FileHandle, end: number, read: Read) {
+  const hash = createHash("sha256"), buffer = Buffer.alloc(Math.min(chunkBytes, end));
+  for (let position = 0; position < end;) {
+    const count = await read(file, buffer, 0, Math.min(buffer.length, end - position), position);
+    if (!count) throw new NativeRangeChanged("Native journal changed while validating its prefix");
+    hash.update(buffer.subarray(0, count));
+    position += count;
+  }
+  return hash;
+}
+
 export async function committedEnd(file: FileHandle, size: number, read: Read = readBytes): Promise<number> {
+  if (!size) return 0;
+  const last = Buffer.alloc(1);
+  if (await read(file, last, 0, 1, size - 1) !== 1) throw new NativeRangeChanged("Native journal changed while finding its boundary");
+  if (last[0] === 10) return size;
   const buffer = Buffer.alloc(Math.min(chunkBytes, size));
   for (let end = size; end > 0;) {
     const start = Math.max(0, end - buffer.length);

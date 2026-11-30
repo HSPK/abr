@@ -9,12 +9,34 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= 256;
+function validIdentity(event: Record<string, unknown>): asserts event is Record<string, unknown> & { id: string; timestamp: string } {
+  if (typeof event.id !== "string" || !uuid.test(event.id) || typeof event.timestamp !== "string" ||
+      !Number.isFinite(Date.parse(event.timestamp))) throw new Error("Invalid native public event identity");
+}
+
+const nonNegInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+function extractUsageTokens(raw: Record<string, unknown>): { input: number; output: number } | undefined {
+  const source = raw.type === "session.usage_record"
+    ? (object(raw.data) && object(raw.data.usage) ? raw.data.usage : undefined)
+    : (object(raw.data) ? raw.data : undefined);
+  if (!source) return undefined;
+  const inputTokens = nonNegInt(source.inputTokens);
+  const cacheRead = nonNegInt(source.cacheReadTokens) ?? 0;
+  const cacheWrite = nonNegInt(source.cacheWriteTokens) ?? 0;
+  const input = inputTokens ?? (cacheRead + cacheWrite);
+  const output = nonNegInt(source.outputTokens) ?? 0;
+  if (input === 0 && output === 0) return undefined;
+  return { input, output };
+}
 
 /** A scan-local, bounded metadata context. Nothing is inferred from the current registration. */
 export class NativeEventMapper {
   private readonly agents = new Map<string, Record<string, unknown>>();
   private readonly turns = new Map<string, Record<string, unknown>>();
   private readonly tools = new Map<string, Record<string, unknown>>();
+  private readonly usage = new Map<string, { stepIn: number; stepOut: number; turnIn: number; turnOut: number }>();
   private rootModel: string | undefined;
 
   constructor(private readonly sessionId: string, private readonly generation: string, private readonly secrets: readonly string[] = []) {}
@@ -25,10 +47,24 @@ export class NativeEventMapper {
     for (const [key, value] of this.agents) copy.agents.set(key, { ...value });
     for (const [key, value] of this.turns) copy.turns.set(key, { ...value });
     for (const [key, value] of this.tools) copy.tools.set(key, { ...value });
+    for (const [key, value] of this.usage) copy.usage.set(key, { ...value });
     return copy;
   }
 
-  map(raw: unknown, messageInfo?: NativeMessageInfo): BridgeEvent | undefined {
+  /** Charge strings conservatively as UTF-16 plus object/map overhead. Oversized contexts remain scan-local. */
+  fitsCheckpoint(budget: number): boolean {
+    let weight = 512 + 2 * (this.rootModel?.length ?? 0) + this.usage.size * 128;
+    for (const table of [this.agents, this.turns, this.tools]) {
+      for (const [key, fields] of table) {
+        weight += 256 + key.length * 2;
+        for (const value of Object.values(fields)) weight += 64 + (typeof value === "string" ? value.length * 2 : 0);
+        if (weight > budget) return false;
+      }
+    }
+    return weight <= budget;
+  }
+
+  map(raw: unknown, messageInfo?: NativeMessageInfo, mode: "all" | "navigation" | "root-range" = "all"): BridgeEvent | undefined {
     raw = taskCompletionMessage(raw);
     if (!object(raw) || !object(raw.data) || typeof raw.type !== "string") return undefined;
     const source = raw.data;
@@ -39,6 +75,20 @@ export class NativeEventMapper {
     }
     const agent = raw.agentId ?? source.agentId;
     if (source.parentToolCallId !== undefined && !identifier(source.parentToolCallId)) throw new Error("Invalid native parent tool identifier");
+    const execution = raw.type === "tool.execution_start" || raw.type === "tool.execution_complete";
+    // Lazy summaries must not make an invalid tool identity acceptable on a filtered page.
+    if (execution && typeof source.toolCallId === "string" && source.toolCallId.length > 256 &&
+        textSnapshot(source.toolCallId, this.secrets, 4096).text.length > 256) throw new Error("Invalid native tool identifier");
+    // Ordinals/previews do not depend on tool/turn metadata. Still reject malformed identities;
+    // unlike a timeline scan this mapper will never be reused to decorate an assistant or tool.
+    if (mode === "navigation" && raw.type !== "user.message") {
+      if (execution || eventData(raw, this.secrets, true, messageInfo?.hasText === true) !== undefined) {
+        validIdentity(raw);
+        const year = new Date(raw.timestamp).getUTCFullYear();
+        if (year < 0 || year > 9999) throw new Error("Invalid native public event timestamp");
+      }
+      return undefined;
+    }
     const root = agent === undefined && source.parentToolCallId === undefined;
     const key = typeof agent === "string" ? agent : root ? "" : undefined;
     const model = (value: unknown): string | undefined =>
@@ -55,7 +105,32 @@ export class NativeEventMapper {
       if (this.turns.get(key)?.turnId === source.turnId) this.turns.delete(key);
       return undefined;
     }
-    const data = eventData(raw, this.secrets, false, messageInfo?.hasText === true);
+    if ((raw.type === "session.usage_record" || raw.type === "assistant.usage") && key !== undefined) {
+      const tokens = extractUsageTokens(raw);
+      if (tokens) {
+        const current = this.usage.get(key) ?? { stepIn: 0, stepOut: 0, turnIn: 0, turnOut: 0 };
+        current.stepIn = Math.min(Number.MAX_SAFE_INTEGER, current.stepIn + tokens.input);
+        current.stepOut = Math.min(Number.MAX_SAFE_INTEGER, current.stepOut + tokens.output);
+        current.turnIn = Math.min(Number.MAX_SAFE_INTEGER, current.turnIn + tokens.input);
+        current.turnOut = Math.min(Number.MAX_SAFE_INTEGER, current.turnOut + tokens.output);
+        this.setUsage(key, current);
+      }
+      return undefined;
+    }
+    if (raw.type === "session.usage_checkpoint" && key !== undefined) {
+      this.usage.delete(key);
+      return undefined;
+    }
+    if (root && raw.type === "user.message") {
+      this.usage.delete("");
+    }
+    if (raw.type === "session.idle" && key !== undefined) {
+      this.usage.delete(key);
+    }
+    // Ranged root pages use byte watermarks. A child message needs identity/ancestry for
+    // subsequent detail reads, but its text, images and citations cannot enter either page.
+    const omitBody = mode === "root-range" && agent !== undefined && (raw.type === "assistant.message" || raw.type === "user.message");
+    const data = eventData(raw, this.secrets, omitBody, messageInfo?.hasText === true);
     if (data === undefined) return undefined;
     if ((raw.type === "user.message" || raw.type === "assistant.message") && messageInfo) {
       if (messageInfo.truncated || data.contentTruncated === true) {
@@ -64,8 +139,7 @@ export class NativeEventMapper {
       }
       if (messageInfo.redacted) data.contentRedacted = true;
     }
-    if (typeof raw.id !== "string" || !uuid.test(raw.id) || typeof raw.timestamp !== "string" ||
-        !Number.isFinite(Date.parse(raw.timestamp))) throw new Error("Invalid native public event identity");
+    validIdentity(raw);
     if (source.parentToolCallId !== undefined) data.parentToolCallId = source.parentToolCallId;
     if (raw.type === "session.model_change" && root) this.rootModel = model(source.newModel);
     else if (root && model(source.model)) this.rootModel = model(source.model);
@@ -102,6 +176,22 @@ export class NativeEventMapper {
     if ((raw.type === "tool.execution_start" || raw.type === "tool.execution_complete") && data.toolName === "task_complete" &&
         !source.mcpServerName && !source.mcpToolName && !tool?.mcpServerName && !tool?.mcpToolName &&
         source.success !== false && source.error === undefined) return undefined;
+    if (key !== undefined) {
+      const bucket = this.usage.get(key);
+      if (bucket) {
+        if (raw.type === "tool.execution_start") {
+          if (bucket.stepIn > 0) data.usageInputTokens = bucket.stepIn;
+          if (bucket.stepOut > 0) data.usageOutputTokens = bucket.stepOut;
+          bucket.stepIn = 0;
+          bucket.stepOut = 0;
+          if (bucket.turnIn > 0) data.turnInputTokens = bucket.turnIn;
+          if (bucket.turnOut > 0) data.turnOutputTokens = bucket.turnOut;
+        } else if (raw.type === "assistant.message") {
+          if (bucket.turnIn > 0) data.turnInputTokens = bucket.turnIn;
+          if (bucket.turnOut > 0) data.turnOutputTokens = bucket.turnOut;
+        }
+      }
+    }
     data.nativeEventId = raw.id;
     return publicEvent({
       id: raw.id, sessionId: this.sessionId, generation: this.generation,
@@ -112,5 +202,10 @@ export class NativeEventMapper {
   private set(map: Map<string, Record<string, unknown>>, key: string, value: Record<string, unknown>): void {
     if (!map.has(key) && map.size >= 512) map.delete(map.keys().next().value!);
     map.set(key, value);
+  }
+
+  private setUsage(key: string, value: { stepIn: number; stepOut: number; turnIn: number; turnOut: number }): void {
+    if (!this.usage.has(key) && this.usage.size >= 512) this.usage.delete(this.usage.keys().next().value!);
+    this.usage.set(key, value);
   }
 }

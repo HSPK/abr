@@ -20,6 +20,8 @@ Run from the repository root with Node.js >=22.13.
 | `npm run test:browser` | Isolated single-worker Playwright fixtures |
 | `npm run dev:web` | Frontend development against the existing API server |
 | `node scripts/benchmark-navigation.mjs` | Synthetic cold-index latency and I/O |
+| `node scripts/benchmark-session-loading.mjs` | Native per-session latency, CPU, buffer copies and journal I/O |
+| `node scripts/benchmark-session-browser.mjs` | Synthetic native daemon → server → Chromium open, switch, scroll and jump |
 
 Use the smallest relevant test set; Node runner flags precede file paths:
 
@@ -34,6 +36,8 @@ worker because scenarios share the fixture server. Install Chromium only when
 missing (`npx playwright install chromium`); artifacts belong in `test-results/`.
 Service/extension tests use temporary homes and fake SDK sessions, not live model
 executions. Prefer fixtures over live credentials/sessions for browser automation.
+Build before benchmarking. See [the session loading measurements](../docs/session-loading-performance.md)
+for workloads, sampling conventions and limitations.
 
 ## Architecture
 

@@ -13,7 +13,7 @@ import { Button, Icon, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { openDialog, closeDialog, dialogOpen, onDialogClose } from "../../app/state.ts";
 import type { UIElements } from "../../shared/dom.ts";
-import { RunningRow } from "./running-mark.tsx";
+import { RunningRow, ToolGroupRow } from "./running-mark.tsx";
 import { SubagentRow } from "./subagent-row.tsx";
 import { Tabs } from "@kobalte/core/tabs";
 import { formatDuration, formatTimestamp } from "../../shared/format.ts";
@@ -172,7 +172,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
       <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" data-state="confirming" title="Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again." data-command-id={props.entry.localCommandId}>
         Confirming delivery
       </span></Show>
-    </div><Show when={props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
+    </div><Show when={!props.entry.speakerHeader && props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
   function Notice(props: EntryProps & { input: AutomaticInput; timestamp?: string }) {
     return <CompactNotice kind={props.input.kind} label={props.input.label} title={props.input.preview} body={props.input.body}
@@ -262,9 +262,12 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
             entryKey={item().key}
             sequence={item().sequence}
             showTurnProgress={item().runningRow!.showTurnProgress}
+            turnProgress={item().runningRow!.turnProgress}
             fallbackProgress={item().runningRow!.fallbackProgress}
           /></Show></div>
-        : entry.speakerHeader
+        : entry.toolGroup
+          ? <ToolGroupRow summary={item().toolGroup!} entryKey={item().key} sequence={item().sequence} />
+          : entry.speakerHeader
           ? <article class="speaker-row" data-entry-key={item().key} data-sequence={item().sequence} data-agent-id={item().speaker?.agentId}><Speaker entry={item()} /></article>
           : entry.agentTask
             ? <SubagentRow active={active} entry={item()} onOpen={event => {

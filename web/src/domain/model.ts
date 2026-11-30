@@ -1,13 +1,14 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
 import { listedSessions } from "../../../src/sessions/session-visibility.ts";
 import { resolveModelProvider, resolveModelDisplayName, type ModelProvider } from "./model-identity.ts";
+import { collapseHiddenTools, currentTurnToolProgress, subagentTurnProgress, toolGroupSummaryFromEvent } from "./tool-groups.ts";
 import type {
   Session, Machine, MachineGroup, SessionFilters, SessionIndicatorInput,
   BridgeEvent, TimelineEntry, TimelineItem, ToolView, ConversationItem, Speaker, AgentRecord,
 } from "./types.ts";
 export type * from "./types.ts";
 export type SessionRecord = Session;
-export { messageText, isUserMessage, resolveModelProvider, resolveModelDisplayName };
+export { messageText, isUserMessage, resolveModelProvider, resolveModelDisplayName, collapseHiddenTools, currentTurnToolProgress, subagentTurnProgress, toolGroupSummaryFromEvent };
 export type { ModelProvider };
 export { compareNames, groupSessionProjects, reorderProjectIds, moveProjectId, reorderSessionIds, moveSessionId } from "./project-groups.ts";
 
@@ -198,17 +199,17 @@ export function mergeToolView(tool: ToolView, details?: ToolView): ToolView {
 }
 
 export function conversationGap(item: ConversationItem, previous?: ConversationItem) {
-  if (item.runningRow) return previous?.tool || previous?.agentTask ? 6 : previous ? 4 : 0;
-  if (item.agentTask) return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
-  if (item.tool) return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
+  if (item.runningRow || item.toolGroup) return previous?.tool || previous?.toolGroup || previous?.agentTask ? 6 : previous ? 4 : 0;
+  if (item.agentTask) return previous?.tool || previous?.toolGroup || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
+  if (item.tool) return previous?.tool || previous?.toolGroup || previous?.agentTask || previous?.speakerHeader ? 6 : 0;
   return 0;
 }
 
 export function conversationAfter(item: ConversationItem, next?: ConversationItem) {
   if (next?.isUserMessage && !item.isUserMessage) return 12;
   if (item.runningRow) return 0;
-  if (!(item.tool || item.agentTask)) return 0;
-  if (next?.tool || next?.agentTask || next?.runningRow) return 0;
+  if (!(item.tool || item.toolGroup || item.agentTask)) return 0;
+  if (next?.tool || next?.toolGroup || next?.agentTask || next?.runningRow) return 0;
   const continuation = !next?.speakerHeader && next?.event?.type === "assistant.message" && next.showAssistantHeader === false;
   return continuation || !next ? 8 : 0;
 }
@@ -293,14 +294,18 @@ export function messageSpeaker(item: TimelineItem, session?: Session | null, opt
   };
 }
 
+export function assistantSpeakerHeader(item: TimelineItem, session?: Session | null, options: { preferModelSpeaker?: boolean } = {}): TimelineItem {
+  const speaker = messageSpeaker(item.isUserMessage ? { ...item, isUserMessage: false, speakerModel: session?.model } : item, session, options);
+  return { key: `speaker:${item.key}`, revision: `${item.revision}:${JSON.stringify(speaker)}`,
+    sequence: item.sequence, event: item.event, speaker, speakerHeader: true };
+}
+
 export function presentTimeline(items: readonly TimelineItem[], session?: Session | null, options: { preferModelSpeaker?: boolean } = {}): TimelineItem[] {
   const rows: TimelineItem[] = [];
   let header: TimelineItem | undefined;
   for (const item of items) {
-    if (item.showAssistantHeader && (item.tool || item.agentTask)) {
-      const speaker = messageSpeaker(item, session, options);
-      header = { key: `speaker:${item.key}`, revision: `${item.revision}:${JSON.stringify(speaker)}`,
-        sequence: item.sequence, event: item.event, speaker, speakerHeader: true };
+    if (item.showAssistantHeader && (item.tool || item.toolGroup || item.agentTask)) {
+      header = assistantSpeakerHeader(item, session, options);
       rows.push(header);
     }
     if (item.event.type === "user.message" || (item.event.type === "assistant.message" && item.showAssistantHeader)) {
@@ -472,6 +477,16 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
     if (event.type === "user.message" && !(includeAgentUserMessages ? isSubagentUserMessage(event) : isUserMessage(event))) continue;
     const text = event.type === "assistant.message" || event.type === "user.message" ? messageText(event.data) : undefined;
     if (text !== undefined && !text.trim()) continue;
+    if (event.type === "tool.group_summary") {
+      const toolGroup = toolGroupSummaryFromEvent(event);
+      items.push({
+        ...entry,
+        key: `tool-group:${event.id}`,
+        revision: `${event.id}:${toolGroup.toolCount}:${toolGroup.completedCount}:${toolGroup.durationMs}:${toolGroup.inputTokens ?? 0}:${toolGroup.outputTokens ?? 0}`,
+        toolGroup,
+      });
+      continue;
+    }
     const toolEvent = event.type === "tool.execution_start" || event.type === "tool.execution_complete";
     if (!toolEvent || typeof event.data.toolCallId !== "string") {
       const item: TimelineItem = { ...entry, key: `event:${event.id}`, revision: event.id };
@@ -551,7 +566,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       currentGroups.set(event.data.agentId, group);
       groups.push(group);
     }
-    if (item.tool) group.lastWork = index;
+    if (item.tool || item.toolGroup) group.lastWork = index;
     if (event.type === "session.idle") {
       if (event.data.agentId) group.completed = true;
       else for (const value of currentGroups.values()) if (!value.agentId) value.completed = true;
@@ -590,7 +605,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       result.push(item);
       continue;
     }
-    const work = item.tool || item.agentTask || event.type === "assistant.message";
+    const work = item.tool || item.toolGroup || item.agentTask || event.type === "assistant.message";
     if (work) {
       const source = item.agentTask ? item.launchTool : item;
       const ownerId = source?.event.data.agentId ?? source?.ownerAgent?.id;
@@ -609,7 +624,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
           const candidate = projected[lookahead];
           if (isCollapsedChild(candidate)) continue;
           if (candidate.event.type === "user.message") break;
-          if (!(candidate.tool || candidate.agentTask || candidate.event.type === "assistant.message")) continue;
+          if (!(candidate.tool || candidate.toolGroup || candidate.agentTask || candidate.event.type === "assistant.message")) continue;
           const candidateSource = candidate.agentTask ? candidate.launchTool : candidate;
           if (candidateSource?.event.data.agentId ?? candidateSource?.ownerAgent?.id) continue;
           const nextModel = senderText(candidateSource?.event.data.model);
@@ -620,7 +635,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       const showAssistantHeader = !hasSpeaker || previousSpeaker !== speaker;
       previousSpeaker = speaker;
       hasSpeaker = true;
-      if (item.tool || item.agentTask) {
+      if (item.tool || item.toolGroup || item.agentTask) {
         result.push({ ...item, showAssistantHeader, ...(speakerModel && !explicitModel ? { speakerModel } : {}) });
         continue;
       }
@@ -687,45 +702,12 @@ export function activeTurnStartedAt(entries: readonly TimelineEntry[]): string |
     if (event.type === "session.idle") return earliestWorkTimestamp;
     if (event.type === "assistant.message" || event.type === "tool.execution_start" || event.type === "tool.execution_complete") {
       if (event.timestamp) earliestWorkTimestamp = event.timestamp;
+    } else if (event.type === "tool.group_summary") {
+      const ts = typeof event.data.startedAt === "string" && event.data.startedAt ? event.data.startedAt : event.timestamp;
+      if (ts) earliestWorkTimestamp = ts;
     }
   }
   return earliestWorkTimestamp;
-}
-
-export function currentTurnToolProgress(entries: readonly TimelineEntry[]): import("./types.ts").TurnProgress | undefined {
-  let startIndex = 0;
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const { event } = entries[index];
-    if (publicId(event.data.agentId) || publicId(event.data.parentToolCallId)) continue;
-    if ((event.type === "user.message" && isUserMessage(event)) || event.type === "session.idle") {
-      startIndex = index + 1;
-      break;
-    }
-  }
-  let toolCount = 0;
-  const active = new Map<string, { index: number; name?: string }>();
-  for (let index = startIndex; index < entries.length; index++) {
-    const { event } = entries[index];
-    if (publicId(event.data.agentId) || publicId(event.data.parentToolCallId)) continue;
-    if (event.type === "tool.execution_start") {
-      toolCount++;
-      const callId = publicId(event.data.toolCallId) ?? `tool-${toolCount}`;
-      const name = (typeof event.data.mcpToolName === "string" && event.data.mcpToolName.trim())
-        || (typeof event.data.toolName === "string" && event.data.toolName.trim())
-        || undefined;
-      active.set(callId, { index: toolCount, ...(name ? { name } : {}) });
-    } else if (event.type === "tool.execution_complete") {
-      const callId = publicId(event.data.toolCallId);
-      if (callId) active.delete(callId);
-    }
-  }
-  if (toolCount === 0) return undefined;
-  const latest = active.size ? [...active.values()].at(-1) : undefined;
-  return {
-    toolCount,
-    activeToolCount: active.size,
-    ...(latest ? { currentToolIndex: latest.index, ...(latest.name ? { currentToolName: latest.name } : {}) } : {}),
-  };
 }
 
 export function readablePath(path: string) {

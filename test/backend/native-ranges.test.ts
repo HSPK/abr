@@ -58,6 +58,12 @@ test("large journal bootstrap reads a bounded tail, hydrates by position and rea
   assert.ok(reads.mock.callCount() < 64, "A bounded tail must use chunked I/O rather than one filesystem read per record");
   assert.ok(f.reader.stats().bytesRead < 1536 * 1024, "An 80-event bootstrap must not reread several megabytes of already bounded native records");
   assert.equal(f.reader.stats().projectionScans, 0);
+  const coldBytes = f.reader.stats().bytesRead;
+  const reopened = await f.reader.read(f.session, { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 80 } });
+  assert.deepEqual(reopened, initial);
+  assert.equal(f.reader.stats().bytesRead, coldBytes, "An unchanged ranged bootstrap needs no journal payload reads");
+  (reopened.data as SyncPage).events.events.length = 0;
+  assert.equal(page.events.events.length, 80);
   const uncached = f.all[1]!;
   const beforeHint = f.reader.stats().bytesRead;
   const hinted = await f.reader.read(f.session, { operation: "event", historyEpoch: initial.historyEpoch,
@@ -264,6 +270,11 @@ test("message navigation advances in resumable pieces and then reads indexed use
   assert.equal(search.complete, true);
   assert.equal(search.matched, 1);
   assert.equal(search.entries[0]?.ordinal, 5);
+  const acrossBatches = (await f.reader.read(f.session, { operation: "user-window", historyEpoch: reply.historyEpoch,
+    options: { offset: 3, limit: 3, q: "Recent" } })).data as UserWindow;
+  assert.equal(acrossBatches.matched, 8);
+  assert.equal(acrossBatches.hasMore, true);
+  assert.deepEqual(acrossBatches.entries.map(entry => entry.ordinal), [5, 6, 7]);
 });
 
 test("a previously read record rewritten away from endpoint guards is detected when revisited", async context => {

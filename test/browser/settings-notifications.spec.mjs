@@ -198,7 +198,8 @@ test("hide tool calls toggle skips loading tool events and running marker shows 
   const runningRow = page.locator("#events .running-row");
   await expect(runningRow).toBeVisible();
   await expect(runningRow.locator(".running-tool")).toHaveText("#5 bash");
-  await expect(runningRow.locator(".running-tokens")).toHaveText("\u219112.4k \u21931.8k");
+  await expect(runningRow.locator(".running-tool + .running-sep + .running-tokens")).toHaveText("\u219112.4k \u21931.8k");
+  await expect(runningRow.locator(".running-tokens + .running-sep + .running-elapsed:last-child")).toBeVisible();
   await page.screenshot({ path: info.outputPath("running-row-with-tools-desktop.png"), animations: "disabled" });
 
   // Open Settings -> Appearance and enable Hide tool calls.
@@ -212,10 +213,14 @@ test("hide tool calls toggle skips loading tool events and running marker shows 
   await page.keyboard.press("Escape");
   await expect(page.locator("#settings-page")).toBeHidden();
 
-  // Timeline reloads with excludeTools=true and renders zero tool capsules (no placeholders).
+  // Timeline reloads with excludeTools=true, renders zero tool capsules, and pins settled tool groups in place.
   await expect.poll(() => historyRequests.some((url) => url.includes("excludeTools=true"))).toBe(true);
   await expect(page.locator("#events .tool-call")).toHaveCount(0);
   await expect(page.locator("#events article").first()).toBeVisible();
+  const pinnedGroup = page.locator("#events .tool-group-row").first();
+  await expect(pinnedGroup).toBeVisible();
+  await expect(pinnedGroup.locator(".running-elapsed:last-child")).toHaveText(/^(?:\d+h \d+m )?(?:\d+m )?\d+s$/);
+  await expect(pinnedGroup.locator(".running-tool")).toHaveText(/\d+ tools?$/);
   await expect(runningRow.locator(".running-tool")).toHaveText("#5 bash");
   await expect(runningRow.locator(".running-tokens")).toHaveText("\u219112.4k \u21931.8k");
 
@@ -246,6 +251,7 @@ test("hide tool calls toggle skips loading tool events and running marker shows 
   await page.reload();
   await expect(page.locator("#events article").first()).toBeVisible();
   await expect(page.locator("#events .tool-call")).toHaveCount(0);
+  await expect(page.locator("#events .tool-group-row").first()).toBeVisible();
   expect(historyRequests.length).toBeGreaterThan(0);
   expect(historyRequests.every((url) => url.includes("excludeTools=true"))).toBe(true);
   await expect(runningRow.locator(".running-tool")).toHaveText("5 tools");

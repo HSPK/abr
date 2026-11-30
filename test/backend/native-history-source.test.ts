@@ -117,6 +117,41 @@ test("initial tail sync shares one projection and reuses bounded defensive pages
     error instanceof HistorySourceError && error.code === "history_unavailable" && !error.message.includes("never disclose"));
 });
 
+test("caught-up sync resumes both frontiers and mapper context, but never trusts a changed prefix", async context => {
+  const f = await fixture(context);
+  const prefix = [
+    event("assistant.turn_start", { model: "recorded", turnId: "turn" }),
+    event("user.message", { content: "a".repeat(8192) }),
+    event("tool.execution_start", { toolCallId: "in-flight", toolName: "view" }),
+    event("assistant.message", { content: "b".repeat(8192) }, "child"),
+  ];
+  await f.write(prefix);
+  const first = await f.reader.read(f.session, { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 1, excludeSubagents: true } });
+  const cursor = (first.data as SyncPage).highWatermark;
+  const query = { operation: "sync" as const, historyEpoch: first.historyEpoch,
+    options: { after: cursor, usersAfter: cursor, limit: 1, excludeSubagents: true } };
+  const additions = [event("tool.execution_complete", { success: true, toolCallId: "in-flight" }),
+    event("user.message", { content: "next" }), event("assistant.message", { content: "later" })];
+  await appendFile(f.path, additions.map(item => JSON.stringify(item) + "\n").join(""));
+  const reference = new NativeHistoryReader({ copilotHome: f.home });
+  context.after(() => reference.close());
+  const delta = await f.reader.read(f.session, query);
+  assert.deepEqual(delta, await reference.read(f.session, query));
+  const data = delta.data as SyncPage;
+  assert.equal(data.events.events[0]?.event.data.toolName, "view");
+  assert.equal(data.events.events[0]?.event.data.model, "recorded");
+  assert.equal(data.events.hasMore, true);
+  assert.equal(data.users.hasMore, false);
+  const lagging = { ...query, options: { ...query.options, after: data.events.cursor, usersAfter: 0 } };
+  assert.deepEqual(await f.reader.read(f.session, lagging), await reference.read(f.session, lagging));
+
+  // Preserve the first/last guards and grow the journal: size and guard checks alone look like an append.
+  prefix[2]!.data.toolName = "bash";
+  await f.write([...prefix, ...additions, event("user.message", { content: "more" })]);
+  await assert.rejects(f.reader.read(f.session, { ...query, options: { ...query.options,
+    after: data.highWatermark, usersAfter: data.highWatermark } }), sourceError(409, "history_changed"));
+});
+
 test("bootstrap page memory is bounded and invalid cursor combinations are rejected", async context => {
   const f = await fixture(context);
   for (let index = 0; index < 10; index++) {
@@ -133,6 +168,16 @@ test("bootstrap page memory is bounded and invalid cursor combinations are rejec
   }
   f.reader.close();
   assert.equal(f.reader.stats().cachedBootstrapPages, 0);
+});
+
+test("filtered reads still reject malformed native identities even when no compact row is requested", async context => {
+  const f = await fixture(context);
+  const tool = event("tool.execution_complete", { toolCallId: "x".repeat(257), success: true }, "child");
+  await f.write([tool]);
+  await assert.rejects(f.reader.read(f.session, { operation: "history", options: { excludeSubagents: true } }), sourceError(502));
+  tool.data.toolCallId = "valid";
+  await writeFile(f.path, JSON.stringify({ ...tool, id: "invalid" }) + "\n");
+  await assert.rejects(f.reader.read(f.session, { operation: "user-messages", options: {} }), sourceError(502));
 });
 
 test("native pages retain original IDs, byte cursors, scope, snapshots and search semantics", async (context) => {
@@ -892,6 +937,9 @@ test("subagent filtering works across large ranged journals and preserves highWa
   })).data as SyncPage;
   assert.ok(rootTail.events.scanBefore !== undefined, "large journal uses ranged reads");
   assert.ok(rootTail.events.events.every(item => item.event.data.agentId !== "late-agent"));
+  const hydrated = (await f.reader.read(f.session, { operation: "event", eventId: records.at(-1)!.id })).data as StoredEvent;
+  assert.equal(hydrated.event.data.content, "Trailing subagent output");
+  assert.equal(hydrated.event.data.agentId, "late-agent");
 
   let page = (await f.reader.read(f.session, {
     operation: "history",
@@ -908,16 +956,25 @@ test("subagent filtering works across large ranged journals and preserves highWa
   assert.deepEqual(found, [earlyChild.id]);
 });
 
-test("native history excludeTools omits tool execution events while preserving messages, subagents, errors, and highWatermark", async (context) => {
+test("native history excludeTools folds contiguous tool events into tool.group_summary with usage and preserves messages, subagents, errors, and highWatermark", async (context) => {
   const f = await fixture(context);
+  const t0 = Date.parse("2026-04-20T10:00:00.000Z");
+  const at = (offsetMs: number) => new Date(t0 + offsetMs).toISOString();
   const records = [
-    event("user.message", { content: "Check files" }),
-    event("tool.execution_start", { toolCallId: "tc-1", toolName: "bash" }),
-    event("tool.execution_complete", { toolCallId: "tc-1", toolName: "bash", success: true, result: { content: "ok" } }),
-    event("subagent.started", { agentId: "agent-1", toolCallId: "tc-sub", agentDisplayName: "Reviewer" }),
-    event("assistant.message", { content: "All checked." }),
-    event("session.error", { message: "Transient warning" }),
-    event("tool.execution_start", { toolCallId: "tc-2", toolName: "view" }),
+    { ...event("user.message", { content: "Check files" }), timestamp: at(0) },
+    { ...event("session.usage_record", { usage: { inputTokens: 1200, outputTokens: 180, cacheReadTokens: 800 } }), timestamp: at(100) },
+    { ...event("tool.execution_start", { toolCallId: "tc-1", toolName: "bash" }), timestamp: at(1000) },
+    { ...event("tool.execution_complete", { toolCallId: "tc-1", toolName: "bash", success: true, result: { content: "ok" } }), timestamp: at(4000) },
+    { ...event("tool.execution_start", { toolCallId: "tc-2", toolName: "view" }), timestamp: at(4500) },
+    { ...event("tool.execution_complete", { toolCallId: "tc-2", toolName: "view", success: true, result: { content: "ok" } }), timestamp: at(6000) },
+    { ...event("subagent.started", { agentId: "agent-1", toolCallId: "tc-sub", agentDisplayName: "Reviewer" }), timestamp: at(6100) },
+    { ...event("session.usage_record", { usage: { inputTokens: 600, outputTokens: 90 } }), agentId: "agent-1", timestamp: at(6200) },
+    { ...event("tool.execution_start", { toolCallId: "tc-sub-1", toolName: "grep" }), agentId: "agent-1", timestamp: at(6300) },
+    { ...event("tool.execution_complete", { toolCallId: "tc-sub-1", toolName: "grep", success: true }), agentId: "agent-1", timestamp: at(8300) },
+    { ...event("assistant.message", { content: "All checked." }), timestamp: at(9000) },
+    { ...event("session.error", { message: "Transient warning" }), timestamp: at(9500) },
+    { ...event("session.usage_record", { usage: { inputTokens: 500, outputTokens: 70 } }), timestamp: at(9800) },
+    { ...event("tool.execution_start", { toolCallId: "tc-3", toolName: "edit" }), timestamp: at(10000) },
   ];
   await f.write(records);
 
@@ -930,10 +987,29 @@ test("native history excludeTools omits tool execution events while preserving m
     operation: "history",
     options: { tail: true, visible: true, compact: true, excludeSubagents: true, excludeTools: true },
   })).data as HistoryPage;
+  assert.equal(filtered.events.some(item => item.event.type === "tool.execution_start" || item.event.type === "tool.execution_complete"), false);
   assert.deepEqual(
-    filtered.events.map(item => item.event.id),
-    [records[0]!.id, records[3]!.id, records[4]!.id, records[5]!.id],
+    filtered.events.map(item => item.event.type),
+    ["user.message", "tool.group_summary", "subagent.started", "assistant.message", "session.error", "tool.group_summary"],
   );
+  const firstGroup = filtered.events[1]!.event.data;
+  assert.equal(firstGroup.toolCount, 2);
+  assert.equal(firstGroup.completedCount, 2);
+  assert.equal(firstGroup.durationMs, 5000);
+  assert.equal(firstGroup.lastToolName, "view");
+  assert.equal(firstGroup.inputTokens, 1200);
+  assert.equal(firstGroup.outputTokens, 180);
+  assert.equal(firstGroup.turnInputTokens, 1200);
+  assert.equal(firstGroup.turnOutputTokens, 180);
+
+  const trailingGroup = filtered.events[5]!.event.data;
+  assert.equal(trailingGroup.toolCount, 1);
+  assert.equal(trailingGroup.completedCount, 0);
+  assert.equal(trailingGroup.lastToolName, "edit");
+  assert.equal(trailingGroup.inputTokens, 500);
+  assert.equal(trailingGroup.outputTokens, 70);
+  assert.equal(trailingGroup.turnInputTokens, 1700);
+  assert.equal(trailingGroup.turnOutputTokens, 250);
   assert.equal(filtered.highWatermark, unfiltered.highWatermark);
 
   const synced = (await f.reader.read(f.session, {
@@ -942,4 +1018,18 @@ test("native history excludeTools omits tool execution events while preserving m
   })).data as SyncPage;
   assert.deepEqual(synced.events.events.map(item => item.event.id), filtered.events.map(item => item.event.id));
   assert.equal(synced.highWatermark, unfiltered.highWatermark);
+
+  // Subagent-scoped queries also fold tools and carry subagent usage tokens.
+  const subFiltered = (await f.reader.read(f.session, {
+    operation: "history",
+    options: { tail: true, visible: true, compact: true, agentId: "agent-1", excludeTools: true },
+  })).data as HistoryPage;
+  assert.deepEqual(subFiltered.events.map(item => item.event.type), ["tool.group_summary"]);
+  assert.equal(subFiltered.events[0]!.event.data.toolCount, 1);
+  assert.equal(subFiltered.events[0]!.event.data.completedCount, 1);
+  assert.equal(subFiltered.events[0]!.event.data.durationMs, 2000);
+  assert.equal(subFiltered.events[0]!.event.data.inputTokens, 600);
+  assert.equal(subFiltered.events[0]!.event.data.outputTokens, 90);
+  assert.equal(subFiltered.events[0]!.event.data.turnInputTokens, 600);
+  assert.equal(subFiltered.events[0]!.event.data.turnOutputTokens, 90);
 });

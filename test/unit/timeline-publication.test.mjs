@@ -67,6 +67,29 @@ test("a confirmed native message behind another message's hydration gate keeps i
   assert.equal(t.outbox.entries.size, 0);
 });
 
+test("only a confirmed live prompt opens an assistant header, without inventing a reply", () => {
+  const { t, add, native } = timeline();
+  Object.assign(t.session, { connected: true, model: "gpt-live", modelName: "Live model" });
+  t.render.isRunning = () => true;
+  add("prompt", "native");
+  t.paint(true);
+  assert.deepEqual(t.list.items.map(item => item.key), ["outgoing:prompt"]);
+  const prompt = native(11, "native", "prompt");
+  prompt.event.timestamp = new Date().toISOString();
+  t.window.merge([prompt]);
+  t.paint(true);
+  const [user, header, progress] = t.list.items;
+  assert.equal(t.list.replacements.get("outgoing:prompt"), user);
+  assert.equal(header.speaker.name, "Live model");
+  assert.equal(header.speaker.provider, "openai");
+  assert.ok(header.speakerHeader && progress.runningRow);
+  assert.ok(t.list.items.every(item => item.event.type !== "assistant.message"));
+  t.render.isRunning = () => false;
+  t.window.merge([{ sequence: 12, event: { ...prompt.event, id: "idle", type: "session.idle", data: {} } }]);
+  t.paint(true);
+  assert.deepEqual(t.list.items.map(item => item.key), [user.key]);
+});
+
 test("releasing a receipt publication wakes recovery after its native handoff is visible", () => {
   const { t, add, native } = timeline();
   add("submitted", "native");

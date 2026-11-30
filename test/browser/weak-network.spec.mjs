@@ -75,7 +75,7 @@ test("offline/online transitions show non-shifting network chip and recover clea
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
 });
 
-test("degraded connection status hover title shows single-word reason", async ({ page, request }) => {
+test("degraded connection status hover title shows single-word reason and ignores 3g with healthy latency", async ({ page, request }) => {
   await control(request, "reset");
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "connection", {
@@ -87,8 +87,19 @@ test("degraded connection status hover title shows single-word reason", async ({
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   const status = page.locator("#connection-status");
+  await expect(status).toHaveClass(/connected/);
+  await expect(status).not.toHaveClass(/degraded/);
+  await expect(status).toBeHidden();
+
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { effectiveType: "2g", rtt: 120, saveData: false },
+    });
+  });
+  await page.reload();
   await expect(status).toBeVisible();
   await expect(status).toHaveClass(/degraded/);
-  await expect(status).toHaveAttribute("title", "3g");
-  await expect(status).toHaveAttribute("aria-label", "3g");
+  await expect(status).toHaveAttribute("title", "2g");
+  await expect(status).toHaveAttribute("aria-label", "2g");
 });

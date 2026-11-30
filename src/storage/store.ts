@@ -8,6 +8,7 @@ import {
   type BridgeEvent, type Command, type CommandMetadata, type CommandResult, type Machine, type Session, type SessionAnnotations, type ToolDetails,
 } from "../protocol.js";
 import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "../history/event-public.js";
+import { foldExcludedToolEvents } from "../history/tool-groups.js";
 import { responseIdentity } from "../../extensions/copilot/input.mjs";
 import { messageControlIdentity } from "../../extensions/copilot/message-controls.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
@@ -604,7 +605,8 @@ export class BridgeStore {
     const reversed = options.tail === true || options.before !== undefined;
     const baseScope = this.projectionScope(sessionId, options);
     const upper = this.capturedHighWatermark(baseScope, options.snapshot);
-    const filter = this.subagentSqlScope(options);
+    const foldTools = Boolean(options.excludeTools) && (!options.view || options.view === "all");
+    const filter = this.subagentSqlScope(foldTools ? { ...options, excludeTools: false } : options);
     const sql = filter ? `${baseScope.sql} AND ${filter.sql}` : baseScope.sql;
     const scopeValues = filter ? [...baseScope.values, ...filter.values] : baseScope.values;
     const boundary = options.before !== undefined ? " AND p.sequence<?" : options.tail ? "" : " AND p.sequence>?";
@@ -614,6 +616,31 @@ export class BridgeStore {
     // Older compact rows omitted lifecycle reasons. Repair only selected rows in memory, without a journal migration.
     const bodyColumn = options.compact
       ? `CASE WHEN p.type IN (${LIFECYCLE_REPROJECT_SQL}) THEN e.body ELSE p.compact_body END` : "e.body";
+    if (foldTools) {
+      const scanLimit = Math.max(limit * 16, 2000);
+      const rows = this.db.prepare(`SELECT p.sequence,${bodyColumn} AS body FROM event_projection p JOIN events e ON e.sequence=p.sequence WHERE ${sql} AND p.sequence<=?${boundary} ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
+        .all(...values, scanLimit + 1);
+      const rawTruncated = rows.length > scanLimit;
+      const slicedRaw = rows.slice(0, scanLimit);
+      if (reversed) slicedRaw.reverse();
+      const rawEvents = slicedRaw.map((row) => {
+        const event = eventSchema.parse(JSON.parse(String(row.body)));
+        return { sequence: Number(row.sequence), event: options.compact
+          ? LIFECYCLE_REPROJECT_TYPES.has(event.type) ? compactPublicEvent(publicEvent(event)) : event : publicEvent(event) };
+      });
+      const folded = foldExcludedToolEvents(rawEvents);
+      const selected = reversed ? folded.slice(-limit) : folded.slice(0, limit);
+      const events = selected.map((item) => item.stored);
+      const oldestCursor = events[0]?.sequence ?? null;
+      const hasEarlierFrom = filter ? "event_projection p JOIN events e ON e.sequence=p.sequence" : "event_projection p";
+      const hasEarlier = reversed ? (folded.length > limit || rawTruncated) : oldestCursor !== null &&
+        Boolean(this.db.prepare(`SELECT 1 FROM ${hasEarlierFrom} WHERE ${sql} AND p.sequence<=? AND p.sequence<? LIMIT 1`).get(...scopeValues, upper, oldestCursor));
+      return {
+        events, cursor: selected.at(-1)?.endSequence ?? options.after ?? 0,
+        oldestCursor, hasEarlier, hasMore: !reversed && (folded.length > limit || rawTruncated),
+        highWatermark: upper,
+      };
+    }
     const rows = this.db.prepare(`SELECT p.sequence,${bodyColumn} AS body FROM event_projection p JOIN events e ON e.sequence=p.sequence WHERE ${sql} AND p.sequence<=?${boundary} ORDER BY p.sequence ${reversed ? "DESC" : "ASC"} LIMIT ?`)
       .all(...values, limit + 1);
     const selected = rows.slice(0, limit);

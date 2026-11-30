@@ -63,6 +63,22 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   await expect(row).toHaveCSS("font-size", "13px");
   await expect(row.locator(".subagent-progress")).toHaveCSS("font-size", "12px");
   await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", sessionTimerStyle.fontSize);
+  // Subagent icon horizontal center aligns with runner marker across all runner styles.
+  const iconCenter = (locator) => locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left + r.width / 2;
+  });
+  const subagentIconCenter = await iconCenter(row.locator(".subagent-icon"));
+  const runningMarkCenter = await iconCenter(page.locator("#events .running-row .running-mark").first());
+  expect(Math.abs(subagentIconCenter - runningMarkCenter)).toBeLessThanOrEqual(0.5);
+  for (const style of ["beacon", "arc", "shimmer", "dots"]) {
+    await page.evaluate((next) => {
+      document.querySelector("#events .running-row")?.setAttribute("data-running-style", next);
+      document.querySelector("#events .running-row .running-mark")?.setAttribute("data-running-style", next);
+    }, style);
+    const center = await iconCenter(page.locator("#events .running-row .running-mark").first());
+    expect(Math.abs(subagentIconCenter - center), `alignment for style ${style}`).toBeLessThanOrEqual(0.5);
+  }
   // Child events and subagent prompts stay collapsed out of the main conversation stream.
   await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
   await expect(page.locator('.speaker-row[data-agent-id="review-worker"]')).toHaveCount(0);
@@ -95,11 +111,64 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   await expect(subagentStream.locator(".speaker-row .event-label")).toHaveText(["fixture-worker"]);
   await expect(subagentStream.locator(".tool-call .tool-name")).toHaveText(["view"]);
   await expect(subagentStream.locator(".event.assistant .markdown")).toContainText("Checking query behavior.");
-  await expect(subagentStream.locator(".running-row")).toHaveCount(1);
+  const subagentRunning = subagentStream.locator(".running-row");
+  await expect(subagentRunning).toHaveCount(1);
+  await expect(subagentRunning.locator(".running-elapsed")).toHaveText(ELAPSED_RE);
+  await expect(subagentRunning.locator(".running-tool")).toHaveText("1 tool");
+  // Root session turn progress does not leak into the subagent runner marker.
+  await control(request, "session", {
+    id: PAYMENTS,
+    patch: {
+      activity: "running",
+      usage: {
+        turn: {
+          startedAt: new Date(Date.now() - 40_000).toISOString(),
+          toolCount: 9,
+          activeToolCount: 1,
+          currentToolIndex: 9,
+          currentToolName: "root_only_tool",
+          inputTokens: 99000,
+          outputTokens: 8800,
+          reportedAt: new Date().toISOString(),
+        },
+      },
+    },
+  });
+  await expect(subagentRunning.locator(".running-tool")).toHaveText("1 tool");
+  await expect(subagentRunning.locator(".running-tokens")).toHaveCount(0);
+  // Subagent's own active tool + token counts render in the exact same runner-marker format.
+  await control(request, "events", { type: "tool.execution_start", data: {
+    agentId: "review-worker", toolCallId: "child-bash-live", toolName: "bash",
+    usageInputTokens: 3200, usageOutputTokens: 420, turnInputTokens: 3200, turnOutputTokens: 420,
+  } });
+  await expect(subagentRunning.locator(".running-tool")).toHaveText("#2 bash");
+  await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
+  await control(request, "events", { type: "tool.execution_complete", data: {
+    agentId: "review-worker", toolCallId: "child-bash-live", toolName: "bash", success: true,
+  } });
+  await expect(subagentRunning.locator(".running-tool")).toHaveText("2 tools");
+  await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
   expect(subagentHistoryRequests.length).toBeGreaterThanOrEqual(1);
   expect(subagentHistoryRequests[0]).toContain("agentId=review-worker");
   expect(detailRequests).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("subagent-panel-desktop.png"), animations: "disabled" });
+
+  // Enabling Hide tool calls hides tool capsules inside both main timeline and subagent conversation, pinning settled tool groups.
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#hide-tool-calls-toggle").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#events .tool-call")).toHaveCount(0);
+  await expect(page.locator("#events .tool-group-row").first()).toBeVisible();
+  const groupMarkCenter = await iconCenter(page.locator("#events .tool-group-row .tool-group-mark").first());
+  expect(Math.abs(subagentIconCenter - groupMarkCenter)).toBeLessThanOrEqual(0.5);
+  await expect(subagentStream.locator(".tool-call")).toHaveCount(0);
+  await expect(subagentStream.locator(".tool-group-row").first()).toBeVisible();
+  await expect(subagentRunning.locator(".running-tool")).toHaveText("2 tools");
+  await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#hide-tool-calls-toggle").click();
+  await page.keyboard.press("Escape");
+  await expect(subagentStream.locator(".tool-call .tool-name").first()).toHaveText("view");
 
   // Details button in the header opens a popup with status, description, metadata, and "View launch call".
   await panel.getByRole("button", { name: "Subagent details", exact: true }).click();

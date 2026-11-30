@@ -1,22 +1,23 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, hash, randomUUID } from "node:crypto";
 import { constants, watchFile, unwatchFile, type Stats } from "node:fs";
 import { lstat, open, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { detailSnapshot, textSnapshot } from "../../extensions/copilot/tool-details.mjs";
-import { isUserMessage, messageContent } from "../../extensions/copilot/message-content.mjs";
+import { messageContent } from "../../extensions/copilot/message-content.mjs";
 import { sessionKey, type Session, type ToolDetails } from "../protocol.js";
 import { HistorySourceError, HISTORY_REPLY_BUDGET, type HistoryQuery, type HistoryReply, type HistoryToolResult } from "./history-source.js";
-import { matchesSubagentFilter, projectEvent, preview } from "./event-public.js";
+import { isToolExecutionEvent, matchesScopeFilter, matchesSubagentFilter, NativePageEvent, preview } from "./event-public.js";
+import { ToolGroupFolder } from "./tool-groups.js";
 import { NativeEventMapper } from "./native-events.js";
-import { NativeRecordDecoder, NativeJsonLimitError, NATIVE_JSON_BUFFER_BYTES, type ParsedNativeRecord } from "./native-json.js";
+import { NativeRecordDecoder, NativeJsonLimitError, NATIVE_JSON_BUFFER_BYTES, parseBufferedRecord, type ParsedNativeRecord } from "./native-json.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncPage, UserMessagesPage, UserMessageEntry } from "../storage/store.js";
 import { UserNavigationCollector, type UserOverview, type UserWindow } from "./user-navigation.js";
 import { NativeNavigationReader } from "./native-navigation.js";
 import { NativeImageReader } from "./native-images.js";
 import type { NativeBinaryRead } from "./native-json.js";
-import { RANGE_BYTES, NativeRangeChanged as JournalChanged, afterRecord, backwardRange, committedEnd, forwardRange, guards, verifyGuards, type ByteGuard, type RecordRange } from "./native-ranges.js";
+import { RANGE_BYTES, NativeRangeChanged as JournalChanged, afterRecord, backwardRange, committedEnd, forwardRange, guards, hashPrefix, verifyGuards, type ByteGuard, type RecordRange } from "./native-ranges.js";
 
 const uuid = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 const toolEventTypes = new Set(["tool.execution_start", "tool.execution_complete"]);
@@ -27,6 +28,7 @@ const yieldEveryBytes = 512 * 1024;
 const maxEpochGuards = 256;
 const maxToolPositions = 64;
 const maxBootstrapPages = 8;
+const maxCheckpointBytes = 512 * 1024;
 
 type ToolEventType = "tool.execution_start" | "tool.execution_complete";
 type RangeQuery = Extract<HistoryQuery, { operation: "history" | "user-messages" | "search" | "sync" }>;
@@ -129,8 +131,13 @@ interface EmptySync {
   query: string;
   data: SyncPage;
 }
-interface BootstrapPage extends EmptySync { nativeSessionId: string }
-interface NavigationPage extends Omit<BootstrapPage, "data"> { data: UserOverview | UserWindow }
+interface Frontier { watermark: number; matched: boolean }
+interface SyncCheckpoint {
+  source: JournalIndex; mapper: NativeEventMapper; events: Frontier; users: Frontier;
+  excludeSubagents: boolean; excludeTools: boolean;
+}
+interface BootstrapPage { source: JournalIndex; query: string; data: SyncPage; nativeSessionId: string; checkpoint?: SyncCheckpoint }
+interface NavigationPage extends Omit<EmptySync, "data"> { nativeSessionId: string; data: UserOverview | UserWindow }
 
 interface ToolPositions {
   historyEpoch: string;
@@ -592,13 +599,32 @@ export class NativeHistoryReader {
           this.rememberEvent(session, index, range, digest, event);
           return { sequence: query.sequence, event };
         }
+        const bootstrapQuery = query.operation === "sync" && query.options.tail ? JSON.stringify(query.options) : undefined;
+        const bootstrap = query.operation === "sync" ? this.bootstrapPages.get(session.id) : undefined;
+        if (bootstrap && bootstrap.query === bootstrapQuery && bootstrap.source === index && journal.signature === index.signature) {
+          this.bootstrapPages.delete(session.id);
+          this.bootstrapPages.set(session.id, bootstrap);
+          this.bootstrapCacheHits++;
+          return structuredClone(bootstrap.data);
+        }
+        const saveBootstrap = (result: SyncPage, checkpoint?: SyncCheckpoint) => {
+          if (bootstrapQuery !== undefined && this.indexes.get(session.nativeSessionId) === index && index.signature === journal.signature) {
+            this.bootstrapPages.delete(session.id);
+            this.bootstrapPages.set(session.id, {
+              nativeSessionId: session.nativeSessionId, source: index, query: bootstrapQuery, data: structuredClone(result),
+              ...(checkpoint ? { checkpoint } : {}),
+            });
+            while (this.bootstrapPages.size > maxBootstrapPages) this.bootstrapPages.delete(this.bootstrapPages.keys().next().value!);
+          }
+          return result;
+        };
         if (index.indexedBytes > RANGE_BYTES * 4) {
           const context = { session, epoch: index.historyEpoch, end: index.indexedBytes, file: journal.file };
           if (query.operation === "user-overview") return this.navigationReader.overview(context);
           if (query.operation === "user-window") return this.navigationReader.window(context, query.options);
           if (query.operation === "history") return this.readHistoryRange(session, query, index, journal);
-          if (query.operation === "user-messages" || query.operation === "search" ||
-              query.operation === "sync" && !query.options.q?.trim()) return this.readRange(session, query, index, journal);
+          if (query.operation === "sync" && !query.options.q?.trim()) return saveBootstrap(await this.readRange(session, query, index, journal));
+          if (query.operation === "user-messages" || query.operation === "search") return this.readRange(session, query, index, journal);
           if (query.operation === "event") {
             const cached = this.eventPositions.get(JSON.stringify([session.id, query.eventId]));
             if (cached?.historyEpoch === index.historyEpoch) {
@@ -623,15 +649,6 @@ export class NativeHistoryReader {
           return structuredClone(navigationCache.data);
         }
         const emptyQuery = query.operation === "sync" ? JSON.stringify(query) : undefined;
-        const bootstrapQuery = query.operation === "sync" && query.options.tail ? JSON.stringify(query.options) : undefined;
-        const bootstrap = bootstrapQuery === undefined ? undefined : this.bootstrapPages.get(session.id);
-        if (bootstrap && bootstrap.query === bootstrapQuery && journal.signature === index.signature &&
-            bootstrap.historyEpoch === index.historyEpoch && bootstrap.indexedBytes === index.indexedBytes && bootstrap.digest === index.digest) {
-          this.bootstrapPages.delete(session.id);
-          this.bootstrapPages.set(session.id, bootstrap);
-          this.bootstrapCacheHits++;
-          return structuredClone(bootstrap.data);
-        }
         const cached = emptyQuery === undefined ? undefined : this.emptySyncs.get(session.nativeSessionId);
         // A file changed between ensureIndex and this open still needs a full prefix comparison.
         if (cached && cached.query === emptyQuery && journal.signature === index.signature &&
@@ -639,7 +656,14 @@ export class NativeHistoryReader {
           this.emptySyncHits++;
           return structuredClone(cached.data);
         }
-        const mapper = new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
+        const saved = bootstrap?.checkpoint;
+        const resume = saved && query.operation === "sync" && !query.options.tail && !query.options.q?.trim() &&
+          saved.source.historyEpoch === index.historyEpoch && saved.source.indexedBytes <= index.indexedBytes &&
+          index.signature === journal.signature && saved.excludeSubagents === Boolean(query.options.excludeSubagents) &&
+          saved.excludeTools === Boolean(query.options.excludeTools) &&
+          (query.options.after ?? 0) >= saved.events.watermark && (query.options.usersAfter ?? 0) >= saved.users.watermark
+          ? saved : undefined;
+        const mapper = resume ? resume.mapper.fork() : new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
         const budget = query.operation === "sync" ? Math.floor((HISTORY_REPLY_BUDGET - 4096) / 3) : HISTORY_REPLY_BUDGET - 4096;
         const collectors: PageCollector[] = [];
         const navigation = query.operation === "user-overview" || query.operation === "user-window"
@@ -658,34 +682,33 @@ export class NativeHistoryReader {
           if (query.options.q?.trim()) collectors.push(searchCollector({ q: query.options.q, after: query.options.searchAfter ?? 0, limit }, budget));
         }
         let selected: StoredEvent | undefined;
-        let highWatermark = 0;
-        this.projectionScans++;
-        const scanned = await this.scan(journal.file, index.indexedBytes, (record, offset) => {
-          const event = mapper.map(record.event, record.message);
-          if (!event) return;
-          const projection = projectEvent(event);
-          if (record.message?.hasText && event.data.contentTruncated === true && !projection.visible) {
-            projection.visible = true;
-            projection.publicText = "[Truncated message]";
-            projection.searchText = "";
-            projection.isUserIndex = isUserMessage(event);
-          }
-          if ((event.type === "user.message" || event.type === "assistant.message") &&
-              event.data.contentTruncated === true && typeof event.data.fullContentLength === "number") {
-            projection.compactEvent.data.contentTruncated = true;
-            projection.compactEvent.data.fullContentLength = event.data.fullContentLength;
-          }
-          const stored = { sequence: offset + 1, event: projection.event };
-          if (navigation && projection.isUserIndex) navigation.add(stored, projection.publicText);
-          if (projection.visible) highWatermark = stored.sequence;
-          if (query.operation === "event" && event.id === query.eventId) {
-            if (selected) throw new UnavailableJournal("Native event ID is ambiguous");
-            selected = stored;
-          }
-          for (const collector of collectors) collector.add(stored, projection);
-        });
-        if (index.fullDigest && scanned.digest !== index.fullDigest) throw new JournalChanged("Native history changed during projection");
-        index.fullDigest = scanned.digest;
+        let highWatermark = resume?.events.watermark ?? 0;
+        if (resume) {
+          collectors[0]!.resume(resume.events);
+          collectors[1]!.resume(resume.users);
+        }
+        if (!resume || resume.source !== index) {
+          // A stat/anchor match permits append continuity, but not reuse of mapper state from a
+          // possibly rewritten middle. Verify the entire prefix without decoding or projecting it.
+          const hash = resume ? await hashPrefix(journal.file, resume.source.indexedBytes, this.readBytes) : undefined;
+          if (hash && hash.copy().digest("hex") !== resume?.source.fullDigest) throw new JournalChanged("Native sync prefix changed");
+          this.projectionScans++;
+          const scanned = await this.scan(journal.file, index.indexedBytes, (record, offset) => {
+            const event = mapper.map(record.event, record.message, query.operation === "user-messages" ? "navigation" : "all");
+            if (!event) return;
+            const projection = new NativePageEvent(event, record.message?.hasText);
+            const stored = { sequence: offset + 1, event };
+            if (navigation && projection.isUserIndex) navigation.add(stored, projection.publicText);
+            if (projection.visible) highWatermark = stored.sequence;
+            if (query.operation === "event" && event.id === query.eventId) {
+              if (selected) throw new UnavailableJournal("Native event ID is ambiguous");
+              selected = stored;
+            }
+            for (const collector of collectors) collector.add(stored, projection);
+          }, false, undefined, hash && resume ? { hash, start: resume.source.indexedBytes } : undefined);
+          if (index.fullDigest && scanned.digest !== index.fullDigest) throw new JournalChanged("Native history changed during projection");
+          index.fullDigest = scanned.digest;
+        }
         if (navigation && navigationKey !== undefined) {
           const result = query.operation === "user-overview" ? navigation.overview(highWatermark) : navigation.window(highWatermark);
           this.navigationPages.delete(navigationKey);
@@ -706,15 +729,6 @@ export class NativeHistoryReader {
             ...(collectors[2] ? { search: collectors[2].page() } : {}), highWatermark,
           };
           const current = this.indexes.get(session.nativeSessionId);
-          if (bootstrapQuery !== undefined && current?.historyEpoch === index.historyEpoch && current.digest === index.digest &&
-              current.indexedBytes === index.indexedBytes) {
-            this.bootstrapPages.delete(session.id);
-            this.bootstrapPages.set(session.id, {
-              nativeSessionId: session.nativeSessionId, historyEpoch: index.historyEpoch,
-              indexedBytes: index.indexedBytes, digest: index.digest, query: bootstrapQuery, data: structuredClone(result),
-            });
-            while (this.bootstrapPages.size > maxBootstrapPages) this.bootstrapPages.delete(this.bootstrapPages.keys().next().value!);
-          }
           if (emptyQuery !== undefined && current?.historyEpoch === index.historyEpoch && current.digest === index.digest &&
               current.indexedBytes === index.indexedBytes && !result.events.events.length && !result.users.messages.length &&
               !result.search?.events.length && !result.events.hasMore && !result.users.hasMore && !result.search?.hasMore) {
@@ -723,7 +737,12 @@ export class NativeHistoryReader {
               query: emptyQuery, data: structuredClone(result),
             });
           }
-          return result;
+          const checkpoint = (bootstrapQuery !== undefined || resume !== undefined) && !query.options.q?.trim() && mapper.fitsCheckpoint(maxCheckpointBytes) ? {
+            source: index, mapper, events: collectors[0]!.frontier(), users: collectors[1]!.frontier(),
+            excludeSubagents: Boolean(query.options.excludeSubagents), excludeTools: Boolean(query.options.excludeTools),
+          } : undefined;
+          if (resume && checkpoint && bootstrap && current === index && bootstrap.checkpoint === resume) bootstrap.checkpoint = checkpoint;
+          return saveBootstrap(result, checkpoint);
         }
         return query.operation === "user-messages" ? collectors[0]!.userPage() : collectors[0]!.page();
       });
@@ -735,6 +754,18 @@ export class NativeHistoryReader {
   }
 
   private async decodeRange(file: FileHandle, range: RecordRange, binary?: NativeBinaryRead) {
+    if (!binary && range.length <= Math.min(readChunkBytes, this.maxRecordBytes)) {
+      const buffer = Buffer.allocUnsafe(range.length);
+      for (let offset = 0; offset < buffer.length;) {
+        const n = await this.readBytes(file, buffer, offset, buffer.length - offset, range.offset + offset);
+        if (!n) throw new JournalChanged();
+        offset += n;
+      }
+      const parsed = parseBufferedRecord(buffer);
+      this.maxBufferedRecordBytes = Math.max(this.maxBufferedRecordBytes, buffer.length);
+      this.maxRetainedRecordChars = Math.max(this.maxRetainedRecordChars, buffer.length);
+      return { parsed, digest: hash("sha256", buffer) };
+    }
     const decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets, binary);
     const digest = createHash("sha256"), buffer = Buffer.alloc(readChunkBytes);
     try {
@@ -803,7 +834,7 @@ export class NativeHistoryReader {
       const events = [...next.events.slice(first), ...page.events];
       page = {
         ...page, events, oldestCursor: events[0]?.sequence ?? null,
-        cursor: events.at(-1)?.sequence ?? 0,
+        cursor: page.events.length ? page.cursor : (next.events.length ? next.cursor : 0),
         hasEarlier: first > 0 || next.hasEarlier,
         scanBefore: first > 0 ? next.events[first]!.sequence : next.scanBefore,
       };
@@ -814,6 +845,8 @@ export class NativeHistoryReader {
 
   private readRange(session: Session, query: Extract<HistoryQuery, { operation: "history" }>, index: JournalIndex, journal: JournalHandle,
     scanRecords?: number, byteBudget?: number): Promise<HistoryPage>;
+  private readRange(session: Session, query: Extract<HistoryQuery, { operation: "sync" }>, index: JournalIndex, journal: JournalHandle,
+    scanRecords?: number, byteBudget?: number): Promise<SyncPage>;
   private readRange(session: Session, query: RangeQuery, index: JournalIndex, journal: JournalHandle,
     scanRecords?: number, byteBudget?: number): Promise<HistoryPage | UserMessagesPage | SyncPage>;
   private async readRange(session: Session, query: RangeQuery, index: JournalIndex, journal: JournalHandle,
@@ -878,21 +911,15 @@ export class NativeHistoryReader {
     } else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...options, view: "user", compact: true, visible: true }, budget, true));
     else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
     else collectors.push(new PageCollector(options, budget));
+    const rootOnly = (query.operation === "sync" || query.operation === "history") && query.options.excludeSubagents;
     await scanRange(range.from, range.to, (parsed, offset, length, digest) => {
       const position = { offset, length };
       this.navigationReader.verify(session.id, index.historyEpoch, position, digest);
-      const event = mapper.map(parsed.event, parsed.message);
+      const event = mapper.map(parsed.event, parsed.message, rootOnly ? "root-range" : "all");
       if (!event) return;
       this.rememberEvent(session, index, position, digest, event);
-      const projection = projectEvent(event);
-      if ((event.type === "user.message" || event.type === "assistant.message") && event.data.contentTruncated === true) {
-        projection.compactEvent.data.contentTruncated = true;
-        projection.compactEvent.data.fullContentLength = event.data.fullContentLength;
-        if (parsed.message?.hasText && !projection.visible) {
-          projection.visible = true; projection.publicText = "[Truncated message]";
-          projection.searchText = ""; projection.isUserIndex = isUserMessage(event);
-        }
-      }
+      if (rootOnly && event.data.agentId !== undefined && !event.type.startsWith("subagent.")) return;
+      const projection = new NativePageEvent(event, parsed.message?.hasText);
       for (const collector of collectors) collector.add({ sequence: position.offset + 1, event }, projection);
     }, true);
     rememberMapper(range.to, mapper);
@@ -1047,8 +1074,9 @@ export class NativeHistoryReader {
     visit: (record: ParsedNativeRecord, offset: number, length: number, digest: string) => void,
     recordDigests = false,
     bounds?: { start: number; maxBytes: number; maxRecords: number },
+    prefix?: { hash: ReturnType<typeof createHash>; start: number },
   ): Promise<{ indexedBytes: number; digest: string }> {
-    const start = bounds?.start ?? 0;
+    const start = bounds?.start ?? prefix?.start ?? 0;
     let position = start;
     let indexedBytes = start;
     let recordStart = start;
@@ -1056,40 +1084,47 @@ export class NativeHistoryReader {
     let records = 0;
     let processedSinceYield = 0;
     const chunk = Buffer.alloc(readChunkBytes);
-    const digest = createHash("sha256");
-    let recordDigest = recordDigests ? createHash("sha256") : undefined;
-    let committedDigest = digest.copy().digest("hex");
-    let decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets);
+    const digest = bounds ? undefined : prefix?.hash ?? createHash("sha256");
+    let recordDigest: ReturnType<typeof createHash> | undefined;
+    let decoder: NativeRecordDecoder | undefined;
     try {
       while (position < to) {
         if (this.closed) throw new UnavailableJournal("Native history reader is closed");
         const bytesRead = await this.readBytes(file, chunk, 0, Math.min(chunk.length, to - position), position);
         if (bytesRead === 0) throw new JournalChanged();
-        const lastNewline = chunk.lastIndexOf(0x0a, bytesRead - 1);
+        const block = chunk.subarray(0, bytesRead);
+        digest?.update(block);
         let from = 0;
         while (from < bytesRead) {
-          const found = chunk.indexOf(0x0a, from);
-          const newline = found >= 0 && found < bytesRead ? found : -1;
+          const newline = block.indexOf(0x0a, from);
           const end = newline < 0 ? bytesRead : newline;
           const part = chunk.subarray(from, end);
-          digest.update(part);
-          recordDigest?.update(part);
           recordLength += part.length;
-          await decoder.write(part);
+          let parsed: ParsedNativeRecord | undefined, lineDigest = "";
+          if (!decoder && newline >= 0 && part.length <= this.maxRecordBytes) {
+            parsed = parseBufferedRecord(part);
+            if (parsed && recordDigests) lineDigest = hash("sha256", part);
+            this.maxBufferedRecordBytes = Math.max(this.maxBufferedRecordBytes, part.length);
+            this.maxRetainedRecordChars = Math.max(this.maxRetainedRecordChars, part.length);
+          } else {
+            decoder ??= new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets);
+            if (recordDigests) (recordDigest ??= createHash("sha256")).update(part);
+            await decoder.write(part);
+            if (newline >= 0) {
+              parsed = await decoder.finish();
+              this.observeDecoder(decoder);
+              decoder = undefined;
+              lineDigest = recordDigest?.digest("hex") ?? "";
+              recordDigest = undefined;
+            }
+          }
           if (newline >= 0) {
-            const parsed = await decoder.finish();
-            this.observeDecoder(decoder);
-            digest.update(chunk.subarray(newline, newline + 1));
             indexedBytes = position + newline + 1;
             records++;
-            const stop = bounds && (indexedBytes - start >= bounds.maxBytes || records >= bounds.maxRecords);
-            if (newline === lastNewline || stop) committedDigest = digest.copy().digest("hex");
-            if (parsed) visit(parsed, recordStart, recordLength, recordDigest?.digest("hex") ?? "");
-            if (stop) return { indexedBytes, digest: committedDigest };
+            if (parsed) visit(parsed, recordStart, recordLength, lineDigest);
+            if (bounds && (indexedBytes - start >= bounds.maxBytes || records >= bounds.maxRecords)) return { indexedBytes, digest: "" };
             recordStart = indexedBytes;
             recordLength = 0;
-            recordDigest = recordDigests ? createHash("sha256") : undefined;
-            decoder = new NativeRecordDecoder(this.maxRecordBytes, true, false, this.secrets);
           }
           from = end + (newline < 0 ? 0 : 1);
         }
@@ -1100,10 +1135,10 @@ export class NativeHistoryReader {
           await yieldTurn();
         }
       }
-      this.observeDecoder(decoder);
-      return { indexedBytes, digest: committedDigest };
+      if (indexedBytes !== to) throw new JournalChanged("Native history no longer ends at a committed record");
+      return { indexedBytes, digest: digest?.digest("hex") ?? "" };
     } finally {
-      await decoder.discard();
+      await decoder?.discard();
     }
   }
 
@@ -1271,9 +1306,10 @@ export class NativeHistoryReader {
 }
 
 class PageCollector {
-  private readonly rows: { stored: StoredEvent; bytes: number; user?: UserMessageEntry }[] = [];
+  private readonly rows: { sequence: number; endSequence: number; bytes: number; stored?: StoredEvent; user?: UserMessageEntry }[] = [];
   private readonly reversed: boolean;
   private readonly limit: number;
+  private readonly folder: ToolGroupFolder | null;
   private bytes = 0;
   private matches = 0;
   private preceding = false;
@@ -1287,54 +1323,93 @@ class PageCollector {
   ) {
     this.reversed = options.tail === true || options.before !== undefined;
     this.limit = Math.min(users ? 1000 : 500, Math.max(1, options.limit ?? 100));
+    this.folder = options.excludeTools && !users && search === undefined && (!options.view || options.view === "all")
+      ? new ToolGroupFolder() : null;
   }
 
-  add(stored: StoredEvent, projection: ReturnType<typeof projectEvent>): void {
+  frontier(): Frontier { return { watermark: this.highWatermark, matched: this.preceding || this.matches > 0 }; }
+  resume(from: Frontier): void { this.highWatermark = from.watermark; this.preceding = from.matched; }
+
+  private pushStored(selected: StoredEvent, endSequence: number): void {
+    this.matches++;
+    if (!this.reversed && this.rows.length && (this.rows.length >= this.limit || this.bytes >= this.budget)) return;
+    const bytes = Buffer.byteLength(JSON.stringify(selected)) + 1;
+    if (bytes > this.budget) throw new HistorySourceError("Native history event exceeds the reply budget", 502);
+    if (!this.reversed && this.bytes + bytes > this.budget) { this.bytes = this.budget; return; }
+    this.rows.push({ sequence: selected.sequence, endSequence, bytes, stored: selected });
+    this.bytes += bytes;
+    while (this.rows.length > this.limit || this.bytes > this.budget) this.bytes -= this.rows.shift()!.bytes;
+  }
+
+  private flushFolder(): void {
+    const flushed = this.folder?.flush();
+    if (flushed) this.pushStored(flushed.stored, flushed.endSequence);
+  }
+
+  add(stored: StoredEvent, projection: NativePageEvent): void {
     const { sequence } = stored;
     const view = this.options.view;
     if (this.options.snapshot !== undefined && sequence > this.options.snapshot) return;
     if (this.options.visible && !projection.visible) return;
     if (view === "user" ? !projection.isUserIndex : view && view !== "all" && projection.category !== view) return;
     this.highWatermark = sequence;
-    if (!matchesSubagentFilter(projection.event, this.options)) return;
-    if (this.search !== undefined && !projection.searchText.includes(this.search)) return;
-    if (this.options.before !== undefined && sequence >= this.options.before) return;
-    if (!this.reversed && sequence <= (this.options.after ?? 0)) { this.preceding = true; return; }
-    this.matches++;
-    if (!this.reversed && this.rows.length && (this.rows.length >= this.limit || this.bytes >= this.budget)) return;
-    let event = this.options.compact ? projection.compactEvent : projection.event;
+    if (this.folder) {
+      if (!matchesScopeFilter(projection.event, this.options)) return;
+      if (this.options.before !== undefined && sequence >= this.options.before) return;
+      if (!this.reversed && sequence <= (this.options.after ?? 0)) { this.preceding = true; return; }
+      if (isToolExecutionEvent(projection.event)) {
+        for (const folded of this.folder.observeTool(stored)) this.pushStored(folded.stored, folded.endSequence);
+        return;
+      }
+      this.flushFolder();
+    } else {
+      if (!matchesSubagentFilter(projection.event, this.options)) return;
+      if (this.search !== undefined && !projection.searchText().includes(this.search)) return;
+      if (this.options.before !== undefined && sequence >= this.options.before) return;
+      if (!this.reversed && sequence <= (this.options.after ?? 0)) { this.preceding = true; return; }
+    }
+    if (this.users) {
+      this.matches++;
+      if (!this.reversed && this.rows.length && (this.rows.length >= this.limit || this.bytes >= this.budget)) return;
+      const event = projection.event;
+      const user: UserMessageEntry = {
+        sequence, id: event.id, sessionId: event.sessionId, generation: event.generation,
+        timestamp: event.timestamp, preview: preview(projection.publicText),
+      };
+      const bytes = Buffer.byteLength(JSON.stringify(user)) + 1;
+      if (bytes > this.budget) throw new HistorySourceError("Native history event exceeds the reply budget", 502);
+      if (!this.reversed && this.bytes + bytes > this.budget) { this.bytes = this.budget; return; }
+      this.rows.push({ sequence, endSequence: sequence, bytes, user });
+      this.bytes += bytes;
+      while (this.rows.length > this.limit || this.bytes > this.budget) this.bytes -= this.rows.shift()!.bytes;
+      return;
+    }
+    let event = this.options.compact ? projection.compact() : projection.event;
     if (this.search !== undefined) {
       const found = projection.publicText.toLocaleLowerCase().indexOf(this.search);
       const start = Math.max(0, found - 80);
       event = { ...event, data: { ...event.data, searchPreview: preview(projection.publicText.slice(start, start + 320), 320) } };
     }
-    const selected = { sequence, event };
-    const user: UserMessageEntry | undefined = this.users ? {
-      sequence, id: event.id, sessionId: event.sessionId, generation: event.generation,
-      timestamp: event.timestamp, preview: preview(projection.publicText),
-    } : undefined;
-    const bytes = Buffer.byteLength(JSON.stringify(user ?? selected)) + 1;
-    if (bytes > this.budget) throw new HistorySourceError("Native history event exceeds the reply budget", 502);
-    if (!this.reversed && this.bytes + bytes > this.budget) { this.bytes = this.budget; return; }
-    this.rows.push({ stored: selected, bytes, ...(user ? { user } : {}) });
-    this.bytes += bytes;
-    while (this.rows.length > this.limit || this.bytes > this.budget) this.bytes -= this.rows.shift()!.bytes;
+    this.pushStored({ sequence, event }, sequence);
   }
 
-  page(): HistoryPage {
+  private boundaries() {
     return {
-      events: this.rows.map((row) => row.stored),
-      cursor: this.rows.at(-1)?.stored.sequence ?? this.options.after ?? 0,
-      oldestCursor: this.rows[0]?.stored.sequence ?? null,
+      cursor: this.rows.at(-1)?.endSequence ?? this.options.after ?? 0,
+      oldestCursor: this.rows[0]?.sequence ?? null,
       hasEarlier: this.reversed ? this.matches > this.rows.length : this.rows.length > 0 && this.preceding,
       hasMore: !this.reversed && this.matches > this.rows.length,
       highWatermark: this.highWatermark,
     };
   }
 
+  page(): HistoryPage {
+    this.flushFolder();
+    return { ...this.boundaries(), events: this.rows.map(row => row.stored!) };
+  }
+
   userPage(): UserMessagesPage {
-    const { events: _events, ...page } = this.page();
-    return { ...page, messages: this.rows.map((row) => row.user!) };
+    return { ...this.boundaries(), messages: this.rows.map((row) => row.user!) };
   }
 }
 

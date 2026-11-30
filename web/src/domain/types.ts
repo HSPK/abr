@@ -74,6 +74,15 @@ export interface EventData extends Record<string, unknown> {
   detailsCaptured?: boolean;
   detailsTruncated?: boolean;
   detailsRedacted?: boolean;
+  toolCount?: number;
+  completedCount?: number;
+  lastToolName?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  usageInputTokens?: number;
+  usageOutputTokens?: number;
+  turnInputTokens?: number;
+  turnOutputTokens?: number;
   user?: Session["user"];
 }
 export interface BridgeEvent {
@@ -133,6 +142,16 @@ export interface ToolView extends EventData {
   detailError?: string;
   detailLoading?: boolean;
 }
+export interface ToolGroupSummary {
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  toolCount: number;
+  completedCount: number;
+  lastToolName?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
 export interface TurnProgress {
   toolCount: number;
   activeToolCount: number;
@@ -149,6 +168,7 @@ export interface TimelineItem extends TimelineEntry {
   revision: string;
   sequences?: number[];
   tool?: ToolView;
+  toolGroup?: ToolGroupSummary;
   start?: TimelineEntry | null;
   completion?: TimelineEntry | null;
   agentTask?: AgentRecord;
@@ -173,12 +193,14 @@ export interface TimelineItem extends TimelineEntry {
     startedAt: string;
     forceShow?: boolean;
     showTurnProgress?: boolean;
+    turnProgress?: TurnProgress | null;
     fallbackProgress?: TurnProgress;
   };
 }
 export interface ConversationItem {
   isUserMessage?: boolean;
   tool?: unknown;
+  toolGroup?: unknown;
   agentTask?: unknown;
   runningRow?: unknown;
   speakerHeader?: boolean;

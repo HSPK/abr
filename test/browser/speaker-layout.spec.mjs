@@ -105,6 +105,29 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const hideTools of [false, true]) test(`live turn shows its speaker before text with hide tools ${hideTools}`, async ({ page, request }) => {
+  await page.setViewportSize({ width: hideTools ? 390 : 1440, height: 900 });
+  if (hideTools) await page.addInitScript(() => localStorage.setItem("abr.hide-tool-calls.v1", "true"));
+  await start(page, request);
+  const control = async (action, data) => {
+    const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+    expect(response.ok()).toBe(true);
+  };
+  await control("session", { id: PAYMENTS, patch: { activity: "idle", model: "claude-live", modelName: "Live assistant" } });
+  await expect(page.locator("#composer-model")).toHaveText("Live assistant");
+  await control("events", { type: "user.message", data: { content: "Inspect this new turn" } });
+  const speaker = page.locator("#events .speaker-row").filter({ has: page.getByRole("heading", { name: "Live assistant", exact: true }) });
+  await expect(speaker.locator('.copilot-avatar-icon[data-model-provider="claude"]')).toBeVisible();
+  await expect(speaker).not.toContainText("Agent input");
+  await control("session", { id: PAYMENTS, patch: { activity: "running" } });
+  await control("events", { type: "tool.execution_start", data: { toolCallId: "early-bash", toolName: "bash" } });
+  await expect(hideTools ? page.locator("#events .running-row .running-tool") : page.locator('[data-tool-call-id="early-bash"]')).toContainText("bash");
+  await expect(speaker).toBeVisible();
+  await control("events", { type: "assistant.message", data: { content: "Inspection complete." } });
+  await expect(page.locator("#events .event.assistant").last()).toContainText("Inspection complete.");
+  await expect(page.locator("#events").getByRole("heading", { name: "Live assistant", exact: true })).toHaveCount(1);
+});
+
 test("GitHub avatars use the authenticated local route and keep a fixed-size fallback", async ({ page, request }) => {
   const requests = [];
   await page.route("**/api/sessions/**/avatar?**", (route) => {

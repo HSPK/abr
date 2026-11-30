@@ -12,6 +12,7 @@ const PRIVATE_FIELDS = new Set(["reasoningText", "reasoningOpaque", "reasoningBl
 const PRIVATE_PHASES = new Set(["analysis", "thinking", "reasoning"]);
 const AGENT_FIELDS = ["agentId", "agentName", "agentDisplayName", "agentDescription", "parentId", "parentToolCallId"] as const;
 const SENDER_FIELDS = ["user", "model", "modelName"] as const;
+const USAGE_FIELDS = ["usageInputTokens", "usageOutputTokens", "turnInputTokens", "turnOutputTokens"] as const;
 const SUBAGENT_FIELDS: Record<string, readonly string[]> = {
   "subagent.started": ["toolCallId", "agentType", "executionMode", "model", "resumable"],
   "subagent.configured": ["model", "multiTurn", "contextTier", "reasoningEffort"],
@@ -43,8 +44,7 @@ export function isSubagentChildEvent(event: Pick<BridgeEvent, "type" | "data">):
   return nonEmptyAgentRef(event.data.agentId) !== undefined || nonEmptyAgentRef(event.data.parentToolCallId) !== undefined;
 }
 
-export function matchesSubagentFilter(event: Pick<BridgeEvent, "type" | "data">, filter: SubagentEventFilter): boolean {
-  if (filter.excludeTools && isToolExecutionEvent(event)) return false;
+export function matchesScopeFilter(event: Pick<BridgeEvent, "type" | "data">, filter: SubagentEventFilter): boolean {
   if (filter.excludeSubagents) return !isSubagentChildEvent(event);
   const targetAgentId = nonEmptyAgentRef(filter.agentId);
   const targetParentCallId = nonEmptyAgentRef(filter.parentToolCallId);
@@ -55,6 +55,11 @@ export function matchesSubagentFilter(event: Pick<BridgeEvent, "type" | "data">,
   }
   if (targetAgentId && eventAgentId === targetAgentId) return true;
   return !eventAgentId && Boolean(targetParentCallId) && nonEmptyAgentRef(event.data.parentToolCallId) === targetParentCallId;
+}
+
+export function matchesSubagentFilter(event: Pick<BridgeEvent, "type" | "data">, filter: SubagentEventFilter): boolean {
+  if (filter.excludeTools && isToolExecutionEvent(event)) return false;
+  return matchesScopeFilter(event, filter);
 }
 
 export interface EventProjection {
@@ -75,6 +80,47 @@ export interface EventProjection {
   endedAt: string | null;
   hasToolDetails: boolean;
   toolDetails: ToolDetails | null;
+}
+
+/** Narrow page projection for events already sanitized by NativeEventMapper. Tool summaries and
+ * compact wire objects are only needed after visibility, scope and cursor selection. */
+export class NativePageEvent {
+  readonly message: string;
+  readonly visible: boolean;
+  readonly isUserIndex: boolean;
+  readonly category: EventProjection["category"];
+  private tool: ToolDetails | null | undefined;
+
+  constructor(readonly event: BridgeEvent, unretainedText = false) {
+    const message = isMessage(event);
+    this.message = message && !isPrivateMessage(event) ? canonicalMessageText(event.data) : "";
+    this.visible = !message || Boolean(this.message.trim()) || unretainedText && event.data.contentTruncated === true;
+    this.isUserIndex = this.visible && isUserMessage(event);
+    this.category = message ? "conversation" : event.type === "terminal.snapshot" ? "terminal" : "activity";
+  }
+
+  private details() {
+    if (this.tool === undefined) this.tool = toolDetailsFromEvent(this.event);
+    return this.tool;
+  }
+
+  get publicText() {
+    if (this.category === "conversation") return this.message.trim() || !this.visible ? this.message : "[Truncated message]";
+    return publicSearchText(this.event, "", this.details());
+  }
+
+  compact() {
+    const compact = compactPublicEvent(this.event, this.message, this.details());
+    if (this.category === "conversation" && this.event.data.contentTruncated === true) {
+      compact.data.contentTruncated = true;
+      compact.data.fullContentLength = this.event.data.fullContentLength;
+    }
+    return compact;
+  }
+
+  searchText() {
+    return (this.category === "conversation" ? this.message : this.publicText).slice(0, SEARCH_TEXT_LIMIT).toLocaleLowerCase();
+  }
 }
 
 export function projectEvent(event: BridgeEvent): EventProjection {
@@ -119,7 +165,7 @@ export function compactPublicEvent(event: BridgeEvent, knownMessageText?: string
   if (isMessage(event)) {
     const text = isPrivateMessage(event) ? "" : knownMessageText ?? messageText(data);
     const compactData = safeRecord();
-    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, "source", "phase", "messageId", "turnId", "attachmentCount", "isAutopilotContinuation", "contentRedacted"]);
+    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, ...USAGE_FIELDS, "source", "phase", "messageId", "turnId", "attachmentCount", "isAutopilotContinuation", "contentRedacted"]);
     if (event.type === "user.message" && !isPrivateMessage(event)) {
       const images = messageImages(data);
       if (images.length) compactData.images = images;
@@ -152,7 +198,7 @@ export function compactPublicEvent(event: BridgeEvent, knownMessageText?: string
   if (tool) {
     const compactData = safeRecord();
     copyDefined(compactData, tool, ["toolCallId", "toolName", "agentId", "parentToolCallId", "success", "startedAt", "endedAt", "detailsCaptured", "detailsTruncated", "detailsRedacted", "recovered"]);
-    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS]);
+    copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, ...USAGE_FIELDS]);
     boundAgentMetadata(compactData);
     boundSenderMetadata(compactData);
     const status = toolStatus(event, tool);

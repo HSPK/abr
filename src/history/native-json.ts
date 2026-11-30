@@ -491,6 +491,26 @@ class NativeRecordBuilder {
   }
 }
 
+/** Common bounded JSON path, also used on complete lines borrowed from a scanner's read buffer. */
+export function parseBufferedRecord(buffer: Buffer): ParsedNativeRecord | undefined {
+  if (!buffer.length || buffer.length === 1 && buffer[0] === 0x0d) return undefined;
+  if (!isUtf8(buffer)) throw new SyntaxError("Invalid native JSON encoding");
+  let event: unknown;
+  try { event = JSON.parse(buffer.toString("utf8")) as unknown; }
+  catch { throw new SyntaxError("Invalid native JSON"); }
+  const pending = [{ value: event, depth: 0 }];
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (item.value && typeof item.value === "object") {
+      if (item.depth >= NATIVE_JSON_MAX_DEPTH) throw new NativeJsonLimitError("Native JSON nesting limit exceeded");
+      for (const value of Object.values(item.value)) {
+        if (value !== null && typeof value === "object") pending.push({ value, depth: item.depth + 1 });
+      }
+    }
+  }
+  return { event };
+}
+
 /** A record is committed only by finish(); discard() never validates an unfinished journal tail. */
 export class NativeRecordDecoder {
   private readonly buffers: Buffer[] = [];
@@ -555,21 +575,9 @@ export class NativeRecordDecoder {
       return this.build ? this.builder!.finish() : undefined;
     }
     if (this.failure) throw this.failure;
-    if (!this.bytes) return undefined;
-    const buffer = Buffer.concat(this.buffers, this.bytes);
-    if (buffer.length === 1 && buffer[0] === 0x0d) return undefined;
-    if (!isUtf8(buffer)) throw new SyntaxError("Invalid native JSON encoding");
-    let event: unknown;
-    try { event = JSON.parse(buffer.toString("utf8")) as unknown; }
-    catch { throw new SyntaxError("Invalid native JSON"); }
-    const pending = [{ value: event, depth: 0 }];
-    while (pending.length) {
-      const item = pending.pop()!;
-      if (item.value && typeof item.value === "object") {
-        if (item.depth >= NATIVE_JSON_MAX_DEPTH) throw new NativeJsonLimitError("Native JSON nesting limit exceeded");
-        for (const value of Object.values(item.value)) pending.push({ value, depth: item.depth + 1 });
-      }
-    }
+    const parsed = parseBufferedRecord(this.buffers.length === 1 ? this.buffers[0]! : Buffer.concat(this.buffers, this.bytes));
+    if (!parsed) return undefined;
+    const { event } = parsed;
     this.peakRetained = this.bytes;
     if (this.build && this.binary?.consume && object(event) && object(event.data)) {
       const target = this.binary.attachmentIndex === undefined ? event.data :
@@ -578,7 +586,7 @@ export class NativeRecordDecoder {
         this.binary.consume(typeof target.data === "string" ? target.data : "", true);
       }
     }
-    return this.build ? { event } : undefined;
+    return this.build ? parsed : undefined;
   }
 
   async discard(): Promise<void> {

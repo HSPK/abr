@@ -3,7 +3,7 @@ import type { Session } from "../protocol.js";
 import { NativeEventMapper } from "./native-events.js";
 import type { ParsedNativeRecord } from "./native-json.js";
 import { NativeRangeChanged, type ReadRange, type RecordRange } from "./native-ranges.js";
-import { projectEvent, preview } from "./event-public.js";
+import { NativePageEvent, preview } from "./event-public.js";
 import { UserNavigationCollector } from "./user-navigation.js";
 import type { NavigationEntry, UserOverview, UserWindow, UserWindowOptions } from "../protocol/navigation-protocol.js";
 
@@ -70,9 +70,9 @@ export class NativeNavigationReader {
           const next = { ...target, mapper: target.mapper.fork(), collector: target.collector.fork(),
             positions: [...target.positions], recent: [...target.recent] };
           const cursor = await this.options.scan(context.file, target.cursor, context.end, (parsed, position, digest) => {
-            const event = next.mapper.map(parsed.event, parsed.message);
+            const event = next.mapper.map(parsed.event, parsed.message, "navigation");
             if (!event || event.type !== "user.message") return;
-            const projection = projectEvent(event);
+            const projection = new NativePageEvent(event);
             if (!projection.isUserIndex) return;
             next.total++;
             next.collector.add({ sequence: position.offset + 1, event }, projection.publicText);
@@ -132,7 +132,7 @@ export class NativeNavigationReader {
       target.work = (async () => {
         const mapper = new NativeEventMapper(context.session.id, `native:${context.epoch}`, this.options.secrets);
         const include = (event: NonNullable<ReturnType<NativeEventMapper["map"]>>, position: RecordRange, digest: string) => {
-          const projection = projectEvent(event);
+          const projection = new NativePageEvent(event);
           if (!projection.isUserIndex) return;
           target.ordinal++;
           const match = query ? projection.publicText.toLocaleLowerCase().indexOf(query) : 0;
@@ -149,14 +149,30 @@ export class NativeNavigationReader {
         if (index.stride === 1) {
           let bytes = 0;
           while (target.position < index.positions.length && bytes < 8 * 1024 * 1024) {
-            const position = index.positions[target.position]!;
-            if (position.offset >= target.end) break;
-            const { parsed, digest } = await this.options.decode(context.file, position);
-            if (digest !== position.digest) throw new NativeRangeChanged("Indexed user message changed");
-            const event = parsed ? mapper.map(parsed.event, parsed.message) : undefined;
-            if (!event) throw new NativeRangeChanged("Indexed user message is unavailable");
-            include(event, position, digest);
-            target.position++; bytes += position.length; target.cursor = position.offset + position.length + 1;
+            // Sparse positions need independent preads, not the intervening tool bodies. Only
+            // overlap small records (at most one 64 KiB block in flight); stream large ones alone.
+            const batch: Position[] = [];
+            let batchBytes = 0;
+            const count = query ? 4 : Math.min(4, limit - target.entries.length);
+            for (let n = 0; n < count; n++) {
+              const position = index.positions[target.position + n];
+              if (!position || position.offset >= target.end || n && (batchBytes + position.length > 65536 ||
+                  bytes + batchBytes + position.length > 8 * 1024 * 1024)) break;
+              batch.push(position); batchBytes += position.length;
+            }
+            if (!batch.length) break;
+            const results = await Promise.allSettled(batch.map(position => this.options.decode(context.file, position)));
+            // Drain every read before releasing the file handle, then publish in ordinal order.
+            for (const [n, result] of results.entries()) {
+              if (result.status === "rejected") throw result.reason;
+              const position = batch[n]!, { parsed, digest } = result.value;
+              if (digest !== position.digest) throw new NativeRangeChanged("Indexed user message changed");
+              const event = parsed ? mapper.map(parsed.event, parsed.message) : undefined;
+              if (!event) throw new NativeRangeChanged("Indexed user message is unavailable");
+              include(event, position, digest);
+              target.position++; target.cursor = position.offset + position.length + 1;
+            }
+            bytes += batchBytes;
             if (!query && target.entries.length >= limit) break;
           }
           target.done = target.position >= index.positions.length ||
