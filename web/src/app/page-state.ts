@@ -67,7 +67,10 @@ export class PageState {
     this.ready = false;
     this.saved = this.storage.read(scope);
     this.progress = this.progressStorage.read(scope);
-    setView("expandedProjects", [...(this.saved?.expandedProjects ?? [])]);
+    const restoredExpanded = this.saved
+      ? (this.saved.expandedProjects ?? (this.saved.collapsedProjects ? [] : this.progress?.expandedProjects ?? []))
+      : (this.progress?.expandedProjects ?? []);
+    setView("expandedProjects", [...restoredExpanded]);
     setView("boards", "workspace", reconcile(this.saved?.boardWorkspace ?? defaultBoardWorkspace(this.saved?.boardPreferences)));
     this.options.state.readResponses = new Map(this.progress?.readResponses ?? this.saved?.readResponses ?? []);
     this.options.state.manualUnread = new Set(this.progress?.manualUnread ?? this.saved?.manualUnread ?? []);
@@ -152,6 +155,7 @@ export class PageState {
     this.storage.write(snapshot);
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
       reading: snapshot.reading, readResponses: snapshot.readResponses, manualUnread: snapshot.manualUnread,
+      expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder };
     this.progressStorage.write(mergeReadingState(this.progress, this.progressStorage.read(this.scope), progress));
     this.progress = progress;

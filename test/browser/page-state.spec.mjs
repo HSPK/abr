@@ -64,6 +64,15 @@ for (const width of [1440, 390]) test(`projects start collapsed, filters reveal 
   await page.reload();
   await expect(newProjectToggle).toHaveAttribute("aria-expanded", "true");
   await expect(docsToggle).toHaveAttribute("aria-expanded", "false");
+  const newProjectKey = await newProjectToggle.locator("..").locator("..").getAttribute("data-project-key");
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.expandedProjects)).toEqual([newProjectKey]);
+  const reopened = await page.context().newPage();
+  await reopened.setViewportSize({ width, height: 900 });
+  await reopened.goto("/");
+  if (width === 390) await reopened.locator("#sessions-tab").click();
+  await expect(reopened.locator('.project-group[data-project="/workspace/new-project"] .project-toggle')).toHaveAttribute("aria-expanded", "true");
+  await expect(reopened.locator('.project-group[data-project="/workspace/docs"] .project-toggle')).toHaveAttribute("aria-expanded", "false");
+  await reopened.close();
 });
 
 test("legacy collapse-only snapshots restore without warning and use the new collapsed default", async ({ page }) => {

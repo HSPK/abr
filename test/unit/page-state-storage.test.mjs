@@ -64,17 +64,19 @@ test("durable reading metadata survives a new tab without retaining its private 
   assert.equal(tab.state.read(saved.scope).drafts[0].text, "Keep private draft");
   assert.deepEqual(durable.warnings, []);
 });
-test("read-marker deltas preserve another tab's newer response, explicit unread changes, project order, and session order", () => {
+test("read-marker deltas preserve another tab's newer response, explicit unread changes, expanded projects, project order, and session order", () => {
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
-    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"], projectOrder: ["p1", "p2"], sessionOrder: ["s1", "s2"] };
-  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [], projectOrder: ["p2", "p1"], sessionOrder: ["s2", "s1"] };
+    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"], expandedProjects: ["p1"], projectOrder: ["p1", "p2"], sessionOrder: ["s1", "s2"] };
+  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [], expandedProjects: ["p1", "p2"], projectOrder: ["p2", "p1"], sessionOrder: ["s2", "s1"] };
   const incoming = { ...base, readResponses: [["first", "reply-1"], ["second", "reply-2"]], manualUnread: ["first", "fourth"] };
   const merged = mergeReadingState(base, stored, incoming);
   assert.deepEqual(merged.readResponses, [["first", "reply-2"], ["second", "reply-2"], ["third", "reply-3"]]);
   assert.deepEqual(merged.manualUnread, ["fourth"]);
+  assert.deepEqual(merged.expandedProjects, ["p1", "p2"]);
   assert.deepEqual(merged.projectOrder, ["p2", "p1"]);
   assert.deepEqual(merged.sessionOrder, ["s2", "s1"]);
-  const reordered = mergeReadingState(base, stored, { ...incoming, projectOrder: ["p3", "p1", "p2"], sessionOrder: ["s3", "s1", "s2"] });
+  const reordered = mergeReadingState(base, stored, { ...incoming, expandedProjects: [], projectOrder: ["p3", "p1", "p2"], sessionOrder: ["s3", "s1", "s2"] });
+  assert.deepEqual(reordered.expandedProjects, []);
   assert.deepEqual(reordered.projectOrder, ["p3", "p1", "p2"]);
   assert.deepEqual(reordered.sessionOrder, ["s3", "s1", "s2"]);
   assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);

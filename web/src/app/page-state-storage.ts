@@ -54,7 +54,7 @@ export const pageStateSchema = z.object({
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
-  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true, projectOrder: true, sessionOrder: true,
+  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
 
@@ -76,9 +76,11 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const unread = new Set(stored.manualUnread ?? []);
   for (const id of newUnread) if (!oldUnread.has(id)) unread.add(id);
   for (const id of oldUnread) if (!newUnread.has(id)) unread.delete(id);
+  const expandedProjects = mergeOrder(previous?.expandedProjects, stored.expandedProjects, incoming.expandedProjects);
   const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
   return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512),
+    ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }) };
 }
