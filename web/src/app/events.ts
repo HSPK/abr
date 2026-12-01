@@ -60,6 +60,7 @@ export function bindEvents(context: EventContext) {
       browserConnection.setActive(true);
       if (state.authenticated) {
         if (returning) {
+          if (state.sessionAge !== "all") renderSessions();
           if (browserConnection.stopped) browserConnection.start();
           else browserConnection.recoverFromNetworkChange();
         } else { browserConnection.start(); browserConnection.probe(); }
@@ -92,14 +93,21 @@ export function bindEvents(context: EventContext) {
     requestSync({ events: true }, 0);
   });
   ui["session-search"].addEventListener("input", updateFilters);
-  function setSessionFilter(kind: "machine" | "tag", value: string | undefined) {
+  function setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined) {
+    if (kind === "sort" || kind === "age") {
+      if (kind === "sort" && (value === "manual" || value === "updated")) state.sessionSort = value;
+      else if (kind === "age" && (value === "all" || value === "recent" || value === "older")) state.sessionAge = value;
+      else throw new Error("Invalid session list option");
+      updateFilters();
+      return;
+    }
     const key = kind === "machine" ? "machineFilter" : "tagFilter", next = value ?? (kind === "machine" ? "all" : "");
     if (state[key] === next) return;
     state[key] = next; updateFilters();
   }
   ui["starred-filter"].addEventListener("click", () => { state.starredOnly = !state.starredOnly; updateFilters(); });
   function clearFilters(machine = "all") {
-    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = ""; state.status = "all"; state.starredOnly = false; updateFilters();
+    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = ""; state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; updateFilters();
   }
   ui["clear-filters"].addEventListener("click", () => clearFilters());
   ui["reset-filters"].addEventListener("click", () => clearFilters());
@@ -108,6 +116,7 @@ export function bindEvents(context: EventContext) {
     machine: () => { state.machineFilter = "all"; },
     tag: () => { state.tagFilter = ""; },
     starred: () => { state.starredOnly = false; },
+    age: () => { state.sessionAge = "all"; },
   })) {
     ui[`clear-${name}-filter`].addEventListener("click", () => {
       clear();

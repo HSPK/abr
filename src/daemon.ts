@@ -11,7 +11,7 @@ import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
 import { enrichNativeTodos } from "./history/native-todos.js";
-import { directoryCheckCandidates, registeredProcessState } from "./sessions/session-visibility.js";
+import { registeredProcessState } from "./sessions/session-visibility.js";
 import { responseAfterEvent } from "./sessions/session-response.js";
 import { MachineWorkspace } from "./workspace/machine-workspace.js";
 import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history/history-source.js";
@@ -185,18 +185,19 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         const processState = processes.get(session.pid)!;
         if (session.processState !== processState) publishSession({ ...session, processState });
       }
-      const candidates = directoryCheckCandidates(sessions.filter(session => session.machineId === options.machineId));
+      const candidates = sessions.filter(session => session.machineId === options.machineId && session.adapter === "extension");
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
         while (!stopping) {
           const observed = candidates[next++];
           if (!observed) return;
-          const nativeDirectory = await nativeHistory.directoryState(observed.nativeSessionId);
+          const { nativeDirectory, historyUpdatedAt } = await nativeHistory.inventoryMetadata(observed.nativeSessionId);
           if (stopping) return;
           const current = store.getSession(observed.id);
           if (!current || current.generation !== observed.generation || current.connected !== observed.connected ||
-              current.pid !== observed.pid || current.cwd !== observed.cwd || current.nativeDirectory === nativeDirectory) continue;
-          publishSession({ ...current, nativeDirectory });
+              current.pid !== observed.pid || current.cwd !== observed.cwd ||
+              (current.nativeDirectory === nativeDirectory && current.historyUpdatedAt === historyUpdatedAt)) continue;
+          publishSession({ ...current, nativeDirectory, historyUpdatedAt });
         }
       }));
     } finally { checkingInventory = false; }
@@ -371,7 +372,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             machineId: options.machineId, adapter: "extension",
             connected: true, updatedAt: new Date().toISOString(),
           };
-          session.lastResponse = store.getSession(session.id)?.lastResponse;
+          const previousSession = store.getSession(session.id);
+          session.lastResponse = previousSession?.lastResponse;
+          session.historyUpdatedAt = previousSession?.historyUpdatedAt;
           const previous = extensions.get(session.id);
           if (previous) { interactionProxy.invalidate(previous, session.id); inspectionProxy.invalidate(previous, session.id); }
           extensions.set(session.id, socket);

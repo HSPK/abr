@@ -90,6 +90,8 @@ export class PageState {
       state.drafts = new Map(saved.drafts.map(draft => [draftKey(draft), { text: draft.text, mode: draft.mode }]));
       state.status = saved.status;
       state.starredOnly = saved.starredOnly ?? false;
+      state.sessionAge = saved.sessionAge ?? "all";
+      state.sessionSort = saved.sessionSort ?? "manual";
       state.visibleSessions = saved.visibleSessions; state.visibleMachines = saved.visibleMachines;
       setView("machinePinned", saved.machinePinned ?? true);
       setView("machinePanelWidth", saved.machinePanelWidth ?? null);
@@ -216,7 +218,7 @@ export class PageState {
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
       query: ui["session-search"].value, machine: state.machineFilter, tag: state.tagFilter, status: state.status,
-      starredOnly: state.starredOnly,
+      starredOnly: state.starredOnly, sessionAge: state.sessionAge, sessionSort: state.sessionSort,
       machineQuery: ui["machine-search"].value, machineStatus: machineStatus === "online" || machineStatus === "offline" ? machineStatus : "all",
       visibleSessions: state.visibleSessions, visibleMachines: state.visibleMachines,
       sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : this.scroll?.sidebarScroll ?? 0,

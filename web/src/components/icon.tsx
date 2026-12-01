@@ -46,6 +46,7 @@ const paths: Record<string, string> = {
   search: "m20 20-4.5-4.5M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z",
   refresh: "M18 8a7 7 0 1 0 1 7M18 8h-5M18 8V3",
   filter: "M4 5h16l-6 7v6l-4 2v-8L4 5Z",
+  "filter-lines": "M3 6h18M6 12h12M9 18h6",
   close: "m6 6 12 12M18 6 6 18",
   info: "M12 11v6m0-10v1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
   stop: "M8 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z",

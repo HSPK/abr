@@ -100,7 +100,7 @@ export function App() {
             hidden={view.page !== "sessions"} loading={view.page === "sessions" && Boolean(view.refreshing)}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
-                title="Filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters)}><Icon name="filter" /></Button>
+                title="Sort and filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters) || view.registry.sort === "updated"}><Icon name="filter-lines" /></Button>
               <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
                 onClick={openNewSessionDialog}><Icon name="plus" /></Button>
               <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
@@ -110,7 +110,7 @@ export function App() {
             <div id="session-browser" class="session-browser">
               <SessionFilters onChange={callbacks.setSessionFilter} />
               <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters}>
-                <For each={["status", "starred", "machine", "tag"]}>{name =>
+                <For each={["status", "starred", "age", "machine", "tag"]}>{name =>
                   <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]} title={name === "machine" ? view.registry.machineId : undefined}>
                     <Button id={`clear-${name}-filter`} class="button active-filter-chip" aria-label={`Clear ${name} filter`}>
                       <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>

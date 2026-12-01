@@ -93,6 +93,7 @@ export const sessionSchema = z.object({
   cwd: z.string().max(4096),
   pid: z.number().int().positive().optional(),
   nativeDirectory: z.enum(["present", "missing", "unknown"]).optional(),
+  historyUpdatedAt: z.string().datetime().optional(),
   processState: z.enum(["present", "missing", "unknown"]).optional(),
   lastResponse: z.object({ id: z.string().min(1).max(128), completed: z.boolean() }).optional(),
   capabilities: capabilitiesSchema,
@@ -110,7 +111,7 @@ export const sessionAnnotationsSchema = z.object({
 }).strict();
 export type SessionAnnotations = z.infer<typeof sessionAnnotationsSchema>;
 export const registrationSchema = sessionSchema.omit({
-  id: true, machineId: true, adapter: true, connected: true, updatedAt: true, nativeDirectory: true, processState: true, lastResponse: true,
+  id: true, machineId: true, adapter: true, connected: true, updatedAt: true, nativeDirectory: true, historyUpdatedAt: true, processState: true, lastResponse: true,
 });
 export const eventSchema = z.object({
   id: z.string().min(1).max(128),

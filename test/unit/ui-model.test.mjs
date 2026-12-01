@@ -10,6 +10,19 @@ const session = (id, changes = {}) => ({
 });
 const entry = (sequence, type = "assistant.message") => ({ sequence, event: { type, data: { content: `event ${sequence}` } } });
 
+test("history age partitions the seven-day boundary without treating heartbeats or missing history as updates", t => {
+  const now = Date.parse("2026-03-10T12:00:00Z"), cutoff = now - 7 * 86400000;
+  t.mock.method(Date, "now", () => now);
+  const inventory = new SessionInventory([
+    session("boundary", { historyUpdatedAt: new Date(cutoff).toISOString() }),
+    session("earlier", { historyUpdatedAt: new Date(cutoff - 1).toISOString(), updatedAt: new Date(now).toISOString() }),
+    session("unknown", { updatedAt: new Date(now).toISOString() }),
+  ]);
+  assert.deepEqual(inventory.filter({ age: "recent" }).map(s => s.id), ["boundary"]);
+  assert.deepEqual(inventory.filter({ age: "older" }).map(s => s.id), ["earlier"]);
+  assert.equal(inventory.filter().length, 3);
+});
+
 test("starred-only filtering composes with status, machine and tags without including unstarred project peers", () => {
   const entries = [
     session("starred-working", { starred: true, activity: "running", tags: ["work"] }),

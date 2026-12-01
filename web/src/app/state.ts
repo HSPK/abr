@@ -1,5 +1,6 @@
 import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
+import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 import type { BoardSession } from "../features/boards/model.ts";
 import { defaultBoardWorkspace, type BoardWorkspace } from "../features/boards/tabs.ts";
 import {
@@ -30,8 +31,6 @@ export interface SessionRow {
   projectAlias?: string;
   model: string;
   tags: string[];
-  updatedAt: string;
-  updatedLabel: string;
   shortMachine: string;
   draftState: string;
 }
@@ -83,6 +82,8 @@ export interface ControlsView {
   modelEnabled?: boolean;
 }
 export interface RegistryView {
+  age: SessionAge;
+  sort: SessionSort;
   sessions: SessionRow[];
   machines: { id: string; label: string }[];
   tags: string[];
@@ -180,7 +181,7 @@ function initialView(): UIState { return {
   inspector: {},
   controls: { models: [] },
   usage: null,
-  registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all" },
+  registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all", age: "all", sort: "manual" },
   boards: { sessions: [], refresh: 0, workspace: defaultBoardWorkspace() },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
   dialogs: {},

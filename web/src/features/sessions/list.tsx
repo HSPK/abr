@@ -9,7 +9,7 @@ import { animateProjectFlip, animateSessionFlip, startProjectDrag, startSessionD
 
 export interface SessionActionsProps { actions: Pick<ApplicationActions, "selectSession" | "toggleFavorite"> }
 export function SessionList(props: SessionActionsProps) {
-  const groups = createMemo(() => groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder));
+  const groups = createMemo(() => groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder, view.registry.sort));
   const groupIds = createMemo(() => [...groups().keys()]);
   const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
@@ -39,6 +39,7 @@ export function SessionList(props: SessionActionsProps) {
     persistOrder();
   }
   function beginPointerDrag(id: string, event: PointerEvent) {
+    if (view.registry.sort !== "manual") return;
     const list = document.getElementById("session-list");
     if (!list) return;
     startProjectDrag({
@@ -52,6 +53,7 @@ export function SessionList(props: SessionActionsProps) {
     });
   }
   function beginSessionDrag(projectId: string, sessionId: string, starred: boolean, event: PointerEvent) {
+    if (view.registry.sort !== "manual") return;
     const container = (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".project-sessions");
     if (!container) return;
     startSessionDrag({
@@ -112,7 +114,7 @@ function ProjectGroup(props: ProjectGroupProps) {
     <div class="project-heading inventory-row-shell" onPointerDown={props.onPointerDown}>
       <Button class="inventory-row project-toggle" data-full-path={props.group.fullPath} aria-expanded={!collapsed()} onClick={toggle}
         onKeyDown={event => {
-          if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+          if (view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
           props.onMove(event.key === "ArrowUp" ? -1 : 1);
           const trigger = event.currentTarget;
@@ -129,7 +131,7 @@ function ProjectGroup(props: ProjectGroupProps) {
         data-draft-state={session.draftState} selected={session.selected}
         onClick={() => { if (!props.shouldSuppressClick()) props.actions.selectSession(session.id); }}
         onKeyDown={event => {
-          if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+          if (view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
           const trigger = event.currentTarget;
           props.onMoveSession(session.id, Boolean(session.starred), event.key === "ArrowUp" ? -1 : 1, trigger.closest<HTMLElement>(".project-sessions"));

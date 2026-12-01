@@ -1,10 +1,11 @@
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import type { ProjectGroup, ProjectSession } from "./types.ts";
+import type { SessionSort } from "./session-recency.ts";
 
 export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 export function groupSessionProjects<T extends ProjectSession>(
-  sessions: readonly T[], order: readonly string[] = [], sessionOrder: readonly string[] = [],
+  sessions: readonly T[], order: readonly string[] = [], sessionOrder: readonly string[] = [], sort: SessionSort = "manual",
 ) {
   const groups = new Map<string, ProjectGroup<T>>();
   for (const session of sessions) {
@@ -20,7 +21,7 @@ export function groupSessionProjects<T extends ProjectSession>(
   sessionOrder.forEach((id, index) => { if (!sessionOrderIndex.has(id)) sessionOrderIndex.set(id, index); });
   const names = new Map<string, ProjectGroup<T>[]>();
   for (const group of groups.values()) {
-    group.sessions.sort((a, b) => {
+    if (sort === "manual") group.sessions.sort((a, b) => {
       const starredDiff = Number(Boolean(b.starred)) - Number(Boolean(a.starred));
       if (starredDiff !== 0) return starredDiff;
       const leftOrder = a.id ? (sessionOrderIndex.get(a.id) ?? Infinity) : Infinity;
@@ -42,6 +43,8 @@ export function groupSessionProjects<T extends ProjectSession>(
       group.fullPath = group.label.includes("/");
     });
   }
+  // The registry ranks all matches before pagination; the first member is the project's newest match.
+  if (sort === "updated") return groups;
   const orderIndex = new Map<string, number>();
   order.forEach((id, index) => { if (!orderIndex.has(id)) orderIndex.set(id, index); });
   const sortNames = new Map([...groups.values()].map(group =>

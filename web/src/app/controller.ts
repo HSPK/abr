@@ -746,7 +746,7 @@ export function startApplication(): ApplicationActions {
     setView("signedIn", false);
     for (const id of ["interrupt-dialog", "inspector-dialog", "annotation-dialog", "restart-dialog", "teams-dialog", "user-switch-dialog"]) closeDialog(id);
     resetView();
-    state.status = "all"; state.starredOnly = false;
+    state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; state.sessionSort = "manual";
     ui["session-search"].value = "";
     state.machineFilter = "all"; state.tagFilter = "";
     setSidebar(false);

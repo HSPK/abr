@@ -1,5 +1,6 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
 import { listedSessions } from "../../../src/sessions/session-visibility.ts";
+import { matchesHistoryAge, weekMs } from "./session-recency.ts";
 import { resolveModelProvider, resolveModelDisplayName, type ModelProvider } from "./model-identity.ts";
 import { collapseHiddenTools, currentTurnToolProgress, subagentTurnProgress, toolGroupSummaryFromEvent } from "./tool-groups.ts";
 import type {
@@ -114,9 +115,11 @@ function sessionSearchText(session: Session, hostname = "") {
   return [session.title, session.nativeTitle, ...(session.tags ?? []), session.projectAlias, session.machineName, session.cwd, session.id, session.nativeSessionId, session.machineId, hostname, session.pid, session.adapter].join(" ").toLowerCase();
 }
 
-function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "", starredOnly = false }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {
+function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "", starredOnly = false, age = "all" }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cutoff = Date.now() - weekMs;
   return (session: Session) => {
+    if (!matchesHistoryAge(session, age, cutoff)) return false;
     if (starredOnly && !session.starred) return false;
     if (source !== "all" && session.adapter !== source) return false;
     if (machine !== "all" && session.machineId !== machine) return false;

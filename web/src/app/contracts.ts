@@ -19,7 +19,7 @@ export interface ApplicationActions {
   openCompletion(notice: import("../domain/completion-notifications.ts").CompletionNotice): void;
   dismissCompletion(key: string): void;
   toggleSessionPin(): void;
-  setSessionFilter(kind: "machine" | "tag", value: string | undefined): void;
+  setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
   sessionRestart: import("../features/sessions/restart.tsx").SessionRestart;

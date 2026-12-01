@@ -5,8 +5,8 @@ import type { UIElements } from "../shared/dom.ts";
 import { reconcile } from "solid-js/store";
 import { batch } from "solid-js";
 import { boardSession } from "../features/boards/model.ts";
+import { newestHistoryFirst, sessionAgeLabels, weekMs } from "../domain/session-recency.ts";
 
-const sessionTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 interface RegistryContext {
   state: RuntimeState; ui: UIElements; safe(value: unknown): string;
   hasImages(session: Session): boolean; sort(sessions: Session[]): Session[];
@@ -16,8 +16,9 @@ interface RegistryContext {
 export class RegistryRenderer {
   private inventory?: RuntimeState["inventory"];
   private tags: string[] = [];
+  private ageTimer?: ReturnType<typeof setTimeout>;
 
-  clear() { this.inventory = undefined; this.tags = []; }
+  clear() { this.inventory = undefined; this.tags = []; clearTimeout(this.ageTimer); }
 
   private publishInventory(context: RegistryContext) {
     const { state, machineLabel } = context;
@@ -58,10 +59,24 @@ export class RegistryRenderer {
     const previousTag = state.tagFilter;
     const tag = this.tags.includes(previousTag) ? previousTag : "";
     state.tagFilter = tag;
-    const activeFilters = Number(state.status !== "all") + Number(machine !== "all") + Number(Boolean(tag)) + Number(state.starredOnly);
-    const matches = state.inventory.filter({ query: ui["session-search"].value, status: state.status, machine, tag, starredOnly: state.starredOnly });
-    const statusCounts = state.starredOnly ? summarize(state.inventory.filter({ starredOnly: true })) : counts;
-    const visible = context.sort(matches).slice(0, state.visibleSessions);
+    const age = state.sessionAge;
+    const activeFilters = Number(state.status !== "all") + Number(machine !== "all") + Number(Boolean(tag)) + Number(state.starredOnly) + Number(age !== "all");
+    const now = Date.now();
+    const matches = state.inventory.filter({ query: ui["session-search"].value, status: state.status, machine, tag, starredOnly: state.starredOnly, age });
+    clearTimeout(this.ageTimer);
+    if (age !== "all" && document.visibilityState === "visible") {
+      let next = Infinity;
+      for (const session of state.inventory.view().sessions) {
+        if (!session.historyUpdatedAt) continue;
+        const boundary = Date.parse(session.historyUpdatedAt) + weekMs + 1;
+        if (boundary > now) next = Math.min(next, boundary);
+      }
+      if (Number.isFinite(next)) this.ageTimer = setTimeout(() => {
+        if (document.visibilityState === "visible" && state.authenticated) this.render(context);
+      }, Math.min(next - now, 2_147_483_647));
+    }
+    const statusCounts = state.starredOnly || age !== "all" ? summarize(state.inventory.filter({ starredOnly: state.starredOnly, age })) : counts;
+    const visible = (state.sessionSort === "updated" ? matches.sort(newestHistoryFirst) : context.sort(matches)).slice(0, state.visibleSessions);
     updateRows("registry", "sessions", visible.map(session => {
       const selected = state.selection?.id === session.id;
       const text = selected ? ui.message.value : restoreDraft(state.drafts, session)?.text;
@@ -75,7 +90,6 @@ export class RegistryRenderer {
         machineLabel: showMachineContext ? machineName : "",
         machineName: safe(machineName),
         model: safe(currentModelName(session)), tags: session.tags ?? [],
-        updatedAt: session.updatedAt, updatedLabel: sessionTime.format(new Date(session.updatedAt)),
         shortMachine: shortMachineId(session.machineId), draftState: text || context.hasImages(session) ? "draft" : "",
       };
     }));
@@ -85,13 +99,14 @@ export class RegistryRenderer {
         : "No sessions recorded on this machine. Reconnect its abr daemon and load the Copilot extension."
       : counts.total ? "No sessions match these filters." : "Start abr daemon and load the Copilot extension to register a session.";
     setView("registry", {
-      counts: { ...statusCounts, all: statusCounts.total }, status: state.status, activeFilters, starredOnly: state.starredOnly,
+      counts: { ...statusCounts, all: statusCounts.total }, status: state.status, activeFilters, starredOnly: state.starredOnly, age, sort: state.sessionSort,
       total: counts.total, matches: matches.length, emptyMessage, machineId: machine === "all" ? undefined : machine, multiMachine: showMachineContext,
       filtered: activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
       scopes: {
         status: { all: "", working: "Working", attention: "Attention", offline: "Offline" }[state.status],
         machine: machine === "all" ? "" : machineLabel(machine), tag,
         starred: state.starredOnly ? "Starred" : "",
+        age: age === "all" ? "" : sessionAgeLabels[age],
       },
     });
   }

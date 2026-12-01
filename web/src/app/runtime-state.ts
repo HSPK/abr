@@ -2,6 +2,7 @@ import type { Command, CommandResult as Result, Session, Machine, SessionAnnotat
 import { SessionInventory, SESSION_PAGE_SIZE, type Session as DisplaySession } from "../domain/model.ts";
 import type { ConnectionStatus } from "../shared/connection.ts";
 import type { InputMode } from "../features/composer/controller.ts";
+import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 
 export const MAX_PENDING_COMMANDS = 100;
 export type Page = "sessions" | "boards" | "machines" | "notifications" | "connections" | "settings";
@@ -76,7 +77,7 @@ export function createRuntimeState() {
     manualRefresh: "" as "" | "queued" | "active", syncQueued: false, sending: false,
     controllers: new Set<AbortController>(), pendingCommands: new Map<string, PendingCommand>(),
     feedbackCommandId: null as string | null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all" as SessionFilter,
-    starredOnly: false, machineFilter: "all", tagFilter: "",
+    starredOnly: false, machineFilter: "all", tagFilter: "", sessionAge: "all" as SessionAge, sessionSort: "manual" as SessionSort,
     inventory: new SessionInventory(), confirmation: null as SessionTarget | null, sidebarOpen: false, sidebarCollapsed: false,
     page: "sessions" as Page, visibleMachines: SESSION_PAGE_SIZE,
     viewVisible: document.visibilityState === "visible",

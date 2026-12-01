@@ -4,6 +4,7 @@ import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
+import { sessionAgeLabels } from "../../domain/session-recency.ts";
 
 const statuses = [
   { value: "all", label: "All", icon: "grid" },
@@ -15,7 +16,7 @@ const statuses = [
 export function SessionFilters(props: { onChange: ApplicationActions["setSessionFilter"] }) {
   return <Portal><section id="registry-options" class="session-filters" role="dialog" aria-label="Session filters" hidden={!view.filtersOpen}>
     <div class="filter-heading-row">
-      <h2 class="filter-heading">Filter sessions</h2>
+      <h2 class="filter-heading">Sort and filter sessions</h2>
       <Button id="starred-filter" class="filter-starred-toggle" aria-label="Only starred sessions" aria-pressed={Boolean(view.registry.starredOnly)}>
         <Icon name="star" /><span>Starred</span>
       </Button>
@@ -26,6 +27,18 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
       </Button>}</For>
     </div>
     <div class="registry-filters">
+      <div class="session-filter-field"><label for="session-sort">Sort by</label>
+        <SelectControl id="session-sort" label="Sort sessions by" value={view.registry.sort}
+          options={[{ value: "manual", label: "Default order" }, { value: "updated", label: "Last updated" }]}
+          onChange={value => props.onChange("sort", value)} disabled={!view.filtersOpen}
+          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+      </div>
+      <div class="session-filter-field"><label for="age-filter">Updated</label>
+        <SelectControl id="age-filter" label="Filter by history update" value={view.registry.age}
+          options={Object.entries(sessionAgeLabels).map(([value, label]) => ({ value, label }))}
+          onChange={value => props.onChange("age", value)} disabled={!view.filtersOpen}
+          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+      </div>
       <div class="session-filter-field"><label for="machine-filter">Machine</label>
         <SelectControl id="machine-filter" label="Filter by machine" value={view.registry.machineId ?? "all"}
           options={[{ value: "all", label: "All machines" }, ...view.registry.machines.map(machine => ({ value: machine.id, label: machine.label }))]}

@@ -1,5 +1,6 @@
 import type { Session as ProtocolSession, Machine as ProtocolMachine } from "../../../src/protocol.ts";
 import type { ModelProvider } from "./model-identity.ts";
+import type { SessionAge } from "./session-recency.ts";
 export type { ModelProvider };
 
 export type Session = ProtocolSession & {
@@ -15,6 +16,7 @@ export type Session = ProtocolSession & {
 export type Machine = ProtocolMachine & { alias?: string };
 export type MachineGroup = Machine & { sessions: number; connectedSessions: number };
 export interface SessionFilters {
+  age?: SessionAge;
   starredOnly?: boolean;
   query?: string;
   status?: string;

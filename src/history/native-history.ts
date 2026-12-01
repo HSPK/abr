@@ -218,6 +218,19 @@ function fileIdentity(info: Stats): FileIdentity {
   return { dev: Number(info.dev), ino: Number(info.ino), birthtimeMs: info.birthtimeMs };
 }
 
+async function journalStat(path: string): Promise<Stats> {
+  let info: Stats;
+  try { info = await lstat(path); }
+  catch (error) {
+    if (missing(error)) throw new MissingJournalFile("Native history journal is missing");
+    throw error;
+  }
+  if (info.isSymbolicLink()) throw new UnavailableJournal(`Refusing linked native history journal: ${path}`);
+  if (!info.isFile()) throw new UnavailableJournal(`Expected native history journal to be a file: ${path}`);
+  requireCurrentUser(path, info);
+  return info;
+}
+
 async function openJournal(nativeSessionId: string, home: string | undefined): Promise<JournalHandle> {
   if (!uuid.test(nativeSessionId)) throw new UnavailableJournal("Native Copilot session ID is not a UUID");
   const root = copilotHome(home);
@@ -230,16 +243,7 @@ async function openJournal(nativeSessionId: string, home: string | undefined): P
   await privateDirectory(root, "Copilot home", true);
   await privateDirectory(stateRoot, "Copilot session-state directory");
   await privateDirectory(sessionDirectory, "Copilot session directory", false, true);
-
-  let info: Stats;
-  try { info = await lstat(path); }
-  catch (error) {
-    if (missing(error)) throw new MissingJournalFile("Native history journal is missing");
-    throw error;
-  }
-  if (info.isSymbolicLink()) throw new UnavailableJournal(`Refusing linked native history journal: ${path}`);
-  if (!info.isFile()) throw new UnavailableJournal(`Expected native history journal to be a file: ${path}`);
-  requireCurrentUser(path, info);
+  const info = await journalStat(path);
 
   const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : (constants.O_NOFOLLOW ?? 0));
   const file = await open(path, flags);
@@ -491,20 +495,28 @@ export class NativeHistoryReader {
   }
 
   async directoryState(nativeSessionId: string): Promise<"present" | "missing" | "unknown"> {
+    return (await this.inventoryMetadata(nativeSessionId)).nativeDirectory;
+  }
+
+  async inventoryMetadata(nativeSessionId: string): Promise<{ nativeDirectory: NonNullable<Session["nativeDirectory"]>; historyUpdatedAt?: string }> {
+    let nativeDirectory: NonNullable<Session["nativeDirectory"]> = "unknown";
     try {
-      if (!uuid.test(nativeSessionId)) return "unknown";
+      if (!uuid.test(nativeSessionId)) return { nativeDirectory };
       const root = copilotHome(this.home);
       const stateRoot = join(root, "session-state");
       await privateDirectory(root, "Copilot home", true);
       await privateDirectory(stateRoot, "Copilot session-state directory");
-      try {
-        await privateDirectory(join(stateRoot, nativeSessionId), "Copilot session directory");
-        return "present";
-      } catch (error) {
-        if (error instanceof MissingJournal) return "missing";
-        throw error;
-      }
-    } catch { return "unknown"; }
+      const directory = join(stateRoot, nativeSessionId);
+      await privateDirectory(directory, "Copilot session directory", false, true);
+      nativeDirectory = "present";
+      const info = await journalStat(join(directory, "events.jsonl"));
+      return { nativeDirectory, historyUpdatedAt: info.mtime.toISOString() };
+    } catch (error) {
+      if (error instanceof MissingJournalFile && nativeDirectory !== "present") return { nativeDirectory: "missing" };
+      if (error instanceof MissingJournal || error instanceof UnavailableJournal ||
+          error instanceof Error && "code" in error && ["EACCES", "EPERM", "ENOTDIR"].includes(String(error.code))) return { nativeDirectory };
+      throw error;
+    }
   }
 
   stats(): NativeHistoryStats {

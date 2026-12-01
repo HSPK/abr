@@ -204,8 +204,8 @@ export function createSessionActions(context: SessionActionsContext) {
         if (card) {
           starred = card.dataset.starred === "true";
           const sibling = (node: Element | null | undefined) => node?.querySelector<HTMLElement>(".session-card")?.dataset.starred === String(starred);
-          canMoveUp = sibling(card.parentElement?.previousElementSibling);
-          canMoveDown = sibling(card.parentElement?.nextElementSibling);
+          canMoveUp = view.registry.sort === "manual" && sibling(card.parentElement?.previousElementSibling);
+          canMoveDown = view.registry.sort === "manual" && sibling(card.parentElement?.nextElementSibling);
         }
         return { ...base, kind: "session", id: session.id, generation: session.generation,
           cwd: session.cwd, machineId: session.machineId, starred, canMoveUp, canMoveDown,
@@ -218,8 +218,8 @@ export function createSessionActions(context: SessionActionsContext) {
     const project = target?.closest<HTMLElement>(".project-group");
     if (project?.dataset.machineId && project.dataset.project !== undefined) {
       return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId,
-        canMoveUp: Boolean(project.previousElementSibling?.matches(".project-group")),
-        canMoveDown: Boolean(project.nextElementSibling?.matches(".project-group")) };
+        canMoveUp: view.registry.sort === "manual" && Boolean(project.previousElementSibling?.matches(".project-group")),
+        canMoveDown: view.registry.sort === "manual" && Boolean(project.nextElementSibling?.matches(".project-group")) };
     }
     const machine = target?.closest<HTMLElement>(".machine-row");
     if (machine?.dataset.machineId) return { ...base, kind: "machine", machineId: machine.dataset.machineId };
@@ -252,6 +252,7 @@ export function createSessionActions(context: SessionActionsContext) {
       aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, context.cwd);
     }
     else if ((action === "project-move-up" || action === "project-move-down") && context.kind === "project") {
+      if (view.registry.sort !== "manual") return;
       const visible = [...groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).keys()];
       const id = projectKey(context.machineId, context.cwd);
       const next = moveProjectId(visible, view.projectOrder, id, action === "project-move-up" ? -1 : 1);
@@ -259,6 +260,7 @@ export function createSessionActions(context: SessionActionsContext) {
       persist();
     }
     else if ((action === "session-move-up" || action === "session-move-down") && context.kind === "session" && context.machineId) {
+      if (view.registry.sort !== "manual") return;
       const pid = projectKey(context.machineId, context.cwd);
       const group = groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).get(pid);
       const row = group?.sessions.find(item => item.id === context.id);

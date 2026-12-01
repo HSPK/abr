@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,7 +9,7 @@ import type { Server } from "node:http";
 import WebSocket from "ws";
 import { Command } from "commander";
 import { NativeHistoryReader } from "../../dist/history/native-history.js";
-import { directoryCheckCandidates, listedSessions, registeredProcessState } from "../../dist/sessions/session-visibility.js";
+import { listedSessions, registeredProcessState } from "../../dist/sessions/session-visibility.js";
 import { registrationSchema, sessionKey, type Session } from "../../dist/protocol.js";
 import { registerSessionCommands } from "../../dist/cli/session-cli.js";
 import { startDaemon } from "../../dist/daemon.js";
@@ -47,18 +47,9 @@ test("offline missing-directory entries are omitted even without a replacement o
   assert.equal(listedSessions([{ ...missing, connected: true }, live]).length, 2);
 });
 
-test("directory probes include isolated offline registrations without probing unrelated online sessions", () => {
-  const missing = session();
+test("registrations cannot supply daemon-observed process, directory or history timestamps", () => {
   const live = session({ connected: true });
-  const entries = [
-    missing, live, session({ machineId: "another" }), session({ cwd: "/another" }),
-    session({ pid: 456 }), session({ pid: undefined }),
-  ];
-  assert.deepEqual(directoryCheckCandidates([...entries, session({ adapter: "process" })]), entries);
-  assert.deepEqual(directoryCheckCandidates([missing]), [missing]);
-  const disconnected = { ...live, connected: false };
-  assert.deepEqual(directoryCheckCandidates([missing, disconnected]), [missing, disconnected]);
-  assert.deepEqual(directoryCheckCandidates([live, { ...live, cwd: "/another" }]), []);
+  assert.equal("historyUpdatedAt" in registrationSchema.parse({ ...live, historyUpdatedAt: live.updatedAt }), false);
   assert.equal("nativeDirectory" in registrationSchema.parse({ ...live, nativeDirectory: "missing" }), false);
   assert.equal("processState" in registrationSchema.parse({ ...live, processState: "missing" }), false);
 });
@@ -89,6 +80,16 @@ test("directory evidence distinguishes absent sessions from empty, unsafe or una
   const linkedId = randomUUID();
   await symlink(join(home, "session-state", nativeId), join(home, "session-state", linkedId));
   assert.equal(await reader.directoryState(linkedId), "unknown");
+  const file = join(home, "session-state", nativeId, "events.jsonl"), date = new Date("2020-06-01T10:00:00Z");
+  await writeFile(file, "history metadata does not require decoding records\n");
+  await utimes(file, date, date);
+  assert.deepEqual(await reader.inventoryMetadata(nativeId), { nativeDirectory: "present", historyUpdatedAt: date.toISOString() });
+  assert.deepEqual(await reader.inventoryMetadata(linkedId), { nativeDirectory: "unknown" });
+  const emptyId = randomUUID();
+  await mkdir(join(home, "session-state", emptyId));
+  await symlink(file, join(home, "session-state", emptyId, "events.jsonl"));
+  assert.deepEqual(await reader.inventoryMetadata(emptyId), { nativeDirectory: "present" });
+  assert.equal(reader.stats().bytesRead, 0);
 });
 
 test("CLI list omits an isolated missing-directory entry but exact-ID info still resolves it", async context => {
@@ -133,6 +134,10 @@ test("daemon checks an isolated offline session on a live shared host and restor
   const live = session({ machineId, pid: process.pid });
   live.id = sessionKey(machineId, "extension", live.nativeSessionId);
   await mkdir(join(process.env.COPILOT_HOME, "session-state", live.nativeSessionId), { recursive: true });
+  const file = join(process.env.COPILOT_HOME, "session-state", live.nativeSessionId, "events.jsonl");
+  const past = new Date("2020-01-02T03:04:05Z");
+  await writeFile(file, "{}\n");
+  await utimes(file, past, past);
   const server = await startServer({ host: "127.0.0.1", port: 0, token, home: join(home, "server") });
   services.push(server);
   const daemon = await startDaemon({
@@ -151,7 +156,7 @@ test("daemon checks an isolated offline session on a live shared host and restor
     return socket;
   };
   const oldSocket = await register(old);
-  await register(live);
+  const liveSocket = await register(live);
   const closed = once(oldSocket, "close");
   oldSocket.close();
   await closed;
@@ -163,6 +168,11 @@ test("daemon checks an isolated offline session on a live shared host and restor
     }
   };
   await waitFor(() => server.store.getSession(old.id)?.nativeDirectory === "missing");
+  await waitFor(() => server.store.getSession(live.id)?.historyUpdatedAt === past.toISOString());
+  const heartbeat = once(liveSocket, "message");
+  liveSocket.send(JSON.stringify({ type: "heartbeat" }));
+  await heartbeat;
+  assert.equal(daemon.store.getSession(live.id)?.historyUpdatedAt, past.toISOString());
   assert.equal(server.store.getSession(live.id)?.processState, "present");
   const response = await fetch(`${origin(server.server)}/api/sessions`, { headers: { authorization: `Bearer ${token}` } });
   const inventory = await response.json() as { sessions: Session[] };
