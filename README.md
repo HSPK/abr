@@ -221,7 +221,9 @@ abr daemon status
 ```
 
 On startup or reload, the extension probes native processing and background tasks
-to recover activity without waiting for a new message. Completed interactions and
+to recover activity without waiting for a new message. A blue **Waiting** dot means
+the foreground is idle and a background task was reported `running`. Resumable
+agents reported `idle` do not count as running. Completed interactions and
 session errors also refresh activity; newer root events take precedence. Hosts
 without a usable processing API remain `unknown` until a live activity event.
 Reload and rewind still require confirmed idle activity.

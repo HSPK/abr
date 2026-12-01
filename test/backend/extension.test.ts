@@ -112,6 +112,7 @@ test("root usage snapshots and the model catalog stay bounded and survive reconn
   f.session.emit("assistant.usage", { model: "model-a", inputTokens: 1200, outputTokens: 0, cacheReadTokens: 800, duration: 2500, privateData: "never-forward" });
   await until(() => f.frames.filter(({ frame }) => frame.type === "session-metadata").length, count => count >= 2);
   const snapshot = structuredClone(f.bridge.registration.usage);
+  assert.equal(snapshot?.turn, undefined, "Attaching after the prompt cannot establish a full-reply total");
   assert.equal(snapshot?.context?.currentTokens, 32000);
   assert.equal(snapshot?.lastCall?.outputTokens, 0);
   assert.equal(snapshot?.lastCall?.cacheWriteTokens, undefined);
@@ -163,6 +164,8 @@ test("extension tracks cumulative current-turn tool progress and tokens (includi
   assert.equal(f.bridge.registration.usage?.turn?.inputTokens, 10000);
 
   // Parallel second root tool call and second usage call accumulate cleanly.
+  f.session.emit("user.message", { content: "Continue the same reply", isAutopilotContinuation: true });
+  f.session.emit("user.message", { content: "Skill instructions", source: "skill-example" });
   f.session.emit("tool.execution_start", { toolCallId: "tc-2", toolName: "bash" });
   f.session.emit("assistant.usage", { inputTokens: 2400, outputTokens: 1400, cacheReadTokens: 2000 });
   assert.equal(f.bridge.registration.usage?.turn?.toolCount, 2);
@@ -425,8 +428,9 @@ test("foreground idle clears working while background tasks survive and continua
     "Foreground idle must not fabricate completion of background work");
 });
 
-test("foreground idle reports waiting while background shells remain and idle only after they settle", async context => {
-  let tasks = [{ id: "shell-1", type: "shell", status: "running" }];
+test("foreground idle counts running background work, not resumable idle agents", async context => {
+  const idleAgent = { id: "agent-1", type: "agent", status: "idle" };
+  let tasks = [idleAgent, { id: "shell-1", type: "shell", status: "running" }];
   const f = await fixture(context, {}, session => {
     session.rpc = { tasks: { list: async () => ({ tasks }) } };
   });
@@ -434,11 +438,29 @@ test("foreground idle reports waiting while background shells remain and idle on
   f.session.emit("assistant.idle", {});
   await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "waiting"), Boolean);
   assert.equal(f.bridge.registration.activity, "waiting");
-  tasks = [{ id: "shell-1", type: "shell", status: "completed" }];
+  tasks = [idleAgent, { id: "shell-1", type: "shell", status: "completed" }];
   f.session.emit("session.background_tasks_changed", {});
   await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "idle"), Boolean);
   assert.equal(f.bridge.registration.activity, "idle");
   assert.ok(!f.frames.some(({ frame }) => frame.type === "event" && frame.event.type === "session.background_tasks_changed"));
+});
+
+test("after session idle, background changes can resume an agent without a new foreground turn", async context => {
+  let tasks = [{ id: "agent", type: "agent", status: "idle" }];
+  const f = await fixture(context, {}, session => {
+    session.rpc = { metadata: { isProcessing: async () => ({ processing: false }) }, tasks: { list: async () => ({ tasks }) } };
+  });
+  assert.equal(f.bridge.registration.activity, "idle", "reload with just an idle agent");
+  f.session.emit("session.idle", {});
+  tasks = [{ id: "future", type: "client", status: "unrecognized" }];
+  f.session.emit("session.background_tasks_changed", {});
+  await until(() => f.bridge.registration.activity, activity => activity === "unknown");
+  tasks.push({ id: "agent", type: "agent", status: "running" });
+  f.session.emit("session.background_tasks_changed", {});
+  await until(() => f.bridge.registration.activity, activity => activity === "waiting");
+  tasks = [{ id: "agent", type: "agent", status: "idle" }];
+  f.session.emit("session.background_tasks_changed", {});
+  await until(() => f.bridge.registration.activity, activity => activity === "idle");
 });
 
 test("startup processing probe confirms idle and permits a durably claimed extension reload without live events", async context => {
@@ -555,6 +577,22 @@ test("background activity reads discard an older idle epoch and refresh the late
   assert.equal(reads, 2);
   await until(() => f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "idle"), Boolean);
   assert.ok(!f.frames.some(({ frame }) => frame.type === "session-metadata" && frame.metadata.activity === "waiting"));
+});
+
+test("session idle supersedes an in-flight task read and queued background change", async context => {
+  let reads = 0, finish!: (value: unknown) => void;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { tasks: { list: async () => ++reads === 1
+      ? new Promise(resolve => { finish = resolve; }) : { tasks: [{ status: "running" }] } } };
+  });
+  f.session.emit("assistant.idle", {});
+  await until(() => reads, count => count === 1);
+  f.session.emit("session.background_tasks_changed", {});
+  f.session.emit("session.idle", {});
+  finish({ tasks: [{ status: "running" }] });
+  await delay(0);
+  assert.equal(f.bridge.registration.activity, "idle");
+  assert.equal(reads, 1);
 });
 
 for (const failure of [false, true]) {

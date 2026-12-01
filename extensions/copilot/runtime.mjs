@@ -11,7 +11,7 @@ import { agentFields, eventData, metadata, taskCompletionMessage } from "./event
 import { dispatchSlash, inputCapabilities, InputRejected, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
 import { createInteractions } from "./interactions.mjs";
 import { createInteractionReads } from "./interaction-reads.mjs";
-import { createInspectionReads, projectInspection } from "./session-inspection.mjs";
+import { backgroundTaskState, createInspectionReads, projectInspection } from "./session-inspection.mjs";
 import extensionManifest from "./version.json" with { type: "json" };
 import { imageIdentity, MAX_COMMAND_BYTES, MAX_PENDING_INPUT_BYTES } from "./image-input.mjs";
 import { dispatchMessageControl, messageControlIdentity } from "./message-controls.mjs";
@@ -232,10 +232,18 @@ export async function startBridge({
     backgroundRead = (async () => {
       try {
         const value = await readWithTimeout(() => list.call(session.rpc.tasks), metadataTimeoutMs);
-        if (!current() || !object(value) || !Array.isArray(value.tasks)) return;
-        const active = value.tasks.some(task => object(task) &&
-          typeof task.status === "string" && !["completed", "failed", "cancelled"].includes(task.status));
-        setActivity(active ? "waiting" : "idle");
+        if (!current()) return;
+        let activity = "unknown";
+        if (Array.isArray(value?.tasks)) {
+          activity = "idle";
+          for (const task of value.tasks) {
+            const state = backgroundTaskState(task);
+            if (state === "running") { activity = "waiting"; break; }
+            if (state === "unknown") activity = "unknown";
+          }
+        }
+        if (activity === "unknown") metadataWarning("tasks.list.activity", "SDK returned unrecognized task data");
+        setActivity(activity);
       } catch {
         metadataWarning("tasks.list.activity", "SDK read failed or timed out");
         if (current() && registration.activity !== "waiting") setActivity("idle");
@@ -422,10 +430,6 @@ export async function startBridge({
     activeTurnTools.clear();
     turnState = { startedAt: at, toolCount: 0, inputTokens: 0, outputTokens: 0, reportedAt: at };
     syncTurnUsage();
-  }
-
-  function ensureTurn(at) {
-    if (!turnState) startTurn(at);
   }
 
   function clearTurn() {
@@ -953,8 +957,8 @@ export async function startBridge({
         registration.usage.lastCall = { ...counts, ...(model ? { model } : {}), ...(durationMs === undefined ? {} : { durationMs }), reportedAt };
         const callInput = counts.inputTokens ?? ((counts.cacheReadTokens ?? 0) + (counts.cacheWriteTokens ?? 0));
         const callOutput = counts.outputTokens ?? 0;
-        if (callInput > 0 || callOutput > 0) {
-          ensureTurn(reportedAt);
+        // A join in the middle of a reply can report lastCall, but not a whole-reply total.
+        if (turnState && (callInput > 0 || callOutput > 0)) {
           turnState.inputTokens = Math.min(Number.MAX_SAFE_INTEGER, turnState.inputTokens + callInput);
           turnState.outputTokens = Math.min(Number.MAX_SAFE_INTEGER, turnState.outputTokens + callOutput);
           turnState.reportedAt = reportedAt;
@@ -990,9 +994,6 @@ export async function startBridge({
       const model = publicModel(event.data.model) ?? (rootEvent ? registration.model : agentContexts.get(event.agentId)?.model);
       activeTurns.set(turnKey, { ...modelMetadata(model), turnId: event.data.turnId });
       if (rootEvent) {
-        const at = typeof event.timestamp === "string" && Number.isFinite(Date.parse(event.timestamp))
-          ? new Date(event.timestamp).toISOString() : new Date().toISOString();
-        ensureTurn(at);
         activityRevision++;
         foregroundIdle = false;
         registration.activity = "running";
@@ -1100,7 +1101,8 @@ export async function startBridge({
     };
     if (rootEvent && activities[event.type]) {
       activityRevision++;
-      foregroundIdle = false;
+      foregroundIdle = event.type === "session.idle";
+      if (foregroundIdle) backgroundReadAgain = false;
       registration.activity = activities[event.type];
       if (event.type === "session.error") void refreshActivity();
     }
@@ -1108,11 +1110,10 @@ export async function startBridge({
       ? new Date(event.timestamp).toISOString() : new Date().toISOString();
     let turnMetadataChanged = false;
     if (rootEvent) {
-      if (event.type === "user.message") {
+      if (event.type === "user.message" && isUserMessage(event)) {
         startTurn(timestamp);
         turnMetadataChanged = true;
-      } else if (event.type === "tool.execution_start") {
-        ensureTurn(timestamp);
+      } else if (event.type === "tool.execution_start" && turnState) {
         turnState.toolCount = Math.min(Number.MAX_SAFE_INTEGER, turnState.toolCount + 1);
         const callKey = text(data.toolCallId, 256) ? data.toolCallId : `tool-${turnState.toolCount}`;
         const rawName = text(data.mcpToolName, 128) ? data.mcpToolName.trim()

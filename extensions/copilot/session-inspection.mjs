@@ -8,6 +8,16 @@ import { readMessageControls, projectMessageControls } from "./message-controls.
 
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const kinds = ["todos", "schedules", "tasks", "quota", "mcp", "lsp", "skills", "context", "models", "messages", "accounts"];
+
+export function backgroundTaskState(task) {
+  switch (task?.status) {
+    case "running": return "running";
+    case "idle": return "idle"; // A resumable task waiting for more input is not executing.
+    case "completed": case "failed": case "cancelled": return "settled";
+    default: return "unknown";
+  }
+}
+
 export function projectInspection(kind, value, secrets = []) {
   let shortened = false;
   const clean = (value, limit) => {
@@ -132,15 +142,16 @@ export function projectInspection(kind, value, secrets = []) {
       }
     } else {
       const candidates = [];
+      const inactive = [];
       const settled = [];
       for (const item of source) {
         if (!object(item)) { shortened = true; continue; }
-        const active = kind === "todos" ? item.status !== "done" : kind === "tasks" ? !["completed", "failed", "cancelled"].includes(item.status) : true;
-        const target = active ? candidates : settled;
+        const state = kind === "tasks" ? backgroundTaskState(item) : kind === "todos" && item.status === "done" ? "settled" : "running";
+        const target = state === "running" ? candidates : state === "settled" ? settled : inactive;
         if (target.length < 128) target.push(item);
-        else { if (!active) { target.shift(); target.push(item); } shortened = true; }
+        else { if (target === settled) { target.shift(); target.push(item); } shortened = true; }
       }
-      selected = [...candidates, ...settled].slice(0, 128);
+      selected = [...candidates, ...inactive, ...settled].slice(0, 128);
     }
     rows = selected.flatMap(item => {
       if (kind === "todos") {

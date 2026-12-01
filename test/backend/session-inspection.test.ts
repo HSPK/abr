@@ -106,7 +106,7 @@ test("context inspection is lazy and uses only the native attribution read", asy
 });
 
 test("session inspection only projects bounded public task metadata, prioritizing live work", () => {
-  const tasks = Array.from({ length: 150 }, (_, index) => ({ id: `old-${index}`, type: "agent", status: "completed", description: "Archived" }));
+  const tasks = Array.from({ length: 150 }, (_, index) => ({ id: `idle-${index}`, type: "agent", status: "idle", description: "Resumable" }));
   tasks.push({ id: "live", type: "agent", status: "running", description: "Current work" });
   const snapshot = projectInspection("tasks", { tasks: [{ id: "private", type: "agent", status: "idle",
     displayName: "Recorded worker", description: "Known secret fixture-secret-value", prompt: "PRIVATE_PROMPT",
@@ -116,8 +116,8 @@ test("session inspection only projects bounded public task metadata, prioritizin
   assert.equal(snapshot.truncated, true);
   assert.equal(snapshot.kind, "tasks");
   if (snapshot.kind !== "tasks") throw new Error("Expected tasks");
-  assert.equal(snapshot.rows[0]?.displayName, "Recorded worker");
-  assert.ok(snapshot.rows.some(row => row.id === "live" && row.status === "running"));
+  assert.equal(snapshot.rows[0]?.id, "live", "idle agents must not crowd running tasks out of the bounded list");
+  assert.equal(snapshot.rows[1]?.displayName, "Recorded worker");
   assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_|fixture-secret-value/);
   const todos = projectInspection("todos", { rows: Array.from({ length: 128 }, (_, id) => ({ id: String(id), description: "界".repeat(10000), status: "pending" })) });
   assert.equal(todos.truncated, true);
