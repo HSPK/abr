@@ -27,7 +27,7 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
-html { height: 100%; overflow: hidden; background: var(--canvas, var(--bg)); }
+html { height: 100%; overflow: hidden; background: var(--canvas, var(--bg)); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; height: var(--viewport-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; color: var(--text); background: var(--bg); }
 :root[data-visual-viewport="true"] body { position: fixed; top: var(--viewport-top, 0px); left: 0; width: 100%; }
 h1, h2, h3, p { margin: 0; }
