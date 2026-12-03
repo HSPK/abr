@@ -1,36 +1,18 @@
-import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
-import { ContextMenu } from "@kobalte/core/context-menu";
-import { useMenuContext } from "@kobalte/core/menu";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
-import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
+import { FileActionsMenu } from "./file-actions-menu.tsx";
 
-function FolderMenuLifecycle(props: { root: string; register(close: () => void): void }) {
-  const menu = useMenuContext();
-  props.register(menu.close);
-  createEffect(on(() => props.root, () => menu.close()));
-  return null;
-}
 export function FileTree(props: { model: FileWorkspace; openFile(path: string, preview: boolean): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
   const rows = props.model.rows;
   const rootBranch = () => props.model.branches().get(props.model.root());
   const [selectedId, setSelectedId] = createSignal<string>();
-  const [menuTarget, setMenuTarget] = createSignal<{ path: string; root: string }>();
-  let closeMenu = () => {};
   createEffect(() => {
     props.model.root();
-    closeMenu();
-    setMenuTarget(undefined);
     if (scroll) scroll.scrollTop = 0;
   });
-  function prepareMenu(event: MouseEvent | PointerEvent) {
-    event.stopPropagation();
-    const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-path]") : null;
-    const row = rows().find(item => item.id === node?.id);
-    setMenuTarget(row?.kind === "directory" ? { path: row.path, root: props.model.root() } : undefined);
-  }
   const virtual = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     get count() { return rows().length; }, getScrollElement: () => scroll,
     estimateSize: () => 28, overscan: 10, getItemKey: index => rows()[index]!.id,
@@ -59,7 +41,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string, p
     if (event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) {
       event.preventDefault(); event.stopPropagation();
       const element = document.getElementById(row.id);
-      if (element && row.kind === "directory") {
+      if (element?.dataset.fileAction) {
         const rect = element.getBoundingClientRect();
         element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: rect.left + 20, clientY: rect.top + 14 }));
       }
@@ -79,21 +61,17 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string, p
     event.preventDefault();
   }
   return <div class="file-tree-host">
-    <ContextMenu modal={false}>
-    <FolderMenuLifecycle root={props.model.root()} register={close => { closeMenu = close; }} />
-    <ContextMenu.Trigger as="div" ref={scroll} class="file-tree-scroll" role="tree" aria-label="Files" tabIndex="0"
-    disabled={!menuTarget()} onContextMenu={prepareMenu} onPointerDown={event => {
-      if (!event.target || !(event.target instanceof Element) || !event.target.closest("[data-path]")) {
-        closeMenu(); setMenuTarget(undefined);
-      } else if (event.pointerType !== "mouse") prepareMenu(event);
-    }}
-    aria-activedescendant={current()?.id} aria-busy={rootBranch()?.busy || props.model.changingRoot()} onKeyDown={keyboard}>
+    <FileActionsMenu model={props.model} setRoot={props.setRoot} surface={{
+      ref: element => { scroll = element; }, class: "file-tree-scroll", role: "tree", "aria-label": "Files", tabIndex: 0,
+      get "aria-activedescendant"() { return current()?.id; }, get "aria-busy"() { return rootBranch()?.busy || props.model.changingRoot(); }, onKeyDown: keyboard,
+    }}>
     <Show when={rootBranch()?.error}>{error => <div class="file-tree-error" role="alert">{error()}</div>}</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
         const row = () => visibleRows().get(key)!.row;
         const branch = () => props.model.branches().get(row().path);
         return <div id={row().id} class="file-tree-row" role="treeitem" tabIndex="-1" data-path={row().path}
+          data-file-action={row().kind === "directory" ? "directory" : ["file", "link"].includes(row().kind) ? "file" : undefined}
           aria-level={row().depth + 1} aria-selected={current()?.id === row().id}
           aria-expanded={row().kind === "directory" ? props.model.expanded().has(row().path) : undefined}
           aria-busy={branch()?.busy} aria-description={row().path}
@@ -111,15 +89,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string, p
         </div>;
       }}</For>
     </div>
-  </ContextMenu.Trigger>
-    <ContextMenu.Portal><ContextMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Folder actions"
-      onCloseAutoFocus={event => { event.preventDefault(); if (scroll.isConnected) scroll.focus({ preventScroll: true }); }}>
-      <ContextMenu.Item class="context-item" onSelect={() => {
-        const target = menuTarget();
-        if (target?.root === props.model.root() && rows().some(row => row.path === target.path && row.kind === "directory")) props.setRoot(target.path);
-      }}><Icon name="folder" />Set as top-level folder</ContextMenu.Item>
-    </ContextMenu.Content></ContextMenu.Portal>
-  </ContextMenu>
+    </FileActionsMenu>
     <Show when={!rootBranch()?.data && rootBranch()?.busy}><LoadingPlaceholder variant="overlay" label="Loading files" /></Show>
   </div>;
 }

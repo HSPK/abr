@@ -155,7 +155,6 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
   for (const stage of ["unchanged", "metadata", "append", "failure", "recovery"]) {
     conflicted = stage !== "unchanged"; failed = stage === "failure";
     if (stage === "append") names.push("new-file.ts");
-    if (stage === "failure") await page.evaluate(() => window.__gitRefresh.observer.disconnect());
     await page.evaluate(() => {
       const sample = window.__gitRefresh;
       sample.added = 0; sample.removed = 0;
@@ -165,17 +164,14 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
     const previousReads = reads;
     const completed = page.waitForResponse(response => response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith("/workspace") && response.request().postDataJSON().operation === "git-status");
-    await page.clock.fastForward(3100);
+    await page.clock.fastForward(60100);
     await completed;
     if (stage === "failure") {
-      await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
-      continue;
+      await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
     }
-    if (stage === "recovery") await page.getByRole("button", { name: "Changes", exact: true }).click();
     await expect(rows).toHaveCount(names.length);
-    if (conflicted) await expect(rows.first().locator("abbr")).toHaveAttribute("title", "Conflict");
-    if (stage !== "recovery") samples.push({ stage, reads: reads - previousReads, ...await page.evaluate(() => {
+    if (conflicted) await expect(rows.first().locator("abbr")).toHaveAccessibleName("Conflict");
+    samples.push({ stage, reads: reads - previousReads, ...await page.evaluate(() => {
       const sample = window.__gitRefresh;
       return { added: sample.added, removed: sample.removed, retained: sample.row.isConnected, focused: document.activeElement === sample.row };
     }) });
@@ -185,7 +181,7 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
   await expect(page.locator("#message")).toHaveValue("Keep this draft through Git refreshes");
   expect(commands).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  expect(samples).toEqual(["unchanged", "metadata", "append"].map(stage => ({
+  expect(samples).toEqual(["unchanged", "metadata", "append", "failure", "recovery"].map(stage => ({
     stage, reads: 1, added: stage === "append" ? 1 : 0, removed: 0, retained: true, focused: true,
   })));
 });

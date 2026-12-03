@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { pathToFileURL } from "node:url";
+import { readFile } from "node:fs/promises";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -60,6 +61,33 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
   });
 }
 
+test("session changes and open tabs download the right-clicked file", async ({ page, request }) => {
+  const { root, path } = await setup(page, request, "relative");
+  const other = `${root}/small.txt`;
+  await page.route("**/workspace", route => route.request().postDataJSON().operation === "git-status"
+    ? route.fulfill({ json: { operation: "git-status", root, branch: "fixture",
+      entries: [path, other].map(path => ({ path, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false })) } })
+    : route.continue());
+  await page.getByRole("link", { name: "Open report" }).click();
+  const tab = page.getByRole("tab", { name: "interactive.html", exact: true });
+  const row = page.locator(".session-change-row").filter({ hasText: "small.txt" });
+  for (const [target, file] of [[row, other], [tab, path]]) {
+    await target.click({ button: "right" });
+    const pending = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe(file.split("/").at(-1));
+    expect((await readFile(await download.path())).equals(await readFile(file))).toBe(true);
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "small.txt", exact: true })).toHaveCount(0);
+  }
+  await page.route("**/workspace", route => route.request().postDataJSON().operation === "file-serve"
+    ? route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File no longer exists" } }) : route.fallback());
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+  await expect(page.locator(".session-files").getByRole("alert")).toContainText("File no longer exists");
+});
+
 test("session Source supports desktop word selection, dragging and find after an editor upgrade", async ({ page, request }) => {
   const { root } = await setup(page, request, "relative");
   await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: `[Open source](${root}/src/search.ts)`, count: 1 });
@@ -103,6 +131,9 @@ test("session Source supports desktop word selection, dragging and find after an
   await expect(find.locator("output")).toHaveText("2 / 2");
   await input.press("Escape");
   await expect(source).toBeFocused();
+  await source.press("Escape");
+  await expect(panel).toBeVisible();
+  await expect(source).toBeFocused();
   await panel.getByRole("button", { name: "Find in file", exact: true }).click();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue("source_token");
@@ -111,6 +142,36 @@ test("session Source supports desktop word selection, dragging and find after an
   expect(build).toBeTruthy();
   expect(new URL((await bundle).url()).searchParams.get("build")).toBe(build);
   await expect(page.locator("#message")).toHaveValue("Preserved draft");
+});
+
+test("background report refresh keeps the visible file and the latest scroll position while assets load", async ({ page, request }) => {
+  await page.clock.install();
+  const { path } = await setup(page, request, "relative");
+  let version = 0, pending = false;
+  const { promise, resolve } = Promise.withResolvers();
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (["file", "file-document"].includes(query.operation) && query.path === path) {
+      const content = `<link rel="stylesheet" href="report.css"><h1>Version ${version}</h1>${"<p>Report row</p>".repeat(100)}`;
+      return route.fulfill({ json: { operation: query.operation, path, size: content.length, content, truncated: false, binary: false } });
+    }
+    if (version && query.operation === "asset" && query.url === "report.css") { pending = true; await promise; }
+    return route.continue();
+  });
+  await page.getByRole("link", { name: "Open report" }).click();
+  const iframe = page.locator(".file-html-preview:visible"), preview = iframe.contentFrame();
+  await expect(preview.getByRole("heading")).toHaveText("Version 0");
+  try {
+    version++;
+    await page.clock.fastForward(60100);
+    await expect.poll(() => pending).toBe(true);
+    await expect(iframe).toHaveCSS("opacity", "1");
+    await expect(page.locator(".file-document")).toHaveAttribute("data-loading", "false");
+    await expect(preview.getByRole("heading")).toHaveText("Version 0");
+    await preview.locator("body").evaluate(() => window.scrollTo(0, 420));
+  } finally { resolve(); }
+  await expect(preview.getByRole("heading")).toHaveText("Version 1");
+  expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(420);
 });
 
 test("overflowing file tabs scroll without a visible bar or hover path and double-click pins previews", async ({ page, request }) => {
@@ -305,6 +366,39 @@ for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file
   const before = reads;
   await page.clock.fastForward(6100);
   expect(reads).toBe(before);
+});
+
+test("Files dividers drag to available space and restore wide preferences", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await setup(page, request, "relative");
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  const panel = page.locator("#session-tools-panel"), list = page.locator("#session-file-list");
+  const outer = page.getByRole("separator", { name: "Resize session tools" });
+  const inner = page.getByRole("separator", { name: "Resize session file list" });
+  const width = async element => (await element.boundingBox()).width;
+  async function drag(handle, dx) {
+    const box = await handle.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 10 }); await page.mouse.up();
+  }
+  const grid = await page.locator(".operation-grid").boundingBox();
+  await drag(outer, -grid.width);
+  const wide = await width(panel);
+  expect(wide).toBeGreaterThan(grid.width - 20);
+  await expect(page.locator("#conversation-column")).toBeHidden();
+  await drag(inner, 560 - await width(list));
+  await expect.poll(() => width(list)).toBe(560);
+  await page.reload();
+  await expect.poll(() => width(panel)).toBe(wide);
+  await expect.poll(() => width(list)).toBe(560);
+  await page.setViewportSize({ width: 1024, height: 820 });
+  const narrowGrid = page.locator(".operation-grid");
+  await expect(narrowGrid).toHaveAttribute("data-single-panel", "false");
+  await expect.poll(async () => Math.abs(await width(narrowGrid) - await width(panel))).toBeLessThan(20);
+  await drag(outer, 280);
+  await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("Preserved draft");
+  await expect.poll(async () => await width(narrowGrid) - await width(panel)).toBeGreaterThan(270);
 });
 
 test("Files panel reorders live, cancels cleanly, resizes from its new edge and restores its position", async ({ page, request }, info) => {

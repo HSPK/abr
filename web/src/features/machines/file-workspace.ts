@@ -195,7 +195,7 @@ export function createFileWorkspace(
       setError("");
       if (background && !next.binary && current?.path === next.path && current.content === next.content && current.size === next.size
         && current.binary === next.binary && current.truncated === next.truncated && current.startLine === next.startLine) return false;
-      setDocument(next);
+      setDocument(background && current?.path === next.path && current.gitLines && !next.binary ? { ...next, gitLines: current.gitLines } : next);
       return true;
     } catch (failure) {
       if (!disposed && requestVersion === fileVersion && !fileController.signal.aborted) {
@@ -240,6 +240,22 @@ export function createFileWorkspace(
     root, branches, rows, expanded, activePath, setActivePath, document, opening, openingPath, error, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, changeRoot, navigateRoot, load, runSearch, cancelSearch,
+    async download(path: string) {
+      if (disposed || !enabled) return;
+      const cwd = root();
+      try {
+        const file = await actions.machineRequest(machineId, { operation: "file-serve", cwd, path, offset: 0, length: 0 }, capabilityController.signal);
+        if (disposed || !enabled || root() !== cwd) return;
+        if (file.operation !== "file-serve") throw new Error("Unexpected file download response");
+        const link = window.document.createElement("a");
+        const query = new URLSearchParams({ path: file.path, root: file.root, revision: file.revision });
+        link.href = `/api/machines/${encodeURIComponent(machineId)}/download?${query}`;
+        link.download = file.name;
+        link.click();
+      } catch (failure) {
+        if (!disposed && enabled && root() === cwd) setError(`Could not download file: ${machineError(failure)}`);
+      }
+    },
     invalidateDirectories(paths: Set<string>) {
       for (const path of paths) {
         if (!branches().has(path)) continue;

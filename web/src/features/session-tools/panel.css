@@ -2,6 +2,8 @@
 .operation-grid { position: relative; }
 .operation-grid[data-session-panel="true"] { flex-direction: row; gap: var(--canvas-gap); }
 .operation-grid > .conversation-column { flex: 1 1 0; }
+.conversation-column[data-narrow] { overflow: clip; }
+.conversation-column[inert] { visibility: hidden; }
 .operation-grid[data-panel-side="left"] > .session-tools-panel { order: -1; }
 .session-tools-panel[data-dragging="true"] { z-index: 40; box-shadow: 0 12px 32px color-mix(in srgb, #000 18%, transparent); }
 .session-tools-panel { position: relative; flex: 0 0 var(--session-tools-width, 300px); width: var(--session-tools-width, 300px); min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); }

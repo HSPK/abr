@@ -87,6 +87,45 @@ async function createdAt(page, id, label, kind, expected) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { spaceTools: true }); });
 
+for (const touch of [false, true]) test.describe(`Space switcher on ${touch ? "touch" : "desktop"}`, () => {
+  test.use({ hasTouch: touch, viewport: { width: touch ? 320 : 1440, height: 900 } });
+  test("short breadcrumb opens a wider menu without shifting the canvas", async ({ page }, info) => {
+    await login(page);
+    const long = "Quarterly planning and engineering coordination for distributed teams";
+    await spacePost(page, "", { title: long });
+    await spacePost(page, "", { title: "default" });
+    await page.locator("#spaces-tab").click();
+    const trigger = active(page), list = page.getByRole("listbox", { name: "Space", exact: true });
+    await expect(trigger).toBeEnabled();
+    if (await trigger.textContent() !== "default") {
+      await trigger.click();
+      await list.getByRole("option", { name: "default", exact: true }).click();
+    }
+    await expect(trigger).toHaveText("default");
+    await expect(canvas(page)).toBeVisible();
+    const before = await canvas(page).boundingBox();
+    if (touch) await trigger.tap(); else await trigger.press("Enter");
+    const option = list.getByRole("option", { name: long, exact: true });
+    await expect(option).toBeVisible();
+    const popup = await list.boundingBox(), anchor = await trigger.boundingBox();
+    expect(popup.width).toBeGreaterThan(anchor.width);
+    expect(popup.width).toBeLessThanOrEqual(280);
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(page.viewportSize().width);
+    expect(await canvas(page).boundingBox()).toEqual(before);
+    if (touch) expect((await option.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: info.outputPath("space-switcher.png"), animations: "disabled" });
+    if (touch) await option.tap();
+    else {
+      await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
+      await trigger.press("Enter"); await page.keyboard.type("Quarterly"); await page.keyboard.press("Enter");
+    }
+    await expect(trigger).toHaveText(long);
+    await expect(list).toBeHidden();
+    await expect(button(page, "Space options")).toBeInViewport();
+  });
+});
+
 for (const width of [1440, 390]) test(`Spaces opens straight onto the canvas at ${width}px`, async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width, height: 900 });

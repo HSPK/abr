@@ -154,6 +154,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
     <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1} data-dragging={dragging() || undefined}
       loading={panelLoading()} loadingLabel={`Loading ${panelTitle()}`}
       onKeyDown={event => { if (!event.defaultPrevented && event.key === "Escape") {
+        if (!searchOpen() && !agentDetailOpen()) return;
         if (document.querySelector(".subagent-details-popover") || (event.target instanceof Element
           && event.target.closest('[aria-haspopup="menu"][aria-expanded="true"]'))) return;
         event.preventDefault(); event.stopPropagation();
@@ -164,7 +165,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
             const panel = document.getElementById("session-tools-panel");
             if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
           });
-        } else props.actions().sessionTools.setPanel("");
+        }
       } }}>
       <header class="session-tools-heading" role="group" aria-label="Session panel header" tabIndex={sessionToolsView.singlePanel ? undefined : 0}
         aria-description="Drag the header left or right, or focus it and use the arrow keys to position this panel."

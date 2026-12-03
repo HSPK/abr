@@ -13,7 +13,7 @@ const fileWorkspace = z.object({
     column: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(20).optional(),
   activeFile: z.string().max(4096).optional(),
   sidebarHidden: z.boolean().optional(),
-  listWidth: z.number().finite().min(160).max(500).nullable().optional(),
+  listWidth: z.number().finite().min(160).nullable().optional(),
 }).strict();
 export const pageStateSchema = z.object({
   version: z.literal(1),
@@ -30,7 +30,7 @@ export const pageStateSchema = z.object({
       z.array(z.string().min(1).max(4096)).max(256), fileWorkspace]),
   ])).max(100).optional(),
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
-  sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
+  sessionPanelWidth: z.number().finite().min(220).nullable().optional(),
   sessionPanelSide: z.enum(["left", "right"]).optional(),
   page: z.enum(["sessions", "spaces", "machines", "notifications", "connections", "settings"]),
   completionNotices: z.array(completionNoticeSchema).max(100).optional(),

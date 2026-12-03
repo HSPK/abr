@@ -5,6 +5,7 @@ import { view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
+import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
 import { watchFileResource } from "../machines/file-refresh.ts";
 import { machineError } from "../machines/types.ts";
@@ -69,7 +70,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     return values;
   });
   const compact = () => view.compact;
-  const size = paneWidth(() => container, preferredWidth, 260, 160, 500, 260);
+  const size = paneWidth(() => container, preferredWidth, 260, 160, Infinity, 260);
   createEffect(() => { const root = model.root(); if (root) setFolder(root); });
   async function changeFolder(path: string) {
     if (!await model.changeRoot(path)) {
@@ -95,11 +96,13 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       }
     }
   }));
-  createEffect(on(() => active() && (model.root() || cwd()), path => {
+  let statusPath: string | undefined;
+  createEffect(on(createMemo(() => active() && (model.root() || cwd())), path => {
     if (!path) return;
     const controller = new AbortController();
     let fingerprint: string | undefined, outsideGit = false;
-    setGit("status", undefined); setLoading(true);
+    if (path !== statusPath) { statusPath = path; setGit("status", undefined); }
+    setLoading(!git.status);
     const stop = watchFileResource(async () => {
       try {
         const reply = await props.actions().machineRequest(machineId(), { operation: "git-status", path }, controller.signal);
@@ -189,7 +192,10 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     const path = current.path;
     const entry = git.status?.entries.find(candidate => candidate.path === path);
     const repository = git.status?.root;
-    if (!repository || !entry || entry.untracked) return;
+    if (!repository || !entry || entry.untracked) {
+      if (current.gitLines?.length) model.setGitLines(path, []);
+      return;
+    }
     try {
       const reply = await props.actions().machineRequest(machineId(), { operation: "git-lines", cwd: repository, path });
       if (!disposed && requestVersion === openVersion && reply.operation === "git-lines") model.setGitLines(reply.path, reply.lines);
@@ -235,7 +241,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
       <span ref={findHost} class="file-find-host" />
     </form>
-    <SessionFileTabs files={files()} active={activeFile()} preview={previewTab()} pin={() => setPreviewTab("")}
+    <SessionFileTabs model={model} files={files()} active={activeFile()} preview={previewTab()} pin={() => setPreviewTab("")}
       select={file => void open(file.path, file.line, file.column, true)} close={closeFile} />
     <Show when={model.error()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
     <div ref={footerHost} class="session-files-status-host" />
@@ -244,8 +250,9 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         <Show when={mode() === "changes"} fallback={<FileTree model={model} openFile={(path, preview) => void open(path, undefined, undefined, preview)}
           pinFile={path => { if (previewTab() === path) setPreviewTab(""); }} setRoot={path => void changeFolder(path)}
           status={path => decorations().get(path)} />}>
-          <div class="session-change-list">
+          <FileActionsMenu model={model} surface={{ class: "session-change-list" }}>
             <For each={git.status?.entries ?? []}>{entry => <button class="session-change-row" data-git-status={entry.status}
+              data-path={entry.path} data-file-action={entry.status !== "D" ? "file" : undefined}
               aria-pressed={model.activePath() === entry.path} disabled={entry.status === "D"}
               aria-description={entry.status === "D" ? `${entry.path} · Deleted file; preview unavailable` : entry.path}
               onClick={event => { if (event.detail <= 1) void open(entry.path, undefined, undefined, event.detail === 1); }}
@@ -255,7 +262,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
               <abbr aria-label={gitLabel(entry)}>{entry.untracked ? "U" : entry.status}</abbr>
             </button>}</For>
             <Show when={git.status && !git.status.entries.length}><EmptyState loading={changesLoading()} message="No repository changes" /></Show>
-          </div>
+          </FileActionsMenu>
           <Show when={changesLoading()}><LoadingPlaceholder variant="overlay" label="Loading changed files" /></Show>
         </Show>
         <PaneResize label="Resize session file list" controls="session-file-list session-file-preview" width={size.width()}

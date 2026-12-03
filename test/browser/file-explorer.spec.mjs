@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { expectDividerCentered, newMachineTab, openMachine } from "./panels.mjs";
 
@@ -19,6 +20,23 @@ async function login(page) {
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
+});
+test("right-click downloads the original multi-chunk file without changing the open preview", async ({ page, request }) => {
+  await login(page);
+  await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+  await page.getByRole("treeitem", { name: "reports", exact: true }).click();
+  await page.getByRole("treeitem", { name: "large.html", exact: true }).click({ button: "right" });
+  const pending = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("large.html");
+  const bytes = await readFile(await download.path());
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  expect(bytes.equals(await readFile(join(root, "reports", "large.html")))).toBe(true);
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+  expect((await request.get(download.url())).status()).toBe(401);
+  const stale = new URL(download.url()); stale.searchParams.set("revision", "outdated");
+  expect((await page.request.get(stale.href)).status()).toBe(409);
 });
 test("file rows switch hover backgrounds immediately during a fast sweep", async ({ page }) => {
   await login(page);

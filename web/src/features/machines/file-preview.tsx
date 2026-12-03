@@ -25,6 +25,8 @@ export function FilePreview(props: {
   const [visible, setVisible] = createSignal(!document.hidden);
   const [diffFind, setDiffFind] = createSignal<() => void>();
   const file = props.model.document;
+  const previewFile = createMemo(file, undefined, { equals: (a, b) => a === b ||
+    Boolean(a && b && !a.binary && !b.binary && a.path === b.path && a.content === b.content) });
   const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
   const canDiff = () => Boolean(props.gitRoot && props.model.capabilities().gitDiff);
@@ -53,14 +55,16 @@ export function FilePreview(props: {
   createEffect(on(file, (current, previous) => {
     if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
     else if (current?.path !== previous?.path && mode() !== "diff") setMode(current && previewable() && !current.targetLine ? "preview" : "source");
-    setNotice("");
+    if (current?.path !== previous?.path) setNotice("");
   }));
+  createEffect(on(mode, () => setNotice("")));
   createEffect(() => {
-    const current = file(), selectedMode = mode(), ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
+    const selectedMode = mode(), current = selectedMode === "preview" ? previewFile() : file();
+    const ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
     controller?.abort(); controller = new AbortController();
     const version = ++renderVersion, signal = controller.signal;
     if (!current || !active) { setBusy(false); return; }
-    setNotice(""); setBusy(true);
+    setBusy(true);
     void (async () => {
       try {
         if (selectedMode === "source" && !current.binary) {
@@ -68,14 +72,13 @@ export function FilePreview(props: {
           if (disposed || version !== renderVersion) return;
           editor ??= runtime.createSourceView(sourceHost);
           editor.update(current);
+          setNotice("");
         } else if (selectedMode === "preview" && ready) {
           const sameFile = renderedPath === current.path;
-          const left = frame.contentWindow?.scrollX ?? 0, top = frame.contentWindow?.scrollY ?? 0;
           const message = await renderStaticPreview(frame, current, { root, machineId: props.machineId, actions: props.actions,
-            assets: props.model.capabilities().assets, dark, signal });
+            assets: props.model.capabilities().assets, dark, signal, preserveScroll: sameFile });
           if (version === renderVersion) {
             renderedPath = current.path;
-            if (sameFile) frame.contentWindow?.scrollTo(left, top);
             setNotice(message);
           }
         }
@@ -114,7 +117,7 @@ export function FilePreview(props: {
         onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
     </>}</Show>
   </footer></Show>;
-  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={Boolean(file() || props.model.opening())} data-loading={Boolean(props.model.opening() || busy())}>
+  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={Boolean(file() || props.model.opening())} data-loading={props.model.opening()}>
     <Show when={props.model.opening() && file()}><div class="file-document-progress" aria-hidden="true" /></Show>
     <Show when={file()} fallback={
       <div class="file-document-empty">

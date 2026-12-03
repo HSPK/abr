@@ -25,6 +25,7 @@ export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | ""
 }
 export const [sessionToolsView, setTools] = createStore({
   binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
+  narrowConversation: false, collapsedConversation: false,
   selectedAgent: null as AgentSelectionTarget | null,
   models: [] as readonly { id: string; name: string }[],
   slots: slots(),
@@ -144,10 +145,14 @@ export class SessionToolsController {
   private applyWidth() {
     const grid = document.querySelector<HTMLElement>(".operation-grid");
     if (!grid?.clientWidth) return;
-    const singlePanel = view.compact || grid.clientWidth <= 620;
-    const max = Math.max(220, Math.min(720, singlePanel ? grid.clientWidth : grid.clientWidth - 360));
-    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (singlePanel ? 320 : view.sessionPanel === "files" ? 600 : 300)));
-    setTools({ width, maxWidth: max, singlePanel });
+    const available = grid.clientWidth, singlePanel = view.compact || available <= 620;
+    const filesSplit = !singlePanel && view.sessionPanel === "files";
+    const max = filesSplit ? available - (parseFloat(getComputedStyle(grid).columnGap) || 0)
+      : Math.max(220, Math.min(720, singlePanel ? available : available - 360));
+    const initial = singlePanel ? 320 : filesSplit ? Math.min(600, available - 360) : 300;
+    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? initial));
+    setTools({ width, maxWidth: max, singlePanel, narrowConversation: filesSplit && max - width < 320,
+      collapsedConversation: filesSplit && width === max });
     const root = document.documentElement, value = `${width}px`;
     if (root.style.getPropertyValue("--session-tools-width") !== value) {
       this.layout.changeViewport(() => { root.style.setProperty("--session-tools-width", value); this.layout.resizeComposer(); });

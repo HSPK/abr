@@ -13,7 +13,7 @@ code{font:12px/1.6 ui-monospace,monospace}img{max-width:100%;height:auto}table{b
 a{color:#2563ab}body[data-dark=true] a{color:#8cb7ed}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #8885}hr{border:0;border-top:1px solid #8885}`;
 
 export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFile, options: {
-  root: string; machineId: string; actions: MachineActions; assets: boolean; dark: boolean; signal: AbortSignal;
+  root: string; machineId: string; actions: MachineActions; assets: boolean; dark: boolean; signal: AbortSignal; preserveScroll: boolean;
 }) {
   const doc = frame.contentDocument, win = frame.contentWindow;
   if (!doc || !win) return "Preview document is unavailable.";
@@ -91,6 +91,7 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   }
   signal.throwIfAborted();
   const head = clean.querySelector("head"), body = clean.querySelector("body");
+  const left = options.preserveScroll ? win.scrollX : 0, top = options.preserveScroll ? win.scrollY : 0;
   doc.head.replaceChildren(...(head ? [...head.childNodes] : []));
   doc.body.replaceChildren(...(body ? [...body.childNodes] : [...clean.childNodes]));
   for (const attribute of [...doc.body.attributes]) doc.body.removeAttribute(attribute.name);
@@ -104,7 +105,7 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   const scrollStyle = doc.createElement("style");
   scrollStyle.textContent = "*{overscroll-behavior:none!important}";
   doc.head.append(scrollStyle);
-  doc.documentElement.scrollTop = 0; doc.body.scrollTop = 0;
+  win.scrollTo(left, top);
   const ElementClass = (win as unknown as { Element: typeof Element }).Element;
   const click = (event: MouseEvent) => {
     const link = event.target instanceof ElementClass ? ElementClass.prototype.closest.call(event.target, "a[href]") : null;

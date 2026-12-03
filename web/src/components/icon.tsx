@@ -35,6 +35,7 @@ const paths: Record<string, string> = {
   home: "m3 11 9-8 9 8M5 10v11h5v-7h4v7h5V10",
   forward: "m10 6 6 6-6 6",
   file: "M5 3h9l5 5v13H5V3Zm9 0v5h5",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   plus: "M12 5v14M5 12h14",
   "new-space": "M18 10V4H3v14h7m7-6v10m-5-5h10",
   minus: "M5 12h14",

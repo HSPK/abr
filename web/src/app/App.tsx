@@ -154,7 +154,8 @@ export function App() {
               </Show>
             </div>
             <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation} data-creating={view.activeCreation ? true : undefined}>
-              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column">
+              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column"
+                data-narrow={sessionToolsView.narrowConversation || undefined} inert={sessionToolsView.collapsedConversation}>
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="conversation-heading">
                     <div class="conversation-identity">

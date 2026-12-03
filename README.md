@@ -217,6 +217,8 @@ abr session create <machine> --launcher herdr --herdr-session "" \
 <details>
 <summary><strong>Remote files, search &amp; terminals</strong></summary>
 
+In the web UI, right-click a file in the explorer, the session's changed-files list, or an open file tab and choose **Download**. This saves the original file, even when its preview is truncated.
+
 ```sh
 abr machine list
 abr machine workspace info <machine>

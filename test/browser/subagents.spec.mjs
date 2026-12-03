@@ -173,7 +173,6 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   await expect(page.locator(".subagent-details-popover .subagent-meta-status")).toHaveText("Completed");
   await page.keyboard.press("Escape");
 
-  // Back button navigates to the Agents list; Escape closes the panel.
   await page.getByRole("button", { name: "Back to all agents", exact: true }).click();
   await expect(panel.locator(".agent-list-row").filter({ hasText: "API reviewer" })).toHaveCount(1);
   await page.locator("#workspace-menu-toggle").click();
@@ -304,11 +303,12 @@ for (const launch of ["unknown", "ambiguous"]) {
     expect(detailRequests).toHaveLength(0);
     await page.keyboard.press("Escape");
     await expect(popover).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "Subagent details", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(panel.locator(".agent-list-row").filter({ hasText: "Independent reviewer" })).toHaveCount(1);
     await expect(panel.locator(".agent-list-row").filter({ hasText: "API reviewer" })).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await expect(panel).toHaveCount(0);
+    await expect(panel).toBeVisible();
   });
 }
 

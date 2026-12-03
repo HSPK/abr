@@ -4,6 +4,7 @@ import { Option, type Command } from "commander";
 import { connectionOptions, display, integer, selectMachine, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 import { workspaceQuerySchema, type WorkspaceQuery } from "../protocol/machine-workspace-protocol.js";
 import { FILE_SERVE_CHUNK_BYTES } from "../protocol/local-report-protocol.js";
+import { openFileDownload } from "../workspace/file-download.js";
 
 interface Options extends ClientOptions {
   path?: string; cwd?: string; offset?: number; revision?: string; query?: string; hidden?: boolean;
@@ -73,23 +74,11 @@ export function registerMachineCommands(program: Command, clientFor: ClientFacto
       const output = await open(options.output, "wx", 0o600);
       let completed = false;
       try {
-        let offset = 0, revision: string | undefined, size: number | undefined, remotePath: string | undefined, root: string | undefined;
-        do {
-          const result = await client.workspace(machine.id, { ...initial, offset, revision, ...(remotePath ? { path: remotePath, root } : {}) });
-          if (result.operation !== "file-serve" || result.offset !== offset ||
-              size !== undefined && result.size !== size || remotePath !== undefined && result.path !== remotePath ||
-              revision !== undefined && result.revision !== revision || root !== undefined && result.root !== root) {
-            throw new Error("File transfer binding changed");
-          }
-          const bytes = Buffer.from(result.data, "base64");
-          if (bytes.toString("base64") !== result.data || bytes.length > FILE_SERVE_CHUNK_BYTES ||
-              offset + bytes.length > result.size || bytes.length === 0 && offset < result.size) throw new Error("Invalid file transfer chunk");
-          await output.writeFile(bytes);
-          offset += bytes.length; revision = result.revision; size = result.size; remotePath = result.path; root = result.root;
-        } while (offset < size);
+        const download = await openFileDownload(query => client.workspace(machine.id, query), initial);
+        for await (const bytes of download.chunks()) await output.writeFile(bytes);
         await output.sync();
         completed = true;
-        display("File download", { machineId: machine.id, path: remotePath, output: options.output, size, revision }, options.json);
+        display("File download", { machineId: machine.id, path: download.path, output: options.output, size: download.size, revision: download.revision }, options.json);
       } finally {
         await output.close();
         if (!completed) await unlink(options.output);

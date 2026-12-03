@@ -25,6 +25,7 @@ import { userOverviewResponseSchema, userWindowResponseSchema } from "../protoco
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
 import { spaceRoute } from "./space-routes.js";
+import { sendFileDownload } from "./file-download.js";
 import { SpaceError } from "../storage/space-domain.js";
 
 const assets: Record<string, { file: string; type: string }> = {
@@ -160,6 +161,7 @@ export function createHttpService(options: HttpOptions): Server {
   const staticAssets = new Map<string, StaticAsset>();
   let avatarCallers = 0;
   let extensionReloadBatches = 0;
+  let fileDownloads = 0;
   const webAuth = options.web ? options.webAuth ?? new WebAuth(options.token, options.store) : undefined;
   const redact = webAuth ? (serialized: string) => webAuth.redactJson(serialized) : undefined;
   const server = createServer((request, response) => {
@@ -357,6 +359,20 @@ export function createHttpService(options: HttpOptions): Server {
         return;
       }
       throw new HttpError(405, "Method not allowed");
+    }
+    const download = /^\/api\/machines\/([^/]+)\/download$/.exec(url.pathname);
+    if (options.web && request.method === "GET" && download?.[1]) {
+      webAuth?.sameOrigin(request, false);
+      if (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin")
+        throw new HttpError(403, "Start downloads from the file browser");
+      const machineId = decodeSegment(download[1], "machine identifier");
+      if (!options.store.hasMachine(machineId)) throw new HttpError(404, "Machine not found");
+      if (!options.workspaceCall) throw new HttpError(409, "Machine workspace is unavailable");
+      if (fileDownloads >= 8) throw new HttpError(429, "Too many active file downloads");
+      fileDownloads++;
+      try { await sendFileDownload(response, url.searchParams, machineId, options.workspaceCall); }
+      finally { fileDownloads--; }
+      return;
     }
     const workspace = /^\/api\/machines\/([^/]+)\/workspace$/.exec(url.pathname);
     if (request.method === "POST" && workspace?.[1]) {

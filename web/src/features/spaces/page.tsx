@@ -218,8 +218,9 @@ function Workspace(props: { actions: () => ApplicationActions }) {
   }}>
     <header class="space-top">
       <span class="space-brand"><Icon name="spaces" /><span>Spaces</span></span>
-      <Show when={data.list().length}><span class="space-top-divider">/</span>
+      <Show when={data.list().length}><span class="space-top-divider" aria-hidden="true">/</span>
         <SelectControl id="space-switcher" label="Space" value={data.doc()?.id} disabled={locked()}
+          sameWidth={false} contentClass="space-switch-menu"
           options={data.list().map(s => ({ value: s.id, label: s.title }))}
           onChange={async id => { if (id && await data.open(id)) { creation = undefined; setFocusHash(); } }} /></Show>
       <button type="button" class="space-icon" aria-label="New space" title="New space" disabled={locked()} onClick={() => void create()}><Icon name="new-space" /></button>
