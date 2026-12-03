@@ -10,6 +10,7 @@ const capture = (timeline: TimelineController) => {
   const metadata = {
     at: timeline.cacheAt || Date.now(), historyEpoch: timeline.historyEpoch,
     responseRevision: responseRevision(timeline.session!),
+    runningTurnBinding: timeline.runningTurnBinding,
     sourcePending: timeline.sourcePending,
     sourceUnavailable: timeline.sourceUnavailable,
     agents: [...timeline.agents.records], launches: [...timeline.agents.launches], launchIds: [...timeline.agents.launchIds],
@@ -17,7 +18,7 @@ const capture = (timeline: TimelineController) => {
     liveCursor: timeline.liveCursor, userCursor: timeline.userCursor,
     historyBefore: timeline.historyBefore, historyAfter: timeline.historyAfter, rangedHistory: timeline.rangedHistory,
     hasEarlier: timeline.hasEarlier, liveEarlier: timeline.liveEarlier, usersEarlier: timeline.usersEarlier,
-    usersBooted: timeline.usersBooted, moreSync: timeline.moreSync,
+    usersBooted: timeline.usersBooted, moreSync: timeline.moreSync, moreEvents: timeline.moreEvents,
     activeSequence: timeline.activeSequence, latestUserSequence: timeline.latestUserSequence,
     follow: timeline.savedView?.follow ?? (timeline.mainTail && timeline.list.following),
     anchor: timeline.savedView?.anchor ?? timeline.list.anchor(),
@@ -48,6 +49,7 @@ export class SessionCache {
     timeline.historyEpoch = saved.historyEpoch;
     timeline.sourcePending = saved.sourcePending || session.adapter === "extension" && saved.responseRevision !== responseRevision(session);
     timeline.sourceUnavailable = saved.sourceUnavailable;
+    timeline.runningTurnBinding = saved.runningTurnBinding;
     timeline.window.replace(saved.events); timeline.live.replace(saved.live); timeline.users.replace(saved.users);
     timeline.lifecycle.replace(saved.lifecycle);
     for (const [id, value] of saved.fullEvents) timeline.fullEvents.set(id, value);
@@ -57,6 +59,7 @@ export class SessionCache {
     timeline.historyBefore = saved.historyBefore; timeline.historyAfter = saved.historyAfter; timeline.rangedHistory = saved.rangedHistory;
     timeline.hasEarlier = saved.hasEarlier; timeline.liveEarlier = saved.liveEarlier; timeline.usersEarlier = saved.usersEarlier;
     timeline.usersBooted = saved.usersBooted; timeline.moreSync = saved.moreSync;
+    timeline.moreEvents = saved.moreEvents;
     timeline.activeSequence = saved.activeSequence; timeline.latestUserSequence = saved.latestUserSequence;
     timeline.booted = timeline.windowReady = timeline.cached = true;
     timeline.cacheAt = saved.at;

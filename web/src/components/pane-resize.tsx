@@ -23,9 +23,12 @@ export function PaneResize(props: {
   preferred: number | null; change(value: number | null): void;
 }) {
   let element!: HTMLDivElement, handle: ResizeHandle | undefined;
-  onMount(() => {
+  createEffect(() => {
+    const direction = props.direction ?? "right";
+    if (!element) return;
+    handle?.dispose();
     handle = new ResizeHandle(element, {
-      direction: props.direction ?? "right",
+      direction,
       get disabled() { return props.disabled; },
       size: () => props.width, preferred: () => props.preferred, limits: () => ({ min: props.min, max: props.max }),
       change: value => { props.change(value); document.dispatchEvent(new Event("abr:layout")); },

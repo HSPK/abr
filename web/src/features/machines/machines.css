@@ -12,9 +12,7 @@
 .machine-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
 #machines-page[data-compact="false"][data-pinned="false"] { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
 #machines-page[data-compact="false"][data-pinned="false"] > .machine-sidebar-shell { position: absolute; inset: 0 auto 0 0; width: var(--machine-sidebar-width, 268px); z-index: 45;
-  opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-6px); box-shadow: var(--panel-shadow), 8px 0 24px rgb(0 0 0 / .1);
-  transition: opacity var(--motion-panel) var(--ease-out), transform var(--motion-panel) var(--ease-out), visibility 0s var(--motion-panel); }
-#machines-page[data-compact="false"][data-pinned="false"][data-preview="true"] > .machine-sidebar-shell { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition-delay: 0s; }
+  box-shadow: var(--panel-shadow), 8px 0 24px rgb(0 0 0 / .1); }
 .machine-detail-heading { display: flex; align-items: center; gap: 9px; height: var(--panel-header-height, 54px); min-height: var(--panel-header-height, 54px); flex: 0 0 auto; padding: 9px 14px; border-bottom: 1px solid var(--line); }
 .machine-detail-heading h2 { min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .machine-detail-heading .conversation-status { flex: 0 0 auto; font-size: 11px; }
@@ -32,11 +30,7 @@
 .machine-tab-close svg { width: 12px; height: 12px; }
 .machine-tab-actions { display: flex; align-items: center; flex: 0 0 auto; }
 .machine-tab-actions .icon-button { min-height: 32px; height: 32px; width: 32px; padding: 6px; }
-.machine-new-tab-menu { min-width: 170px; padding: 5px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / .12); z-index: 70; }
-.machine-new-tab-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: var(--radius); min-height: 36px; font-size: 12px; cursor: pointer; outline: 0; }
-.machine-new-tab-item[data-highlighted] { background: var(--hover); }
-.machine-new-tab-item .ui-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.machine-tab, .machine-new-tab-item { font-family: "IBM Plex Sans", "Noto Sans SC Nav", system-ui, sans-serif; }
+.machine-tab { font-family: "IBM Plex Sans", "Noto Sans SC Nav", system-ui, sans-serif; }
 .machine-overview, .machine-settings { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
 .machine-overview { display: block; }
 .machine-overview-grid { max-width: 760px; margin: 0; }
@@ -103,5 +97,4 @@
 #machines-page[data-compact="true"] .machine-browse { min-height: 44px; margin-left: 0; }
 #machines-page[data-compact="true"] .machine-tab { min-height: 36px; }
 #machines-page[data-compact="true"] .terminal-screen { padding: 10px 8px; }
-.machine-new-tab-item { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) { #machines-page > .machine-sidebar-shell { transition: none !important; } }

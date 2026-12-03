@@ -11,6 +11,8 @@ for (const width of [1440, 390, 320]) {
           headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { denseTools: 320, toolTail: tail === "tools" },
         });
         expect(reset.ok()).toBe(true);
+        await request.post(`${CONTROL_URL}/session`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
+          data: { id: PAYMENTS, patch: { activity: "idle" } } });
         await page.goto("/");
         await page.locator("#token").fill(TEST_TOKEN);
         await page.locator("#connect").click();
@@ -18,6 +20,7 @@ for (const width of [1440, 390, 320]) {
         await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
         const viewport = page.locator("#events");
         await expect(viewport).toHaveAttribute("data-total-items", /[1-9]/);
+        await viewport.locator(".tool-toggle").click();
         await viewport.press("End");
         const geometry = () => viewport.evaluate(element => {
           const last = [...element.querySelectorAll(".tool-badge, .event .markdown, .event .event-content")].at(-1);
@@ -32,9 +35,9 @@ for (const width of [1440, 390, 320]) {
             viewportPadding: getComputedStyle(element).padding,
           };
         });
-        const expectedGap = tail === "tools" ? 36 : 32;
+        const expectedGap = tail === "tools" ? 28 : 32;
         await expect.poll(async () => Math.abs((await geometry()).endGap - expectedGap)).toBeLessThan(1);
-        for (const gap of (await geometry()).rowGaps) expect(Math.abs(gap - 10)).toBeLessThan(1);
+        for (const gap of (await geometry()).rowGaps) expect(Math.abs(gap - 2)).toBeLessThan(1);
         await page.locator("#message").fill("Keep this draft.\nSecond line.\nThird line.");
         await expect.poll(async () => Math.abs((await geometry()).endGap - expectedGap)).toBeLessThan(1);
         await page.locator("#events .tool-badge").last().click();

@@ -14,6 +14,7 @@ async function login(page) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#events .tool-toggle").first().click();
   await expect(page.locator(".tool-badge").first()).toBeVisible();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { toolBadges: ["view", "bash"] }); });

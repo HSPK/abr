@@ -1,20 +1,19 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE } from "./fixtures.mjs";
+import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { pathToFileURL } from "node:url";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true); return response.json();
 }
-async function setup(page, request, format) {
+async function setup(page, request, format, machineId = MACHINE) {
   await control(request, "reset");
-  const response = await request.post(`/api/machines/${MACHINE}/workspace`, {
+  const response = await request.post(`/api/machines/${machineId}/workspace`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
   });
   const { root } = await response.json(), path = `${root}/reports/interactive.html`;
   const href = format === "relative" ? "./reports/interactive.html" : format === "file" ? pathToFileURL(path).href : path;
-  await control(request, "session", { id: PAYMENTS, patch: { cwd: root } });
+  await control(request, "session", { id: PAYMENTS, patch: { cwd: root, machineId } });
   await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: `[Open report](${href})`, count: 1 });
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
   await expandSessionProjects(page);
@@ -23,61 +22,345 @@ async function setup(page, request, format) {
   return { root, path };
 }
 for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolute"]]) {
-  test(`raw ${format} file links open in a separate origin without a report wrapper at ${width}px`, async ({ page, context, request }, info) => {
-    await page.setViewportSize({ width, height: 900 }); await setup(page, request, format);
+  test(`${format} file links open the session Files panel at ${width}px`, async ({ page, context, request }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const { root } = await setup(page, request, format);
+    const requests = [];
+    page.on("request", request => requests.push(request.url()));
     const link = page.getByRole("link", { name: "Open report", exact: true });
-    const opened = context.waitForEvent("page"); await link.click(); const report = await opened;
-    try {
-      await report.setViewportSize({ width, height: 900 }); await report.waitForURL(/\/files\/[^/]+\/interactive\.html/);
-      expect(new URL(report.url()).origin).not.toBe(new URL(page.url()).origin);
-      await expect(report.locator("iframe,#report-title,#report-status,#report-reload")).toHaveCount(0);
-      await expect(report.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
-      await expect(report.locator("#inline")).toHaveText("Inline JavaScript ready");
-      await expect(report.locator("#external-script")).toHaveText("Local JavaScript ready");
-      await expect(report.locator("#data")).toHaveText("Local report data");
-      await expect(report.locator("#chart")).toHaveCSS("color", "rgb(12, 34, 56)");
-      await expect.poll(() => report.locator("#local-image").evaluate(image => image.naturalWidth)).toBe(12);
-      await report.getByRole("button", { name: "Increment" }).click(); await expect(report.locator("#count")).toHaveText("1");
-      expect(await report.evaluate(() => window.opener)).toBe(null);
-      await expect(report.locator("#isolation")).toHaveText("Separate origin");
-      expect(await report.evaluate(() => document.cookie.includes("abr_session"))).toBe(false);
-      await report.screenshot({ path: info.outputPath("raw-report.png"), animations: "disabled" });
-      await expect(page.locator("#message")).toHaveValue("Preserved draft");
-      await report.reload(); await expect(report.locator("#count")).toHaveText("0");
-    } finally { await report.close(); }
+    await expect(link).not.toHaveAttribute("target", "_blank");
+    await link.click();
+    await expect(page.locator("#sessions-page")).toBeVisible();
+    await expect(page.locator("#session-tools-panel")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
+    const preview = page.frameLocator(".file-html-preview:visible");
+    await expect(preview.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
+    await expect(preview.locator("#inline")).toHaveText("Waiting");
+    await expect(preview.locator("#chart")).toHaveCSS("color", "rgb(12, 34, 56)");
+    await expect.poll(() => preview.locator("#local-image").evaluate(image => image.naturalWidth)).toBe(12);
+    await expect(page.locator(".file-html-preview:visible")).toHaveAttribute("sandbox", "allow-same-origin");
+    await expect(preview.locator("#count")).toHaveText("0");
+    expect(await preview.locator("body").evaluate(() => typeof window.count)).not.toBe("number");
+    expect(context.pages()).toHaveLength(1);
+    expect(requests.some(url => url.includes("/local-report") || /\/files\/[a-f0-9-]{36}\//.test(url))).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("built-in-file-browser.png"), animations: "disabled" });
+    if (width < 820) {
+      await page.locator("#session-tools-choice").click();
+      await page.getByRole("menuitem", { name: "Messages", exact: true }).click();
+    } else await page.getByRole("button", { name: "Close session tools", exact: true }).click();
+    await expect(page.locator("#message")).toHaveValue("Preserved draft");
+    await page.getByRole("link", { name: "Open report", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveCount(1);
+    await expect(preview.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
+    await page.getByRole("tab", { name: "interactive.html", exact: true }).press("Delete");
+    await expect(page.locator("#session-file-list")).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Open session files" })).toBeHidden();
+    expect((await control(request, "commands")).commands).toHaveLength(0);
   });
 }
-test("raw serving supports modules, root-relative resources, browser APIs and files larger than 1 MiB", async ({ page, context, request }) => {
+
+test("session Source supports desktop word selection, dragging and find after an editor upgrade", async ({ page, request }) => {
   const { root } = await setup(page, request, "relative");
-  await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: `[Large report](${root}/reports/large.html)`, count: 1 });
-  const opened = context.waitForEvent("page"); await page.getByRole("link", { name: "Large report", exact: true }).click(); const report = await opened;
-  try {
-    await expect(report.locator("#module-result")).toHaveText("Module ready");
-    await expect(report.locator("#root-data")).toHaveText("Local report data");
-    await expect(report.locator("#large-tail")).toHaveText("End of large original file");
-    await report.evaluate(() => localStorage.setItem("report-test", "works"));
-    expect(await report.evaluate(() => localStorage.getItem("report-test"))).toBe("works");
-    expect(await page.evaluate(() => localStorage.getItem("report-test"))).toBe(null);
-    const data = await report.evaluate(async () => {
-      const response = await fetch(location.href);
-      return { bytes: (await response.arrayBuffer()).byteLength, csp: response.headers.get("content-security-policy") };
-    });
-    expect(data.bytes).toBeGreaterThan(2 * 1024 * 1024);
-    expect(data.csp).toBe(null);
-  } finally { await report.close(); }
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: `[Open source](${root}/src/search.ts)`, count: 1 });
+  const panel = page.getByRole("region", { name: "Session files" });
+  const content = "const source_token = 1;\nuse(source_token);\n";
+  await page.route("**/workspace", route => {
+    const query = route.request().postDataJSON();
+    return ["file", "file-document"].includes(query.operation) && query.path.endsWith("/src/search.ts")
+      ? route.fulfill({ json: { operation: query.operation, path: query.path, content, size: content.length, binary: false, truncated: false } })
+      : route.continue();
+  });
+  const bundle = page.waitForRequest(request => new URL(request.url()).pathname === "/assets/source-view.js");
+  await page.getByRole("link", { name: "Open source", exact: true }).click();
+  const source = panel.getByRole("textbox", { name: "File source" });
+  const line = source.locator(".cm-line").first();
+  await expect(line).toHaveText("const source_token = 1;");
+  const point = (token, offset) => line.getByText(token, { exact: true }).evaluate((el, offset) => {
+    const range = document.createRange();
+    range.setStart(el.firstChild, offset); range.setEnd(el.firstChild, offset + 1);
+    const r = range.getBoundingClientRect();
+    return { x: r.x + 1, y: r.y + r.height / 2 };
+  }, offset);
+  const selected = () => page.evaluate(() => getSelection()?.toString());
+  const a = await point("const", 0), b = await point("source_token", 6);
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up();
+  await expect.poll(selected).toBe("const source");
+  await page.mouse.dblclick(b.x, b.y);
+  await expect.poll(selected).toBe("source_token");
+  expect(await line.getByText("source_token", { exact: true }).evaluate(el => getComputedStyle(el, "::selection").backgroundColor))
+    .not.toBe("rgba(0, 0, 0, 0)");
+  await expect(source.locator(".cm-selectionMatch")).toContainText("source_token");
+  await page.keyboard.press("Control+f");
+  const find = panel.getByRole("search", { name: "Find in file" }), input = find.getByRole("textbox");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("source_token");
+  await input.press("Escape");
+  await page.locator("#session-tools-choice").focus();
+  await page.keyboard.press("Control+f");
+  await expect(input).toBeFocused();
+  await input.press("Enter");
+  await expect(find.locator("output")).toHaveText("2 / 2");
+  await input.press("Escape");
+  await expect(source).toBeFocused();
+  await panel.getByRole("button", { name: "Find in file", exact: true }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("source_token");
+  const entry = await page.locator('script[type="module"][src]').getAttribute("src");
+  const build = new URL(entry, page.url()).searchParams.get("build");
+  expect(build).toBeTruthy();
+  expect(new URL((await bundle).url()).searchParams.get("build")).toBe(build);
+  await expect(page.locator("#message")).toHaveValue("Preserved draft");
 });
-test("file-serving origin is authenticated and does not expose abr APIs", async ({ page, context, request }) => {
-  await setup(page, request, "relative");
-  const opened = context.waitForEvent("page"); await page.getByRole("link", { name: "Open report", exact: true }).click(); const report = await opened;
+
+test("overflowing file tabs scroll without a visible bar or hover path and double-click pins previews", async ({ page, request }) => {
+  const { root } = await setup(page, request, "relative");
+  const names = Array.from({ length: 5 }, (_, i) => `long-file-name-for-tab-overflow-${i}.txt`);
+  const reads = new Map();
+  await page.route("**/workspace", route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture",
+      entries: names.map(name => ({ path: `${root}/${name}`, status: "?", untracked: true, staged: false, unstaged: true, conflicted: false })) } });
+    const name = query.path?.split("/").at(-1);
+    if (query.operation !== "file-document" || !names.includes(name)) return route.continue();
+    reads.set(name, (reads.get(name) ?? 0) + 1);
+    return route.fulfill({ json: { operation: "file-document", path: query.path, content: name, size: name.length, binary: false, truncated: false } });
+  });
+  await page.getByRole("link", { name: "Open report" }).click();
+  const strip = page.getByRole("tablist", { name: "Open session files" });
+  const row = name => page.locator(".session-change-row").filter({ hasText: name });
+  await row(names[0]).click();
+  await row(names[1]).dblclick();
+  await expect(strip.getByRole("tab", { name: names[0] })).toHaveCount(0);
+  for (const name of names.slice(2)) await row(name).dblclick();
+  await expect(strip.getByRole("tab")).toHaveCount(5);
+  await expect(strip).toHaveCSS("scrollbar-width", "none");
+  await expect.poll(() => strip.evaluate(el => el.scrollWidth > el.clientWidth && el.scrollLeft > 0)).toBe(true);
+  const last = strip.getByRole("tab", { name: names.at(-1) });
+  await last.hover();
+  await expect(last).toHaveAccessibleDescription(`${root}/${names.at(-1)}`);
+  await expect(strip.locator("[title]")).toHaveCount(0);
+  await row(names.at(-1)).hover();
+  await expect(page.locator(".session-change-list [title]")).toHaveCount(0);
+  await last.press("Home");
+  await expect(strip.getByRole("tab", { name: "interactive.html" })).toBeFocused();
+  await expect(strip.getByRole("tab", { name: "interactive.html" })).toBeInViewport({ ratio: 1 });
+  expect([...reads.values()]).toEqual([1, 1, 1, 1, 1]);
+});
+
+test("file links select their owning machine rather than the previous machine selection", async ({ page, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await page.locator("#machines-tab").click();
+  await page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-select`).click();
+  await page.locator("#sessions-tab").click();
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  await expect(page.locator("#sessions-page")).toBeVisible();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
+});
+
+test("missing files surface errors inside the built-in browser without opening another page", async ({ page, context, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message",
+    prefix: `[Missing file](${root}/reports/missing.txt)`, count: 1 });
+  await page.getByRole("link", { name: "Missing file", exact: true }).click();
+  await expect(page.locator("#sessions-page")).toBeVisible();
+  await expect(page.locator(".session-files [role=alert]")).toHaveText("File or directory no longer exists");
+  expect(context.pages()).toHaveLength(1);
+});
+
+test("session file tabs, active file and sidebar preferences survive refresh and a new browser tab", async ({ page, context, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message",
+    prefix: `[Open text](${root}/README.txt)`, count: 1 });
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "Hide file sidebar", exact: true }).click();
+  await expect(page.locator("#session-file-list")).toBeHidden();
+  const toggle = page.getByRole("button", { name: "Show file sidebar", exact: true });
+  expect(await toggle.evaluate(button => button === button.closest(".file-navigation-actions").firstElementChild)).toBe(true);
+  await page.getByRole("link", { name: "Open text", exact: true }).click();
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+  await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "interactive.html", exact: true }).click();
+  await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading", { name: "Interactive local report" })).toBeVisible();
+  await page.getByRole("tab", { name: "README.txt", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.sessionFileStates?.[0]?.[4]?.activeFile))
+    .toBe(`${root}/README.txt`);
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+  await expect(page.locator("#session-file-list")).toBeHidden();
+  await expect(page.getByRole("tablist", { name: "Open session files" }).getByRole("tab")).toHaveCount(2);
+  await expect(page.locator("#message")).toHaveValue("Preserved draft");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(page.getByRole("tablist", { name: "Open session files" })).toBeHidden();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  const reopened = await context.newPage();
   try {
-    await report.waitForURL(/\/files\//);
-    const source = report.url();
-    expect((await request.get(new URL("/api/sessions", source).href)).status()).toBe(401);
-    expect(await report.evaluate(async () => (await fetch("/api/sessions")).status)).toBe(404);
-    expect(await report.evaluate(async origin => {
-      try { await fetch(`${origin}/api/sessions`, { credentials: "include" }); return false; } catch { return true; }
-    }, new URL(page.url()).origin)).toBe(true);
-    await context.clearCookies(); await report.reload();
-    await expect(report.locator("body")).toContainText("Sign in to abr");
-  } finally { await report.close(); }
+    await reopened.goto("/");
+    await expect(reopened.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(reopened.locator("#session-file-list")).toBeHidden();
+    await reopened.getByRole("tab", { name: "README.txt", exact: true }).press("Delete");
+    await expect(reopened.getByRole("tab", { name: "README.txt", exact: true })).toHaveCount(0);
+    await expect(reopened.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+    await reopened.reload();
+    await expect(reopened.getByRole("tablist", { name: "Open session files" }).getByRole("tab")).toHaveCount(1);
+    await expect(reopened.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+  } finally { await reopened.close(); }
+});
+
+for (const width of [1440, 390]) test.describe(`Files title at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, hasTouch: width < 820 });
+  test("clicking Files again closes the panel menu without changing the open file", async ({ page, request }) => {
+    await setup(page, request, "relative");
+    await page.getByRole("link", { name: "Open report", exact: true }).click();
+    const trigger = page.locator("#session-tools-choice"), menu = page.getByRole("menu", { name: "Choose session panel", exact: true });
+    const click = () => width < 820 ? trigger.tap() : trigger.click();
+    for (let index = 0; index < 3; index++) {
+      await click();
+      await expect(menu).toBeVisible();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await click();
+      await expect(menu).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    }
+    await trigger.press("Enter");
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+  });
+  test("the footer switches views with touch or keyboard", async ({ page, request }) => {
+    await setup(page, request, "relative");
+    await page.getByRole("link", { name: "Open report", exact: true }).click();
+    const source = page.locator(".session-files-status-host").getByRole("button", { name: "Source", exact: true });
+    if (width < 820) {
+      await expect(source).toBeVisible();
+      expect((await source.boundingBox()).height).toBeGreaterThanOrEqual(40);
+      await source.tap();
+    } else await source.press("Enter");
+    await expect(source).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("textbox", { name: "File source", exact: true })).toContainText("window.count");
+  });
+});
+
+for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file footer to a single row of controls at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.clock.install();
+  const { root, path } = await setup(page, request, "relative");
+  let reads = 0, revision = 0, empty = false, failed = false;
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture",
+      entries: [{ path, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false }] } });
+    if (query.operation === "git-lines") return route.fulfill({ json: { operation: "git-lines", path, lines: [] } });
+    if (query.operation !== "git-diff") return route.continue();
+    reads++;
+    return route.fulfill(failed ? { status: 503, json: { code: "machine_workspace", error: "Git diff read temporarily unavailable" } } : { json: {
+      operation: "git-diff", path, truncated: false, content: empty ? "" :
+        `diff --git a/report.html b/report.html\n--- a/report.html\n+++ b/report.html\n@@ -3 +3 @@\n-<h1>Old report</h1>\n+<h1>New report ${revision}</h1>\n`,
+    } });
+  });
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  const mode = page.getByRole("button", { name: "Diff", exact: true });
+  await expect(mode).toBeVisible();
+  const footer = page.locator(".session-files-status-host footer");
+  await expect(footer).toHaveText(/^\s*Source\s*Preview\s*Diff\s*$/);
+  await expect(footer.getByRole("button", { name: "Close file preview" })).toHaveCount(0);
+  await expect(footer.getByRole("button", { name: "Repository", exact: true })).toBeVisible();
+  await expect(footer.getByRole("button", { name: "Changes", exact: true })).toBeVisible();
+  expect(reads).toBe(0);
+  await mode.click();
+  const diff = page.getByRole("textbox", { name: "Git diff", exact: true });
+  await expect(diff).toContainText("-<h1>Old report</h1>");
+  await expect(diff).toContainText("+<h1>New report 0</h1>");
+  await expect(diff).not.toContainText("window.count");
+  await expect(diff).toHaveAttribute("aria-readonly", "true");
+  await expect(page.locator(".cm-diff-added").filter({ hasText: "New report" })).toHaveCount(1);
+  await expect(page.locator(".cm-diff-deleted").filter({ hasText: "Old report" })).toHaveCount(1);
+  await expect(page.locator(".file-html-preview")).toBeHidden();
+  await expect(page.locator(".file-diff-view .cm-scroller")).toHaveCSS("overscroll-behavior", "none");
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  expect(await footer.evaluate(element => {
+    const buttons = [...element.querySelectorAll("button")].filter(button => button.getClientRects().length);
+    const centers = buttons.map(button => { const r = button.getBoundingClientRect(); return r.y + r.height / 2; });
+    return element.scrollWidth <= element.clientWidth && Math.max(...centers) - Math.min(...centers) <= 1;
+  })).toBe(true);
+  revision++;
+  await page.clock.fastForward(15100);
+  await expect(diff).toContainText("New report 1");
+  await page.screenshot({ path: info.outputPath("git-diff-mode.png"), animations: "disabled" });
+  empty = true;
+  await page.clock.fastForward(15100);
+  await expect(page.locator(".file-diff-view")).toContainText("No Git changes");
+  await expect(diff).toBeHidden();
+  failed = true;
+  await page.clock.fastForward(15100);
+  await expect(page.locator(".file-diff-view [role=alert]")).toContainText("Git diff read temporarily unavailable");
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "File source", exact: true })).toContainText("window.count");
+  const before = reads;
+  await page.clock.fastForward(6100);
+  expect(reads).toBe(before);
+});
+
+test("Files panel reorders live, cancels cleanly, resizes from its new edge and restores its position", async ({ page, request }, info) => {
+  await setup(page, request, "relative");
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  const grid = page.locator(".operation-grid"), panel = page.locator("#session-tools-panel"), handle = panel.getByRole("group", { name: "Session panel header", exact: true });
+  await expect(page.locator(".icon-grip")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Choose session panel", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Files", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(grid).toHaveAttribute("data-panel-side", "right");
+  const bounds = await grid.boundingBox(), grip = await handle.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 30, grip.y + grip.height / 2, { steps: 12 });
+  await expect(grid).toHaveAttribute("data-panel-side", "left");
+  await expect(panel).toHaveAttribute("data-dragging", "true");
+  await page.mouse.up();
+  await expect(panel).not.toHaveAttribute("data-dragging", "true");
+  await expect.poll(async () => {
+    const [files, conversation] = await Promise.all([panel.boundingBox(), page.locator("#conversation-column").boundingBox()]);
+    return files.x + files.width <= conversation.x + 1;
+  }).toBe(true);
+  const before = await panel.boundingBox(), separator = page.getByRole("separator", { name: "Resize session tools", exact: true });
+  await separator.press("ArrowLeft");
+  await expect.poll(async () => (await panel.boundingBox()).width).toBeLessThan(before.width);
+  const movedGrip = await handle.boundingBox();
+  await page.mouse.move(movedGrip.x + movedGrip.width / 2, movedGrip.y + movedGrip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width - 30, movedGrip.y + 10, { steps: 12 });
+  await expect(grid).toHaveAttribute("data-panel-side", "right");
+  await page.keyboard.press("Escape"); await page.mouse.up();
+  await expect(grid).toHaveAttribute("data-panel-side", "left");
+  await handle.press("ArrowRight");
+  await expect(grid).toHaveAttribute("data-panel-side", "right");
+  await handle.press("ArrowLeft");
+  await expect(grid).toHaveAttribute("data-panel-side", "left");
+  await page.screenshot({ path: info.outputPath("files-left-of-messages.png"), animations: "disabled" });
+  await page.reload();
+  await expect(grid).toHaveAttribute("data-panel-side", "left");
+  await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+test("file links retain line positions and code scrolling stays inside the file panel", async ({ page, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message",
+    prefix: `[Open source](${root}/src/search.ts#L1234)`, count: 1 });
+  await page.getByRole("link", { name: "Open source", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "search.ts", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".session-files .cm-activeLine")).toContainText("rg-target-needle");
+  const scroller = page.locator(".session-files .cm-scroller");
+  await expect(scroller).toHaveCSS("overscroll-behavior", "none");
+  const before = await page.locator("#conversation-view").evaluate(element => element.scrollTop);
+  await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await scroller.hover(); await page.mouse.wheel(0, 1000);
+  expect(await page.locator("#conversation-view").evaluate(element => element.scrollTop)).toBe(before);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

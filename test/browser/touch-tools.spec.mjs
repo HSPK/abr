@@ -8,19 +8,21 @@ async function login(page) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#events .tool-toggle").click();
   await page.locator("#events").press("End");
   await expect(page.locator('.tool-call[data-tool-call-id="dense-319"]')).toBeVisible();
 }
 async function geometry(page) {
   return page.locator("#events").evaluate(viewport => {
-    const wrappers = [...viewport.querySelectorAll(".virtual-inline")];
+    const wrappers = [...viewport.querySelectorAll(".virtual-item:has(> .tool-call)")];
+    const calls = wrappers.map(wrapper => wrapper.querySelector(".tool-call").getBoundingClientRect());
     const badges = wrappers.map(wrapper => wrapper.querySelector(".tool-badge").getBoundingClientRect());
     return {
       width: Math.min(...badges.map(rect => rect.width)),
       height: Math.min(...badges.map(rect => rect.height)),
       error: Math.max(...wrappers.map((wrapper, index) => Math.abs(wrapper.getBoundingClientRect().height -
-        badges[index].height - parseFloat(wrapper.style.paddingTop) - parseFloat(wrapper.style.paddingBottom)))),
-      tail: viewport.getBoundingClientRect().bottom - badges.at(-1).bottom,
+        calls[index].height - parseFloat(wrapper.style.paddingTop) - parseFloat(wrapper.style.paddingBottom)))),
+      tail: viewport.getBoundingClientRect().bottom - calls.at(-1).bottom,
       bottom: -viewport.scrollTop,
       scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
       oldest: Number(viewport.dataset.oldestSequence),
@@ -41,20 +43,20 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 844, height: 390
       await expect.poll(async () => (await geometry(page)).height).toBe(28);
       await expect.poll(async () => {
         const current = await geometry(page);
-        return current.scrollable ? Math.abs(current.tail - 32) < 1 : current.oldest === 1 && current.tail >= 31;
+        return current.scrollable ? Math.abs(current.tail - 28) < 1 : current.oldest === 1 && current.tail >= 27;
       }).toBe(true);
       const before = await geometry(page);
-      expect(before.width).toBeLessThan(44);
+      expect(before.width).toBeGreaterThan(44);
       expect(before.error).toBeLessThan(1);
-      if (before.scrollable) expect(Math.abs(before.tail - 32)).toBeLessThan(1);
-      else expect(before.tail).toBeGreaterThanOrEqual(31);
+      if (before.scrollable) expect(Math.abs(before.tail - 28)).toBeLessThan(1);
+      else expect(before.tail).toBeGreaterThanOrEqual(27);
       expect(before.bottom).toBeLessThanOrEqual(1);
       await page.locator("#events .tool-badge").last().tap();
       await expect(page.locator("#tool-dialog")).toBeVisible();
       await page.locator("#tool-dialog-close").click();
       await expect.poll(async () => {
         const current = await geometry(page);
-        return current.scrollable ? Math.abs(current.tail - 32) < 1 : current.tail >= 31;
+        return current.scrollable ? Math.abs(current.tail - 28) < 1 : current.tail >= 27;
       }).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("touch-capsules.png"), fullPage: true });
@@ -65,7 +67,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 844, height: 390
 test("fine-pointer desktop keeps compact capsule geometry", async ({ page }) => {
   await login(page);
   await expect.poll(async () => (await geometry(page)).height).toBe(28);
-  expect((await geometry(page)).width).toBeLessThan(44);
+  expect((await geometry(page)).width).toBeGreaterThan(44);
 });
 
 test("touch capability and screen density do not change the same desktop capsule", async ({ browser, baseURL }) => {
@@ -102,7 +104,7 @@ test("input capability changes do not enlarge capsules or move the visible readi
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(true);
   const tool = page.locator(`.tool-call[data-tool-call-id="${anchor.id}"]`);
-  await expect(tool.locator(".tool-badge")).toHaveCSS("min-height", "28px");
+  await expect(tool.locator(".tool-badge")).toHaveCSS("height", "28px");
   await expect.poll(() => tool.evaluate((element, previous) =>
     Math.abs(element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top - previous), anchor.offset)).toBeLessThan(1);
   expect((await geometry(page)).error).toBeLessThan(1);

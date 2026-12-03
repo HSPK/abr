@@ -5,6 +5,7 @@ import type { HistoryQuery } from "./history/history-source.js";
 import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./protocol/interaction-protocol.js";
 import { workspaceRequestSchema, workspaceResultSchema } from "./protocol/machine-workspace-protocol.js";
 import { terminalControlWireSchema, terminalOutputWireSchema } from "./protocol/machine-terminal-protocol.js";
+import { spaceAgentRequestSchema, spaceAgentResultSchema } from "./protocol/space-agent-protocol.js";
 import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./protocol/session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
@@ -29,6 +30,7 @@ export const capabilitiesSchema = z.object({
   interrupt: z.boolean(),
   terminal: z.boolean(),
   input: inputCapabilitiesSchema.optional(),
+  spaceTools: z.literal(true).optional(),
   interactions: z.boolean().optional(),
   inspection: z.array(inspectionKindSchema).max(inspectionKindSchema.options.length).optional(),
 });
@@ -290,7 +292,7 @@ export const wireSchema = z.discriminatedUnion("type", [
     generation: z.string().min(1).max(128),
     metadata: sessionUpdateMetadataSchema,
   }).strict(),
-  z.object({ type: z.literal("registered"), sessionId: z.string() }),
+  z.object({ type: z.literal("registered"), sessionId: z.string(), spaceTools: z.literal(true).optional() }),
   z.object({
     type: z.literal("snapshot"), machineId: machineSchema.shape.id,
     hostname: machineSchema.shape.hostname, sessions: z.array(sessionSchema).max(10000),
@@ -298,11 +300,14 @@ export const wireSchema = z.discriminatedUnion("type", [
     workspace: z.literal(true).optional(),
     workspaceVersion: z.literal(2).optional(),
     fileTools: z.literal(true).optional(),
+    gitDiff: z.literal(true).optional(),
+    fileRevisions: z.literal(true).optional(),
     backgroundSessions: z.literal(true).optional(),
     forkSessions: z.literal(true).optional(),
     sessionLaunchInfo: z.literal(true).optional(),
     terminalStream: z.literal(true).optional(),
     receiptAcknowledgements: z.literal(true).optional(),
+    spaceTools: z.literal(true).optional(),
   }),
   z.object({ type: z.literal("session"), session: sessionSchema }),
   z.object({ type: z.literal("event"), event: eventSchema }),
@@ -325,6 +330,9 @@ export const wireSchema = z.discriminatedUnion("type", [
   workspaceResultSchema,
   terminalControlWireSchema,
   terminalOutputWireSchema,
+  z.object({ type: z.literal("space-agent-ready") }),
+  spaceAgentRequestSchema,
+  spaceAgentResultSchema,
 ]);
 export type Session = z.infer<typeof sessionSchema>;
 export type Machine = z.infer<typeof machineSchema>;

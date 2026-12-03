@@ -6,7 +6,7 @@ import type { Directory, FileEntry } from "./file-model.ts";
 
 export interface OpenFile {
   path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number;
-  targetLine?: number; column?: number;
+  targetLine?: number; column?: number; revision?: string;
   gitLines?: GitLineRange[];
 }
 export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
@@ -44,13 +44,19 @@ export function createFileWorkspace(
   const [error, setError] = createSignal("");
   const [search, setSearch] = createSignal<SearchReply>();
   const [searching, setSearching] = createSignal(false);
-  const [capabilities, setCapabilities] = createSignal({ search: false, assets: false, lineWindows: false });
+  const [capabilities, setCapabilities] = createSignal<Extract<WorkspaceReply, { operation: "file-capabilities" }>>({
+    operation: "file-capabilities", search: false, assets: false, lineWindows: false,
+  });
   const ids = new Map<string, string>();
   const requests = new Map<string, AbortController>();
   const queue: { path: string; append: boolean; refresh: boolean; version: number }[] = [];
   let version = 0, fileVersion = 0, searchVersion = 0, rootVersion = 0, disposed = false, enabled = false, initialized = false;
   let rootController: AbortController | undefined;
   let fileController: AbortController | undefined, searchController: AbortController | undefined, searchId: string | undefined;
+  let refreshingFile = false;
+  let fileRevision: string | undefined;
+  let branchCursor = 0;
+  const staleBranches = new Set<string>();
   const capabilityController = new AbortController();
   const id = (key: string) => { if (!ids.has(key)) ids.set(key, `file-node-${commandId()}`); return ids.get(key)!; };
   const patch = (path: string, value: Branch) => setBranches(previous => new Map(previous).set(path, value));
@@ -85,10 +91,11 @@ export function createFileWorkspace(
       requests.set(job.path, controller);
       const before = branches().get(job.path);
       void actions.machineRequest(machineId, { operation: "directory", path: job.path || undefined, offset: job.append ? before?.data?.nextOffset ?? 0 : 0,
-        hidden: hidden(), sort: "name", order: "asc", refresh: job.refresh,
+        hidden: hidden(), sort: "name", order: "asc", refresh: job.refresh, ...(capabilities().fileRevisions ? { trackRevision: true } : {}),
         ...(job.append && before?.data ? { revision: before.data.revision } : {}) }, controller.signal).then(reply => {
         if (disposed || job.version !== version || reply.operation !== "directory") return;
-        const total = [...branches().values()].reduce((sum, branch) => sum + branch.entries.length, 0);
+        const total = [...branches().values()].reduce((sum, branch) => sum + branch.entries.length, 0)
+          - (job.append ? 0 : before?.entries.length ?? 0);
         if (total + reply.entries.length > 10000) throw new Error("Tree limit reached. Open a subfolder as the root.");
         batch(() => {
           if (job.path === root()) {
@@ -104,7 +111,13 @@ export function createFileWorkspace(
       }).catch(failure => {
         if (disposed || job.version !== version || controller.signal.aborted) return;
         patch(job.path, { ...before, entries: before?.entries ?? [], busy: false, error: failure instanceof Error && failure.message.startsWith("Tree limit") ? failure.message : machineError(failure) });
-      }).finally(() => { if (requests.get(job.path) === controller) requests.delete(job.path); drain(); });
+      }).finally(() => {
+        if (requests.get(job.path) === controller) {
+          requests.delete(job.path);
+          if (enabled && expanded().has(job.path) && staleBranches.delete(job.path)) load(job.path, false, true);
+        }
+        drain();
+      });
     }
   }
   async function cancelSearch() {
@@ -113,9 +126,9 @@ export function createFileWorkspace(
     if (current) await actions.machineRequest(machineId, { operation: "search-cancel", id: current }).catch(() => {});
   }
   function resetRoot(path: string, directory?: Directory, preservedExpanded?: readonly string[]) {
-    version++; fileVersion++; fileController?.abort(); void cancelSearch();
+    version++; fileVersion++; fileController?.abort(); refreshingFile = false; void cancelSearch();
     for (const controller of requests.values()) controller.abort();
-    requests.clear(); queue.length = 0; ids.clear();
+    requests.clear(); queue.length = 0; ids.clear(); staleBranches.clear(); branchCursor = 0;
     const restored = (preservedExpanded ?? []).filter(candidate => isWithinRoot(path, candidate));
     const nextExpanded = new Set([path, ...restored]);
     batch(() => {
@@ -134,7 +147,7 @@ export function createFileWorkspace(
     setChangingRoot(true); setError("");
     try {
       const reply = await actions.machineRequest(machineId, { operation: "directory", path: path.trim() || undefined,
-        hidden: hidden(), sort: "name", order: "asc", offset: 0 }, rootController.signal);
+        hidden: hidden(), sort: "name", order: "asc", offset: 0, ...(capabilities().fileRevisions ? { trackRevision: true } : {}) }, rootController.signal);
       if (disposed || requestVersion !== rootVersion || rootController.signal.aborted) return false;
       if (reply.operation !== "directory") throw new Error("Unexpected directory response");
       batch(() => {
@@ -157,25 +170,47 @@ export function createFileWorkspace(
     const position = rootPosition() + direction, path = rootHistory()[position];
     return path === undefined ? Promise.resolve(false) : changeRoot(path, position);
   }
-  async function open(path: string, line?: number, column?: number) {
+  async function readFile(path: string, line?: number, column?: number, background = false) {
     const requestVersion = ++fileVersion;
     fileController?.abort(); fileController = new AbortController();
-    batch(() => { setOpeningPath(path); setOpening(true); setError(""); setActivePath(path); });
+    refreshingFile = background;
+    if (!background) batch(() => { setOpeningPath(path); setOpening(true); setError(""); setActivePath(path); });
     try {
+      const tracking = capabilities().fileRevisions ? { trackRevision: true as const } : {};
+      if (background && tracking.trackRevision && fileRevision) {
+        const stat = await actions.machineRequest(machineId, { operation: "file-stat", path }, fileController.signal);
+        if (disposed || requestVersion !== fileVersion) return;
+        if (stat.operation !== "file-stat") throw new Error("Unexpected file revision response");
+        if (stat.revision === fileRevision) { setError(""); return false; }
+      }
       const reply = await actions.machineRequest(machineId, line && capabilities().lineWindows
-        ? { operation: "file-window", path, line } : { operation: capabilities().assets ? "file-document" : "file", path }, fileController.signal);
-      if (disposed || requestVersion !== fileVersion || !["file", "file-document", "file-window"].includes(reply.operation)) return;
-      if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window") return;
-      setDocument({ ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
-        ...(line ? { targetLine: line, column: column ?? 1 } : {}) });
+        ? { operation: "file-window", path, line, ...tracking } : capabilities().assets ? { operation: "file-document", path, ...tracking }
+          : { operation: "file", path }, fileController.signal);
+      if (disposed || requestVersion !== fileVersion) return;
+      if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window") throw new Error("Unexpected file response");
+      fileRevision = "revision" in reply ? reply.revision : undefined;
+      const next = { ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
+        ...(line ? { targetLine: line, column: column ?? 1 } : {}) };
+      const current = document();
+      setError("");
+      if (background && !next.binary && current?.path === next.path && current.content === next.content && current.size === next.size
+        && current.binary === next.binary && current.truncated === next.truncated && current.startLine === next.startLine) return false;
+      setDocument(next);
+      return true;
     } catch (failure) {
       if (!disposed && requestVersion === fileVersion && !fileController.signal.aborted) {
         if (document()?.path !== path) setDocument(undefined);
         setError(machineError(failure));
       }
     }
-    finally { if (requestVersion === fileVersion) batch(() => { setOpening(false); setOpeningPath(""); }); }
+    finally {
+      if (requestVersion === fileVersion) {
+        refreshingFile = false;
+        if (!background) batch(() => { setOpening(false); setOpeningPath(""); });
+      }
+    }
   }
+  function open(path: string, line?: number, column?: number) { return readFile(path, line, column); }
   function toggle(row: TreeRow) {
     setActivePath(row.path);
     if (row.kind === "more") { load(row.path, true); return; }
@@ -184,7 +219,7 @@ export function createFileWorkspace(
       if (next.has(row.path)) next.delete(row.path); else next.add(row.path);
       setExpanded(next);
       options.onExpandedChange?.([...next].filter(path => path !== root()));
-      if (next.has(row.path)) load(row.path);
+      if (next.has(row.path)) load(row.path, false, staleBranches.delete(row.path));
     } else if (row.kind !== "other") void open(row.path);
   }
   async function runSearch(query: string, options: { regex: boolean; caseSensitive: boolean; glob: string }) {
@@ -205,12 +240,44 @@ export function createFileWorkspace(
     root, branches, rows, expanded, activePath, setActivePath, document, opening, openingPath, error, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, changeRoot, navigateRoot, load, runSearch, cancelSearch,
+    invalidateDirectories(paths: Set<string>) {
+      for (const path of paths) {
+        if (!branches().has(path)) continue;
+        if (path === root() || expanded().has(path)) {
+          if (requests.has(path)) staleBranches.add(path);
+          else load(path, false, true);
+        } else staleBranches.add(path);
+      }
+    },
+    async checkNextDirectory(signal: AbortSignal) {
+      if (!enabled || changingRoot() || requests.size || queue.length) return;
+      const paths = [root(), ...rows().filter(row => row.kind === "directory" && expanded().has(row.path)).map(row => row.path)];
+      const path = paths[branchCursor++ % paths.length]!;
+      const branch = branches().get(path);
+      if (!branch?.data) return;
+      if (capabilities().fileRevisions && branch.data.signature) {
+        const reply = await actions.machineRequest(machineId, { operation: "file-stat", path, directory: true }, signal);
+        if (signal.aborted || !enabled || disposed || branches().get(path) !== branch) return;
+        if (reply.operation !== "file-stat") throw new Error("Unexpected directory revision response");
+        if (reply.revision === branch.data.signature) return false;
+      } else if (branch.data.offset) return;
+      load(path, false, true);
+      return true;
+    },
+    refreshFile() {
+      const current = document();
+      if (enabled && !disposed && current && !opening() && !refreshingFile && !changingRoot())
+        return readFile(current.path, current.targetLine, current.column, true);
+    },
+    cancelFileRefresh() {
+      if (refreshingFile) { fileVersion++; fileController?.abort(); refreshingFile = false; }
+    },
     setGitLines(path: string, lines: NonNullable<OpenFile["gitLines"]>) {
       const current = document();
       if (current?.path === path) setDocument({ ...current, gitLines: lines });
     },
     clearFile() {
-      fileVersion++; fileController?.abort();
+      fileVersion++; fileController?.abort(); refreshingFile = false;
       batch(() => { setDocument(undefined); setError(""); setOpening(false); setOpeningPath(""); });
     },
     refresh() {
@@ -228,7 +295,11 @@ export function createFileWorkspace(
           if (!disposed && reply.operation === "file-capabilities") setCapabilities(reply);
         }).catch(() => {});
       }
-      if (value) drain(); else { rootVersion++; rootController?.abort(); setChangingRoot(false); void cancelSearch(); }
+      if (value) drain();
+      else {
+        rootVersion++; rootController?.abort(); setChangingRoot(false); void cancelSearch();
+        if (refreshingFile) { fileVersion++; fileController?.abort(); refreshingFile = false; }
+      }
     },
     dispose() {
       disposed = true; version++; fileVersion++; rootVersion++; rootController?.abort(); fileController?.abort(); capabilityController.abort();

@@ -38,7 +38,8 @@ export class NativeJsonLimitError extends Error {}
 
 type Mode = "discard" | "root" | "data" | "scalar" | "detail" | "redacted" | "result" |
   "error" | "user" | "tool-description" | "permission" | "content" | "text-value" | "text-object" |
-  "tag" | "identifier" | "phase" | "private-type" | "attachments" | "attachment" | "binary";
+  "tag" | "identifier" | "phase" | "private-type" | "attachments" | "attachment" | "binary" |
+  "tool-requests" | "tool-request" | "tool-label" | "usage";
 type CitationMode = "citations" | "citation-sources" | "citation-source" | "citation-spans" | "citation-span" | "citation-refs" | "citation-ref" | "citation-value";
 interface Slot { mode: Mode | CitationMode; limit: number; contentDepth: number; detailDepth: number; attachmentIndex?: number }
 export interface NativeBinaryRead {
@@ -87,13 +88,13 @@ const attachmentTypes = new Set(["image", "image_url", "input_image", "file", "a
 const dataFields = new Set([
   "messageId", "source", "chunkIndex", "chunkCount", "turnId", "apiCallId", "isAutopilotContinuation",
   "parentToolCallId", "phase", "content", "attachments", "attachmentCount", "toolCallId", "toolName",
-  "mcpServerName", "mcpToolName", "success", "toolDescription", "arguments", "result", "error",
+  "mcpServerName", "mcpToolName", "success", "toolDescription", "toolTitle", "toolRequests", "arguments", "result", "error",
   "requestId", "resolvedByHook", "permissionRequest", "aborted", "errorType", "errorCode", "message",
   "statusCode", "shutdownType", "errorReason", "title", "newModel", "previousModel", "model", "selectedModel",
   "modelName", "user", "agentId", "agentName", "agentDisplayName", "agentDescription", "parentId",
   "agentType", "executionMode", "resumable", "multiTurn", "contextTier", "reasoningEffort", "cancelled", "durationMs", "citations",
   "assetId", "mimeType", "byteLength", "type", "data",
-  "parentAgentTaskId", "summary",
+  "parentAgentTaskId", "summary", "usage", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens",
 ]);
 const identifiers = new Set(["agentId", "parentId", "parentToolCallId", "toolCallId"]);
 const names = new Set(["model", "selectedModel", "newModel", "previousModel", "modelName", "toolName",
@@ -322,6 +323,7 @@ class NativeRecordBuilder {
     }
     if (mode === "data") {
       if (!dataFields.has(key)) return discard();
+      if (key === "usage") return scalar(0, "usage");
       if (key === "data") return this.binary && this.binary.attachmentIndex === undefined ? binary() : discard();
       if (key === "citations") {
         this.citationChars = 0;
@@ -331,17 +333,20 @@ class NativeRecordBuilder {
       if (key === "content" || key === "summary") return scalar(messageLimit, "content");
       if (key === "phase") return scalar(129, "phase");
       if (key === "attachments") return scalar(0, "attachments");
+      if (key === "toolRequests") return scalar(0, "tool-requests");
+      if (key === "toolTitle") return scalar(240);
       if (key === "arguments") {
         if (object(parent.value)) delete parent.value.arguments;
-        return this.details ? scalar(toolLimit, "detail") : discard();
+        return this.details ? scalar(toolLimit, "detail") : scalar(0, "tool-label");
       }
       if (key === "result") return this.details ? scalar(toolLimit, "result") : discard();
       if (key === "error") return scalar(this.details ? toolLimit : 4096, "error");
       if (key === "user") return scalar(0, "user");
-      if (key === "toolDescription") return scalar(0, "tool-description");
+      if (key === "toolDescription") return scalar(240, "tool-description");
       if (key === "permissionRequest") return scalar(0, "permission");
       return scalar(identifiers.has(key) ? 257 : names.has(key) ? 512 : 4096, identifiers.has(key) ? "identifier" : "scalar");
     }
+    if (mode === "usage") return ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].includes(key) ? scalar(0) : discard();
     if (mode === "citations") return parent.kind !== "object" ? discard() :
       key === "sources" ? scalar(0, "citation-sources") : key === "spans" ? scalar(0, "citation-spans") : discard();
     if (mode === "citation-sources") return parent.kind === "array" && parent.count < 32 ? scalar(0, "citation-source") : discard();
@@ -358,7 +363,14 @@ class NativeRecordBuilder {
     if (mode === "result") return key === "content" || key === "detailedContent" ? scalar(toolLimit, "content") : discard();
     if (mode === "error") return key === "message" && this.details ? scalar(toolLimit) : discard();
     if (mode === "user") return ["login", "displayName", "host"].includes(key) ? scalar(1024) : discard();
-    if (mode === "tool-description") return key === "name" ? scalar(512) : discard();
+    if (mode === "tool-requests") return parent.kind === "array" && parent.count < 64 ? scalar(0, "tool-request") : discard();
+    if ((mode === "tool-request" || mode === "tool-label" || mode === "tool-description") && (key === "role" || key === "type")) {
+      return scalar(129, key === "type" ? "private-type" : "tag");
+    }
+    if (mode === "tool-request") return key === "toolCallId" ? scalar(257, "identifier") : key === "intentionSummary" ? scalar(240) : discard();
+    if (mode === "tool-label" && key === "path") return scalar(1025);
+    if (mode === "tool-label" || mode === "tool-description") return key === "description" ? scalar(240)
+      : mode === "tool-description" && key === "name" ? scalar(512) : discard();
     if (mode === "permission") return ["kind", "toolCallId", "toolName"].includes(key) ? scalar(512) : discard();
     if (mode === "detail") {
       if (parent.kind === "object" && ["role", "type"].includes(key)) return scalar(129, key === "type" ? "private-type" : "tag");

@@ -6,6 +6,8 @@ import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } from "../protocol/favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
+import type { SpaceAgentBinding, SpaceOpsRequest } from "../protocol/space-protocol.js";
+import { checkSpaceFence, type SpaceFence, type SpaceOwnerAccess } from "./space-store.js";
 
 export class RuntimeStore {
   private readonly sessionCache = new Map<string, Session>();
@@ -19,6 +21,7 @@ export class RuntimeStore {
   private readonly sessionContacts = new Map<string, number>();
   private readonly sizes = new Map<string, number>();
   private readonly listeners = new Set<(change: StoreChange) => void>();
+  private readonly spaceFences = new Map<string, SpaceFence & { callers: number }>();
   private cacheBytes = 0;
   private reservedBytes = 0;
   private reservedRows = 0;
@@ -32,6 +35,7 @@ export class RuntimeStore {
     for (const value of snapshot.aliases) this.cache(this.aliasCache, "l:", inventoryAliasKey(value.target), value);
     this.favoriteRevision = snapshot.favorites.revision;
     this.persistence.onCommandsChanged = () => this.changed({ type: "commands" });
+    this.persistence.onSpacesChanged = () => this.changed({ type: "spaces" });
   }
   static async open(path: string, options: PersistenceOptions = {}) {
     const persistence = new StorePersistence(path, options);
@@ -62,6 +66,40 @@ export class RuntimeStore {
     for (const listener of this.listeners) try { listener(change); } catch { console.error("[abr-store] change listener failed"); }
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
+  readonly space = {
+    list: () => this.persistence.call("spaceList", []),
+    create: input => this.persistence.call("spaceCreate", [input]),
+    get: id => this.persistence.call("spaceGet", [id]),
+    operations: (id, input) => this.persistence.call("spaceOperations", [id, input]),
+    grant: (id, input) => this.withSpaceBinding(input, fence => this.persistence.call("spaceGrant", [id, input, fence])),
+    revoke: (id, handoffId) => this.persistence.call("spaceRevoke", [id, handoffId]),
+  } satisfies SpaceOwnerAccess;
+  spaceAgentRead(binding: SpaceAgentBinding) {
+    return this.withSpaceBinding(binding, fence => this.persistence.call("spaceAgentRead", [binding, fence]));
+  }
+  spaceAgentOperations(binding: SpaceAgentBinding, input: SpaceOpsRequest) {
+    return this.withSpaceBinding(binding, fence => this.persistence.call("spaceAgentOperations", [binding, input, fence]));
+  }
+  private async withSpaceBinding<T>({ sessionId, generation }: Pick<SpaceAgentBinding, "sessionId" | "generation">,
+    action: (fence: SpaceFence) => Promise<T>): Promise<T> {
+    const session = this.sessionCache.get(sessionId);
+    if (!session?.connected || session.adapter !== "extension" || session.generation !== generation ||
+        !session.capabilities.spaceTools || !this.machineCache.get(session.machineId)?.connected) {
+      throw new PersistenceError("Space session binding is unavailable or has changed.", 409);
+    }
+    let fence = this.spaceFences.get(sessionId);
+    if (!fence) {
+      fence = { live: new SharedArrayBuffer(4), callers: 0 };
+      this.spaceFences.set(sessionId, fence);
+    }
+    fence.callers++;
+    try { const result = await action({ live: fence.live }); checkSpaceFence(fence); return result; }
+    finally { if (!--fence.callers && this.spaceFences.get(sessionId) === fence) this.spaceFences.delete(sessionId); }
+  }
+  private invalidateSpaceBinding(sessionId: string) {
+    const fence = this.spaceFences.get(sessionId);
+    if (fence) { Atomics.store(new Int32Array(fence.live), 0, 1); this.spaceFences.delete(sessionId); }
+  }
   getSession(id: string) { const value = this.sessionCache.get(id); return value ? structuredClone(value) : undefined; }
   sessions() { return structuredClone([...this.sessionCache.values()].sort((a, b) => a.id.localeCompare(b.id))); }
   hasMachine(id: string) { return this.machineCache.has(id); }
@@ -98,6 +136,10 @@ export class RuntimeStore {
   }
   putSession(session: Session) {
     const value = sessionSchema.parse(session), previous = this.sessionCache.get(value.id);
+    if (this.spaceFences.has(value.id) && (!value.connected || previous?.generation !== value.generation ||
+        previous.adapter !== value.adapter || !isDeepStrictEqual(previous.capabilities, value.capabilities))) {
+      this.invalidateSpaceBinding(value.id);
+    }
     const machine = this.machineCache.has(value.machineId) ? undefined : { id: value.machineId, connected: false };
     const machineBytes = machine ? Buffer.byteLength(JSON.stringify(machine)) + 128 : 0;
     const size = this.checkCache("s:" + value.id, value, machineBytes, machine ? 1 : 0);
@@ -129,6 +171,7 @@ export class RuntimeStore {
     else this.cache(this.machineCache, "m:", id, value);
   }
   disconnectMachine(id: string) {
+    for (const sessionId of this.spaceFences.keys()) if (this.sessionCache.get(sessionId)?.machineId === id) this.invalidateSpaceBinding(sessionId);
     const previous = this.machineCache.get(id);
     if (previous?.connected) this.saveMachine({ ...previous, connected: false }, true);
     this.contacts.delete(id);

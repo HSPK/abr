@@ -85,6 +85,37 @@ test("large journal bootstrap reads a bounded tail, hydrates by position and rea
   assert.ok(f.reader.stats().bytesRead - before < 256 * 1024);
 });
 
+test("the first root prepends reuse compact rows from the exact ranged bootstrap snapshot", async context => {
+  const f = await fixture(context);
+  const sync = await f.reader.read(f.session, { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 20, excludeSubagents: true } });
+  const opts = { after: 0, tail: false, compact: true, visible: true, excludeSubagents: true, limit: 20 };
+  let before = (sync.data as SyncPage).events.oldestCursor!;
+  const bytes = f.reader.stats().bytesRead;
+  for (let i = 1; i <= 2; i++) {
+    const { data } = await f.reader.read(f.session, { operation: "history", historyEpoch: sync.historyEpoch, options: { ...opts, before } });
+    const page = data as HistoryPage;
+    assert.deepEqual(page.events.map(item => item.event.id), f.recent.slice(-20 * (i + 1), -20 * i).map(item => item.id));
+    assert.equal(page.hasEarlier, true);
+    assert.equal(page.highWatermark, f.bytes);
+    assert.equal(page.scanBefore, page.oldestCursor);
+    assert.equal(f.reader.stats().bytesRead, bytes);
+    before = page.scanBefore!;
+  }
+  const scoped = await f.reader.read(f.session, { operation: "history", options: { ...opts, excludeSubagents: false, agentId: "other", before } });
+  assert.deepEqual((scoped.data as HistoryPage).events, []);
+  await appendFile(f.path, JSON.stringify(event("user.message", { content: "Later" })) + "\n");
+  const previous = f.reader.stats().rangeReads;
+  const fresh = await f.reader.read(f.session, { operation: "history", historyEpoch: sync.historyEpoch, options: { ...opts, before } });
+  assert.ok(f.reader.stats().rangeReads > previous);
+  const freshPage = fresh.data as HistoryPage;
+  assert.ok(freshPage.highWatermark > f.bytes);
+  const freshBytes = f.reader.stats().bytesRead;
+  const next = await f.reader.read(f.session, { operation: "history", historyEpoch: sync.historyEpoch,
+    options: { ...opts, before: freshPage.oldestCursor! } });
+  assert.deepEqual((next.data as HistoryPage).events.map(item => item.event.id), f.recent.slice(-100, -80).map(item => item.id));
+  assert.equal(f.reader.stats().bytesRead, freshBytes, "A fresh history scan supplies the following prepend too");
+});
+
 test("backward range pages retain every public event, including an oversized record", async context => {
   const f = await fixture(context);
   const ids: string[] = [];

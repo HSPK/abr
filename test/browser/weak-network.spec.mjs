@@ -34,7 +34,7 @@ test("server negotiates Brotli and conditional /api/sessions versions", async ({
   expect(await unchanged.json()).toEqual({ unchanged: true, version: firstBody.version });
 });
 
-test("offline/online transitions show non-shifting network chip and recover cleanly", async ({ page, context, request }) => {
+test("offline/online transitions pulse only the navigation dot and recover cleanly", async ({ page, context, request }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await control(request, "reset");
   await page.goto("/");
@@ -44,15 +44,19 @@ test("offline/online transitions show non-shifting network chip and recover clea
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
 
-  const chip = page.locator(".network-status-chip");
-  await expect(chip).toBeHidden();
+  const status = page.locator("#connection-status"), light = status.locator(".connection-light");
+  await expect(status).toBeHidden();
   const headingBefore = await page.locator(".conversation-heading").boundingBox();
   expect(headingBefore).not.toBeNull();
 
   await context.setOffline(true);
   try {
-    await expect(chip).toBeVisible();
-    await expect(page.locator("#network-reconnect")).toBeVisible();
+    await expect(status).toBeVisible();
+    await expect(light).toHaveCSS("animation-name", "connection-pulse");
+    await expect(page.getByText(/Live updates paused/)).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(light).toHaveCSS("animation-name", "none");
+    await expect(light).toBeVisible();
     const headingOffline = await page.locator(".conversation-heading").boundingBox();
     expect(headingOffline).not.toBeNull();
     expect(Math.abs(headingOffline.y - headingBefore.y)).toBeLessThanOrEqual(1);
@@ -61,18 +65,18 @@ test("offline/online transitions show non-shifting network chip and recover clea
     await context.setOffline(false);
   }
 
-  await expect(chip).toBeHidden({ timeout: 10000 });
-  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+  await expect(status).toBeHidden({ timeout: 10000 });
+  await expect(status).toHaveClass(/connected/);
 
-  // Also verify manual Reconnect click recovers from a stalled/failed API sync.
+  // The dot still supports manual retry when API sync stalls.
   let blockSync = true;
   await page.route("**/api/sessions*", (route) => blockSync ? route.abort("failed") : route.continue());
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-  await expect(chip).toBeVisible();
+  await expect(status).toBeVisible();
   blockSync = false;
-  await page.locator("#network-reconnect").click();
-  await expect(chip).toBeHidden({ timeout: 10000 });
-  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+  await status.press("Enter");
+  await expect(status).toBeHidden({ timeout: 10000 });
+  await expect(status).toHaveClass(/connected/);
 });
 
 test("degraded connection status hover title shows single-word reason and ignores 3g with healthy latency", async ({ page, request }) => {
@@ -100,6 +104,7 @@ test("degraded connection status hover title shows single-word reason and ignore
   await page.reload();
   await expect(status).toBeVisible();
   await expect(status).toHaveClass(/degraded/);
+  await expect(status.locator(".connection-light")).toHaveCSS("animation-name", "none");
   await expect(status).toHaveAttribute("title", "2g");
   await expect(status).toHaveAttribute("aria-label", "2g");
 });

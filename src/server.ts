@@ -5,6 +5,8 @@ import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { spaceAgentReply } from "./sessions/space-agent-relay.js";
+import { executeSpaceTool } from "./sessions/space-agent-service.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -19,7 +21,6 @@ import { TeamsConnections } from "./teams/teams-connections.js";
 import type { TeamsTransport } from "./teams/teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams/teams-accounts.js";
 import { PersistenceError } from "./storage/store-persistence.js";
-import { LocalFileServer } from "./workspace/local-file-server.js";
 import { readLoginTokenFile, requirePrivate } from "./shared/config.js";
 
 export interface ServerOptions extends ServiceOptions {
@@ -27,7 +28,6 @@ export interface ServerOptions extends ServiceOptions {
   teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
   teamsIntervalMs?: number;
   teamsAccountRead?: TeamsAccountRead;
-  filePort?: number;
   interactionRead?: InteractionRead;
   inspectionRead?: InspectionRead;
   workspaceCall?: WorkspaceCall;
@@ -45,11 +45,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const imageDaemons = new WeakSet<WebSocket>();
   const workspaceDaemons = new WeakSet<WebSocket>();
   const fileToolDaemons = new WeakSet<WebSocket>();
+  const gitDiffDaemons = new WeakSet<WebSocket>();
+  const fileRevisionDaemons = new WeakSet<WebSocket>();
   const backgroundSessionDaemons = new WeakSet<WebSocket>();
   const forkSessionDaemons = new WeakSet<WebSocket>();
   const launchInfoDaemons = new WeakSet<WebSocket>();
   const terminalDaemons = new WeakSet<WebSocket>();
   const receiptDaemons = new WeakSet<WebSocket>();
+  const spaceDaemons = new WeakSet<WebSocket>();
+  let activeSpaceCalls = 0;
+  const spaceAgentAvailable = (session: Session) => {
+    const daemon = daemons.get(session.machineId);
+    return session.connected && session.adapter === "extension" && session.capabilities.spaceTools === true &&
+      daemon?.readyState === WebSocket.OPEN && spaceDaemons.has(daemon);
+  };
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
@@ -82,13 +91,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
-  const files = options.filePort === undefined ? undefined : new LocalFileServer(options.token, store, options.workspaceCall ?? machineWorkspace.call, browserAuth);
   const server = createHttpService({
-    ...(files ? { openLocalFile: files.open.bind(files) } : {}),
-    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
+    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(), spaceAgentAvailable,
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
+      if ((query.operation === "file-stat" || ("trackRevision" in query && query.trackRevision)) &&
+          daemon?.readyState === WebSocket.OPEN && !fileRevisionDaemons.has(daemon)) {
+        throw new HttpError(409, "Update the owning daemon for file revision checks.");
+      }
+      if (query.operation === "git-diff" && daemon?.readyState === WebSocket.OPEN && !gitDiffDaemons.has(daemon)) {
+        throw new HttpError(409, "Update the owning daemon to view Git diffs.");
+      }
       if (query.operation === "session-launch-info" && daemon?.readyState === WebSocket.OPEN && !launchInfoDaemons.has(daemon)) {
         throw new HttpError(409, "Update the owning daemon to view session launch details.");
       }
@@ -196,6 +210,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else workspaceDaemons.delete(socket);
           if (message.fileTools) fileToolDaemons.add(socket);
           else fileToolDaemons.delete(socket);
+          if (message.gitDiff) gitDiffDaemons.add(socket);
+          else gitDiffDaemons.delete(socket);
+          if (message.fileRevisions) fileRevisionDaemons.add(socket);
+          else fileRevisionDaemons.delete(socket);
           if (message.backgroundSessions) backgroundSessionDaemons.add(socket);
           else backgroundSessionDaemons.delete(socket);
           if (message.forkSessions) forkSessionDaemons.add(socket);
@@ -209,6 +227,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           store.registerMachine(machineId, message.hostname);
           store.offline(machineId);
           for (const session of message.sessions) store.putSession(session);
+          if (message.spaceTools) {
+            spaceDaemons.add(socket);
+            sendWire(socket, { type: "space-agent-ready" });
+          } else spaceDaemons.delete(socket);
           if (message.receiptAcknowledgements) {
             receiptDaemons.add(socket);
             sendWire(socket, { type: "result-ack", commandIds: [] });
@@ -217,7 +239,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "machine-terminal-output") {
+        if (message.type === "space-agent-request") {
+          const current = store.getSession(message.sessionId);
+          if (!current || current.machineId !== machineId || current.generation !== message.generation || !spaceAgentAvailable(current)) {
+            sendWire(socket, spaceAgentReply(message, false, "Space tool binding changed. No work was submitted."));
+            return;
+          }
+          if (activeSpaceCalls >= 32) {
+            sendWire(socket, spaceAgentReply(message, false, "Space bridge is busy. No work was submitted."));
+            return;
+          }
+          activeSpaceCalls++;
+          try {
+            const reply = await executeSpaceTool(store, message);
+            const latest = store.getSession(message.sessionId);
+            if (daemons.get(machineId) === socket && latest?.generation === message.generation && spaceAgentAvailable(latest)) {
+              sendWire(socket, reply);
+            }
+          } finally { activeSpaceCalls--; }
+          return;
+        } else if (message.type === "machine-terminal-output") {
           machineTerminals.receive(socket, message);
           return;
         } else if (message.type === "machine-workspace-result") {
@@ -318,9 +359,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     await store.flush();
     await teams.restore();
     await listen(server, options.host, options.port);
-    if (files) await files.start(options.host, options.filePort!);
   } catch (error) {
-    await files?.close();
     teamsAccounts.close();
     await teams.close();
     clearInterval(heartbeat);
@@ -340,9 +379,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     throw error;
   }
   return {
-    server, store, ...(files ? { fileServer: files.server } : {}),
+    server, store,
     async close() {
-      await files?.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

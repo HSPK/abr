@@ -2,7 +2,7 @@ import { Show } from "solid-js";
 import { cleanText as safe, type TimelineItem } from "../../domain/model.ts";
 import { useSecondClock } from "../../shared/clock.ts";
 import { formatElapsedHMS } from "../../shared/format.ts";
-import { Icon } from "../../components/index.ts";
+import { ActivityMarker } from "./activity-row.tsx";
 
 function singleLine(value: unknown): string {
   return safe(value).replace(/\s+/g, " ").trim();
@@ -11,6 +11,8 @@ function singleLine(value: unknown): string {
 export function SubagentRow(props: {
   entry: TimelineItem;
   active?: () => boolean;
+  inlineDetailId?: string;
+  expanded?: boolean;
   onOpen: (event: MouseEvent & { currentTarget: HTMLButtonElement }) => void;
 }) {
   const agent = () => props.entry.agentTask!;
@@ -56,10 +58,11 @@ export function SubagentRow(props: {
 
   return <div class="activity-entry subagent-task" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
     data-agent-id={agent().id} data-agent-status={agent().state} data-progress={progressState()}>
-    <button type="button" class="subagent-row-button" data-detail-trigger="true"
-      aria-label={`${safe(agent().label)}, ${safe(agent().state)}${progressText() ? `, ${progressText()}` : ""}${elapsedText() ? `, ${elapsedText()}` : ""}. Open subagent panel`}
+    <button type="button" class="activity-row subagent-row-button" data-detail-trigger="true"
+      aria-controls={props.inlineDetailId} aria-expanded={props.expanded}
+      aria-label={`${safe(agent().label)}, ${safe(agent().state)}${progressText() ? `, ${progressText()}` : ""}${elapsedText() ? `, ${elapsedText()}` : ""}. ${props.inlineDetailId ? "Show subagent details" : "Open subagent panel"}`}
       onClick={props.onOpen}>
-      <span class="subagent-icon" aria-hidden="true"><Icon name="agents" /></span>
+      <ActivityMarker class="subagent-icon" icon="agents" />
       <strong class="subagent-name">{safe(agent().label)}</strong>
       <Show when={progressText()}><span class="subagent-progress">{progressText()}</span></Show>
       <Show when={elapsedText()}><span class="subagent-elapsed">{elapsedText()}</span></Show>

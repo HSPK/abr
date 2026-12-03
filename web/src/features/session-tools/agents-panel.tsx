@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -7,7 +8,8 @@ import { Button, EmptyState, Icon } from "../../components/index.ts";
 import {
   AgentDirectory,
   cleanText as safe,
-  collapseHiddenTools,
+  assistantSpeakerHeader,
+  attachRunProgress,
   presentTimeline,
   projectSubagentTimeline,
   resolveModelDisplayName,
@@ -314,32 +316,19 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
       },
     ).map(item => host ? host.decorate(item) : item);
     const isRunning = current.progressState === "running";
-    const visibleItems = view.hideToolCalls ? collapseHiddenTools(projected) : projected;
-    const items = presentTimeline(visibleItems, snapshot.session, { preferModelSpeaker: true });
-    if (isRunning && view.hideToolCalls && items.at(-1)?.toolGroup) items.pop();
+    const items = presentTimeline(projected, snapshot.session, { preferModelSpeaker: true });
     if (isRunning && (items.length > 0 || projected.length > 0 || (history?.loaded && !history.loading))) {
       const tail = items.at(-1) ?? projected.at(-1);
       const startedAt = current.startedAt ?? tail?.event.timestamp;
       if (startedAt) {
         const progress = subagentTurnProgress(subagentEntries, { id: current.id, toolCallId: current.toolCallId });
-        const progressRev = progress
-          ? `${progress.toolCount}:${progress.activeToolCount}:${progress.currentToolIndex ?? ""}:${progress.currentToolName ?? ""}:${progress.inputTokens ?? 0}:${progress.outputTokens ?? 0}`
-          : "";
-        const anchorEvent = tail?.event ?? current.launchTool?.event ?? {
-          id: `running:${current.selectionKey}`,
-          sessionId: snapshot.sessionId,
-          generation: snapshot.generation,
-          timestamp: startedAt,
-          type: "subagent.started",
-          data: {},
-        };
-        items.push({
-          key: `running:subagent:${current.selectionKey}`,
-          revision: `running:${startedAt}:${progressRev}`,
+        attachRunProgress(items, { startedAt, progress, subagent: true }, () => assistantSpeakerHeader({
+          key: `subagent:${current.selectionKey}`, revision: startedAt,
           sequence: tail?.sequence ?? current.launchTool?.sequence ?? 0,
-          event: anchorEvent,
-          runningRow: { startedAt, forceShow: true, showTurnProgress: true, turnProgress: progress ?? null },
-        });
+          event: { id: current.selectionKey, sessionId: snapshot.sessionId, generation: snapshot.generation,
+            timestamp: startedAt, type: "subagent.started", data: { agentId: current.id, model: current.model, modelName: current.modelName } },
+          ownerAgent: current.timelineRecord,
+        }, snapshot.session, { preferModelSpeaker: true }), current.id);
       }
     }
     return items;
@@ -391,7 +380,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                   >
                     <span class="agent-list-top">
                       <span class="session-tool-dot" data-progress={agent.progressState} role="img" aria-label={agent.status} />
-                      <strong class="agent-list-title" title={agent.label}>{agent.label}</strong>
+                      <strong class="agent-list-title" ref={textHint}>{agent.label}</strong>
                       <Show when={elapsed()}>
                         {value => <span class="agent-list-elapsed">{value()}</span>}
                       </Show>
@@ -400,10 +389,10 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                     <Show when={agent.progressText || metaLabel()}>
                       <span class="agent-list-sub">
                         <Show when={agent.progressText}>
-                          <span class="agent-list-activity" title={agent.progressText}>{agent.progressText}</span>
+                          <span class="agent-list-activity" ref={textHint}>{agent.progressText}</span>
                         </Show>
                         <Show when={metaLabel()}>
-                          {meta => <span class="agent-list-meta" title={meta()}>{meta()}</span>}
+                          {meta => <span class="agent-list-meta" ref={textHint}>{meta()}</span>}
                         </Show>
                       </span>
                     </Show>
@@ -433,7 +422,6 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                 <Button
                   class="button icon-button subagent-back"
                   aria-label="Back to all agents"
-                  title="All agents"
                   onClick={returnToList}
                 >
                   <Icon name="chevron" />
@@ -442,7 +430,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                   <span class="subagent-header-icon" data-progress={agent().progressState} role="img" aria-label={agent().status}>
                     <Icon name="agents" />
                   </span>
-                  <h3 title={agent().label}>{agent().label}</h3>
+                  <h3 ref={textHint}>{agent().label}</h3>
                   <Show when={elapsed()}>
                     {value => <span class="subagent-detail-elapsed">{value()}</span>}
                   </Show>
@@ -451,7 +439,6 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                   <Popover.Trigger
                     class="button icon-button subagent-details-trigger"
                     aria-label="Subagent details"
-                    title="Details"
                     data-active={detailsOpen()}
                   >
                     <Icon name="info" />
@@ -481,7 +468,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                           <Show when={agent().model}>
                             <>
                               <dt>Model</dt>
-                              <dd class="subagent-meta-model" title={agent().model}>
+                              <dd class="subagent-meta-model" title={agent().modelName && agent().modelName !== agent().model ? agent().model : undefined}>
                                 <ModelBrandIcon provider={agent().provider} class="subagent-model-icon" />
                                 <span>{agent().modelName || agent().model}</span>
                               </dd>

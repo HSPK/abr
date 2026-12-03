@@ -1,11 +1,13 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
-import { view, setHideToolCalls, setRunningMarkStyle } from "../../app/state.ts";
+import { view } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
-import { RUNNING_MARK_OPTIONS } from "../../shared/running-style.ts";
-import { RunningMark } from "../timeline/running-mark.tsx";
+import { confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
+
+declare const __ABR_WEB_BUILD__: { version: string; builtAt: string };
+const { version, builtAt } = __ABR_WEB_BUILD__;
 
 function permissionSummary() {
   if (pwaView.permission === "unsupported") return "Unavailable — HTTPS or a supported browser is required";
@@ -55,63 +57,17 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                   </Button>
                 </div>
               </div>
+            </div>
+          </section>
 
-              <div class="settings-row">
-                <div class="settings-row-copy">
-                  <strong>Hide tool calls</strong>
-                  <p class="settings-desc">Skip loading tool calls in conversations. Approvals and errors remain visible.</p>
-                </div>
-                <div class="settings-row-control">
-                  <button
-                    id="hide-tool-calls-toggle"
-                    type="button"
-                    role="switch"
-                    class="settings-switch"
-                    aria-checked={view.hideToolCalls}
-                    aria-label="Hide tool calls"
-                    onClick={() => setHideToolCalls(!view.hideToolCalls)}
-                  >
-                    <span class="settings-switch-thumb" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div class="settings-row settings-row-stack">
-                <div class="settings-row-copy">
-                  <strong>Running indicator</strong>
-                </div>
-                <div class="running-style-grid" role="group" aria-label="Running indicator style">
-                  <For each={RUNNING_MARK_OPTIONS}>
-                    {option => {
-                      const selected = () => view.runningMarkStyle === option.id;
-                      return (
-                        <button
-                          type="button"
-                          class="running-style-option"
-                          data-running-option={option.id}
-                          aria-pressed={selected()}
-                          onClick={() => setRunningMarkStyle(option.id)}
-                        >
-                          <div class="running-style-preview">
-                            <Show when={view.page === "settings"}>
-                              <div class="running-style-sample" data-running-style={option.id}>
-                                <RunningMark style={option.id} decorative />
-                                <span class="running-style-sample-time">3m 12s</span>
-                              </div>
-                            </Show>
-                            <Show when={selected()}>
-                              <span class="running-style-check" aria-hidden="true">
-                                <Icon name="check" />
-                              </span>
-                            </Show>
-                          </div>
-                          <strong class="running-style-label">{option.label}</strong>
-                        </button>
-                      );
-                    }}
-                  </For>
-                </div>
-              </div>
+          <section class="settings-group" aria-labelledby="settings-sessions-heading">
+            <h2 id="settings-sessions-heading" class="settings-group-title">Sessions</h2>
+            <div class="settings-card">
+              <label class="settings-row">
+                <span class="settings-row-copy"><strong>Confirm before closing a session</strong></span>
+                <input type="checkbox" checked={confirmSessionClose()}
+                  onChange={event => setConfirmSessionClose(event.currentTarget.checked, props.actions().notify)} />
+              </label>
             </div>
           </section>
 
@@ -154,6 +110,13 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           <section class="settings-group" aria-labelledby="settings-app-heading">
             <h2 id="settings-app-heading" class="settings-group-title">Application</h2>
             <div class="settings-card">
+              <div class="settings-row">
+                <div class="settings-row-copy">
+                  <strong>Web version</strong>
+                  <p class="settings-desc">Built <time dateTime={builtAt}>{builtAt.slice(0, 19).replace("T", " ")} UTC</time></p>
+                </div>
+                <code class="settings-code">v{version}</code>
+              </div>
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Install abr</strong>

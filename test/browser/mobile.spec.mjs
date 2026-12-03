@@ -177,7 +177,7 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert", "");
 });
 
-test("iPad landscape tracks visualViewport keyboard shrink and pan without bottom blank space", async ({ page }) => {
+test("iPad landscape tracks visualViewport keyboard shrink and pan without bottom blank space", async ({ page, request }) => {
   await page.addInitScript(() => {
     const viewport = new EventTarget();
     const state = { width: 1180, height: 820, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
@@ -198,15 +198,41 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
     };
   });
   await page.setViewportSize({ width: 1180, height: 820 });
-  await login(page);
+  await control(request, "reset", { smoothHistory: 30 });
+  await login(page, "Response 0029");
   await expect(page.locator("html")).toHaveAttribute("data-compact", "false");
   await expect(page.locator("html")).toHaveAttribute("data-visual-viewport", "true");
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
   expect(await page.locator("#message").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
 
+  const events = page.locator("#events");
+  await events.evaluate(async el => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -180 }));
+    el.scrollTop = -180;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: 148 }));
+    el.scrollTop = -32;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const gap = () => events.getByText("Response 0029", { exact: true }).evaluate(el =>
+    document.getElementById("message-form").getBoundingClientRect().top - el.getBoundingClientRect().bottom);
+  expect(await events.evaluate(el => el.scrollTop)).toBe(-32);
+  const initialGap = await gap();
+  const grip = page.getByRole("separator", { name: "Resize message input" });
+  const initialHeight = Number(await grip.getAttribute("aria-valuenow"));
+  await grip.press("Shift+ArrowUp");
+  await expect(grip).toHaveAttribute("aria-valuenow", String(initialHeight + 40));
+  await expect.poll(async () => Math.abs(await gap() - initialGap)).toBeLessThanOrEqual(1);
+  await grip.press("Shift+ArrowDown");
+  await expect(grip).toHaveAttribute("aria-valuenow", String(initialHeight));
+  await expect.poll(async () => Math.abs(await gap() - initialGap)).toBeLessThanOrEqual(1);
   await page.locator("#message").focus();
-  await page.evaluate(() => window.__setMockVisualViewport({ height: 410, offsetTop: 410, pageTop: 410 }));
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 550 }));
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+  await expect.poll(async () => Math.abs(await gap() - initialGap)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 410, offsetTop: 410, pageTop: 410 }));
+  await expect.poll(() => page.locator("body").evaluate(el => el.clientHeight)).toBe(410);
+  await expect.poll(async () => Math.abs(await gap() - initialGap)).toBeLessThanOrEqual(1);
   const openMetrics = await page.evaluate(() => {
     const bodyRect = document.body.getBoundingClientRect();
     const composerRect = document.querySelector("#message-form").getBoundingClientRect();
@@ -231,6 +257,17 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
   expect(openMetrics.gapBelowComposer).toBeLessThanOrEqual(16);
   expect(openMetrics.eventsHeight).toBeGreaterThan(120);
 
+  // The keyboard can leave less room than the five tabs plus a live status and Settings.
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 230, offsetTop: 590, pageTop: 590 }));
+  const rail = page.locator("#navigation-rail"), tabs = page.locator("#workspace-tabs"), settings = page.getByRole("button", { name: "Settings", exact: true });
+  await expect.poll(async () => (await rail.boundingBox()).height).toBeLessThan(230);
+  const bounds = await rail.boundingBox(), tabBox = await tabs.boundingBox(), settingsBox = await settings.boundingBox();
+  expect(tabBox.y + tabBox.height).toBeLessThanOrEqual(settingsBox.y);
+  expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+  await page.locator("#connections-tab").scrollIntoViewIfNeeded();
+  expect(await tabs.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await settings.boundingBox()).toEqual(settingsBox);
+
   // Simulate iPadOS keyboard dismissal with a stale positive offsetTop.
   await page.evaluate(() => window.__setMockVisualViewport({ height: 820, offsetTop: 260, pageTop: 260 }));
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
@@ -241,6 +278,22 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
     bodyHeight: Math.round(document.body.getBoundingClientRect().height),
   }));
   expect(closedMetrics).toEqual({ viewportHeight: "820px", viewportTop: "0px", bodyTop: 0, bodyHeight: 820 });
+  // Even a small upward scroll switches back to anchoring the visible text, not the composer.
+  await events.evaluate(async el => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -16 }));
+    el.scrollTop -= 16;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const anchor = await events.evaluate(el => {
+    const top = el.getBoundingClientRect().top;
+    const row = [...el.querySelectorAll(".event[data-entry-key]")].find(node => node.getBoundingClientRect().top >= top);
+    return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
+  });
+  await page.locator("#message").focus();
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 550, offsetTop: 0 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+  await expect.poll(() => events.locator(`[data-entry-key="${anchor.key}"]`).evaluate((el, before) =>
+    Math.abs(el.getBoundingClientRect().top - document.getElementById("events").getBoundingClientRect().top - before), anchor.offset)).toBeLessThanOrEqual(1);
 });
 
 test("websocket changes trigger sync immediately, and idle browsers do not poll", async ({ page, request }) => {

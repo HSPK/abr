@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, createMemo, createSignal } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { view, setView, type SessionRow } from "../../app/state.ts";
@@ -79,11 +80,11 @@ export function SessionList(props: SessionActionsProps) {
   }</For>;
 }
 
-function StarButton(props: { target: FavoriteTarget; starred: boolean; label: string; actions: SessionActionsProps["actions"] }) {
+function StarButton(props: { target: FavoriteTarget; label: string; actions: SessionActionsProps["actions"] }) {
   const busy = () => view.favoriteBusy.includes(favoriteKey(props.target));
-  return <Button class="favorite-toggle" aria-label={`${props.starred ? "Unstar" : "Star"} ${props.label}`}
+  return <Button class="favorite-toggle" aria-label={`Unstar ${props.label}`}
     data-session-id={props.target.kind === "session" ? props.target.sessionId : undefined}
-    title={props.starred ? "Remove star" : "Star"} aria-pressed={props.starred} aria-busy={busy()} disabled={busy()}
+    aria-pressed="true" aria-busy={busy()} disabled={busy()}
     onClick={event => { event.stopPropagation(); void props.actions.toggleFavorite(props.target); }}>
     <Icon name="star" />
   </Button>;
@@ -112,7 +113,7 @@ function ProjectGroup(props: ProjectGroupProps) {
   return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId}
     data-project-key={props.group.id} data-dragging={props.dragging || undefined}>
     <div class="project-heading inventory-row-shell" onPointerDown={props.onPointerDown}>
-      <Button class="inventory-row project-toggle" data-full-path={props.group.fullPath} aria-expanded={!collapsed()} onClick={toggle}
+      <Button class="inventory-row project-toggle" aria-expanded={!collapsed()} onClick={toggle}
         onKeyDown={event => {
           if (view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
@@ -121,9 +122,7 @@ function ProjectGroup(props: ProjectGroupProps) {
           queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); });
         }}>
         <span class="project-leading"><Icon name={collapsed() ? "folder" : "folder-open"} /><Icon name="chevron" /></span>
-        <span class="project-identity"><span class="project-name" title={props.group.path}>{props.group.label}</span>
-          <Show when={view.registry.multiMachine}><span class="project-machine" title={props.group.machine}>{props.group.machine}</span></Show>
-        </span>
+        <span class="project-name" ref={el => textHint(el, () => props.group.path)}>{props.group.label}</span>
       </Button>
     </div>
     <div class="project-sessions" hidden={collapsed()}><For each={props.group.sessions}>{session =>
@@ -142,9 +141,9 @@ function ProjectGroup(props: ProjectGroupProps) {
           "data-dragging": props.draggingSessionId() === session.id || undefined,
           onPointerDown: event => props.onSessionPointerDown(session.id, Boolean(session.starred), event),
         }}
-        title={session.title} tooltip={session.title} leadingIndicator indicator={sessionIndicator(session)}
+        title={session.title} leadingIndicator indicator={sessionIndicator(session)}
         data-starred={session.starred} data-state={session.statusTone}
-        action={<StarButton target={{ kind: "session", sessionId: session.id }} starred={session.starred} label={`session ${session.title}`} actions={props.actions} />} />
+        action={session.starred && <StarButton target={{ kind: "session", sessionId: session.id }} label={`session ${session.title}`} actions={props.actions} />} />
     }</For></div>
   </section>;
 }

@@ -12,7 +12,7 @@ export interface ExtensionOptions {
   force?: boolean;
 }
 
-const managedFiles = ["version.json", "message-content.mjs", "message-images.mjs", "citations.mjs", "image-input.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "host-lifecycle.mjs", "message-controls.mjs", "interactions.mjs", "interaction-reads.mjs", "context-inspection.mjs", "environment-inspection.mjs", "session-inspection.mjs", "runtime.mjs", "extension.mjs"] as const;
+const managedFiles = ["version.json", "message-content.mjs", "message-images.mjs", "citations.mjs", "image-input.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "host-lifecycle.mjs", "message-controls.mjs", "interactions.mjs", "interaction-reads.mjs", "context-inspection.mjs", "environment-inspection.mjs", "session-inspection.mjs", "space-tools.mjs", "runtime.mjs", "extension.mjs"] as const;
 
 function source(name: string): URL {
   return new URL(`../../extensions/copilot/${name}`, import.meta.url);

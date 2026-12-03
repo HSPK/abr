@@ -7,7 +7,7 @@ import {
   currentModelName,
   resolveModelProvider,
   resolveModelDisplayName,
-  activeTurnStartedAt,
+  activeTurnStart,
 } from "../../web/src/domain/model.ts";
 import { formatElapsedHMS } from "../../web/src/shared/format.ts";
 
@@ -194,8 +194,8 @@ test("formatElapsedHMS formats elapsed milliseconds as compact human durations",
   assert.equal(formatElapsedHMS(undefined), "");
 });
 
-test("activeTurnStartedAt tracks stable root turn start across tools, subagents, and window boundaries", () => {
-  assert.equal(activeTurnStartedAt([]), undefined);
+test("activeTurnStart distinguishes the actual prompt from a clipped window of work", () => {
+  assert.equal(activeTurnStart([]), undefined);
   const runningTurn = [
     entry(1, "user.message", { content: "First turn" }),
     entry(2, "assistant.message", { content: "Done first" }),
@@ -208,12 +208,12 @@ test("activeTurnStartedAt tracks stable root turn start across tools, subagents,
     entry(15, "session.idle", { agentId: "child" }),
     entry(16, "assistant.message", { content: "Root progress" }),
   ];
-  assert.equal(activeTurnStartedAt(runningTurn), new Date(10_000).toISOString());
-  assert.equal(activeTurnStartedAt([...runningTurn, entry(17, "session.idle", {}), entry(18, "session.model_change", { model: "gpt-5" })]), undefined);
+  assert.deepEqual(activeTurnStart(runningTurn), { startedAt: new Date(10_000).toISOString() });
+  assert.equal(activeTurnStart([...runningTurn, entry(17, "session.idle", {}), entry(18, "session.model_change", { model: "gpt-5" })]), undefined);
   const truncatedWindow = [
     entry(5, "session.idle", {}),
     entry(12, "tool.execution_start", { toolCallId: "t1", toolName: "view" }),
     entry(15, "assistant.message", { content: "Still going" }),
   ];
-  assert.equal(activeTurnStartedAt(truncatedWindow), new Date(12_000).toISOString());
+  assert.deepEqual(activeTurnStart(truncatedWindow), { startedAt: new Date(12_000).toISOString(), clippedStart: true });
 });

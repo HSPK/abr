@@ -93,3 +93,35 @@ test("a synchronous range update consumes an already scheduled layout", async ({
   });
   expect(rebuilds).toBe(1);
 });
+
+test("reading consecutive rows reuses overscan without gaps on direction changes or jumps", async ({ page }, info) => {
+  await fixture(page);
+  const result = await page.evaluate(async () => {
+    const { list, viewport, items } = window.scrollWork;
+    const frame = () => new Promise(requestAnimationFrame);
+    list.setItems(items);
+    list.scrollToSequence(500);
+    await frame();
+    await frame();
+    let changes = 0, uncovered = 0, maxMounted = 0;
+    const observer = new MutationObserver(() => changes++);
+    observer.observe(list.rows, { childList: true });
+    const offsets = [...Array.from({ length: 30 }, () => -40), ...Array.from({ length: 30 }, () => 40), -12000];
+    for (const delta of offsets) {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: delta }));
+      viewport.scrollTop += delta;
+      await frame();
+      const bounds = viewport.getBoundingClientRect();
+      if (list.rows.firstElementChild.getBoundingClientRect().top > bounds.top + 1 ||
+          list.rows.lastElementChild.getBoundingClientRect().bottom < bounds.bottom - 1) uncovered++;
+      maxMounted = Math.max(maxMounted, list.mounted.size);
+    }
+    observer.disconnect();
+    list.dispose();
+    return { steps: offsets.length, changes, uncovered, maxMounted };
+  });
+  await info.attach("overscan-work", { body: JSON.stringify(result), contentType: "application/json" });
+  expect(result.uncovered).toBe(0);
+  expect(result.maxMounted).toBeLessThan(21);
+  expect(result.changes).toBeLessThan(result.steps / 2);
+});

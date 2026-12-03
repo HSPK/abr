@@ -37,6 +37,7 @@ worker.addEventListener("fetch", event => {
         return response;
       });
       if (cached) {
+        if (/\.(js|css)$/.test(url.pathname) && !url.searchParams.has("build")) return network.catch(() => cached);
         event.waitUntil(network.then(() => {}).catch(() => {}));
         return cached;
       }

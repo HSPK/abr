@@ -10,7 +10,7 @@ async function harness(page) {
     const { createRenderer } = await import("/test-harness.js");
     window.markdownFixture = {
       render: createRenderer(() => {}, {
-        localLink: (id, href) => `/local-report?${new URLSearchParams({ session: id, href })}`,
+        localLink: (id, href) => () => { window.openedFile = { id, href }; },
       }),
       entry(content, sessionId = "one", citations) {
         return { key: `event:${sessionId}`, revision: "r", sequence: 1, event: {
@@ -68,8 +68,9 @@ test("cached Markdown clones keep citations and local file links bound to each m
   for (const id of ["one", "two"]) {
     const message = page.locator(`[data-probe="${id}"]`);
     const link = message.getByRole("link", { name: "Report", exact: true });
-    expect(new URL(await link.getAttribute("href")).searchParams.get("session")).toBe(id);
-    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(link).not.toHaveAttribute("target", "_blank");
+    await link.click();
+    expect(await page.evaluate(() => window.openedFile)).toEqual({ id, href: "file:///workspace/report.html" });
     await expect(message.locator(".message-citation")).toHaveAttribute("href", `https://example.com/${id}`);
     await expect(message.locator("script,img")).toHaveCount(0);
   }

@@ -22,7 +22,6 @@ export interface ServiceOptions {
 
 export interface RunningService {
   server: Server;
-  fileServer?: Server;
   store: RuntimeStore;
   close(): Promise<void>;
 }

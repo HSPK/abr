@@ -51,16 +51,22 @@ export function updateLoading(this: TimelineController) {
   const status = this.ui["history-loading"];
   const syncing = Boolean(this.session && this.visible &&
     (this.busy || this.syncPending || this.reconnecting || this.publication.active || this.reading.pending || this.messageRecovery.pending));
-  this.ui.events.setAttribute("aria-busy", String(Boolean(waiting)));
-  this.ui.events.dataset.navigating = String(Boolean(this.historyNavigation));
-  this.ui.events.dataset.cacheState = this.sourcePending ? "refreshing" : this.cached ? "restored" : "fresh";
-  this.ui.events.dataset.firstMessage = String(firstMessageReady(this));
-  status.dataset.edge = waiting && !this.loading ? this.historyDirection ?? "" : "";
+  const events = this.ui.events, busy = String(Boolean(waiting)), navigating = String(Boolean(this.historyNavigation));
+  const cacheState = this.sourcePending ? "refreshing" : this.cached ? "restored" : "fresh";
+  const firstMessage = String(firstMessageReady(this)), edge = waiting && !this.loading ? this.historyDirection ?? "" : "";
+  if (events.ariaBusy !== busy) events.ariaBusy = busy;
+  if (events.dataset.navigating !== navigating) events.dataset.navigating = navigating;
+  if (events.dataset.cacheState !== cacheState) events.dataset.cacheState = cacheState;
+  if (events.dataset.firstMessage !== firstMessage) events.dataset.firstMessage = firstMessage;
+  if (status.dataset.edge !== edge) status.dataset.edge = edge;
   const text = status.firstElementChild;
   if (!text) throw new Error("History loading status is missing its label");
-  text.textContent = this.cached ? "" : status.dataset.edge === "older" ? "Loading earlier messages…" : "Loading conversation…";
-  status.hidden = this.cached || !this.visible || !waiting || !this.list.items.length;
-  this.ui["history-syncing"].hidden = !syncing || !status.hidden;
+  const label = this.cached ? "" : edge === "older" ? "Loading earlier messages…" : "Loading conversation…";
+  if (text.textContent !== label) text.textContent = label;
+  const hidden = this.cached || !this.visible || !waiting || !this.list.items.length;
+  if (status.hidden !== hidden) status.hidden = hidden;
+  const indicator = this.ui["history-syncing"], hideSync = !syncing || !hidden;
+  if (indicator.hidden !== hideSync) indicator.hidden = hideSync;
   this.onLoadingChange?.();
 }
 
@@ -69,10 +75,10 @@ export async function sync(this: TimelineController, session: Session, externalS
   if (session.adapter !== "extension" && session.generation !== this.session.generation) return;
   const activityChanged = this.session.activity !== session.activity;
   const generationChanged = this.session.generation !== session.generation;
-  const reconnected = !this.session.connected && session.connected;
+  const connectionChanged = this.session.connected !== session.connected;
   const identityChanged = JSON.stringify(this.session.user) !== JSON.stringify(session.user);
   if (generationChanged) rebind(this, session);
-  else if (reconnected) this.retrySource();
+  else if (connectionChanged && session.connected) this.retrySource();
   this.session = { ...session };
   if (this.busy || this.reading.pending) return;
   if (this.sourceUnavailable && performance.now() < this.sourceRetryAt) { this.moreSync = false; return; }
@@ -86,11 +92,11 @@ export async function sync(this: TimelineController, session: Session, externalS
       await bootstrap(this, version, signal);
       return;
     }
-    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200&excludeSubagents=true${this.toolsQuery()}${this.scope()}`), readOptions(signal));
+    const result = await this.request<SyncPage>(this.path(`sync?after=${this.liveCursor}&usersAfter=${this.userCursor}&limit=200&excludeSubagents=true${this.scope()}`), readOptions(signal));
     if (!this.active(version) || signal.aborted) return;
     if (!result) throw new Error("Invalid timeline sync response");
     const source = validateBootstrap(result, this.session, this.historyEpoch, this.booted || this.usersBooted);
-    applyLiveUpdate(this, source, activityChanged || identityChanged || generationChanged || sourceWasUnavailable);
+    applyLiveUpdate(this, source, activityChanged || identityChanged || generationChanged || connectionChanged || sourceWasUnavailable);
     if (sourceWasUnavailable) this.scheduleOlderUsers();
   } catch (error) {
     if (this.active(version)) throw error;
@@ -103,7 +109,7 @@ export function historyPath(this: TimelineController, direction: Direction | nul
   const boundary = sequence !== undefined ? `after=${Math.max(0, sequence - 1)}`
     : direction === "older" ? `before=${this.historyBefore?.oldest === this.window.oldest ? this.historyBefore.cursor : this.window.oldest}`
       : `after=${this.historyAfter?.newest === this.window.newest ? this.historyAfter.cursor : this.window.newest}`;
-  return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true${this.toolsQuery()}&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${this.scope()}`);
+  return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${this.scope()}`);
 }
 
 export async function loadHistory(this: TimelineController, direction: Direction | null, sequence?: number,
@@ -151,7 +157,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
       if (retained) page = retained;
       else if (page.hasEarlier && page.oldestCursor !== null) {
         const response = await this.request(this.path(
-          `events?before=${page.oldestCursor}&compact=true&visible=true&excludeSubagents=true${this.toolsQuery()}&limit=${pageSize(this)}${this.scope()}`),
+          `events?before=${page.oldestCursor}&compact=true&visible=true&excludeSubagents=true&limit=${pageSize(this)}${this.scope()}`),
         readOptions(this.signal(controller.signal)));
         if (!this.active(version) || revision !== this.historyRevision || intent !== this.reading.revision) return;
         const before = this.validatePage(response);
@@ -244,7 +250,7 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
       hasEarlier: page.hasEarlier || index > 0, hasMore: page.hasMore || index + events.length < page.events.length };
   };
   const live = fromTarget({ events: this.live.entries, highWatermark: this.liveCursor,
-    hasEarlier: this.liveEarlier, hasMore: Boolean(this.moreSync) });
+    hasEarlier: this.liveEarlier, hasMore: this.moreEvents });
   if (live) return live;
   for (const [key, page] of this.historyPages.values) {
     const cached = fromTarget(page);

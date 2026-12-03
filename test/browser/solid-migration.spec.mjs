@@ -86,9 +86,9 @@ for (const width of [1440, 390]) {
     await page.locator(".tool-badge").click();
     await page.locator("#tool-dialog-close").click();
     await page.locator("#interrupt").click();
-    await page.getByRole("button", { name: "Keep running" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await page.locator("#message").click();
     await expect(page.locator("#message")).toBeFocused();
-    expect((await control(request, "commands")).commands).toHaveLength(1);
+    await expect.poll(async () => (await control(request, "commands")).commands.map(c => c.kind)).toEqual(["prompt", "interrupt"]);
   });
 }

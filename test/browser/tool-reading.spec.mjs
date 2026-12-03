@@ -17,6 +17,7 @@ async function login(page) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#events .tool-toggle").click();
   await expect(page.locator(".tool-badge")).toHaveCount(2);
 }
 

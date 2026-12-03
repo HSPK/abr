@@ -3,7 +3,7 @@
   <h1>abr — Agent Bridge</h1>
   <p><strong>Mission control for coding agents across all your machines.</strong></p>
   <p>
-    One fast web console, multi-session boards, mobile PWA, Microsoft Teams bridge, and scriptable CLI
+    One fast web console, shared spatial canvases, mobile PWA, Microsoft Teams bridge, and scriptable CLI
     for managing local and remote coding-agent sessions—without terminal-tab chaos.
   </p>
   <p>
@@ -29,13 +29,34 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 
 | Capability | What you get |
 | --- | --- |
-| **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view—browse sessions by project, machine, status, or starred tabs. |
-| **Multi-session Boards** | Monitor and reply to multiple agents side-by-side on customizable boards, including inline permission approvals and activity status. |
+| **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view and browse sessions by project, machine, or status. |
+| **Spaces** | Arrange notes, work items, references, and live sessions on a shared canvas. Group them into frames and hand selected context to a specific agent. |
 | **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
 | **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
 | **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine, and open standalone web terminals when you need a shell. |
 | **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
 | **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward sessions to Microsoft Teams. |
+
+Local file links in a conversation open directly in that session's **Files**
+panel. Open several files as tabs, use the leftmost toolbar button to hide or
+show the file sidebar, and drag the panel header to place it on either side of
+the messages. Focus the header to use Left/Right arrow keys; Escape cancels a
+drag. Panel position, file tabs, active file, and file-sidebar preferences stay
+on this browser and survive refresh. File contents are read again, not saved in
+browser storage. Visible files refresh automatically without resetting their
+reading position. **Diff** shows only the file's Git patch against `HEAD`
+(staged and unstaged changes) when Git is available. The footer shows line count
+and language.
+
+### Working in a Space
+
+In **Spaces**, the **New space** icon opens a numbered canvas in one click. Use **Space options** (⋯) to fit the canvas, copy its link, or create a session wall. Right-click empty canvas (long-press on touch) and choose an item type to place a card there. Type over its default title and press Enter; Escape keeps the original title. **Undo** removes a newly created card while no other edits have intervened. You can also focus the canvas and press **Shift+F10**, or use **+**. Pinning a session never sends it a prompt. All expanded sessions in view can be read together; folded and offscreen cards do not load history.
+
+Drag empty canvas to pan or use a card's header handle to move it. Shift-click handles to select several cards; Escape cancels a drag. Click a title, body, work-item field, or reference URL to edit it without resizing the card. Leave a field to save, or press **Ctrl+Enter** (**Cmd+Enter** on Mac); **Escape** discards the draft. Work-item status buttons apply immediately. Focusing a session card marks that session as read without leaving Spaces. Use the gear on a card (or right-click its handle) for position and size, links, framing, handoff, or removal. With several cards selected, open the gear on any selected card to act on the group. Click empty canvas to clear the selection.
+
+Choosing **Session** places a draft card at that spot. Filter by project, search for a session, then choose **Pin session** to save it; **Cancel** discards the draft without changing the Space. Item fields and decisions are edited on the card. To involve an agent, select the relevant items, choose **Hand off**, pick a connected session, and confirm **Send context**. The updated Copilot extension exposes `abr_space_read` and `abr_space_apply` to that exact session generation. The tools see the selected items and anything created through that handoff, not the Space title or unselected cards. A replacement session needs a new handoff. No saved conversation is copied into the canvas.
+
+Answer decisions directly on their work cards. Recording an answer updates the card without sending a command to a session. Space content is shared; your pan and zoom are local to the browser. The **Session wall** template creates a frame of session pins for monitoring.
 
 ## Agents & Roadmap
 
@@ -50,7 +71,7 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 
 ### Why Copilot CLI Extension Mode Has Extra Advantages
 
-ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same boards, mobile UI, CLI, and Teams bridge.
+ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same Spaces, mobile UI, CLI, and Teams bridge.
 
 For **GitHub Copilot CLI**, `abr` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
 - **Live coexistence with your terminal:** Attach to interactive Copilot sessions you already started in your own terminal—switch seamlessly between terminal and browser/CLI without restarting or taking over the session.
@@ -87,7 +108,7 @@ Start a new Copilot session (or reload extensions in an existing session). Use `
 ### 3. Start the server and daemon
 
 ```sh
-# Terminal 1 — Web/API server (default :7789, isolated file preview origin :7790)
+# Terminal 1 — Web/API server (default :7789)
 abr server run
 
 # Terminal 2 — Machine daemon
@@ -105,20 +126,27 @@ abr web --open
 ```
 
 The session list groups sessions under project folders, collapsed by default.
+Project labels use the folder name unless renamed. Folders with the same name stay
+separate by machine and path, without adding path prefixes to the labels.
 Manually expanded folders persist across reloads in the same browser tab.
 Search and filters temporarily reveal matching sessions without changing saved expansion.
 Hover or keyboard-focus a project to reveal its collapse/expand chevron. Leading status dots distinguish
 solid-gray idle sessions, hollow-gray offline sessions with muted titles, and
 green working sessions with a subtle pulse (static with reduced motion).
-Trailing stars appear on hover/focus or touch devices and stay visible when
-starred. Conversation headers omit status text while retaining screen-reader
-status announcements and a compact-layout status dot.
+Use **Star** or **Unstar** in the session menu. Only starred sessions show a
+trailing star. Project rows omit machine names; machine aliases are managed on the Machines page.
+Restarting a session keeps its draft visible and locks input until the new session
+connects. The header shows **Restarting** with a pulsing gray dot (static with
+reduced motion). Other states retain screen-reader announcements and a compact-layout dot.
+**Close session** exits the CLI process and all sessions it hosts. To skip its
+confirmation on this browser, choose **Don't ask again** when confirming. Restore it
+in **Settings → Sessions → Confirm before closing a session**.
 
 ## Multi-Machine & Remote Setup
 
 One `abr server` can connect daemons across any number of machines.
 
-**On your server host** (put behind HTTPS/TLS such as [`deploy/nginx.conf.example`](deploy/nginx.conf.example) for remote browsers, CLI clients, and file port `7790`):
+**On your server host** (put behind HTTPS/TLS such as [`deploy/nginx.conf.example`](deploy/nginx.conf.example) for remote browsers and CLI clients):
 
 ```sh
 abr server run --host 0.0.0.0 --port 7789 --allow-remote
@@ -134,6 +162,8 @@ abr daemon run --server https://abr.example.com --token-file ~/.config/abr/serve
 > Credentials are sent via `Authorization: Bearer` headers, never in URLs. On trusted private networks, explicit `http://` daemon connections are also supported, though HTTPS is recommended.
 
 ## CLI Reference
+
+For agent-to-agent workflows, see the [abr skill](docs/skills/abr/SKILL.md).
 
 Every resource command supports `--json`, `--server <url>`, `--token-file <path>`, and `--local` (Teams is server-only). Sessions can be targeted by native ID or any unique ID match; ambiguous targets fail without dispatching.
 

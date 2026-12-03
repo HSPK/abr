@@ -8,6 +8,14 @@ const exec = promisify(execFile);
 const MAX_GIT_OUTPUT = 1024 * 1024;
 const GIT_TIMEOUT_MS = 10000;
 
+function gitFailure(error: unknown): never {
+  const failure = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
+  if (failure.code === "ENOENT") throw new HttpError(409, "Git is unavailable on this machine");
+  if (failure.killed) throw new HttpError(502, "Git request timed out");
+  if (failure.stderr?.includes("not a git repository")) throw new HttpError(409, "This session is not inside a Git repository");
+  throw error;
+}
+
 async function git(cwd: string, args: string[]) {
   try {
     const result = await exec("git", ["-C", cwd, ...args], {
@@ -16,11 +24,7 @@ async function git(cwd: string, args: string[]) {
     });
     return result.stdout;
   } catch (error) {
-    const failure = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
-    if (failure.code === "ENOENT") throw new HttpError(409, "Git is unavailable on this machine");
-    if (failure.killed) throw new HttpError(502, "Git status timed out");
-    if (failure.stderr?.includes("not a git repository")) throw new HttpError(409, "This session is not inside a Git repository");
-    throw error;
+    gitFailure(error);
   }
 }
 
@@ -58,6 +62,23 @@ export async function gitStatus(cwd: string) {
   const branch = (await git(root, ["branch", "--show-current"])).trim();
   const output = await git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   return { root, branch, entries: parseStatus(output, root) };
+}
+
+export async function gitDiff(cwd: string, file: string) {
+  const root = resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim()), absolute = resolve(file);
+  if (!inside(root, absolute)) throw new HttpError(400, "File is outside the Git repository");
+  const args = ["-C", root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "HEAD", "--", relative(root, absolute)];
+  try {
+    const result = await exec("git", args, { encoding: "utf8", maxBuffer: 128 * 1024, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    return { content: result.stdout, truncated: false };
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    if (failure.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && failure.message.includes("stdout") && typeof failure.stdout === "string")
+      return { content: failure.stdout.slice(0, 131072), truncated: true };
+    if (/bad revision.*HEAD|ambiguous argument.*HEAD/i.test(failure.stderr ?? ""))
+      throw new HttpError(409, "Commit the repository before viewing Git diff.");
+    gitFailure(error);
+  }
 }
 
 export async function gitLines(cwd: string, file: string) {

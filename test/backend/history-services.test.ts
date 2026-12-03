@@ -604,11 +604,12 @@ test("HTTP history endpoints validate and forward subagent filters, and BridgeSt
   assert.equal(excluded.highWatermark, 8);
 
   const withoutTools = store.history(local.id, { tail: true, excludeSubagents: true, excludeTools: true });
-  assert.deepEqual(withoutTools.events.map(item => item.event.id), ["u1", "s1", "n1"]);
+  assert.deepEqual(withoutTools.events.map(item => item.event.id), ["u1", "tg:t1", "s1", "n1"]);
+  assert.equal(withoutTools.events[1]?.event.data.toolCount, 1);
   assert.equal(withoutTools.highWatermark, 8);
 
   const syncedNoTools = store.sync(local.id, { after: 0, usersAfter: 0, tail: true, excludeSubagents: true, excludeTools: true });
-  assert.deepEqual(syncedNoTools.events.events.map(item => item.event.id), ["u1", "s1", "n1"]);
+  assert.deepEqual(syncedNoTools.events.events, withoutTools.events);
   assert.equal(syncedNoTools.highWatermark, 8);
 
   const synced = store.sync(local.id, { after: 7, usersAfter: 7, excludeSubagents: true });

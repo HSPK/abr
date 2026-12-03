@@ -32,18 +32,6 @@ export async function setCompletionWatch(page, enabled) {
   await page.evaluate(() => new Promise(requestAnimationFrame));
 }
 
-export async function expandBoardProjects(page) {
-  await page.getByRole("button", { name: "Board options", exact: true }).click();
-  await page.getByRole("dialog", { name: "Board options", exact: true }).getByRole("button", { name: "Restore all cards", exact: true }).click();
-  await page.getByRole("button", { name: "Close Board options", exact: true }).click();
-}
-export async function savedBoardPreferences(page) {
-  return page.evaluate(() => {
-    const workspace = JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.boardWorkspace;
-    return workspace?.tabs.find(tab => tab.id === workspace.activeId)?.preferences;
-  });
-}
-
 export const INPUT_CAPABILITIES = {
   images: true,
   modes: ["auto", "enqueue", "immediate"],

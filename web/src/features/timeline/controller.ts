@@ -43,6 +43,7 @@ export class TimelineController {
   historyEpoch: string | null = null;
   sourceUnavailable = false;
   cached = false;
+  runningTurnBinding: string | null = null;
   cacheAt = 0;
   lastSourceReset = 0;
   declare mobile: MediaQueryList;
@@ -84,6 +85,7 @@ export class TimelineController {
   declare hasEarlier: boolean;
   declare liveEarlier: boolean;
   declare moreSync: boolean;
+  moreEvents = false;
   declare restoringView: boolean;
   declare indexOpen: boolean;
   declare fillDirection: Direction | null;
@@ -119,7 +121,6 @@ export class TimelineController {
   readonly sessions = new SessionCache();
   readonly outbox: Outbox;
   readonly navigationEnabled: boolean;
-  hideToolCalls = false;
   private readonly ownsOutbox: boolean;
   private readonly listeners = new AbortController();
   readonly messageRecovery = new MessageRecovery(this);
@@ -147,9 +148,8 @@ export class TimelineController {
   fillViewport = fillViewport;
   cancelHistory = cancelHistory;
   readonly onLoadingChange?: () => void;
-  constructor({ ui, request, render, notify, onError, onChange, onLoadingChange, onHistoryReset, onAgentsChange, onLiveCursorChange, navigation = true, hideToolCalls = false, outbox }: TimelineOptions) {
+  constructor({ ui, request, render, notify, onError, onChange, onLoadingChange, onHistoryReset, onAgentsChange, onLiveCursorChange, navigation = true, compact = false, outbox }: TimelineOptions) {
     this.navigationEnabled = navigation;
-    this.hideToolCalls = hideToolCalls;
     this.outbox = outbox ?? new Outbox();
     this.ownsOutbox = !outbox;
     this.ui = ui;
@@ -172,23 +172,22 @@ export class TimelineController {
     this.toolDetails = new BoundedCache(300);
     this.agents = new AgentDirectory(this.window.limit + this.live.limit);
     this.detailEvents = new OrderedWindow<TimelineEntry>(4);
+    ui.events.classList.toggle("compact-timeline", compact);
     this.list = new VirtualList<TimelineItem>({
       viewport: ui.events, empty: ui["history-empty"],
-      origin: "end",
-      render: (item, existing) => render.event(item, existing),
-      dispose: render.disposeEvent,
-      estimate: (item) => item.runningRow || item.toolGroup ? 32 : item.agentTask ? 38 : item.speakerHeader ? 32 : item.tool ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
-      inlineWidth: (item) => item.tool && !item.agentTask && !item.runningRow && !item.toolGroup ? render.toolWidth(item.tool.toolName ?? "Tool call") : null,
-      inlineInsets: (style) => ({
-        start: parseFloat(style.getPropertyValue("--message-inset-start")),
-        end: parseFloat(style.getPropertyValue("--message-inset-end")),
+      origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
+      render: (item, existing) => render.event(item, existing, key => {
+        if (!this.list.openItems.delete(key)) this.list.openItems.add(key);
+        this.paint(false);
       }),
-      rowGap: conversationGap,
-      rowAfter: conversationAfter,
-      endPadding: 24,
-      canAnchor: (item) => !item.speakerHeader && !item.runningRow,
+      dispose: render.disposeEvent,
+      estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
+      rowGap: (item, previous) => conversationGap(item, previous, compact),
+      rowAfter: (item, next) => conversationAfter(item, next, compact),
+      endPadding: compact ? 8 : 24,
+      canAnchor: (item) => !item.speakerHeader && !item.toolGroup?.expanded,
       anchorElement: render.anchorElement,
-      overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.toolGroup || item.agentTask || item.runningRow ? 1 : 8,
+      overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask || item.speakerHeader ? 1 : 8,
       onMount: (item) => { if (this.visible) this.messageRecovery.visible(item); },
       onItemActive: (element, active) => render.setEventActive?.(element, active),
       onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.messageRecovery.refresh(); this.fillViewport(); },
@@ -208,9 +207,9 @@ export class TimelineController {
         this.messageRecovery.refresh();
         if (!this.session) return;
         if (!following) this.mainTail = false;
-        if (this.loading) return this.scrollState.scroll(bottom, following);
+        if (this.loading) return this.scrollState.scroll(following);
         if (following && this.window.newest >= this.live.newest) this.mainTail = true;
-        this.scrollState.scroll(bottom, following);
+        this.scrollState.scroll(following);
         this.fillDirection = direction ?? (top < bottom ? "older" : "newer");
         if (!this.filling) this.fillCursor = null;
         this.fillViewport();
@@ -226,7 +225,7 @@ export class TimelineController {
     });
     this.navigation = new UserNavigation(this);
     this.scrollState = new TimelineScrollState(this);
-    const fontLayout = () => { if (!this.listeners.signal.aborted) { render.clearToolMeasurements(); this.list.requestLayout(); } };
+    const fontLayout = () => { if (!this.listeners.signal.aborted) this.list.requestLayout(); };
     document.fonts.ready.then(fontLayout);
     document.fonts.addEventListener("loadingdone", fontLayout, { signal: this.listeners.signal });
     document.addEventListener("pointerdown", (event) => {
@@ -274,24 +273,6 @@ export class TimelineController {
   }
 
   scope() { return this.session?.adapter === "extension" ? "" : `&generation=${encode(this.session!.generation)}`; }
-  toolsQuery() { return this.hideToolCalls ? "&excludeTools=true" : ""; }
-  setHideToolCalls(hidden: boolean) {
-    if (this.hideToolCalls === hidden) return;
-    this.hideToolCalls = hidden;
-    this.sessions.clear();
-    this.historyPages.clear();
-    this.toolUpdates.clear();
-    this.window.clear();
-    this.live.clear();
-    this.windowReady = false;
-    this.booted = false;
-    this.usersBooted = false;
-    this.liveCursor = 0;
-    this.userCursor = 0;
-    this.historyEpoch = null;
-    this.list.invalidateItems();
-    if (this.session) reloadSource(this);
-  }
   path(suffix: string, epoch: string | null = this.historyEpoch) {
     const source = epoch ? `${suffix.includes("?") ? "&" : "?"}historyEpoch=${encode(epoch)}` : "";
     return `/api/sessions/${encode(this.session!.id)}/${suffix}${source}`;
@@ -419,12 +400,13 @@ export class TimelineController {
   }
   showOutgoing() {
     this.list.finishInteraction(true);
+    this.list.resetFollowGap();
     this.cancelHistory();
     this.reading.follow();
     if (this.sourcePending) { this.paint(true); this.onHistoryReset?.(); return; }
     if (!this.booted) { this.paint(true); return; }
     const tail: TimelinePage = { events: [...this.live.entries], historyEpoch: this.historyEpoch,
-      oldestCursor: this.live.oldest, cursor: this.liveCursor, hasEarlier: this.liveEarlier, hasMore: Boolean(this.moreSync) };
+      oldestCursor: this.live.oldest, cursor: this.liveCursor, hasEarlier: this.liveEarlier, hasMore: this.moreEvents };
     this.reading.commit(retainReadingWindow(this, tail, this.historyEpoch, true) ?? tail, { follow: true });
   }
   preserveLayout<T>(change: () => T): T {
@@ -521,7 +503,6 @@ export class TimelineController {
     this.hidePreview();
     this.render.closeToolDialog(false);
     this.closeTool();
-    this.render.clearToolMeasurements();
     this.setIndexOpen(false);
     this.version++;
     this.savedView = null;
@@ -536,6 +517,7 @@ export class TimelineController {
     this.sourceMissing = false;
     this.cached = false;
     this.cacheAt = 0;
+    this.runningTurnBinding = null;
     this.lastSourceReset = 0;
     this.ui["history-source-notice"].hidden = true;
     this.ui["history-status-retry"].hidden = true;
@@ -546,6 +528,7 @@ export class TimelineController {
     this.booted = false;
     this.windowReady = false;
     this.usersBooted = false;
+    this.moreEvents = false;
     this.moreSync = false;
     this.activeSequence = null;
     this.pendingJump = null;

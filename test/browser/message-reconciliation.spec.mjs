@@ -59,6 +59,30 @@ async function assertUnmatched(page, command, unconfirmed = false) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { deferCommands: true }); });
 
+for (const width of [1440, 390]) test(`queueing a prompt keeps the current reply running at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const progress = page.locator("#events .event.assistant .running-row");
+  await expect(progress).toBeVisible();
+  const startedAt = await progress.getAttribute("data-started-at");
+  await page.getByRole("button", { name: "Queue next prompt", exact: true }).click();
+  const text = "Handle this after the current turn";
+  const command = await send(page, request, text);
+  const pending = page.locator(".event.user").filter({ hasText: text }).getByRole("status");
+  await expect(progress).toHaveAttribute("data-started-at", startedAt);
+  const receipt = page.waitForResponse(async response => response.url().endsWith(`/api/commands/${command.id}`) &&
+    response.ok() && (await response.json()).result.status === "accepted");
+  await control(request, "command-result", { commandId: command.id, status: "accepted", mode: "enqueue", messageId: "queued-native" });
+  await receipt;
+  await control(request, "events", { type: "assistant.message", data: { content: "Still on the original turn" } });
+  await expect(page.locator(".event.assistant").filter({ hasText: "Still on the original turn" }).locator(".running-row")).toHaveAttribute("data-started-at", startedAt);
+  await expect(pending).toHaveText("Pending");
+  await control(request, "events", { type: "user.message", data: { content: text, messageId: "queued-native" } });
+  await assertSingle(page, text);
+  await expect(pending).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+});
+
 for (const width of [1440, 390, 320]) test(`delivery labels stay beside the timestamp without changing message height at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });

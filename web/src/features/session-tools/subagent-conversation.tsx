@@ -2,6 +2,7 @@ import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
+import { groupToolActivities } from "../../domain/tool-groups.ts";
 import "../timeline/panel.css";
 import { subagentConversationHost } from "./subagent-store.ts";
 
@@ -29,24 +30,23 @@ export function SubagentConversation(props: {
       viewport,
       empty: emptyEl,
       origin: "start",
-      render: (item, existing) => host.renderEvent(item, existing),
-      dispose: host.disposeEvent,
-      estimate: (item) => item.runningRow || item.toolGroup ? 32 : item.agentTask ? 38 : item.speakerHeader ? 32 : item.tool ? 28
-        : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
-      inlineWidth: (item) => item.tool && !item.agentTask && !item.runningRow && !item.toolGroup ? host.toolWidth(item.tool.toolName ?? "Tool call") : null,
-      inlineInsets: (style) => ({
-        start: parseFloat(style.getPropertyValue("--message-inset-start")),
-        end: parseFloat(style.getPropertyValue("--message-inset-end")),
+      render: (item, existing) => host.renderEvent(item, existing, key => {
+        if (!list) return;
+        if (!list.openItems.delete(key)) list.openItems.add(key);
+        list.setItems(groupToolActivities(props.items, list.openItems));
       }),
+      dispose: host.disposeEvent,
+      estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress ? 64 : 40 : item.tool ? 28
+        : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
       rowGap: conversationGap,
       rowAfter: conversationAfter,
       endPadding: 16,
-      canAnchor: (item) => !item.speakerHeader && !item.runningRow,
+      canAnchor: (item) => !item.speakerHeader && !item.toolGroup?.expanded,
       anchorElement: host.anchorElement,
       overscan: 6,
       maximum: 300,
       cacheLimit: 800,
-      cacheCost: (item) => item.tool || item.toolGroup || item.agentTask || item.runningRow ? 1 : 8,
+      cacheCost: (item) => item.tool || item.agentTask || item.speakerHeader ? 1 : 8,
       onMount: (item) => { if (props.active) host.onMount?.(item); },
       onItemActive: (element, active) => host.setEventActive(element, active),
     });
@@ -56,7 +56,7 @@ export function SubagentConversation(props: {
     document.fonts.addEventListener("loadingdone", fontLayout, { signal: controller.signal });
     list.setVisible(props.active);
     lastAgentKey = props.agentKey;
-    list.setItems([...props.items], { follow: true });
+    list.setItems(groupToolActivities(props.items), { follow: true });
     onCleanup(() => {
       controller.abort();
       list?.dispose();
@@ -73,7 +73,7 @@ export function SubagentConversation(props: {
     const switched = agentKey !== lastAgentKey;
     lastAgentKey = agentKey;
     if (switched) list.clear();
-    list.setItems([...items], { follow: switched || list.following });
+    list.setItems(groupToolActivities(items, list.openItems), { follow: switched || list.following });
   }, { defer: true }));
 
   return (

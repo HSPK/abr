@@ -304,7 +304,22 @@ test("panel subscriptions coalesce only watched session IDs and revert to select
   await quiet(inbox);
 });
 
-test("oversized or duplicate panel subscriptions fail explicitly", async context => {
+test("multipart subscriptions keep the previous set live until commit and notify only exact targets", async context => {
+  const { service, base, cookie } = await fixture(context);
+  const inbox = await browser(context, base, cookie);
+  await inbox.subscribe("previous");
+  const ids = Array.from({ length: 90 }, (_, i) => `panel-${i}`);
+  for (let i = 0; i < ids.length; i += 8)
+    inbox.socket.send(JSON.stringify({ type: "subscribe-part", sessionIds: ids.slice(i, i + 8) }));
+  service.store.addEvents([event(ids[89]), event("previous")]);
+  assert.deepEqual(await inbox.next("changed"), EVENTS);
+  inbox.socket.send(JSON.stringify({ type: "subscribe-commit", id: "1" }));
+  assert.deepEqual(await inbox.next("subscribed-commit"), { type: "subscribed-commit", id: "1" });
+  service.store.addEvents([event(ids[89]), event("previous"), event(ids[0])]);
+  assert.deepEqual(await inbox.next("changed"), { ...EVENTS, sessionIds: [ids[89], ids[0]] });
+});
+
+test("oversized or duplicate panel subscription frames fail explicitly", async context => {
   const { base, cookie } = await fixture(context);
   for (const sessionIds of [Array.from({ length: 65 }, (_, i) => String(i)), ["a", "a"]]) {
     const inbox = await browser(context, base, cookie);

@@ -7,5 +7,5 @@ export type ContextTarget = ContextBase & (
   | { kind: "tool"; key?: string; text?: string | null; revision: number }
 );
 export type ContextAction = `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
-  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" |
+  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" |
   "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "switch-user" | "teams" | "session-move-up" | "session-move-down" | "project-alias" | "project-move-up" | "project-move-down" | "machine-alias";

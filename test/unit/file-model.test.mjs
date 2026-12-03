@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gitLineStatus } from "../../web/src/features/machines/file-model.ts";
+import { gitLineStatus } from "../../web/src/features/machines/git-line-status.ts";
+import { fileLanguage, fileLineCount } from "../../web/src/features/machines/file-model.ts";
+
+test("file metadata counts loaded lines and identifies source languages without treating binary files as text", () => {
+  assert.equal(fileLineCount(""), 0);
+  assert.equal(fileLineCount("one\ntwo\n"), 3);
+  assert.equal(fileLineCount("one\r\ntwo\rthree"), 3);
+  for (const [path, language] of [["src/index.tsx", "TypeScript"], ["C:\\code\\main.PY", "Python"], ["README.md", "Markdown"],
+    ["Dockerfile", "Dockerfile"], ["Makefile", "Makefile"], ["notes.txt", "Plain text"]]) assert.equal(fileLanguage(path), language);
+  assert.equal(fileLanguage("unknown", true), "Binary");
+});
 
 test("Git markers preserve range endpoints, deletion anchors, gaps and legacy per-line replies", () => {
   const ranges = [

@@ -1,34 +1,62 @@
-import { Show, createEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { machineError, type MachineActions } from "./types.ts";
-import { fileSize } from "./file-model.ts";
+import { fileLanguage, fileLineCount, fileSize } from "./file-model.ts";
 import { renderStaticPreview } from "./static-preview.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 import type { createSourceView } from "./source-view.ts";
+import { FileDiff } from "./file-diff.tsx";
+import { watchFileResource } from "./file-refresh.ts";
+import { loadSourceView } from "./source-runtime.ts";
 
 export function FilePreview(props: {
   model: FileWorkspace; machineId: string; actions: MachineActions; active: boolean; back(): void;
-  footerLeading?: JSX.Element; footerHost?: HTMLElement;
+  fileScope?: JSX.Element; sessionFooterHost?: HTMLElement; findHost?: HTMLElement; refreshed?(): void; gitRoot?: string;
 }) {
   let sourceHost!: HTMLDivElement, frame!: HTMLIFrameElement;
   let editor: ReturnType<typeof createSourceView> | undefined, disposed = false, renderVersion = 0;
   let controller: AbortController | undefined;
-  const [mode, setMode] = createSignal<"source" | "preview">("source");
+  const [mode, setMode] = createSignal<"source" | "preview" | "diff">("source");
   const [frameReady, setFrameReady] = createSignal(false);
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [visible, setVisible] = createSignal(!document.hidden);
+  const [diffFind, setDiffFind] = createSignal<() => void>();
   const file = props.model.document;
   const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
+  const canDiff = () => Boolean(props.gitRoot && props.model.capabilities().gitDiff);
+  const lineCount = () => fileLineCount(file()?.content ?? "");
+  createEffect(() => { if (mode() === "diff" && !canDiff()) setMode("source"); });
+  let renderedPath = "";
+  createEffect(on(() => props.active, active => {
+    if (!active) return;
+    setVisible(!document.hidden);
+    const visibilityChanged = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    onCleanup(() => document.removeEventListener("visibilitychange", visibilityChanged));
+  }));
+  let lastWatched: string | undefined;
+  const watchedPath = createMemo(() => props.active && visible() && mode() !== "diff" && file()?.path);
+  createEffect(on(watchedPath, path => {
+    if (!path) return;
+    const stop = watchFileResource(async () => {
+      const changed = await props.model.refreshFile();
+      if (changed && !disposed && props.active) props.refreshed?.();
+      return changed;
+    }, path === lastWatched);
+    lastWatched = path;
+    onCleanup(() => { stop(); props.model.cancelFileRefresh(); });
+  }));
   createEffect(on(file, (current, previous) => {
     if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
-    else if (current?.path !== previous?.path) setMode(current && previewable() && !current.targetLine ? "preview" : "source");
+    else if (current?.path !== previous?.path && mode() !== "diff") setMode(current && previewable() && !current.targetLine ? "preview" : "source");
     setNotice("");
   }));
   createEffect(() => {
-    const current = file(), selectedMode = mode(), ready = frameReady(), active = props.active, dark = view.theme === "dark", root = props.model.root();
+    const current = file(), selectedMode = mode(), ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
     controller?.abort(); controller = new AbortController();
     const version = ++renderVersion, signal = controller.signal;
     if (!current || !active) { setBusy(false); return; }
@@ -36,37 +64,54 @@ export function FilePreview(props: {
     void (async () => {
       try {
         if (selectedMode === "source" && !current.binary) {
-          const runtime = await import("./source-view.ts");
+          const runtime = await loadSourceView();
           if (disposed || version !== renderVersion) return;
           editor ??= runtime.createSourceView(sourceHost);
           editor.update(current);
         } else if (selectedMode === "preview" && ready) {
-          frame.contentDocument?.body.replaceChildren();
+          const sameFile = renderedPath === current.path;
+          const left = frame.contentWindow?.scrollX ?? 0, top = frame.contentWindow?.scrollY ?? 0;
           const message = await renderStaticPreview(frame, current, { root, machineId: props.machineId, actions: props.actions,
             assets: props.model.capabilities().assets, dark, signal });
-          if (version === renderVersion) setNotice(message);
+          if (version === renderVersion) {
+            renderedPath = current.path;
+            if (sameFile) frame.contentWindow?.scrollTo(left, top);
+            setNotice(message);
+          }
         }
       } catch (error) { if (!disposed && version === renderVersion && !signal.aborted) setNotice(machineError(error)); }
       finally { if (version === renderVersion) setBusy(false); }
     })();
   });
   onCleanup(() => { disposed = true; renderVersion++; controller?.abort(); editor?.destroy(); });
-  const footer = () => <Show when={file() || props.footerLeading}><footer class="file-document-footer">
-    {props.footerLeading}
+  const findButton = () => <Show when={props.active && (mode() === "source" && !file()?.binary || mode() === "diff" && diffFind())}>
+    <Button type="button" class="button icon-button" aria-label="Find in file" aria-keyshortcuts="Control+f Meta+f"
+      disabled={busy() || props.model.opening() || mode() === "source" && !editor}
+      onClick={() => mode() === "diff" ? diffFind()?.() : editor?.find()}><Icon name="search" /></Button>
+  </Show>;
+  const footer = () => <Show when={file() || props.sessionFooterHost}><footer class="file-document-footer">
+    {props.fileScope}
     <Show when={file()}>{current => <>
       <Button class="button icon-button file-explorer-back" aria-label="Back to files" onClick={props.back}><Icon name="back" /></Button>
-      <span class="file-document-name" role={props.model.opening() ? "status" : undefined} title={props.model.openingPath() || current().path}>
+      <Show when={!props.sessionFooterHost}><div class="file-document-info"><span class="file-document-name" role={props.model.opening() ? "status" : undefined} title={props.model.openingPath() || current().path}>
         {props.model.opening() ? `Opening ${openingName()}…` : current().path.split(/[\\/]/).at(-1)}
       </span>
-      <span class="file-document-meta">{fileSize(current().size)} · Read-only{mode() === "preview" ? " · Static preview" : ""}
-        {current().truncated ? ` · Bounded preview${current().startLine > 1 ? ` from line ${current().startLine}` : ""}` : ""}</span>
-      <Show when={previewable()}><div class="file-preview-modes" role="group" aria-label="File display mode">
-        <Button class="button text-button" aria-pressed={mode() === "source"} onClick={() => setMode("source")}>Source</Button>
-        <Button class="button text-button" aria-pressed={mode() === "preview"} onClick={() => setMode("preview")}>Preview</Button>
-      </div></Show>
-      <Button class="button icon-button file-refresh-button" aria-label="Reload file" aria-busy={props.model.opening()} disabled={props.model.opening()}
-        onClick={() => void props.model.open(current().path, current().targetLine, current().column)}><Icon name="refresh" /></Button>
-      <Button class="button icon-button" aria-label="Close file preview" onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button>
+      <span class="file-document-meta" title={fileSize(current().size)}>
+        <Show when={!current().binary} fallback={`${fileSize(current().size)} · `}>
+          {current().startLine > 1 ? `Lines ${current().startLine}–${current().startLine + lineCount() - 1}`
+            : `${lineCount().toLocaleString()}${current().truncated ? "+" : ""} lines`} ·{" "}
+        </Show>{fileLanguage(current().path, current().binary)}
+      </span></div></Show>
+      <div class="file-preview-actions">
+        {props.findHost ? <Portal mount={props.findHost}>{findButton()}</Portal> : findButton()}
+        <Show when={previewable() || canDiff()}><div class="file-preview-modes" role="group" aria-label="File display mode">
+          <Button class="button text-button" aria-pressed={mode() === "source"} onClick={() => setMode("source")}>Source</Button>
+          <Show when={previewable()}><Button class="button text-button" aria-pressed={mode() === "preview"} onClick={() => setMode("preview")}>Preview</Button></Show>
+          <Show when={canDiff()}><Button class="button text-button" aria-pressed={mode() === "diff"} onClick={() => setMode("diff")}>Diff</Button></Show>
+        </div></Show>
+      </div>
+      <Show when={!props.sessionFooterHost}><Button class="button icon-button file-preview-close" aria-label="Close file preview"
+        onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
     </>}</Show>
   </footer></Show>;
   return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={Boolean(file() || props.model.opening())} data-loading={Boolean(props.model.opening() || busy())}>
@@ -84,6 +129,10 @@ export function FilePreview(props: {
     <div ref={sourceHost} class="file-source-view" hidden={!file() || mode() !== "source" || file()?.binary} aria-busy={busy()} />
     <iframe ref={frame} class="file-html-preview" title="Rendered file preview" src="/file-preview-surface" sandbox="allow-same-origin"
       hidden={!file() || mode() !== "preview"} onLoad={() => setFrameReady(true)} />
-    {props.footerHost ? <Portal mount={props.footerHost}>{footer()}</Portal> : footer()}
+    <Show when={mode() === "diff" && props.gitRoot}>{root =>
+      <Show when={file()}>{current => <FileDiff path={current().path} root={root()} machineId={props.machineId}
+        actions={props.actions} active={props.active && visible()} setFind={action => setDiffFind(() => action)} />}</Show>
+    }</Show>
+    {props.sessionFooterHost ? <Portal mount={props.sessionFooterHost}>{footer()}</Portal> : footer()}
   </section>;
 }

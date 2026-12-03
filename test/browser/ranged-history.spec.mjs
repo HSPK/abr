@@ -40,6 +40,33 @@ test("opening message navigation before bootstrap finishes never claims the conv
   } finally { release(); }
 });
 
+test("background indexing yields to a ranged viewport fill, but explicitly opening the index does not", async ({ page, request }) => {
+  await control(request, "reset", { smoothHistory: 120 });
+  let release, filling = false, overviews = 0;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/bootstrap?**", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.events.events = data.events.events.slice(-2);
+    data.events.scanBefore = data.events.oldestCursor = data.events.events[0].sequence;
+    data.events.hasEarlier = data.users.hasEarlier = true;
+    await route.fulfill({ response, json: data });
+  });
+  await page.route("**/events?**", async route => {
+    if (new URL(route.request().url()).searchParams.has("before")) { filling = true; await held; }
+    await route.continue();
+  });
+  page.on("request", item => { if (item.url().includes("/user-overview?")) overviews++; });
+  try {
+    await login(page);
+    await expect.poll(() => filling).toBe(true);
+    await page.waitForTimeout(300);
+    expect(overviews).toBe(0);
+    await openUserIndex(page);
+    await expect(page.locator(".message-marker").first()).toBeVisible();
+    expect(overviews).toBe(1);
+  } finally { release(); }
+});
+
 test("the first two index openings show indexing until a partial source is ready, not a false empty list", async ({ page, request }, info) => {
   await control(request, "reset", { smoothHistory: 120 });
   await page.route("**/bootstrap?**", async route => {
@@ -382,7 +409,8 @@ test("the 80-event first page keeps the reading anchor and composer stable when 
 
 for (const width of [1440, 390]) test(`dense short pages fill the viewport with read-ahead at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
-  await control(request, "reset", { denseTools: 3000 });
+  // Multi-turn tool runs can fill three screens; a single 3,000-tool run folds to one row.
+  await control(request, "reset", { large: 6000 });
   const limits = [];
   page.on("request", item => {
     const url = new URL(item.url());

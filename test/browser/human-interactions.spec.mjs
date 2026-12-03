@@ -48,7 +48,9 @@ for (const width of [1440, 390]) test(`questions retain the real form while send
   try {
     await send.click();
     await expect(panel).toHaveAttribute("aria-busy", "true");
-    await expect(send).toBeDisabled();
+    const submitting = panel.getByRole("button", { name: "Submitting…", exact: true });
+    await expect(submitting).toHaveText("Submitting…");
+    await expect(submitting).toBeDisabled();
     await expect(panel.locator(".interaction-feedback")).toHaveCount(0);
     await expect(panel.locator(".interaction-progress")).toHaveCount(0);
     await expect(panel.getByRole("radio", { name: "Keep existing", exact: true })).toBeChecked();

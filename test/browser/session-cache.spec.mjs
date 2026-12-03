@@ -23,6 +23,68 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 390]) test(`restoring a working session includes progress in its first frame at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const row = page.locator("#events .running-row");
+  await expect(row).toBeVisible();
+  const start = await row.getAttribute("data-started-at");
+  await select(page, DOCS);
+  await expect(page.locator("#events")).toContainText("Documentation build");
+  await expect(row).toHaveCount(0);
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/sync?**", async route => {
+    if (route.request().url().includes(encodeURIComponent(PAYMENTS))) await hold;
+    await route.continue();
+  });
+  const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
+  try {
+    await card.evaluate(button => button.addEventListener("click", () => {
+      window.firstProgressFrame = new Promise(resolve => requestAnimationFrame(() => {
+        const row = document.querySelector("#events .running-row");
+        resolve({ start: row?.dataset.startedAt, height: row?.parentElement.getBoundingClientRect().height,
+          text: row?.querySelector(".running-elapsed")?.textContent });
+      }));
+    }, { capture: true, once: true }));
+    await select(page, PAYMENTS);
+    const first = await page.evaluate(() => window.firstProgressFrame);
+    expect(first.start).toBe(start);
+    expect(first.text).toMatch(/\d+s$/);
+    await expect(page.locator("#events")).toHaveAttribute("data-cache-state", "restored");
+    release();
+    await expect(page.locator("#events")).toHaveAttribute("data-cache-state", "fresh");
+    await expect(row).toHaveAttribute("data-started-at", start);
+    expect(await row.evaluate(el => el.parentElement.getBoundingClientRect().height)).toBe(first.height);
+  } finally { release(); }
+});
+
+test("a different active turn does not light up the cached reply while sync is pending", async ({ page, request }) => {
+  await login(page);
+  const row = page.locator("#events .running-row");
+  await expect(row).toBeVisible();
+  await select(page, DOCS);
+  await expect(page.locator("#events")).toContainText("Documentation build");
+  const startedAt = new Date().toISOString();
+  const changed = page.waitForResponse(async response => new URL(response.url()).pathname === "/api/sessions" &&
+    response.ok() && (await response.json()).sessions.some(s => s.id === PAYMENTS && s.usage?.turn?.startedAt === startedAt));
+  await control(request, "events", { type: "user.message", data: { content: "Work on the next turn" }, timestamp: startedAt });
+  await control(request, "session", { id: PAYMENTS, patch: { usage: { turn: { startedAt, reportedAt: startedAt,
+    toolCount: 0, activeToolCount: 0, inputTokens: 0, outputTokens: 0 } } } });
+  await changed;
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/sessions/**/sync?**", async route => { await hold; await route.continue(); });
+  try {
+    await select(page, PAYMENTS);
+    await expect(page.locator("#events")).toHaveAttribute("data-cache-state", "restored");
+    await expect(row).toHaveCount(0);
+    release();
+    await expect(page.locator("#events")).toContainText("Work on the next turn");
+    await expect(row).toBeVisible();
+  } finally { release(); }
+});
+
 for (const width of [1440, 390]) test(`unopened sessions never fetch history, including after reply notifications at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   const reads = [];

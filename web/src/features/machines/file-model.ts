@@ -1,16 +1,29 @@
-import type { GitLineRange, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 export type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 export type FileEntry = Directory["entries"][number];
-export function gitLineStatus(ranges: readonly GitLineRange[], line: number) {
-  // Git hunks and legacy per-line replies are ordered; later deletion anchors win ties.
-  let low = 0, high = ranges.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (ranges[middle]!.start <= line) low = middle + 1;
-    else high = middle;
-  }
-  const range = ranges[low - 1];
-  return range && line <= range.end ? range.status : undefined;
+const languages: Record<string, string> = {
+  ts: "TypeScript", tsx: "TypeScript", mts: "TypeScript", cts: "TypeScript",
+  js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
+  py: "Python", pyw: "Python", pyi: "Python", json: "JSON", jsonc: "JSON", jsonl: "JSON",
+  html: "HTML", htm: "HTML", svg: "SVG", xml: "XML", css: "CSS", scss: "SCSS", less: "Less",
+  md: "Markdown", markdown: "Markdown", mdx: "MDX", yaml: "YAML", yml: "YAML",
+  sh: "Shell", bash: "Shell", zsh: "Shell", ps1: "PowerShell", go: "Go", rs: "Rust",
+  c: "C", h: "C", cc: "C++", cpp: "C++", hpp: "C++", cs: "C#", java: "Java", kt: "Kotlin",
+  rb: "Ruby", php: "PHP", sql: "SQL", toml: "TOML", ini: "INI", diff: "Diff", patch: "Diff",
+  png: "PNG", jpg: "JPEG", jpeg: "JPEG", gif: "GIF", webp: "WebP", ico: "ICO",
+};
+export function fileLanguage(path: string, binary = false) {
+  const name = path.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
+  if (name === "dockerfile") return "Dockerfile";
+  if (name === "makefile" || name === "gnumakefile") return "Makefile";
+  return languages[name.split(".").at(-1) ?? ""] ?? (binary ? "Binary" : "Plain text");
+}
+export function fileLineCount(content: string) {
+  if (!content) return 0;
+  let count = 1;
+  for (let index = 0; index < content.length; index++)
+    if (content[index] === "\n" || content[index] === "\r" && content[index + 1] !== "\n") count++;
+  return count;
 }
 export function fileSize(bytes: number | null) {
   if (bytes === null) return "—";

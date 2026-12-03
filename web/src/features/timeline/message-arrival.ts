@@ -15,9 +15,10 @@ export class MessageArrival {
     const now = performance.now(), pending = new Map<string, number>(), outgoing = new Set<string>();
     let newest = this.newest;
     for (const item of items) {
+      if (item.speakerHeader) continue;
       if (item.localCommandId) outgoing.add(item.key);
       else newest = Math.max(newest, item.sequence);
-      if (!enabled || !this.initialized || item.speakerHeader || item.tool || item.agentTask ||
+      if (!enabled || !this.initialized || item.tool || item.agentTask ||
           !["user.message", "assistant.message"].includes(item.event.type) || replacements.has(item.event.id)) continue;
       const fresh = item.localCommandId ? !this.outgoing.has(item.key) : item.sequence > this.newest;
       const expires = this.pending.get(item.key) ?? (fresh ? now + 600 : 0);

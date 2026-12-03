@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState } from "../../web/src/app/page-state-storage.ts";
-import { defaultBoardPreferences } from "../../web/src/features/boards/preferences.ts";
-import { defaultBoardWorkspace, addBoardTab } from "../../web/src/features/boards/tabs.ts";
 
 const snapshot = () => ({
   version: 1, scope: "a".repeat(64), selection: { id: "session", generation: "old", needsConfirmation: true },
@@ -36,6 +34,9 @@ test("legacy collapse-only and current expansion snapshots remain compatible", (
     { collapsedProjects: ["old"] },
     { expandedProjects: ["new"] },
     { sessionFileStates: [["s1", "/repo", "repository"], ["s2", "/repo", "repository", ["/repo/src"]]] },
+    { sessionPanelSide: "left", sessionFileStates: [["s1", "/repo", "repository", [], {
+      files: [{ path: "/repo/main.ts", line: 12, column: 3 }], activeFile: "/repo/main.ts", sidebarHidden: true, listWidth: 240,
+    }]] },
     {},
   ]) {
     const f = fixture(), value = snapshot();
@@ -93,6 +94,21 @@ test("shared reading storage can be saved again after another tab removes its ca
   assert.deepEqual(progress.read(value.scope), value);
   assert.deepEqual(shared.warnings, []);
 });
+test("local file tabs and panel placement preserve other tabs' unrelated session changes", () => {
+  const first = ["one", "/repo", "repository", [], { files: [{ path: "/repo/one.ts" }], activeFile: "/repo/one.ts" }];
+  const second = ["two", "/repo", "repository", [], { files: [{ path: "/repo/two.ts" }], activeFile: "/repo/two.ts" }];
+  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
+    sessionPanel: "files", sessionPanelSide: "right", sessionPanelWidth: null, sessionFileStates: [first, second] };
+  const changedFirst = [...first.slice(0, 4), { ...first[4], sidebarHidden: true }];
+  const changedSecond = [...second.slice(0, 4), { files: [], activeFile: "" }];
+  const stored = { ...base, sessionPanelSide: "left", sessionPanelWidth: 600, sessionFileStates: [changedFirst, second] };
+  const incoming = { ...base, sessionFileStates: [first, changedSecond] };
+  const merged = mergeReadingState(base, stored, incoming);
+  assert.deepEqual(merged.sessionFileStates, [changedFirst, changedSecond]);
+  assert.equal(merged.sessionPanelSide, "left");
+  assert.equal(merged.sessionPanelWidth, 600);
+  assert.equal(readingStateSchema.safeParse(merged).success, true);
+});
 test("read-marker pruning cannot remove another tab's newer value and merged metadata remains bounded", () => {
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
     readResponses: [["old", "reply-1"]], manualUnread: [] };
@@ -148,41 +164,27 @@ test("machine pin preference persists independently while old page snapshots sta
   f.state.write(snapshot());
   assert.equal(f.state.read("a".repeat(64)).machinePinned, undefined);
 });
-test("boards page restores without changing the saved session or draft", () => {
-  const f = fixture(), value = { ...snapshot(), page: "boards" };
+test("spaces page restores without changing the saved session or draft", () => {
+  const f = fixture(), value = { ...snapshot(), page: "spaces" };
   f.state.write(value);
   assert.deepEqual(f.state.read(value.scope), value);
 });
-test("board preferences round-trip within login scope and legacy snapshots remain valid", () => {
-  const f = fixture();
-  const boardPreferences = { ...defaultBoardPreferences(), layout: "columns", grouping: "machine", sort: "name", query: "api",
-    cards: [["session", { collapsed: true, expanded: true, height: 400, width: 480 }]], expandedProjects: ["open-project"], collapsedGroups: ["project"], order: ["session"] };
-  const value = { ...snapshot(), page: "boards", boardPreferences };
-  f.state.write(value);
-  assert.deepEqual(f.state.read(value.scope), value);
-  assert.equal(f.state.read("b".repeat(64)), null);
-  f.state.write(snapshot());
-  assert.equal(f.state.read(value.scope).boardPreferences, undefined);
-});
-
-test("legacy board preferences adopt collapsed projects without losing drafts or existing preferences", () => {
-  const f = fixture();
-  const { projectsCollapsed, expandedProjects, ...legacy } = defaultBoardPreferences();
-  const value = { ...snapshot(), page: "boards", boardPreferences: { ...legacy, sort: "name", collapsedGroups: ["project"] } };
-  f.entries.set(PAGE_STATE_KEY, JSON.stringify(value));
-  const restored = f.state.read(value.scope);
-  assert.deepEqual(restored.drafts, value.drafts);
-  assert.deepEqual(restored.selection, value.selection);
-  assert.deepEqual(restored.boardPreferences, { ...value.boardPreferences, projectsCollapsed: true, expandedProjects: [] });
-  assert.deepEqual(f.warnings, []);
-});
-
-test("multiple board tabs persist within the login scope without changing session drafts", () => {
-  const f = fixture();
-  const boardWorkspace = addBoardTab(defaultBoardWorkspace(), "status", "status", "Operations");
-  boardWorkspace.tabs[1].preferences.query = "api";
-  const value = { ...snapshot(), page: "boards", boardWorkspace };
-  f.state.write(value);
-  assert.deepEqual(f.state.read(value.scope), value);
-  assert.equal(f.state.read("b".repeat(64)), null);
+test("legacy snapshots discard only obsolete layouts and map the boards page to spaces", () => {
+  const preferences = { layout: "grid", grouping: "project", statusGroups: false, showEmptyGroups: false,
+    sort: "manual", direction: "desc", query: "api", status: "all", starredOnly: false, cardWidth: 400,
+    cardHeight: 360, collapsed: false, projectsCollapsed: true, expandedProjects: [], collapsedGroups: [],
+    cards: [["session", { collapsed: true }]], order: ["session"] };
+  const workspace = { activeId: "status", tabs: [
+    { id: "projects", name: "Projects", type: "projects", preferences },
+    { id: "status", name: "Operations", type: "status", preferences: { ...preferences, layout: "columns" } },
+  ] };
+  for (const page of ["boards", "sessions"]) for (const obsolete of [{}, { boardPreferences: preferences }, { boardWorkspace: workspace }]) {
+    const f = fixture(), saved = { ...snapshot(), page, manualUnread: ["session"], sessionPanel: "files" };
+    f.entries.set(PAGE_STATE_KEY, JSON.stringify({ ...saved, ...obsolete }));
+    const restored = f.state.read(saved.scope);
+    assert.deepEqual(restored, { ...saved, page: page === "boards" ? "spaces" : page });
+    f.state.write(restored);
+    assert.doesNotMatch(f.entries.get(PAGE_STATE_KEY), /boardPreferences|boardWorkspace|"boards"/);
+    assert.deepEqual(f.warnings, []);
+  }
 });

@@ -6,9 +6,9 @@ async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
 }
-for (const width of [1440, 390]) test(`scheduled inputs collapse and system notices stay compact at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390]) test(`scheduled inputs and system notices stay folded inside user messages at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
-  await control(request, "reset");
+  await control(request, "reset", { toolBadges: ["view", "bash"] });
   await control(request, "events", { id: PAYMENTS, type: "user.message", data: { content: "[Scheduled prompt #3]\nCheck the build status.\nKeep the complete output available." } });
   await control(request, "events", { id: PAYMENTS, type: "user.message", data: { content: "<system_notification>\nThe Visual Studio Code connection is available again. IDE tools are working again.\n</system_notification>" } });
   await page.goto("/");
@@ -16,26 +16,46 @@ for (const width of [1440, 390]) test(`scheduled inputs collapse and system noti
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  const scheduled = page.locator('[data-input-kind="scheduled"]');
-  const notification = page.locator('[data-input-kind="notification"]');
+  const scheduledMessage = page.locator("#events .event.user").filter({ has: page.locator('[data-input-kind="scheduled"]') });
+  const scheduled = scheduledMessage.locator('[data-input-kind="scheduled"]');
+  const notificationMessage = page.locator("#events .event.user").filter({ has: page.locator('[data-input-kind="notification"]') });
+  const notification = notificationMessage.locator(':scope > [data-input-kind="notification"]');
   await expect(scheduled.locator("summary")).toHaveText("Scheduled prompt #3");
-  const centers = await scheduled.locator("summary").evaluate(summary => {
-    const arrow = summary.querySelector("svg").getBoundingClientRect();
-    const label = summary.querySelector(".automatic-input-label").getBoundingClientRect();
-    return Math.abs(arrow.y + arrow.height / 2 - label.y - label.height / 2);
+  const tool = page.locator("#events .tool-toggle");
+  const appearance = control => control.evaluate(element => {
+    const icon = [...element.querySelectorAll("svg")].find(svg => svg.getClientRects().length);
+    const marker = icon.getBoundingClientRect(), label = element.querySelector(".tool-name");
+    const box = label.getBoundingClientRect(), style = getComputedStyle(label);
+    return { height: element.getBoundingClientRect().height, markerX: marker.x, markerWidth: marker.width,
+      icon: icon.querySelector("path").getAttribute("d"), labelX: box.x, font: style.font, color: style.color,
+      centerOffset: marker.y + marker.height / 2 - (box.y + box.height / 2) };
   });
-  expect(centers).toBeLessThan(1);
+  const collapsed = await appearance(tool);
+  for (const notice of [scheduled, notification]) {
+    expect(await appearance(notice.locator("summary"))).toEqual(collapsed);
+  }
+  for (const message of [scheduledMessage, notificationMessage]) {
+    await expect(message.locator(":scope > .event-header .event-label")).toHaveText("Fixture User");
+    await expect(message.locator(":scope > .event-header time")).toBeVisible();
+    await expect(message.locator(":scope > .message-avatar")).toBeVisible();
+  }
   await expect(scheduled.locator("pre")).toBeHidden();
   await expect(notification.locator("summary")).toContainText("VS Code reconnected");
   await expect(notification.locator("pre")).toBeHidden();
-  await expect(notification.locator("xpath=..").locator(".event-header")).toHaveCount(0);
   await notification.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("compact-automatic-input.png"), animations: "disabled" });
   await scheduled.locator("summary").click();
+  await expect(scheduled.locator("pre")).toBeVisible();
   await expect(scheduled.locator("pre")).toContainText("Keep the complete output available.");
+  await expect(scheduledMessage.locator(".event-header")).toHaveCount(1);
   await notification.locator("summary").click();
   await expect(notification.locator("pre")).toContainText("IDE tools are working again.");
   await expect(notification.locator("pre")).not.toContainText("<system_notification>");
+  await expect(notificationMessage.locator("time")).toHaveCount(1);
+  await tool.click();
+  const expanded = await appearance(tool);
+  expect(expanded.icon).not.toBe(collapsed.icon);
+  for (const notice of [scheduled, notification]) expect(await appearance(notice.locator("summary"))).toEqual(expanded);
   await scheduled.locator("summary").focus();
   await page.keyboard.press("Enter");
   await expect(scheduled.locator("pre")).toBeHidden();

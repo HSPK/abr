@@ -119,7 +119,7 @@ registerServiceCommands(program, "server", async options => {
     const loginTokenFile = options.loginTokenFile ?? config.server.loginTokenFile;
     const service = await startServer({ token: config.server.token, host: options.host ?? config.server.host,
       ...(loginTokenFile === undefined ? {} : { loginTokenFile }),
-      port: options.port ?? config.server.port, filePort: options.filePort ?? 7790, home: configHome(),
+      port: options.port ?? config.server.port, home: configHome(),
       storageHome: await storageHome(), allowRemote: options.allowRemote ?? false });
     await hold(service, "Server");
   });

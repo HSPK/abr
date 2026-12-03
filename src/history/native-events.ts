@@ -1,5 +1,6 @@
 import { agentFields, eventData, metadata, taskCompletionMessage } from "../../extensions/copilot/event-data.mjs";
 import { textSnapshot } from "../../extensions/copilot/tool-details.mjs";
+import { isUserMessage } from "../../extensions/copilot/message-content.mjs";
 import { publicEvent } from "./event-public.js";
 import type { BridgeEvent } from "../protocol.js";
 import type { NativeMessageInfo } from "./native-json.js";
@@ -9,6 +10,16 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= 256;
+const publicLabelObject = (value: unknown): value is Record<string, unknown> => object(value) &&
+  value.role !== "system" && value.role !== "developer" && !(typeof value.type === "string" && /reasoning|thinking|analysis/i.test(value.type));
+function fileAction(data: Record<string, unknown>, secrets: readonly string[]): string | undefined {
+  const action = data.toolName === "view" ? "View" : data.toolName === "edit" ? "Edit" : data.toolName === "create" ? "Create" : undefined;
+  if (!action || data.mcpServerName || data.mcpToolName || !publicLabelObject(data.arguments)) return;
+  const path = data.arguments.path;
+  if (typeof path !== "string" || path.length > 1024 || /[\u0000-\u001f?#]|:\/\//.test(path)) return;
+  const name = textSnapshot(path, secrets, 1024).text.split(/[/\\]/).filter(Boolean).at(-1);
+  return name ? `${action} ${name}` : undefined;
+}
 function validIdentity(event: Record<string, unknown>): asserts event is Record<string, unknown> & { id: string; timestamp: string } {
   if (typeof event.id !== "string" || !uuid.test(event.id) || typeof event.timestamp !== "string" ||
       !Number.isFinite(Date.parse(event.timestamp))) throw new Error("Invalid native public event identity");
@@ -36,17 +47,21 @@ export class NativeEventMapper {
   private readonly agents = new Map<string, Record<string, unknown>>();
   private readonly turns = new Map<string, Record<string, unknown>>();
   private readonly tools = new Map<string, Record<string, unknown>>();
+  private readonly intentions = new Map<string, Record<string, unknown>>();
   private readonly usage = new Map<string, { stepIn: number; stepOut: number; turnIn: number; turnOut: number }>();
   private rootModel: string | undefined;
+  private rootReplyKnown = false;
 
   constructor(private readonly sessionId: string, private readonly generation: string, private readonly secrets: readonly string[] = []) {}
 
   fork(): NativeEventMapper {
     const copy = new NativeEventMapper(this.sessionId, this.generation, this.secrets);
     copy.rootModel = this.rootModel;
+    copy.rootReplyKnown = this.rootReplyKnown;
     for (const [key, value] of this.agents) copy.agents.set(key, { ...value });
     for (const [key, value] of this.turns) copy.turns.set(key, { ...value });
     for (const [key, value] of this.tools) copy.tools.set(key, { ...value });
+    for (const [key, value] of this.intentions) copy.intentions.set(key, { ...value });
     for (const [key, value] of this.usage) copy.usage.set(key, { ...value });
     return copy;
   }
@@ -54,7 +69,7 @@ export class NativeEventMapper {
   /** Charge strings conservatively as UTF-16 plus object/map overhead. Oversized contexts remain scan-local. */
   fitsCheckpoint(budget: number): boolean {
     let weight = 512 + 2 * (this.rootModel?.length ?? 0) + this.usage.size * 128;
-    for (const table of [this.agents, this.turns, this.tools]) {
+    for (const table of [this.agents, this.turns, this.tools, this.intentions]) {
       for (const [key, fields] of table) {
         weight += 256 + key.length * 2;
         for (const value of Object.values(fields)) weight += 64 + (typeof value === "string" ? value.length * 2 : 0);
@@ -62,6 +77,14 @@ export class NativeEventMapper {
       }
     }
     return weight <= budget;
+  }
+
+  observeUserBoundary(raw: unknown) {
+    if (object(raw) && raw.type === "user.message" && raw.agentId === undefined && object(raw.data) &&
+        raw.data.parentToolCallId === undefined && isUserMessage({ type: raw.type, data: raw.data })) {
+      this.usage.delete("");
+      this.rootReplyKnown = true;
+    }
   }
 
   map(raw: unknown, messageInfo?: NativeMessageInfo, mode: "all" | "navigation" | "root-range" = "all"): BridgeEvent | undefined {
@@ -91,6 +114,17 @@ export class NativeEventMapper {
     }
     const root = agent === undefined && source.parentToolCallId === undefined;
     const key = typeof agent === "string" ? agent : root ? "" : undefined;
+    const callKey = (id: unknown) => JSON.stringify([agent ?? "", agent === undefined ? source.parentToolCallId ?? "" : "", id]);
+    const label = (value: unknown) => typeof value === "string"
+      ? textSnapshot(value, this.secrets, 240).text.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim() || undefined : undefined;
+    if (raw.type === "assistant.message" && Array.isArray(source.toolRequests) &&
+        !(typeof source.phase === "string" && /(analysis|thinking|reasoning)/i.test(source.phase)) && (mode !== "root-range" || root)) {
+      for (const request of source.toolRequests.slice(0, 64)) {
+        if (!publicLabelObject(request) || !identifier(request.toolCallId)) continue;
+        const description = label(request.intentionSummary);
+        if (description) this.set(this.intentions, callKey(request.toolCallId), { description });
+      }
+    }
     const model = (value: unknown): string | undefined =>
       typeof value === "string" && value.trim() ? textSnapshot(value, this.secrets, 512).text : undefined;
     if (root && raw.type === "session.start") this.rootModel = model(source.selectedModel) ?? model(source.model);
@@ -117,15 +151,11 @@ export class NativeEventMapper {
       }
       return undefined;
     }
-    if (raw.type === "session.usage_checkpoint" && key !== undefined) {
-      this.usage.delete(key);
-      return undefined;
-    }
-    if (root && raw.type === "user.message") {
-      this.usage.delete("");
-    }
+    if (raw.type === "session.usage_checkpoint") return undefined;
+    if (raw.type === "user.message") this.observeUserBoundary(raw);
     if (raw.type === "session.idle" && key !== undefined) {
       this.usage.delete(key);
+      if (root) this.rootReplyKnown = false;
     }
     // Ranged root pages use byte watermarks. A child message needs identity/ancestry for
     // subsequent detail reads, but its text, images and citations cannot enter either page.
@@ -157,7 +187,7 @@ export class NativeEventMapper {
       if (raw.type.startsWith("subagent.")) delete inherited.parentToolCallId;
       Object.assign(data, { ...inherited, ...data, agentId: agent });
     }
-    const toolKey = JSON.stringify([agent ?? "", agent === undefined ? source.parentToolCallId ?? "" : "", source.toolCallId]);
+    const toolKey = callKey(source.toolCallId);
     const tool = raw.type === "tool.execution_complete" ? this.tools.get(toolKey) : undefined;
     const selectedModel = model(source.model) ?? model(data.model) ??
       model(tool?.model) ?? (key === undefined ? undefined : model(this.turns.get(key)?.model)) ??
@@ -166,11 +196,18 @@ export class NativeEventMapper {
     if (typeof source.modelName === "string" && selectedModel) data.modelName = textSnapshot(source.modelName, this.secrets, 512).text;
     if (object(source.user)) data.user = metadata(source.user, ["login", "displayName", "host"], this.secrets);
     if (raw.type === "tool.execution_start" && identifier(source.toolCallId)) {
-      this.set(this.tools, toolKey, metadata(data, ["toolName", "model", "modelName", "mcpServerName", "mcpToolName"], this.secrets));
+      const description = label(fileAction(source, this.secrets)) ??
+        label(publicLabelObject(source.arguments) ? source.arguments.description : undefined) ??
+        this.intentions.get(toolKey)?.description ?? label(publicLabelObject(source.toolDescription)
+          ? source.toolDescription.description : source.toolDescription) ?? label(source.toolTitle);
+      this.intentions.delete(toolKey);
+      if (description) data.toolDescription = description;
+      this.set(this.tools, toolKey, metadata(data, ["toolName", "toolDescription", "model", "modelName", "mcpServerName", "mcpToolName"], this.secrets));
     }
     if (raw.type === "tool.execution_complete") {
       this.tools.delete(toolKey);
       if (tool?.toolName && !data.toolName) data.toolName = tool.toolName;
+      if (tool?.toolDescription) data.toolDescription = tool.toolDescription;
       if (tool?.modelName && tool.model === data.model && !data.modelName) data.modelName = tool.modelName;
     }
     if ((raw.type === "tool.execution_start" || raw.type === "tool.execution_complete") && data.toolName === "task_complete" &&
@@ -184,9 +221,8 @@ export class NativeEventMapper {
           if (bucket.stepOut > 0) data.usageOutputTokens = bucket.stepOut;
           bucket.stepIn = 0;
           bucket.stepOut = 0;
-          if (bucket.turnIn > 0) data.turnInputTokens = bucket.turnIn;
-          if (bucket.turnOut > 0) data.turnOutputTokens = bucket.turnOut;
-        } else if (raw.type === "assistant.message") {
+        }
+        if ((!root || this.rootReplyKnown) && (raw.type === "assistant.message" || raw.type === "tool.execution_start")) {
           if (bucket.turnIn > 0) data.turnInputTokens = bucket.turnIn;
           if (bucket.turnOut > 0) data.turnOutputTokens = bucket.turnOut;
         }

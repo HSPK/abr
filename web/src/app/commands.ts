@@ -24,7 +24,6 @@ interface CommandContext {
   safe: (value: unknown) => string;
   notice: (id: string, message?: string) => void;
   notify: (message: string) => void;
-  currentSession: () => NamedSession | undefined;
   confirmedTarget: () => NamedSession | null;
   controls: () => void;
   storeDraft: () => void;
@@ -36,7 +35,7 @@ interface CommandContext {
 }
 
 export function createCommands(context: CommandContext) {
-  const { timeline, state, ui, input, images, layout, request, safe, notice, notify, currentSession, confirmedTarget, controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding } = context;
+  const { timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget, controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding } = context;
   let receiptRetry: ReturnType<typeof setTimeout> | undefined;
   let receiptRetryDelay = 2000;
   let receiptReadFailed = false;
@@ -58,20 +57,12 @@ export function createCommands(context: CommandContext) {
     record.status = status;
     timeline.outbox.update(record.command.id, status, result);
     context.onCommand?.(record, result);
+    if (record.origin === "space" && previousStatus !== "sending" && previousStatus !== status) {
+      if (status === "rejected") notify(`Space handoff was not delivered: ${safe(result.error ?? "rejected")}.`);
+      else if (["accepted", "completed"].includes(status)) notify("The target session received the Space handoff.");
+    }
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
-    }
-    const lifecycle = record.preserveDraft && record.command.kind === "slash" ? slashName(record.command.text) : null;
-    if ((lifecycle === "exit" || lifecycle === "restart") && previousStatus !== status) {
-      const label = lifecycle === "exit" ? "Close" : "Restart";
-      const title = state.sessions.find(session => session.id === record.command.sessionId)?.title ?? record.command.sessionId;
-      const message = status === "rejected" ? `${label} rejected: ${safe(result.error ?? "Copilot rejected the command.")}`
-        : status === "delivery_unknown" ? `${label} unconfirmed; nothing was resent`
-        : status === "accepted" ? label === "Close" ? "Close requested; CLI exit is not yet confirmed"
-          : "Restart queued in Copilot; execution not yet confirmed"
-        : status === "completed" ? `${label} command handled`
-        : `${label} requested`;
-      notify(`${message} — ${title}`);
     }
     const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
     if (selected && state.feedbackCommandId === record.command.id) {
@@ -110,7 +101,9 @@ export function createCommands(context: CommandContext) {
         if (epoch !== state.epoch || signal.aborted) return;
         timeline.outbox.deferConfirmation(record.command.id);
         timeline.schedulePaint();
-        if (!receiptReadFailed) notify(unconfirmedCommandMessage(error));
+        if (record.preserveDraft && record.command.kind === "slash" && ["/exit --all-sessions", "/restart"].includes(record.command.text)) {
+          updateCommand(record, "delivery_unknown");
+        } else if (!receiptReadFailed) notify(unconfirmedCommandMessage(error));
         receiptReadFailed = true;
         retry = true;
         break;
@@ -137,7 +130,7 @@ export function createCommands(context: CommandContext) {
     const attachments = session && !preserveDraft && kind !== "interrupt" ? images.attachments(session, text) : undefined;
     if (kind === "prompt" && slashName(text) !== null) kind = "slash";
     const capability = kind === "slash" ? "prompt" : kind;
-    if (!state.viewVisible || state.page !== "sessions" || !session?.connected || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
+    if (!state.viewVisible || state.page !== "sessions" || !session?.connected || session.restarting || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
         (kind !== "interrupt" && modelChangePending(state, session)) ||
         (expected && (expected.id !== session.id || expected.generation !== session.generation))) {
       notice("action-error", "Submission is unavailable. Check the connection, generation, capabilities and pending requests."); return;
@@ -170,7 +163,8 @@ export function createCommands(context: CommandContext) {
     if (epoch !== state.epoch) return;
     let record: PendingCommand | undefined;
     try {
-      if (revision !== state.revision || !confirmedTarget() || !currentSession()?.connected) { notice("action-error", "The target changed before submission. Nothing was sent."); return; }
+      const current = confirmedTarget();
+      if (revision !== state.revision || !current?.connected || current.restarting) { notice("action-error", "The target changed before submission. Nothing was sent."); return; }
       record = prepared;
       state.pendingCommands.set(command.id, record);
       state.feedbackCommandId = command.id;

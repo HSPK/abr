@@ -7,6 +7,7 @@ import { FileSearch } from "./file-search.tsx";
 import { FilePreview } from "./file-preview.tsx";
 import type { MachineActions, MachineSettings, MachineTab } from "./types.ts";
 import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
+import { machineError } from "./types.ts";
 
 export function MachineFiles(props: { tab: MachineTab; active: boolean; online: boolean; settings: MachineSettings; actions: MachineActions }) {
   const model = createFileWorkspace(props.actions, props.tab.machineId, props.tab.path, () => props.settings.showHidden);
@@ -21,12 +22,27 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
   const [folder, setFolder] = createSignal(props.tab.path ?? "");
   const [showDocument, setShowDocument] = createSignal(false);
   const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
+  const [gitRoot, setGitRoot] = createSignal<string>();
+  const [gitError, setGitError] = createSignal("");
   let container!: HTMLDivElement;
   const treeId = createUniqueId(), documentId = createUniqueId();
   const size = paneWidth(() => container, preferredWidth, 240, 150, 600, 240);
   createEffect(on(model.root, path => setFolder(path)));
   createEffect(on(() => [props.active, props.online] as const, ([active, online]) => model.activate(active && online)));
   createEffect(on(() => props.settings.showHidden, () => model.refresh(), { defer: true }));
+  createEffect(() => {
+    const active = props.active && props.online, path = model.root(), capable = model.capabilities().gitDiff;
+    setGitRoot(undefined); setGitError("");
+    if (!active || !path || !capable) return;
+    const controller = new AbortController();
+    void props.actions.machineRequest(props.tab.machineId, { operation: "git-status", path }, controller.signal).then(reply => {
+      if (!controller.signal.aborted && reply.operation === "git-status") setGitRoot(reply.root);
+    }).catch(failure => {
+      if (!controller.signal.aborted && !/not inside a Git repository|Git is unavailable/i.test(machineError(failure)))
+        setGitError(`Git diff is unavailable: ${machineError(failure)}`);
+    });
+    onCleanup(() => controller.abort());
+  });
   onCleanup(() => model.dispose());
   function openFile(path: string, line?: number, column?: number) {
     setShowDocument(true); void model.open(path, line, column);
@@ -42,27 +58,28 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
       event.preventDefault(); void changeRoot(folder());
     }}>
       <div class="file-navigation-actions">
-        <Button type="button" class="button icon-button" aria-label="Back folder" title="Back" disabled={!props.online || !model.canBack() || model.changingRoot()}
+        <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!props.online || !model.canBack() || model.changingRoot()}
           onClick={() => void navigate(-1)}><Icon name="back" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Forward folder" title="Forward" disabled={!props.online || !model.canForward() || model.changingRoot()}
+        <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!props.online || !model.canForward() || model.changingRoot()}
           onClick={() => void navigate(1)}><Icon name="forward" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Parent folder" title="Parent folder" disabled={!props.online || !parentFolder() || model.changingRoot()}
+        <Button type="button" class="button icon-button" aria-label="Parent folder" disabled={!props.online || !parentFolder() || model.changingRoot()}
           onClick={() => { const next = parentFolder(); if (next) void changeRoot(next); }}><Icon name="arrow-up" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Refresh files" title="Refresh" disabled={!props.online}
+        <Button type="button" class="button icon-button" aria-label="Refresh files" disabled={!props.online}
           aria-busy={Boolean(model.branches().get(model.root())?.busy)}
           onClick={() => model.refresh()}><Icon name="refresh" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Home folder" title="Home" disabled={!props.online || model.changingRoot()}
+        <Button type="button" class="button icon-button" aria-label="Home folder" disabled={!props.online || model.changingRoot()}
           onClick={() => void changeRoot(props.tab.homePath ?? props.tab.path ?? "")}><Icon name="home" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Search files" title="Search" aria-pressed={section() === "search"}
+        <Button type="button" class="button icon-button" aria-label="Search files" aria-pressed={section() === "search"}
           onClick={() => { setSection(section() === "search" ? "explorer" : "search"); setShowDocument(false); }}><Icon name="search" /></Button>
       </div>
-      <input class="file-path-input" aria-label="Workspace folder" title={model.root()} value={folder()} maxlength="4096"
+      <input class="file-path-input" aria-label="Workspace folder" value={folder()} maxlength="4096"
         spellcheck={false} autocomplete="off" disabled={!props.online || model.changingRoot()}
         onInput={event => setFolder(event.currentTarget.value)}
         onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
     </form>
     <Show when={!props.online}><p class="file-pane-note" role="status">Machine is offline.</p></Show>
     <Show when={model.error()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
+    <Show when={gitError()}><p class="file-pane-note" role="alert">{gitError()}</p></Show>
     <div ref={container} class="file-workspace-body" style={{ "--explorer-width": `${size.width()}px` }}>
       <aside id={treeId} class="file-explorer-pane" aria-label="Explorer sidebar">
         <div class="file-tree-pane" hidden={section() !== "explorer"}><FileTree model={model} openFile={path => openFile(path)} setRoot={path => void changeRoot(path)} />
@@ -72,7 +89,8 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
         <PaneResize label="Resize file tree" controls={`${treeId} ${documentId}`} width={size.width()} min={size.min} max={size.max()}
           preferred={preferredWidth()} change={setPreferredWidth} disabled={view.compact || !props.active} />
       </aside>
-      <div id={documentId} class="file-preview-pane"><FilePreview model={model} machineId={props.tab.machineId} actions={props.actions} active={props.active} back={() => setShowDocument(false)} /></div>
+      <div id={documentId} class="file-preview-pane"><FilePreview model={model} machineId={props.tab.machineId} actions={props.actions}
+        active={props.active && props.online && (!view.compact || showDocument())} gitRoot={gitRoot()} back={() => setShowDocument(false)} /></div>
     </div>
   </section>;
 }

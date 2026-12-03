@@ -1,6 +1,7 @@
-import { activeTurnStartedAt, assistantSpeakerHeader, collapseHiddenTools, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
+import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
+import { groupToolActivities } from "../../domain/tool-groups.ts";
 
 export function publishAgentsSnapshot(
   t: TimelineController,
@@ -132,38 +133,53 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
     (this.live.newest === null || this.window.newest >= this.live.newest);
   const rawTail = published.at(-1);
-  const visibleItems = this.hideToolCalls ? collapseHiddenTools(published) : published;
-  const items = presentTimeline(visibleItems, this.session);
+  const items = presentTimeline(published, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
   const keys = new Map<string, TimelineItem>();
   const replacements = this.outbox.reconcile(items, (key, item) => keys.set(key, item));
   if (keys.size) this.list.reconcileKeys(keys);
-  const confirmedTail = liveTail && !this.outbox.awaitingNative(this.session);
-  const showRunning = Boolean(this.render.isRunning?.()) && confirmedTail && Boolean(rawTail);
-  const tail = items.at(-1) ?? rawTail;
-  // The progress row replaces the active tool group, not its speaker header.
-  if (showRunning && this.hideToolCalls && tail?.toolGroup) items.pop();
-  if (confirmedTail && this.mainTail && !this.cached && !this.moreSync && this.session?.connected &&
-      rawTail?.isUserMessage && rawTail.event.generation === this.session.generation &&
-      activeTurnStartedAt(entries) === rawTail.event.timestamp) {
-    items.push(assistantSpeakerHeader(rawTail, this.session));
+  const outgoing = this.outbox.project(this.session, outgoingWindow);
+  const session = this.session;
+  let runningKey: string | null = null;
+  let awaitingLocal: TimelineItem | undefined;
+  // Expanding a disclosure or scrolling disables auto-follow, not the live turn in an
+  // otherwise contiguous window. Never project live state onto a historical jump.
+  const atTail = this.mainTail || this.windowReady && !this.loading && !this.historyNavigation &&
+    this.historyAfter?.newest === this.window.newest && this.historyAfter.cursor >= this.liveCursor && liveTail;
+  const runBinding = session?.connected && session.activity === "running"
+    ? JSON.stringify([session.generation, this.historyEpoch, session.usage?.turn?.startedAt, session.lastResponse?.id, session.lastResponse?.completed]) : null;
+  // A restored window may continue a previously confirmed run, but cannot start one before sync.
+  const resumeRun = runBinding !== null && this.runningTurnBinding === runBinding;
+  if (session?.connected && atTail && (!this.cached || resumeRun) && !this.moreEvents && !this.sourcePending && !this.sourceUnavailable) {
+    const local = outgoing.findLast(item => !item.preservesTurn);
+    // A native user row held for receipt reconciliation hasn't taken over the visible turn yet.
+    const gated = projected[publishCount];
+    const turnEntries = gated ? entries.filter(entry => entry.sequence < gated.sequence) : entries;
+    const last = turnEntries.at(-1);
+    // Native history identifies the journal by epoch, not by the extension's connection generation.
+    const bound = last && (last.event.generation === session.generation ||
+      session.adapter === "extension" && this.historyEpoch && last.event.generation === `native:${this.historyEpoch}`);
+    if (!this.cached && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
+      awaitingLocal = local;
+    } else if (!local && liveTail && bound) {
+      const turn = activeTurnStart(turnEntries);
+      if (this.render.isRunning?.() && turn) {
+        const start = turn.startedAt;
+        const idle = turnEntries.findLast(entry => entry.event.type === "session.idle" && !entry.event.data.agentId && !entry.event.data.parentToolCallId);
+        runningKey = attachRunProgress(items, { ...turn, progress: currentTurnToolProgress(turnEntries) }, () =>
+          assistantSpeakerHeader({ ...last, key: `turn:${start}`, revision: start,
+            event: { ...last.event, timestamp: start, data: {} }, speakerModel: session.model }, session), undefined, idle?.sequence);
+      } else if (!this.cached && rawTail?.isUserMessage && turn?.startedAt === rawTail.event.timestamp) {
+        items.push({ ...assistantSpeakerHeader(rawTail, session), waitingForReply: true });
+      }
+    }
   }
-  this.render.setRunningEntry(showRunning && tail ? tail.key : null);
-  if (showRunning && tail) {
-    const startedAt = activeTurnStartedAt(entries) ?? this.session?.usage?.turn?.startedAt ?? tail.event.timestamp;
-    const fallbackProgress = currentTurnToolProgress(entries);
-    const fallbackRev = fallbackProgress
-      ? `${fallbackProgress.toolCount}:${fallbackProgress.activeToolCount}:${fallbackProgress.currentToolIndex ?? ""}:${fallbackProgress.currentToolName ?? ""}:${fallbackProgress.inputTokens ?? 0}:${fallbackProgress.outputTokens ?? 0}`
-      : "";
-    items.push({
-      key: "running:turn",
-      revision: `running:${startedAt}:${fallbackRev}`,
-      sequence: tail.sequence,
-      event: tail.event,
-      runningRow: { startedAt, showTurnProgress: true, ...(fallbackProgress ? { fallbackProgress } : {}) },
-    });
+  for (const local of outgoing) {
+    items.push(local);
+    if (local === awaitingLocal) items.push({ ...assistantSpeakerHeader(local, session), waitingForReply: true });
   }
-  items.push(...this.outbox.project(this.session, outgoingWindow));
+  this.runningTurnBinding = runningKey ? runBinding : null;
+  this.render.setRunningEntry(runningKey);
   this.messageArrival.prepare(items, this.windowReady,
     follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
   this.ui.events.dataset.bufferedEvents = String(this.window.entries.length);
@@ -174,7 +190,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   this.ui["history-empty"].textContent = this.sourceUnavailable ? "Copilot history unavailable."
     : this.loading && !items.length ? "Loading conversation…" : this.session?.connected ? "" : "No conversation events recorded.";
   this.projectionDirty = false;
-  this.list.setItems(items, { follow, anchor });
+  this.list.setItems(groupToolActivities(items, this.list.openItems, liveTail ? undefined : this.list.items), { follow, anchor });
   if (this.detailBase) {
     const current: TimelineItem | undefined = items.find(item => item.key === this.detailBase?.key);
     if (current) this.detailBase = current;

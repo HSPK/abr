@@ -63,6 +63,22 @@ test("machine workspace reports staged and unstaged Git line ranges", async cont
     { start: 2, end: 2, status: "deleted" },
     { start: 4, end: 5, status: "added" },
   ]);
+  const diff = await workspace.run({ operation: "git-diff", cwd: root, path });
+  assert.ok(diff.operation === "git-diff");
+  assert.match(diff.content, /^-one$/m);
+  assert.match(diff.content, /^\+one staged$/m);
+  assert.match(diff.content, /^-three$/m);
+  assert.match(diff.content, /^\+unstaged$/m);
+  assert.equal(diff.truncated, false);
+  await writeFile(path, "one\ntwo\nthree\nfour\n");
+  const unchanged = await workspace.run({ operation: "git-diff", cwd: root, path });
+  assert.ok(unchanged.operation === "git-diff");
+  assert.equal(unchanged.content, "");
+  await rm(path);
+  const deleted = await workspace.run({ operation: "git-diff", cwd: root, path });
+  assert.ok(deleted.operation === "git-diff");
+  assert.match(deleted.content, /deleted file mode/);
+  await assert.rejects(workspace.run({ operation: "git-diff", cwd: root, path: join(root, "..", "outside.txt") }), /outside.*Git repository/);
 });
 
 test("machine workspace keeps large Git changes as compact line ranges", async context => {
@@ -80,6 +96,11 @@ test("machine workspace keeps large Git changes as compact line ranges", async c
   const reply = await workspace.run({ operation: "git-lines", cwd: root, path });
   assert.ok(reply.operation === "git-lines");
   assert.deepEqual(reply.lines, [{ start: 1, end: count, status: "modified" }]);
+  const diff = await workspace.run({ operation: "git-diff", cwd: root, path });
+  assert.ok(diff.operation === "git-diff");
+  assert.equal(diff.truncated, true);
+  assert.ok(diff.content.length <= 131072);
+  assert.ok(Buffer.byteLength(JSON.stringify(diff)) < 512 * 1024);
 });
 
 test("machine browsing is read-only and bounded but not restricted to its default directory", async context => {

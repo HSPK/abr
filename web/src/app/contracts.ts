@@ -10,6 +10,7 @@ export interface GlobalSessionResult {
 export interface GlobalCommandResult { name: string; description: string; usage: string }
 
 export interface ApplicationActions {
+  sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
   messageControls: import("../features/messages/controller.ts").MessageControls;
   panels: import("../features/timeline/panel-services.ts").PanelServices;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
@@ -22,13 +23,13 @@ export interface ApplicationActions {
   setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
-  sessionRestart: import("../features/sessions/restart.tsx").SessionRestart;
   sessionUserSwitch: import("../features/sessions/user-switch.tsx").SessionUserSwitch;
   sessionTools: import("../features/session-tools/controller.ts").SessionToolsController;
   sessionAvailable(id: string, generation?: string): boolean;
   images: import("../features/composer/images.ts").ImageDrafts;
   userNavigation: UserNavigationActions;
   selectSession(id: string): void;
+  markSessionRead(target: { id: string; generation: string }): void;
   browseMachine(id: string): void;
   setMachineStatus(status: string | undefined): void;
   machineRequest(id: string, query: WorkspaceQuery, signal?: AbortSignal): Promise<WorkspaceReply>;
@@ -44,8 +45,6 @@ export interface ApplicationActions {
   closeComposerPanel(): void;
   applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context"): void;
   copyInspectorField(field: "workspace" | "session" | "launch", attach?: string): void;
-  cancelInterrupt(): void;
-  confirmInterrupt(): void;
   respondToInteraction(request: PendingInteraction, response: InteractionResponse): Promise<void>;
   refreshInteractions(): Promise<void>;
   globalSessions(query: string): GlobalSessionResult[];

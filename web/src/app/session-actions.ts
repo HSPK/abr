@@ -12,7 +12,8 @@ import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.t
 import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { markResponseRead, MAX_READ_RESPONSES } from "../domain/response-read-state.ts";
-import { SessionRestart } from "../features/sessions/restart.tsx";
+import { SessionRestart } from "../features/sessions/restart.ts";
+import { SessionCreations } from "../features/sessions/creating.ts";
 import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
@@ -25,16 +26,19 @@ import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
+import { projectFolderName } from "../domain/project-groups.ts";
 import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
-import { projectKey } from "../../../src/protocol/favorites.ts";
+import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   input: InputComposer;
   images: ImageDrafts;
   timeline: TimelineController;
   storeDraft(): void;
+  closeSidebar(): void;
   state: RuntimeState;
   aliases: InventoryAliases;
+  setStarred(target: FavoriteTarget, starred: boolean): Promise<void>;
   ui: UIElements;
   layout: WorkspaceLayout;
   render: ReturnType<typeof createRenderer>;
@@ -52,16 +56,31 @@ interface SessionActionsContext {
   openInspector: (id?: string) => void;
   openSessionFiles: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
+  syncLifecycle: () => void;
+  restartChanged: () => void;
   refreshAccount: (switched?: SessionTarget) => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
   updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, setStarred, persist } = context;
   let modelTarget: SessionTarget | null = null;
+  function closeSelection(target: SessionTarget) {
+    if (state.selection?.id !== target.id || state.selection.generation !== target.generation) return;
+    context.storeDraft();
+    const revision = ++state.revision;
+    state.selection = null; state.inputVersion++; state.feedbackCommandId = null;
+    ui.message.value = ""; context.timeline.clear(); setComposerPanel("");
+    renderTarget(); persist();
+    return () => {
+      if (!state.selection && state.revision === revision && state.page === "sessions" &&
+          state.sessions.some(s => s.id === target.id && s.generation === target.generation)) selectSession(target.id);
+    };
+  }
+  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
-    refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
+    refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
   const sessionUserSwitch = new SessionUserSwitch({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.refreshAccount });
@@ -127,7 +146,7 @@ export function createSessionActions(context: SessionActionsContext) {
     setView("editor", { mode, title: session.nativeTitle, busy: false, conflict: false });
     notice("annotation-error");
     openDialog("annotation-dialog");
-    ui["session-name"].value = annotationEdit.snapshot.name;
+    ui["session-name"].value = annotationEdit.snapshot.name || session.nativeTitle;
     ui["session-tags"].value = annotationEdit.snapshot.tags.join(", ");
   }
 
@@ -135,9 +154,10 @@ export function createSessionActions(context: SessionActionsContext) {
     event.preventDefault();
     const edit = annotationEdit;
     if (!edit || view.editor.busy || view.editor.conflict) return;
+    const name = ui["session-name"].value.trim();
     const value = {
       ...edit.snapshot,
-      name: edit.mode === "name" ? ui["session-name"].value.trim() : edit.snapshot.name,
+      name: edit.mode === "name" ? (name === view.editor.title ? "" : name) : edit.snapshot.name,
       tags: edit.mode === "tags" ? ui["session-tags"].value.split(",").map(tag => tag.trim()).filter(Boolean) : edit.snapshot.tags,
       revision: edit.snapshot.revision,
     };
@@ -175,9 +195,11 @@ export function createSessionActions(context: SessionActionsContext) {
       const annotations = result.annotations ?? {};
       if (!isRecord(annotations)) throw new RequestFailure("protocol");
       const value = annotations[edit.id] ?? { name: "", tags: [], revision: 0 };
-      if (!validAnnotations(value) || !Array.isArray(result.sessions) || !result.sessions.some((session: unknown) => validSession(session) && session.id === edit.id && session.adapter === "extension")) throw new RequestFailure("protocol");
+      const session = Array.isArray(result.sessions) && result.sessions.find(item => item?.id === edit.id);
+      if (!validAnnotations(value) || !validSession(session) || session.adapter !== "extension") throw new RequestFailure("protocol");
       edit.snapshot = value;
-      ui["session-name"].value = value.name;
+      setView("editor", "title", session.title);
+      ui["session-name"].value = value.name || session.title;
       ui["session-tags"].value = value.tags.join(", ");
       setView("editor", "conflict", false);
       notice("annotation-error");
@@ -199,10 +221,10 @@ export function createSessionActions(context: SessionActionsContext) {
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
       if (session) {
-        let canMoveUp = false, canMoveDown = false, starred = false;
+        const starred = Boolean(session.starred);
+        let canMoveUp = false, canMoveDown = false;
         const card = sessionNode.closest<HTMLElement>(".session-card");
         if (card) {
-          starred = card.dataset.starred === "true";
           const sibling = (node: Element | null | undefined) => node?.querySelector<HTMLElement>(".session-card")?.dataset.starred === String(starred);
           canMoveUp = view.registry.sort === "manual" && sibling(card.parentElement?.previousElementSibling);
           canMoveDown = view.registry.sort === "manual" && sibling(card.parentElement?.nextElementSibling);
@@ -236,6 +258,14 @@ export function createSessionActions(context: SessionActionsContext) {
     return null;
   }
 
+  function markSessionRead(target: SessionTarget) {
+    const session = state.sessions.find(s => s.id === target.id && s.generation === target.generation);
+    if (!state.authenticated || !session) return;
+    const manual = state.manualUnread.delete(session.id);
+    if (!markResponseRead(session, state.readResponses) && !manual) return;
+    rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); persist();
+  }
+
   function contextAction(action: ContextAction, context: ContextTarget) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
     const format = formulaFormats.find(format => action === `copy-formula-${format}`);
@@ -249,7 +279,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "copy-id" && context.kind === "session") void render.copy(context.id, "Session ID copied");
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
     else if (action === "project-alias" && context.kind === "project") {
-      aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, context.cwd);
+      aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, projectFolderName(context.cwd));
     }
     else if ((action === "project-move-up" || action === "project-move-down") && context.kind === "project") {
       if (view.registry.sort !== "manual") return;
@@ -271,7 +301,7 @@ export function createSessionActions(context: SessionActionsContext) {
       animateSessionFlip(container, () => setView("sessionOrder", next));
       persist();
     }
-    else if (action === "machine-alias" && (context.kind === "project" || context.kind === "machine")) {
+    else if (action === "machine-alias" && context.kind === "machine") {
       aliases.open({ kind: "machine", machineId: context.machineId }, state.inventory.machineById.get(context.machineId)?.hostname || context.machineId);
     }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
@@ -279,7 +309,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
     else if (action === "info" && context.kind === "session") openInspector(context.id);
     else if (action === "switch-user" && context.kind === "session") sessionUserSwitch.open(context);
-    else if (action === "restart" && context.kind === "session") sessionRestart.open(context);
+    else if (action === "restart" && context.kind === "session") void sessionRestart.restart(context);
     else if (action === "close" && context.kind === "session") void sessionRestart.close(context);
     else if (action === "fork" && context.kind === "session") {
       const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
@@ -287,14 +317,16 @@ export function createSessionActions(context: SessionActionsContext) {
       openForkDialog({ sessionId: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd, title: session.title });
     }
     else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
-    else if ((action === "mark-read" || action === "mark-unread") && context.kind === "session") {
-      const session = state.sessions.find(item => item.id === context.id);
+    else if ((action === "star" || action === "unstar") && context.kind === "session") {
+      void setStarred({ kind: "session", sessionId: context.id }, action === "star");
+    }
+    else if (action === "mark-read" && context.kind === "session") markSessionRead(context);
+    else if (action === "mark-unread" && context.kind === "session") {
+      const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
       if (!session) return;
       state.manualUnread.delete(session.id);
-      if (action === "mark-unread") {
-        state.manualUnread.add(session.id);
-        while (state.manualUnread.size > MAX_READ_RESPONSES) state.manualUnread.delete(state.manualUnread.values().next().value!);
-      } else markResponseRead(session, state.readResponses);
+      state.manualUnread.add(session.id);
+      while (state.manualUnread.size > MAX_READ_RESPONSES) state.manualUnread.delete(state.manualUnread.values().next().value!);
       rebuildInventory(); renderSessions(); renderMachines(); renderTarget();
       persist();
     }
@@ -312,5 +344,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor);
   }
 
-  return { messageControls, teamsConnection, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu };
+  return { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
 }

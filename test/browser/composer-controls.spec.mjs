@@ -84,7 +84,8 @@ for (const width of [1440, 390, 320]) {
           await page.screenshot({ path: info.outputPath(truncated ? "long-heading.png" : "short-heading.png"), animations: "disabled" });
         }
         await control(request, "session", { id: PAYMENTS, patch: { title: "Payments API" } });
-        await expect(choice).toHaveAttribute("title", "Payments API");
+        await expect(choice).toHaveText("Payments API");
+        await expect(choice).not.toHaveAttribute("title");
         await choice.click();
         await expect(page.getByRole("menuitem", { name: "Messages", exact: true })).toBeVisible();
         expect(await choice.evaluate(button => {

@@ -101,6 +101,9 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
     const style = doc.createElement("style"); style.textContent = baseStyle; doc.head.prepend(style);
     doc.body.dataset.dark = String(options.dark);
   }
+  const scrollStyle = doc.createElement("style");
+  scrollStyle.textContent = "*{overscroll-behavior:none!important}";
+  doc.head.append(scrollStyle);
   doc.documentElement.scrollTop = 0; doc.body.scrollTop = 0;
   const ElementClass = (win as unknown as { Element: typeof Element }).Element;
   const click = (event: MouseEvent) => {
@@ -115,5 +118,5 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
     }
   };
   doc.addEventListener("click", click, { signal });
-  return omitted ? "Some preview assets were blocked, unavailable, or exceeded the local preview limit." : "";
+  return omitted && !markdown ? "Some preview assets were blocked, unavailable, or exceeded the local preview limit." : "";
 }

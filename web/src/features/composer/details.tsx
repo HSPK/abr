@@ -106,7 +106,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
                 }
               }} />
           </div>
-          <Button class="button icon-button model-refresh" aria-label="Refresh models" title="Refresh models"
+          <Button class="button icon-button model-refresh" aria-label="Refresh models"
             disabled={!catalog.supported || !catalog.online || catalog.loading} aria-busy={catalog.loading}
             onClick={() => props.actions().sessionTools.refresh("models")}><Icon name="refresh" /></Button>
         </div>
@@ -162,7 +162,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             }</Show>
           </>}>
             <div class="context-choices" role="radiogroup" aria-label="Context length">
-              <label class="context-option" data-selected={contextTier() === undefined} title="Use the runtime's default context size">
+              <label class="context-option" data-selected={contextTier() === undefined}>
                 <input type="radio" name={contextGroup} checked={contextTier() === undefined}
                   disabled={!view.controls.modelEnabled || catalog.loading} onChange={() => setContextTier(undefined)} />
                 <span>Auto</span>

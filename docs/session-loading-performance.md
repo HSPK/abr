@@ -12,6 +12,24 @@ node scripts/benchmark-session-browser.mjs
 
 The session benchmarks print JSON lines. `ABR_BENCH_SAMPLES` defaults to 5; increase it for better tail-latency estimates. Run sequentially, not alongside builds or tests. Install Playwright's matching Chromium if missing. The benchmarks create and remove dedicated fixture homes, honor `TMPDIR`, and do not read real conversations, launch a model, restart services, or connect to a real extension.
 
+### Opt-in replay of a representative local session
+
+`ABR_BENCH_SAMPLES=7 node scripts/benchmark-session-replay.mjs /path/to/events.jsonl` explicitly opts into reading that journal. Select an inactive file you own. The harness checks that it did not change during copying, uses a private temporary copy and fresh loopback-only registrations, blocks off-origin browser requests and avatars, and prints aggregate timings rather than messages or session identifiers. No prompt, command or append is sent. The temporary home is removed on normal exit; use a private `TMPDIR` when measuring sensitive journals.
+
+For the selection and scroll optimization, two real journals were selected by size (median and upper quartile of 33 recently updated sessions). Seven application-cold runs per journal per build used the same headless Chromium mobile viewport (390×844) with a warm OS file cache. Each run waited for visible conversation content and a settled window, revealed older rows, then scrolled 6,480 px in both directions combined. No production service or model was used for the replay.
+
+| Median measurement, before → after | 13.44 MiB journal | 179.10 MiB journal |
+|---|---:|---:|
+| Selection to first visible content | 141.0 → 129.3 ms | 132.8 → 124.0 ms |
+| Selection to bootstrap request start | 30.1 → 4.2 ms | 31.0 → 4.4 ms |
+| Bootstrap request duration | 47.4 → 65.2 ms | 50.6 → 69.4 ms |
+| First earlier-page request duration | 78.6 → 21.6 ms | 87.8 → 68.0 ms |
+| Settled top edge to older window | 115.6 → 117.2 ms | 140.5 → 143.9 ms |
+| Browser layouts during prepend and scroll | 83 → 75 | 113 → 109 |
+| Scroll frame interval, p95 within each run | 16.7 → 16.8 ms | 16.7 → 16.7 ms |
+
+Starting the selected read before repainting the inventory moved first paint earlier despite longer bootstrap request times. Exact-source reuse of already projected root rows helped the first prepend. Unchanged virtual ranges no longer reconcile on every scroll frame; fewer layouts did **not** translate into a measurable frame-rate gain, nor did the later settled-window advance improve. These timings are not physical-phone measurements.
+
 ## What is measured
 
 - **Workloads:** 64, 2,400 and 8,000 native records; 4,800 records with 90% child scope per 80-record cycle; and 800 long/tool-heavy records with 24,000-character assistant turns and 32 KiB tool outputs. The last three journals exceed 8 MiB. Content, record IDs, timestamps and page requests are deterministic; session IDs/epochs and ephemeral loopback ports are fresh.

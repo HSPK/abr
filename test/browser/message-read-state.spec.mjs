@@ -1,26 +1,25 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, DOCS, expandBoardProjects } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, DOCS } from "./fixtures.mjs";
+import { openSessionSpace, pin } from "./spaces.mjs";
 
 const source = "Long native response. ".repeat(4000).slice(0, 70000);
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
 }
-async function login(page, board = false) {
+async function login(page, embedded = false) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expandSessionProjects(page);
-  if (board) {
-    await page.locator("#boards-tab").click();
-    await expandBoardProjects(page);
-  } else await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  if (embedded) await openSessionSpace(page, [DOCS]);
+  else await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-for (const width of [1440, 320]) for (const board of [false, true]) for (const type of ["assistant.message", "user.message"]) {
-  test(`${type} loading stays beside time without changing vertical layout in ${board ? "board" : "chat"} at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 320]) for (const embedded of [false, true]) for (const type of ["assistant.message", "user.message"]) {
+  test(`${type} loading stays beside time without changing vertical layout in ${embedded ? "space" : "chat"} at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await control(request, "events", { id: DOCS, type, prefix: source.slice(0, 4000) });
     let release, preview;
@@ -35,8 +34,8 @@ for (const width of [1440, 320]) for (const board of [false, true]) for (const t
       await route.fulfill({ response, json: data });
     });
     try {
-      await login(page, board);
-      const log = board ? page.locator(`.board-panel[data-session-id="${DOCS}"]`).getByRole("log") : page.locator("#events");
+      await login(page, embedded);
+      const log = embedded ? pin(page, DOCS).getByRole("log") : page.locator("#events");
       const note = log.locator(".sender-line .message-load-note");
       await expect(note).toHaveAttribute("data-state", "loading");
       await expect(note).toHaveText("Loading full message\u2026");

@@ -1,9 +1,9 @@
 import { Button, Modal, Notice } from "../../components/index.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { SessionRestartDialog } from "./restart.tsx";
 import { SessionUserSwitchDialog } from "./user-switch.tsx";
 import { TeamsDialog } from "./teams.tsx";
+import { SessionCloseDialog } from "./close-confirmation.tsx";
 import { InventoryAliasDialog } from "./inventory-aliases.tsx";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { sessionLaunchSchema, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
@@ -74,17 +74,10 @@ function InspectorDialog(props: SessionDialogsProps) {
   </Modal>;
 }
 
-function InterruptDialog(props: SessionDialogsProps) {
-  return <Modal id="interrupt-dialog" class="confirmation-dialog" title="Interrupt this session?" titleId="interrupt-title" initialFocus="cancel-interrupt">
-    <p id="interrupt-description">The current operation may stop before its work is complete. This does not roll back changes already made.</p><div id="interrupt-target" class="dialog-target">{view.target.interruptTarget}</div><Notice id="interrupt-error" class="notice danger" alert />
-    <div class="dialog-actions"><Button id="cancel-interrupt" class="button secondary" onClick={() => props.actions().cancelInterrupt()}>Keep running</Button><Button id="confirm-interrupt" class="button destructive" disabled={!view.controls.canInterrupt} onClick={() => props.actions().confirmInterrupt()}>Interrupt session</Button></div>
-  </Modal>;
-}
-
 function AnnotationDialog(props: SessionDialogsProps) {
   return <Modal id="annotation-dialog" class="confirmation-dialog" title={view.editor.mode === "name" ? "Rename session" : "Session tags"} initialFocus={view.editor.mode === "name" ? "session-name" : "session-tags"}>
     <form class="annotation-form" onSubmit={event => props.actions().saveAnnotations(event)}>
-      <input id="session-name" aria-label="Session name" maxLength={128} autocomplete="off" hidden={view.editor.mode !== "name"} placeholder={view.editor.title} disabled={view.editor.busy} />
+      <input id="session-name" aria-label="Session name" maxLength={128} autocomplete="off" hidden={view.editor.mode !== "name"} disabled={view.editor.busy} />
       <label for="session-tags" hidden={view.editor.mode !== "tags"}>Tags</label>
       <input id="session-tags" maxLength={270} autocomplete="off" hidden={view.editor.mode !== "tags"} placeholder="work, review" disabled={view.editor.busy} />
       {view.editor.mode === "tags" && <p class="field-help">Up to 8 tags, separated by commas.</p>}
@@ -95,8 +88,9 @@ function AnnotationDialog(props: SessionDialogsProps) {
 }
 
 export function SessionDialogs(props: SessionDialogsProps) {
-  return <><InspectorDialog actions={props.actions} /><InterruptDialog actions={props.actions} />
+  return <><InspectorDialog actions={props.actions} />
     <AnnotationDialog actions={props.actions} /><InventoryAliasDialog controller={props.actions().aliases} />
     <SessionUserSwitchDialog controller={props.actions().sessionUserSwitch} />
-    <SessionRestartDialog controller={props.actions().sessionRestart} /><TeamsDialog controller={props.actions().teamsConnection} /></>;
+    <SessionCloseDialog notify={message => props.actions().notify(message)} />
+    <TeamsDialog controller={props.actions().teamsConnection} /></>;
 }

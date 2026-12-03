@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collapseHiddenTools, projectTimeline, subagentTurnProgress } from "../../web/src/domain/model.ts";
+import { currentTurnToolProgress, projectTimeline, subagentTurnProgress } from "../../web/src/domain/model.ts";
+import { groupToolActivities, replyUsage, toolActivityLabel } from "../../web/src/domain/tool-groups.ts";
 
 const makeEvent = (sequence, type, data = {}, offsetSec = sequence) => ({
   sequence,
@@ -14,7 +15,7 @@ const makeEvent = (sequence, type, data = {}, offsetSec = sequence) => ({
   },
 });
 
-test("collapseHiddenTools merges adjacent summary segments and preserves the first speaker", () => {
+test("folded tools feed live progress without leaving settled rows or swallowing the reply speaker", () => {
   const entries = [
     makeEvent(1, "user.message", { content: "Investigate" }, 0),
     makeEvent(2, "tool.group_summary", {
@@ -45,27 +46,36 @@ test("collapseHiddenTools merges adjacent summary segments and preserves the fir
       toolCount: 1,
       completedCount: 0,
       lastToolName: "edit",
+      lastToolDescription: "Fix the retry logic",
       inputTokens: 400,
       outputTokens: 60,
     }, 11),
   ];
 
-  const projected = projectTimeline(entries);
-
-  const rows = collapseHiddenTools(projected);
-  assert.equal(rows.length, 4);
+  const rows = projectTimeline(entries);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0].isUserMessage, true);
   assert.equal(rows[1].showAssistantHeader, true);
-  assert.equal(rows[1].toolGroup.toolCount, 3);
-  assert.equal(rows[1].toolGroup.completedCount, 3);
-  assert.equal(rows[1].toolGroup.durationMs, 8000);
-  assert.equal(rows[1].toolGroup.inputTokens, 1500);
-  assert.equal(rows[1].toolGroup.outputTokens, 200);
-  assert.equal(rows[2].event.type, "assistant.message");
-  assert.equal(rows[3].toolGroup.toolCount, 1);
-  assert.equal(rows[3].toolGroup.durationMs, 2000);
-  assert.equal(rows[3].toolGroup.inputTokens, 400);
-  assert.equal(rows[3].toolGroup.outputTokens, 60);
+  assert.equal(rows[1].event.type, "assistant.message");
+  assert.deepEqual(currentTurnToolProgress(entries), { inputTokens: 1900, outputTokens: 260 });
+  assert.equal(currentTurnToolProgress([...entries, makeEvent(6, "user.message", { content: "Next turn" })]), undefined);
+});
+
+test("reply usage includes later steps after a cumulative reading and never adds overlapping live totals", () => {
+  const user = makeEvent(1, "user.message", { content: "begin" });
+  const step = makeEvent(4, "tool.execution_start", { usageInputTokens: 25, usageOutputTokens: 3 });
+  const history = currentTurnToolProgress([user,
+    makeEvent(2, "assistant.message", { turnInputTokens: 100, turnOutputTokens: 15 }),
+    makeEvent(3, "user.message", { isAutopilotContinuation: true }), step]);
+  assert.deepEqual(history, { inputTokens: 125, outputTokens: 18 });
+  assert.equal(currentTurnToolProgress([step]), undefined, "A single step in a clipped window is not the whole reply");
+  const start = user.event.timestamp;
+  const live = { startedAt: start, reportedAt: step.event.timestamp, inputTokens: 100, outputTokens: 20 };
+  const turn = { startedAt: start, progress: history };
+  assert.deepEqual(replyUsage(turn, live), { inputTokens: 125, outputTokens: 20 });
+  assert.equal(replyUsage(turn, { ...live, startedAt: step.event.timestamp }), history);
+  assert.equal(replyUsage({ startedAt: step.event.timestamp }, live), undefined, "Late metadata belongs to the previous prompt");
+  assert.deepEqual(replyUsage({ startedAt: step.event.timestamp, clippedStart: true }, live), { inputTokens: 100, outputTokens: 20 });
 });
 
 test("subagentTurnProgress computes subagent-scoped tool and token progress from both raw tools and group summaries", () => {
@@ -73,15 +83,11 @@ test("subagentTurnProgress computes subagent-scoped tool and token progress from
     makeEvent(1, "tool.execution_start", { toolCallId: "root-1", toolName: "bash", turnInputTokens: 99999, turnOutputTokens: 9999 }),
     makeEvent(2, "tool.execution_start", { agentId: "worker-1", toolCallId: "sub-1", toolName: "view", usageInputTokens: 800, usageOutputTokens: 100, turnInputTokens: 800, turnOutputTokens: 100 }),
     makeEvent(3, "tool.execution_complete", { agentId: "worker-1", toolCallId: "sub-1", toolName: "view", success: true }),
-    makeEvent(4, "tool.execution_start", { agentId: "worker-1", toolCallId: "sub-2", toolName: "bash", usageInputTokens: 400, usageOutputTokens: 50, turnInputTokens: 1200, turnOutputTokens: 150 }),
+    makeEvent(4, "tool.execution_start", { agentId: "worker-1", toolCallId: "sub-2", toolName: "bash", toolDescription: "Run checks", usageInputTokens: 400, usageOutputTokens: 50, turnInputTokens: 1200, turnOutputTokens: 150 }),
   ];
 
   const activeProgress = subagentTurnProgress(rawEntries, { id: "worker-1" });
   assert.deepEqual(activeProgress, {
-    toolCount: 2,
-    activeToolCount: 1,
-    currentToolIndex: 2,
-    currentToolName: "bash",
     inputTokens: 1200,
     outputTokens: 150,
   });
@@ -89,7 +95,7 @@ test("subagentTurnProgress computes subagent-scoped tool and token progress from
   // Unrelated subagent never inherits root or other subagent progress.
   assert.equal(subagentTurnProgress(rawEntries, { id: "worker-2" }), undefined);
 
-  // Summary-based subagent entries (hideToolCalls=true) compute identical progress.
+  // Summary-based subagent entries compute identical progress.
   const summaryEntries = [
     makeEvent(1, "tool.group_summary", {
       agentId: "worker-1",
@@ -99,6 +105,7 @@ test("subagentTurnProgress computes subagent-scoped tool and token progress from
       toolCount: 3,
       completedCount: 2,
       lastToolName: "grep",
+      lastToolDescription: "Find references",
       inputTokens: 1600,
       outputTokens: 210,
       turnInputTokens: 1600,
@@ -106,11 +113,55 @@ test("subagentTurnProgress computes subagent-scoped tool and token progress from
     }),
   ];
   assert.deepEqual(subagentTurnProgress(summaryEntries, { id: "worker-1" }), {
-    toolCount: 3,
-    activeToolCount: 1,
-    currentToolIndex: 3,
-    currentToolName: "grep",
     inputTokens: 1600,
     outputTokens: 210,
   });
+
+});
+
+test("legacy tool descriptions display actions, not raw queries or path boilerplate", () => {
+  const pattern = String.raw`toolActivityLabel|toolGroup\.label|toolGroup\?\.label`;
+  assert.equal(toolActivityLabel(pattern, "rg"), "Search files");
+  assert.equal(toolActivityLabel("**/*.{tsx,ts}", "glob"), "Find files");
+  assert.equal(toolActivityLabel("view the file at /private/project/tool-groups.ts.", "functions.view"), "View tool-groups.ts");
+  assert.equal(toolActivityLabel("Edit C:\\work\\file with spaces.ts", "edit"), "Edit file with spaces.ts");
+  assert.equal(toolActivityLabel("View https://example.test/private/file.ts", "view"), "View file");
+  assert.equal(toolActivityLabel("Check types", "bash"), "Check types");
+  const rows = ["rg", "rg", "view", "view", "view", "view"].map((toolName, n) => ({
+    ...makeEvent(n, "tool.execution_start"), key: `${n}`, tool: { toolName, toolDescription: pattern, status: "Completed" },
+  }));
+  assert.equal(groupToolActivities(rows)[0].toolGroup.label, "2 searches · 4 file reads");
+});
+
+test("folded calls show the latest start until all finish, without crossing prose or agent rows", () => {
+  const tool = (n, toolName, toolDescription, status) => ({
+    ...makeEvent(n, "tool.execution_start"), key: `call-${n}`, tool: { toolName, toolDescription, status },
+  });
+  const first = tool(1, "view", "View package.json", "Completed"), second = tool(2, "bash", "Check build", "Running");
+  const [live] = groupToolActivities([first, second]);
+  assert.deepEqual(live.toolGroup, { count: 2, label: "Check build", expanded: false, running: true, failed: 0 });
+  const memberKeys = rows => rows.map(row => {
+    assert.equal(row.toolGroupMember, true);
+    return row.key;
+  });
+  assert.deepEqual(memberKeys(groupToolActivities([first, second], new Set([live.key])).slice(1)), [first.key, second.key]);
+  second.tool.status = "Failed";
+  const prose = { ...makeEvent(3, "assistant.message", { content: "Try again." }), key: "comment" };
+  const agent = { ...makeEvent(4, "subagent.started"), key: "agent", agentTask: {} };
+  const single = tool(5, "view", "View config.ts", "Completed");
+  const [group, ...rest] = groupToolActivities([first, second, prose, single, agent, first], new Set([live.key]));
+  assert.deepEqual(rest, [prose, single, agent, first]);
+  assert.deepEqual(group.toolGroup, { count: 2, label: "1 file read · 1 command", expanded: false, running: false, failed: 1 });
+  assert.deepEqual(group.sequences, [1, 2]);
+  const preceding = tool(0, "edit", "Edit config.ts", "Completed");
+  const [expanded, ...members] = groupToolActivities([preceding, first, second], new Set([group.key]));
+  assert.equal(expanded.key, group.key);
+  assert.equal(expanded.toolGroup.expanded, true);
+  assert.deepEqual(memberKeys(members), [preceding.key, first.key, second.key]);
+  const older = tool(-1, "view", "View earlier.ts", "Completed");
+  const partial = { ...preceding, tool: { ...preceding.tool, status: "Running" } };
+  const [history, ...earlierMembers] = groupToolActivities([older, partial], new Set([group.key]), [expanded, ...members]);
+  assert.equal(history.key, group.key);
+  assert.equal(history.toolGroup.expanded, true, "clipping both the original key and the last completion is not live completion");
+  assert.deepEqual(memberKeys(earlierMembers), [older.key, partial.key]);
 });

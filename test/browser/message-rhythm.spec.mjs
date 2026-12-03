@@ -13,7 +13,7 @@ for (const width of [1440, 390]) {
     await expandSessionProjects(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator(".event.user")).toHaveCount(2);
-    await expect(page.locator(".tool-badge")).toHaveCount(12);
+    await expect(page.locator(".tool-toggle")).toHaveAccessibleName(/6 file reads · 6 commands, 12 tool calls/);
     await expect(page.locator(".message-phase")).toHaveCount(0);
     await expect(page.locator(".event.assistant .markdown")).toHaveText([
       "I will inspect the changes.", "The inspection is complete.", "Here is the final response.",
@@ -21,7 +21,7 @@ for (const width of [1440, 390]) {
     await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
     const spacing = await page.locator("#events").evaluate((viewport) => {
       const users = [...viewport.querySelectorAll(".event.user")], replies = [...viewport.querySelectorAll(".event.assistant")];
-      const tools = [...viewport.querySelectorAll(".tool-badge")];
+      const tools = [...viewport.querySelectorAll(".tool-toggle")];
       const rect = (element) => element.getBoundingClientRect();
       const firstRow = rect(tools[0]).top;
       const lastRow = Math.max(...tools.map((tool) => rect(tool).bottom));
@@ -57,13 +57,13 @@ for (const width of [1440, 390]) {
     expect(spacing.viewportPadding).toBe("0px");
     expect(spacing.sectionsFill).toBe(true);
     expect(spacing.textInset).toBe(expectedInset);
-    expect(spacing.headerBodyGap).toBe(6);
-    expect(spacing.toolInset).toBe(expectedInset);
+    expect(spacing.headerBodyGap).toBe(8);
+    expect(spacing.toolInset).toBe(spacing.textInset + 3);
     expect(spacing.rowBackground).toBe(spacing.userStyle.background);
     expect(spacing.toolGapBackground).toBe(spacing.replyStyle.background);
     expect(spacing.turnGapBackground).toBe(spacing.userStyle.background);
-    for (const [key, expected] of Object.entries({ userReply: 0, replyTools: 0, toolsReply: 8, visibleAboveTools: 8, visibleBelowTools: 8, continuation: 0, nextTurn: 12 })) {
-      expect(Math.abs(spacing[key] - expected)).toBeLessThan(1);
+    for (const [key, expected] of Object.entries({ userReply: 0, replyTools: 0, toolsReply: 4, visibleAboveTools: 8, visibleBelowTools: 4, continuation: 0, nextTurn: 12 })) {
+      expect(Math.abs(spacing[key] - expected), key).toBeLessThan(1);
     }
     expect(spacing.userStyle.margin).toBe("0px");
     expect(spacing.userStyle.radius).toBe("0px");

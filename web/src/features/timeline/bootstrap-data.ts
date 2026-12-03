@@ -20,10 +20,9 @@ export type BootstrapData = ReturnType<typeof validateBootstrap>;
 
 export const responseRevision = (session: Session) => JSON.stringify([session.lastResponse?.id, session.lastResponse?.completed]);
 
-export async function readBootstrap(request: TimelineRequest, session: Session, signal: AbortSignal, excludeTools = false) {
+export async function readBootstrap(request: TimelineRequest, session: Session, signal: AbortSignal) {
   let legacy = false;
-  const tools = excludeTools ? "&excludeTools=true" : "";
-  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}&excludeSubagents=true${tools}`,
+  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}&excludeSubagents=true`,
     { signal }).catch(error => {
     if (validObject(error) && error.kind === "http" && error.status === 404) { legacy = true; return null; }
     throw error;
@@ -47,6 +46,7 @@ export function seedBootstrap(t: TimelineController, source: BootstrapData) {
   t.latestUserSequence = t.users.newest;
   t.usersEarlier = users.hasEarlier;
   t.booted = t.usersBooted = true;
+  t.moreEvents = events.hasMore;
   t.moreSync = events.hasMore || users.hasMore;
   t.validatePage(events);
 }

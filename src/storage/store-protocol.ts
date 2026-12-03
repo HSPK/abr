@@ -3,6 +3,8 @@ import type { Session, Machine, SessionAnnotations, Command, CommandResult } fro
 import type { ConnectionDelivery } from "../protocol/connection-delivery.js";
 import type { Favorites, FavoriteTarget, FavoriteChange } from "../protocol/favorites.js";
 import type { InventoryAlias } from "../protocol/inventory-aliases.js";
+import type { SpaceAgentBinding, SpaceCreate, SpaceDoc, SpaceGrant, SpaceList, SpaceOpsRequest, SpaceSelection } from "../protocol/space-protocol.js";
+import type { SpaceFence, SpaceOwnerAccess } from "./space-store.js";
 
 export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
 export interface RealtimeSnapshot {
@@ -25,6 +27,14 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
+  spaceList: { args: []; result: SpaceList };
+  spaceCreate: { args: [input: SpaceCreate]; result: SpaceDoc };
+  spaceGet: { args: [id: string]; result: SpaceDoc };
+  spaceOperations: { args: [id: string, request: SpaceOpsRequest]; result: SpaceDoc };
+  spaceGrant: { args: [id: string, grant: SpaceGrant, fence: SpaceFence]; result: { handoffId: string } };
+  spaceRevoke: { args: [id: string, handoffId: string]; result: void };
+  spaceAgentRead: { args: [binding: SpaceAgentBinding, fence: SpaceFence]; result: SpaceSelection };
+  spaceAgentOperations: { args: [binding: SpaceAgentBinding, request: SpaceOpsRequest, fence: SpaceFence]; result: SpaceSelection };
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
   command: { args: [id: string]; result: StoredCommand | undefined };
@@ -56,4 +66,4 @@ export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotat
   [K in "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
-};
+} & { space: SpaceOwnerAccess };

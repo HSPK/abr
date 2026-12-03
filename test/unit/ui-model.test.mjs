@@ -72,12 +72,12 @@ test("custom session order reorders strictly within starred and unstarred sectio
   assert.deepEqual(moveSessionId(["s1", "s2"], ["s1", "s2"], "s1", 1), ["s2", "s1"]);
 });
 
-test("project groups trim only shared directory segments and retain machine identity and original sessions", () => {
+test("projects keep folder names even when they collide, without merging paths or machines", () => {
   const first = session("first", { cwd: "/home/dev/projects/rl-bridge", machineName: "one" });
   const second = session("second", { cwd: "/home/dev/work/code/rl-bridge", machineName: "one" });
   const same = session("same", { cwd: first.cwd + "/", machineName: "one" });
   const groups = [...groupSessionProjects([first, second, same]).values()];
-  assert.deepEqual(groups.map(group => group.label), ["projects/rl-bridge", "work/code/rl-bridge"]);
+  assert.deepEqual(groups.map(group => group.label), ["rl-bridge", "rl-bridge"]);
   assert.equal(groups[0].sessions[0], first);
   assert.equal(groups[0].sessions[1], same);
   assert.equal(groups[0].path, first.cwd);
@@ -85,7 +85,7 @@ test("project groups trim only shared directory segments and retain machine iden
   assert.equal(hosts.length, 2);
   assert.deepEqual(hosts.map(group => group.label), ["rl-bridge", "rl-bridge"]);
   const drives = [...groupSessionProjects([session("c", { cwd: "C:\\work\\repo" }), session("d", { cwd: "D:\\work\\repo" })]).values()];
-  assert.deepEqual(drives.map(group => group.label), ["C:/work/repo", "D:/work/repo"]);
+  assert.deepEqual(drives.map(group => group.label), ["repo", "repo"]);
 });
 
 test("project aliases preserve exact grouping and sorting while search accepts aliases and original identities", () => {

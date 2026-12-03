@@ -76,23 +76,23 @@ for (const width of [1440, 390]) test(`session errors share the compact connecti
       return Object.fromEntries(properties.map(property => [property, style[property]]));
     };
     return {
-      row: styles(element, ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "borderBottomWidth", "backgroundColor", "fontSize"]),
-      wrapper: styles(element.parentElement, ["backgroundColor"]),
       summary: styles(element.querySelector("summary"), ["fontSize", "fontWeight", "color", "alignItems", "gap", "minHeight"]),
       label: styles(element.querySelector(".automatic-input-label"), ["color"]),
       preview: styles(element.querySelector(".automatic-input-preview"), ["color", "textOverflow", "whiteSpace"]),
       chevron: styles(element.querySelector(".automatic-input-chevron"), ["width", "height", "transitionDuration"]),
     };
   });
-  await expect(errors).toHaveCount(3);
-  await expect(errors.locator('[data-input-kind="notification"]')).toHaveCount(3);
+  await expect(errors).toHaveCount(2);
+  await expect(errors.locator('[data-input-kind="notification"]')).toHaveCount(2);
+  await expect(page.locator("#events")).not.toContainText("Child failure");
   await expect(errors.locator(".event-header, summary time")).toHaveCount(0);
+  await expect(connection.locator(".event-header")).toBeVisible();
+  await expect(errors.and(page.locator(".user"))).toHaveCount(0);
   await expect(page.locator("#events .activity-entry.permission")).toHaveCount(0);
   const reference = await appearance(connection);
   for (const [index, title, detail] of [
     [0, "Copilot session ended unexpectedly", "Example shutdown failure"],
     [1, "Copilot session error", failure],
-    [2, "Subagent ended unexpectedly", "Child failure"],
   ]) {
     const notice = errors.nth(index);
     await expect(notice.locator("summary")).toHaveText(`Notification${title}`);

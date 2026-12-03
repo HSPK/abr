@@ -18,22 +18,104 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("landscape tablet sidebars slide in and out beside the rail unless motion is reduced", async ({ page }) => {
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await login(page);
+  for (const [tabId, pinId, selector] of [
+    ["sessions-tab", "session-pin", "#session-panel"], ["machines-tab", "machine-pin", ".machine-sidebar-shell"],
+  ]) {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const tab = page.locator(`#${tabId}`), panel = page.locator(selector);
+    await tab.tap();
+    await page.locator(`#${pinId}`).tap();
+    await expect(panel).toBeHidden();
+    for (const opening of [true, false]) {
+      await panel.evaluate(el => {
+        window.__slideFrames = [];
+        const sample = () => {
+          const style = getComputedStyle(el), x = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41;
+          if (style.visibility === "visible" && x < -el.offsetWidth * .1 && x > -el.offsetWidth * .9) {
+            const tab = document.querySelector('#workspace-tabs [aria-selected="true"]').getBoundingClientRect();
+            window.__slideFrames.push(document.elementFromPoint(tab.x + tab.width / 2, tab.y + tab.height / 2)?.closest('[role="tab"]')?.id);
+          }
+          if (el.getAnimations().length) requestAnimationFrame(sample);
+        };
+        el.addEventListener("transitionrun", () => requestAnimationFrame(sample), { once: true });
+      });
+      await tab.tap();
+      if (opening) await expect(panel).toHaveCSS("transform", "none");
+      else await expect(panel).toBeHidden();
+      const frames = await page.evaluate(() => window.__slideFrames);
+      expect(frames.length).toBeGreaterThan(0);
+      expect([...new Set(frames)]).toEqual([tabId]);
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await tab.tap();
+    await expect(panel).toHaveCSS("transition-duration", "0s");
+    await expect(panel).toHaveCSS("transform", "none");
+    await tab.tap();
+    await expect(panel).toBeHidden();
+  }
+});
+
+test("landscape tablet rail taps toggle unpinned sidebars without resizing or repinning", async ({ page }) => {
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await login(page);
+  const sessions = page.locator("#sessions-tab"), panel = page.locator("#session-panel"), pin = page.locator("#session-pin");
+  await page.locator("#message").fill("Keep this draft");
+  await pin.tap();
+  await expect(panel).toBeHidden();
+  const history = page.locator(".history-panel"), before = await history.boundingBox();
+  await sessions.tap();
+  await expect(sessions).toHaveAttribute("aria-expanded", "true");
+  await expect(pin).toHaveAccessibleName("Pin sessions");
+  expect(await history.boundingBox()).toEqual(before);
+  await sessions.tap();
+  await expect(panel).toBeHidden();
+  await sessions.tap();
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).tap();
+  await expect(panel).toBeHidden();
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+  await sessions.tap();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).tap();
+  await expect(page.locator("#message")).toHaveValue("Keep this draft");
+  await sessions.tap();
+  await pin.tap();
+  await expect(pin).toHaveAccessibleName("Unpin sessions");
+
+  const machines = page.locator("#machines-tab"), machinePanel = page.locator("#machine-panel");
+  await machines.tap();
+  await page.locator("#machine-pin").tap();
+  await expect(machinePanel).toBeHidden();
+  await machines.tap();
+  await expect(machines).toHaveAttribute("aria-expanded", "true");
+  await machines.tap();
+  await expect(machinePanel).toBeHidden();
+  await machines.tap();
+  await machinePanel.locator(".machine-select").first().tap();
+  await expect(machinePanel).toBeHidden();
+  await machines.tap();
+  await page.locator("#machine-pin").tap();
+  await expect(page.locator("#machine-pin")).toHaveAccessibleName("Unpin machines");
+});
+
 for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highlight rows before selection at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 844 });
   await login(page);
-  const boards = page.locator("#boards-tab"), navBox = await boards.boundingBox();
+  const spaces = page.locator("#spaces-tab"), navBox = await spaces.boundingBox();
   await page.mouse.move(navBox.x + navBox.width / 2, navBox.y + navBox.height / 2);
-  expect(await boards.evaluate(element => element.matches(":hover"))).toBe(true);
-  await expect(boards).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await spaces.evaluate(element => element.matches(":hover"))).toBe(true);
+  await expect(spaces).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const navTouch = await page.context().newCDPSession(page);
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: navBox.x + 10, y: navBox.y + 15 }] });
-  await expect(boards).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(spaces).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: navBox.x + 70, y: navBox.y + 15 }] });
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await navTouch.detach();
-  await expect(boards).toHaveAttribute("aria-selected", "false");
+  await expect(spaces).toHaveAttribute("aria-selected", "false");
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#sessions-tab").tap();
+  await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
   const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
   const payments = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
   expect(await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches)).toBe(true);
@@ -227,15 +309,17 @@ test("message links and code-copy controls keep their own touch behavior", async
   await expect(page.getByRole("menu")).toBeHidden();
 });
 
-test("mobile drawer and backdrop fade both ways and closing restores interaction immediately", async ({ page }, info) => {
+test("mobile drawer slides both ways with a fading backdrop and space around search", async ({ page }, info) => {
   await login(page);
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.evaluate(() => {
     window.__drawerSamples = [];
     window.__sampleDrawer = true;
+    const panel = document.getElementById("session-panel");
     const sample = () => {
+      const rect = panel.getBoundingClientRect();
       window.__drawerSamples.push({
-        panel: Number(getComputedStyle(document.getElementById("session-panel")).opacity),
+        partlyOnscreen: rect.left < -16 && rect.right > 16,
         backdrop: Number(getComputedStyle(document.getElementById("app"), "::after").opacity),
       });
       if (window.__sampleDrawer) requestAnimationFrame(sample);
@@ -243,16 +327,22 @@ test("mobile drawer and backdrop fade both ways and closing restores interaction
     requestAnimationFrame(sample);
   });
   await page.locator("#sessions-tab").tap();
-  await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.panel > 0 && value.panel < 1))).toBe(true);
+  const drawer = page.locator("#session-panel");
+  await expect(drawer).toHaveCSS("transform", "none");
+  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.partlyOnscreen))).toBe(true);
   expect(await page.evaluate(() => window.__drawerSamples.some(value => value.backdrop > 0 && value.backdrop < 1))).toBe(true);
+  const field = await page.locator("#session-search").boundingBox(), toolbar = await drawer.locator(".sidebar-toolbar").boundingBox();
+  expect(field.y - toolbar.y).toBeGreaterThanOrEqual(10);
+  expect(toolbar.y + toolbar.height - field.y - field.height).toBeGreaterThanOrEqual(10);
+  expect(field.height).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: info.outputPath("touch-drawer.png"), animations: "disabled" });
   await page.evaluate(() => { window.__drawerSamples = []; });
-  await page.getByRole("button", { name: "Close sessions", exact: true }).tap();
+  await page.locator("#sessions-tab").tap();
   await expect(page.locator("#session-panel")).toHaveAttribute("inert");
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert");
   await expect(page.locator("#session-panel")).toBeHidden();
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.panel > 0 && value.panel < 1))).toBe(true);
+  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.partlyOnscreen))).toBe(true);
+  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.backdrop > 0 && value.backdrop < 1))).toBe(true);
   await page.evaluate(() => { window.__sampleDrawer = false; });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator("#sessions-tab").tap();

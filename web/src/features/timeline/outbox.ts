@@ -10,6 +10,7 @@ interface LocalPrompt {
   images: { index: number; name: string; mimeType: string }[];
   command: Prompt;
   status: CommandResult["status"] | "sending";
+  deliveryMode?: CommandResult["mode"];
   messageId?: string;
   timestamp: string;
   user?: Session["user"];
@@ -19,6 +20,12 @@ interface LocalPrompt {
   identityUnavailable: boolean;
   confirmationDelayed?: boolean;
   edited?: number;
+}
+function confirmedPending(item: LocalPrompt) {
+  return item.status === "queued" || item.status === "accepted" && item.deliveryMode === "enqueue" && Boolean(item.messageId);
+}
+function preservesTurn(item: LocalPrompt) {
+  return confirmedPending(item) || (item.deliveryMode ?? item.command.mode) === "enqueue";
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
@@ -45,6 +52,7 @@ export class Outbox {
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
     item.confirmationDelayed = false;
+    if (status === "accepted" && result.mode) item.deliveryMode = result.mode;
     if (result.messageId) item.messageId = result.messageId;
   }
   /** Keep the submitted message visible while its existing receipt is unreadable. */
@@ -104,23 +112,28 @@ export class Outbox {
     for (const item of this.entries.values()) if (this.targetsSession(item, session, window)) return true;
     return false;
   }
+  awaitingReply(id: string, session: Session) {
+    const item = this.entries.get(id);
+    return item?.status === "accepted" && !preservesTurn(item) &&
+      item.command.sessionId === session.id && item.command.generation === session.generation;
+  }
   blocksReply(sequence: number, epoch: string | null, session: Session | null) {
-    return [...this.entries.values()].some(item => this.targetsSession(item, session) &&
+    return [...this.entries.values()].some(item => this.targetsSession(item, session) && !preservesTurn(item) &&
       (epoch !== item.nativeEpoch || sequence <= item.nativeCursor));
   }
-  project(session: Session | null, window?: ProjectionWindow): TimelineItem[] {
+  project(session: Session | null, window?: ProjectionWindow): (TimelineItem & { preservesTurn: boolean })[] {
     if (!session) return [];
     return [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
       .map((item, index) => {
         const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
-        const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : item.status === "queued" ? "Pending" : undefined;
+        const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : confirmedPending(item) ? "Pending" : undefined;
         const content = item.command.text;
         const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
           generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
-          revision: `${item.status}:${confirming}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
+          revision: `${item.status}:${status ?? ""}:${confirming}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
           localStatus: status, localDeliveryUnconfirmed: confirming, localCommandId: item.command.id };
-        return { ...entry, speaker: messageSpeaker(entry, session) };
+        return { ...entry, speaker: messageSpeaker(entry, session), preservesTurn: preservesTurn(item) };
       });
   }
   clear() { this.entries.clear(); }

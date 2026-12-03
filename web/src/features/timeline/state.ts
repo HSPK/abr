@@ -113,6 +113,24 @@ export function lowerBound(values: readonly number[], target: number) {
   return low;
 }
 
+export function mountedRowRange(rows: readonly PackedRow[], prefix: readonly number[], top: number, height: number, overscan: number,
+  maximum: number, previous?: { first: number; last: number }) {
+  const visibleFirst = Math.max(0, Math.min(rows.length - 1, lowerBound(prefix, top + 1) - 1));
+  const visibleLast = Math.min(rows.length, lowerBound(prefix, top + height) + 1);
+  // Spend some of the mounted overscan before moving the window, keeping a buffer in both directions.
+  const reserve = Math.floor(overscan / 2);
+  if (previous && previous.first <= Math.max(0, visibleFirst - reserve) && previous.last >= Math.min(rows.length, visibleLast + reserve) &&
+      rows[previous.last - 1].end - rows[previous.first].start <= maximum) return previous;
+  let first = Math.max(0, visibleFirst - overscan), last = Math.min(rows.length, visibleLast + overscan);
+  // Trim overscan, never part of a visible wrapped row.
+  while (rows[last - 1].end - rows[first].start > maximum) {
+    if (first < visibleFirst) first++;
+    else if (last > visibleLast) last--;
+    else break;
+  }
+  return { first, last };
+}
+
 export function packRows<T>(items: readonly T[], availableWidth: number, inlineWidth: (item: T) => number | null,
   height: (item: T, inline: boolean) => number, gap = 6, rowGap: (item: T, previous: T | undefined) => number = () => 0,
   insets: RowInsets = { start: 0, end: 0 }, rowAfter: (item: T, next: T | undefined) => number = () => 0) {

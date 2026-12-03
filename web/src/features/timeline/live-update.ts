@@ -16,9 +16,11 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
 
   const previousCursor = t.liveCursor;
   const previousEpoch = t.historyEpoch;
+  const eventTailChanged = t.cached || t.moreEvents !== events.hasMore;
   t.historyEpoch = epoch;
   t.liveCursor = Math.max(t.liveCursor, liveCursor);
   t.userCursor = Math.max(t.userCursor, userCursor);
+  t.moreEvents = events.hasMore;
   t.moreSync = events.hasMore || users.hasMore;
   t.sourceRecovered();
   t.rangedHistory ||= events.scanBefore !== undefined;
@@ -54,7 +56,7 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
     t.usersEarlier ||= oldest !== null && t.users.oldest! > oldest;
     t.paintUsers();
   }
-  if (changed || refresh || agentsChanged) t.paint(follows);
+  if (changed || refresh || agentsChanged || eventTailChanged) t.paint(follows);
   if (t.liveCursor !== previousCursor || t.historyEpoch !== previousEpoch) {
     t.onLiveCursorChange?.(t.liveCursor, t.historyEpoch);
   }

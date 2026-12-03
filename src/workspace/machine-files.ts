@@ -1,4 +1,4 @@
-import { constants, type Dirent } from "node:fs";
+import { constants, type BigIntStats, type Dirent } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, dirname, basename, join, sep, extname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -14,6 +14,7 @@ interface Index { revision: string; signature: string; created: number; entries:
 const MAX_INDEX_BYTES = 8 * 1024 * 1024;
 const CACHE_BYTES = 16 * 1024 * 1024;
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const fileRevision = (info: BigIntStats) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 
 export class MachineFiles {
   private readonly cache = new Map<string, Index>();
@@ -30,9 +31,9 @@ export class MachineFiles {
     return target;
   }
   private async signature(path: string) {
-    const info = await stat(path);
+    const info = await stat(path, { bigint: true });
     if (!info.isDirectory()) throw new HttpError(400, "Choose a directory");
-    return `${info.dev}:${info.ino}:${info.mtimeMs}`;
+    return fileRevision(info);
   }
   async directory(query: Query): Promise<Directory> {
     const path = await this.resolve(query.path);
@@ -82,7 +83,7 @@ export class MachineFiles {
     }
     const entries = index.entries.slice(query.offset, query.offset + 200);
     const reply: Directory = { operation: "directory", root: this.root, path, parent: path === dirname(path) ? null : dirname(path),
-      revision: index.revision, sort, order, total: index.entries.length, offset: query.offset,
+      revision: index.revision, ...(query.trackRevision ? { signature } : {}), sort, order, total: index.entries.length, offset: query.offset,
       nextOffset: query.offset + entries.length < index.entries.length ? query.offset + entries.length : null, entries };
     if (Buffer.byteLength(JSON.stringify(reply)) > 512 * 1024) throw new HttpError(429, "Directory page exceeds the transfer budget. Narrow the name filter.");
     return reply;
@@ -117,19 +118,26 @@ export class MachineFiles {
     if (await this.signature(path) !== signature) throw new HttpError(409, "Directory changed while reading. Refresh its listing.");
     return { revision: randomUUID(), signature, created: Date.now(), entries, bytes };
   }
-  async file(requested: string, line?: number, limit = 65536): Promise<Extract<WorkspaceReply, { operation: "file" | "file-window" | "file-document" }>> {
+  async fileStat(requested: string, directory = false): Promise<Extract<WorkspaceReply, { operation: "file-stat" }>> {
+    const path = await this.resolve(requested);
+    if (directory) return { operation: "file-stat", path, revision: await this.signature(path) };
+    const info = await stat(path, { bigint: true });
+    if (!info.isFile()) throw new HttpError(400, "Only regular files can be previewed");
+    return { operation: "file-stat", path, revision: fileRevision(info) };
+  }
+  async file(requested: string, line?: number, limit = 65536, trackRevision = false): Promise<Extract<WorkspaceReply, { operation: "file" | "file-window" | "file-document" }>> {
     const path = await this.resolve(requested);
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      const info = await file.stat();
+      const info = await file.stat({ bigint: true }), size = Number(info.size);
       if (!info.isFile()) throw new HttpError(400, "Only regular files can be previewed");
       if (platform() === "linux") await this.resolve(await realpath(`/proc/self/fd/${file.fd}`));
-      const buffer = Buffer.alloc(line ? Math.min(info.size, 2 * 1024 * 1024) : limit);
+      const buffer = Buffer.alloc(line ? Math.min(size, 2 * 1024 * 1024) : limit);
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
       const bytes = buffer.subarray(0, bytesRead);
       let content = "", binary = bytes.includes(0);
       if (!binary) {
-        try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: info.size > bytesRead }); }
+        try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: size > bytesRead }); }
         catch { binary = true; }
       }
       let startLine = 1, start = 0;
@@ -151,7 +159,8 @@ export class MachineFiles {
       const remaining = content.length - start;
       content = content.slice(start, start + limit);
       while (Buffer.byteLength(JSON.stringify(content)) > 480 * 1024) content = content.slice(0, Math.floor(content.length / 2));
-      const data = { path, content, binary, size: info.size, truncated: info.size > bytesRead || start > 0 || remaining > content.length };
+      const data = { path, content, binary, size, truncated: size > bytesRead || start > 0 || remaining > content.length,
+        ...(trackRevision ? { revision: fileRevision(info) } : {}) };
       return line ? { operation: "file-window", ...data, startLine } : { operation: limit > 65536 ? "file-document" : "file", ...data };
     } finally { await file.close(); }
   }
@@ -170,7 +179,7 @@ export class MachineFiles {
       const info = await file.stat({ bigint: true }), size = Number(info.size);
       if (!info.isFile() || !Number.isSafeInteger(size)) throw new HttpError(400, "Only regular files can be served");
       if (platform() === "linux") within(await realpath(`/proc/self/fd/${file.fd}`));
-      const revision = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+      const revision = fileRevision(info);
       if (query.revision && query.revision !== revision) throw new HttpError(409, "File changed during transfer. Reload it.");
       const length = Math.min(FILE_SERVE_CHUNK_BYTES, query.length, Math.max(0, size - query.offset));
       const buffer = Buffer.alloc(length);

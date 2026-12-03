@@ -29,7 +29,7 @@ async function save(page, name) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-test("long project and machine names stay on one row with a shared right edge on desktop and mobile", async ({ page, request }, testInfo) => {
+test("long project names stay on one row without machine names on desktop and mobile", async ({ page, request }, testInfo) => {
   await control(request, "session", { id: PAYMENTS, patch: { cwd: "/home/developer/very-long-workspace-folder/projects/abr" } });
   await control(request, "session", { id: DOCS, patch: { cwd: "/datadisk/another-very-long-workspace-folder/abr" } });
   await control(request, "machine", { id: MACHINE, connected: true, hostname: "machine-with-an-extremely-long-hostname-1401" });
@@ -40,69 +40,23 @@ test("long project and machine names stay on one row with a shared right edge on
       await page.locator("#sessions-tab").click();
     }
     await expect(page.locator(".project-heading").first()).toBeInViewport({ ratio: 1 });
-    const rows = await page.locator(".project-identity").evaluateAll(items => items.map(item => {
-      const rect = element => {
-        const { top, right, bottom, height, width } = element.getBoundingClientRect();
-        return { top, right, bottom, height, width };
-      };
-      const name = item.querySelector(".project-name"), machine = item.querySelector(".project-machine");
-      return { name: rect(name), machine: rect(machine), heading: rect(item.closest(".project-heading")),
-        nameStyle: getComputedStyle(name).whiteSpace, machineAlign: getComputedStyle(machine).textAlign, machineFont: getComputedStyle(machine).fontFamily,
-        overflow: item.closest(".project-heading").scrollWidth > item.closest(".project-heading").clientWidth };
+    await expect(page.locator("#session-list")).not.toContainText("machine-with-an-extremely-long-hostname-1401");
+    const rows = await page.locator(".project-toggle").evaluateAll(items => items.map(item => {
+      const name = item.querySelector(".project-name");
+      return { nameStyle: getComputedStyle(name).whiteSpace, height: name.offsetHeight, width: name.offsetWidth,
+        rowHeight: item.offsetHeight, overflow: item.scrollWidth > item.clientWidth };
     }));
     expect(rows.length).toBe(3);
     for (const row of rows) {
       expect(row.nameStyle).toBe("nowrap");
-      expect(row.machineAlign).toBe("right");
-      expect(row.machineFont).toContain("IBM Plex Mono");
-      expect(row.name.width).toBeGreaterThan(0);
-      expect(row.machine.width).toBeGreaterThan(0);
-      expect(row.name.height).toBeLessThanOrEqual(20);
-      expect(Math.abs((row.name.top + row.name.bottom) / 2 - (row.machine.top + row.machine.bottom) / 2)).toBeLessThan(1);
-      expect(row.heading.height).toBeLessThanOrEqual(width > 820 ? 36 : 44);
+      expect(row.width).toBeGreaterThan(0);
+      expect(row.height).toBeLessThanOrEqual(20);
+      expect(row.rowHeight).toBeLessThanOrEqual(width > 820 ? 36 : 44);
       expect(row.overflow).toBe(false);
     }
-    expect(Math.max(...rows.map(row => row.machine.right)) - Math.min(...rows.map(row => row.machine.right))).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`project-labels-${width}.png`), animations: "disabled" });
   }
-});
-
-for (const width of [1440, 390, 320]) test(`short aliases release label space in both directions at ${width}px`, async ({ page, request }, info) => {
-  const cwd = "/workspace/a-project-name-that-needs-the-entire-row";
-  await page.setViewportSize({ width, height: 900 });
-  await control(request, "session", { id: DOCS, patch: { cwd } });
-  await control(request, "machine", { id: MACHINE, connected: true, hostname: "machine-with-an-extremely-long-hostname-1401" });
-  await login(page);
-  if (width <= 820 && !await page.locator("#session-panel").evaluate(element => element.classList.contains("is-open"))) {
-    await page.locator("#sessions-tab").click();
-  }
-  const group = project(page, MACHINE, cwd);
-  const measure = () => group.locator(".project-identity").evaluate(element => {
-    const name = element.querySelector(".project-name"), machine = element.querySelector(".project-machine");
-    const range = document.createRange();
-    const textWidth = target => { range.selectNodeContents(target); return range.getBoundingClientRect().width; };
-    return { name: name.getBoundingClientRect().width, machine: machine.getBoundingClientRect().width,
-      nameText: textWidth(name), machineText: textWidth(machine), right: machine.getBoundingClientRect().right,
-      overflow: element.scrollWidth > element.clientWidth };
-  });
-  const original = await measure();
-  await edit(page, group.locator(".project-toggle"), "Set machine alias");
-  await save(page, "PC");
-  const shortMachine = await measure();
-  expect(shortMachine.machine).toBeLessThanOrEqual(shortMachine.machineText + 1);
-  expect(shortMachine.name).toBeGreaterThan(original.name + 30);
-  expect(Math.abs(shortMachine.right - original.right)).toBeLessThan(1);
-  await edit(page, group.locator(".project-toggle"), "Set machine alias");
-  await save(page, "");
-  await edit(page, group.locator(".project-toggle"), "Set project alias");
-  await save(page, "App");
-  const shortProject = await measure();
-  expect(shortProject.name).toBeLessThanOrEqual(shortProject.nameText + 1);
-  expect(shortProject.machine).toBeGreaterThan(original.machine + 30);
-  expect(Math.abs(shortProject.right - original.right)).toBeLessThan(1);
-  expect(shortMachine.overflow || shortProject.overflow).toBe(false);
-  await page.screenshot({ path: info.outputPath("short-project-alias.png"), animations: "disabled" });
 });
 
 test("project and machine aliases persist across browsers without retargeting drafts or changing native identities", async ({ page, browser, request }) => {
@@ -113,20 +67,28 @@ test("project and machine aliases persist across browsers without retargeting dr
   await page.locator("#message").fill("Keep this Payments draft.");
   const docs = project(page, MACHINE, "/workspace/docs");
   await edit(page, docs.locator(".project-toggle"), "Set project alias");
+  await expect(page.locator("#inventory-alias-name")).toHaveValue("docs");
   await save(page, "Docs <review>");
   await expect(docs.locator(".project-name")).toHaveText("Docs <review>");
   await expect(docs.locator("review")).toHaveCount(0);
   await expect(project(page, OTHER_MACHINE, "/workspace/docs").locator(".project-name")).toHaveText("docs");
-  await edit(page, docs.locator(".project-toggle"), "Set machine alias");
+  await docs.locator(".project-toggle").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Set project alias" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Set machine alias" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("#machines-tab").click();
+  const machine = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
+  await edit(page, machine.locator(".machine-select"), "Set machine alias");
   await save(page, "Desk");
-  await expect(page.locator(`.project-group[data-machine-id="${MACHINE}"] .project-machine`)).toHaveText(["Desk", "Desk"]);
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#session-list")).not.toContainText("Desk");
   await expect(page.locator("#message")).toHaveValue("Keep this Payments draft.");
   const otherContext = await browser.newContext();
   try {
     const other = await otherContext.newPage();
     await login(other);
     await expect(project(other, MACHINE, "/workspace/docs").locator(".project-name")).toHaveText("Docs <review>");
-    await expect(project(other, MACHINE, "/workspace/docs").locator(".project-machine")).toHaveText("Desk");
+    await expect(project(other, MACHINE, "/workspace/docs").locator(".project-toggle")).not.toContainText("Desk");
   } finally { await otherContext.close(); }
   for (const [query, count] of [["Docs <review>", 1], ["Desk", 2], [MACHINE_HOSTNAME, 2]]) {
     await page.locator("#session-search").fill(query);
@@ -137,7 +99,6 @@ test("project and machine aliases persist across browsers without retargeting dr
   await expect(docs.locator(".project-name")).toHaveText("Docs <review>");
   await expect(page.locator("#message")).toHaveValue("Keep this Payments draft.");
   await page.locator("#machines-tab").click();
-  const machine = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
   await expect(machine.locator(".machine-name")).toHaveText("Desk");
   await page.locator("#machine-search").fill("Desk");
   await expect(page.locator(".machine-row")).toHaveCount(1);
@@ -180,7 +141,7 @@ for (const width of [1440, 390]) test.describe(`machine alias at ${width}px`, ()
     await page.locator("#machines-tab").click();
     const machine = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
     await edit(page, machine.locator(".machine-select"), "Set machine alias");
-    await expect(page.locator("#inventory-alias-name")).toHaveAttribute("placeholder", MACHINE_HOSTNAME);
+    await expect(page.locator("#inventory-alias-name")).toHaveValue(MACHINE_HOSTNAME);
     await page.screenshot({ path: testInfo.outputPath("machine-alias-dialog.png"), animations: "disabled" });
     await save(page, "Desk");
     await expect(machine.locator(".machine-name")).toHaveText("Desk");
@@ -234,12 +195,15 @@ test.describe("touch alias editing", () => {
   test("long-press project menu edits an alias without changing the open conversation", async ({ page }) => {
     await login(page);
     const toggle = project(page, MACHINE, "/workspace/docs").locator(".project-toggle");
+    await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
+    await toggle.tap({ trial: true });
     const box = await toggle.boundingBox();
     expect(box).not.toBeNull();
     const cdp = await page.context().newCDPSession(page);
     try {
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 40, y: box.y + box.height / 2 }] });
       await expect(page.getByRole("menuitem", { name: "Set project alias", exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Set machine alias", exact: true })).toHaveCount(0);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await page.getByRole("menuitem", { name: "Set project alias", exact: true }).tap();
       await expect(page.locator("#inventory-alias-name")).toBeFocused();

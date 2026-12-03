@@ -1,0 +1,32 @@
+.panel-detail-host { display: contents; }
+/* Keep the reading window measured and anchored while its detail takes its place. */
+.panel-history:has(.panel-tool-detail) > :not(.panel-detail-host) { visibility: hidden; }
+.panel-tool-detail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  scrollbar-width: thin;
+}
+.panel-detail-heading { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 2px 6px 0 10px; }
+.panel-detail-heading h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.panel-tool-detail .tool-tab-list { min-width: 0; gap: 2px; padding: 2px 6px 4px; overflow-x: auto; }
+.panel-tool-detail .tool-tab-list .button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
+.panel-tool-detail :is(.icon-button, .tool-field-actions .button) { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
+.panel-tool-detail .button .ui-icon, .panel-history .copy-button .ui-icon, .session-conversation .interaction-panel .button .ui-icon { width: 14px; height: 14px; }
+.panel-history .code-toolbar .copy-button { display: inline-flex; align-items: center; gap: 4px; }
+.panel-tool-detail .tool-dialog-content { flex: 1 1 auto; min-height: 44px; padding: 8px 10px; scrollbar-color: var(--panel-scrollbar-thumb) transparent; }
+.panel-tool-detail .tool-overview { grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 8px; font-size: 12px; }
+.panel-tool-detail .tool-meta-field { grid-template-columns: 72px minmax(0, 1fr); gap: 6px; }
+.panel-tool-detail .tool-field-heading, .panel-tool-detail .tool-field-actions { gap: 2px; }
+.panel-tool-detail .tool-dialog-find { display: flex; gap: 2px; padding: 2px 6px; }
+.panel-tool-detail .tool-find-input { width: 0; min-height: 28px; padding: 2px 6px; font-size: 12px; }
+.panel-tool-detail .tool-find-count { min-width: 0; }
+.panel-tool-detail .agent-detail { overflow-wrap: anywhere; }
+@media (any-pointer: coarse) {
+  .panel-tool-detail .tool-find-input:focus { font-size: 16px; }
+}

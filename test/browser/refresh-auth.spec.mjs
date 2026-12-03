@@ -209,6 +209,27 @@ test("a temporary session-check failure retries without asking for the token aga
   expect(await page.evaluate(() => window.__loginShown)).toBe(false);
 });
 
+test("mobile PWA loads the current web build on the first navigation with old assets cached", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.evaluate(async () => {
+    const cache = await caches.open("abr-static-v1");
+    for (const path of ["/assets/app.js", "/assets/index.css"]) {
+      for (const suffix of ["", "?build=previous"]) await cache.put(path + suffix, new Response("/* Older build */"));
+    }
+  });
+  await page.reload();
+  await expect(page.locator("#message")).toHaveValue("Keep this draft while restoring authentication.");
+  await page.locator("#workspace-menu-toggle").click();
+  const build = await page.locator("#settings-page time[datetime]").getAttribute("datetime");
+  const assets = await page.evaluate(() => [...document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"]')]
+    .map(el => new URL(el.src || el.href)).filter(url => ["/assets/app.js", "/assets/index.css"].includes(url.pathname))
+    .map(url => [url.pathname, url.searchParams.get("build")]));
+  const id = String(Date.parse(build));
+  expect(Object.fromEntries(assets)).toEqual({ "/assets/app.js": id, "/assets/index.css": id });
+});
+
 test("mobile PWA retries a failed navigation without an offline interstitial or manual Retry", async ({ page, context, request }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);

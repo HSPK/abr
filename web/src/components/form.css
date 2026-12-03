@@ -1,10 +1,4 @@
 .modal-form { display: grid; gap: 12px; padding: 12px; overflow: auto; min-height: 0; }
 .modal-form label { font-size: 12px; font-weight: 500; }
-.modal-form input { width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel); color: var(--text); font-size: 13px; }
-.modal-form .select-control-trigger { min-height: 34px; padding: 6px 8px; font-size: 13px; }
 .modal-form .field-help { margin: 0; font-size: 11px; }
 .modal-form > .button { justify-self: end; }
-@media (max-width: 820px), (pointer: coarse) {
-  .modal-form input { min-height: 40px; font-size: 16px; }
-  .modal-form .select-control-trigger { min-height: 40px; }
-}

@@ -175,9 +175,10 @@ export class UserNavigation implements UserNavigationActions {
       this.overviewTimer = undefined;
       if (!t.visible || !t.session || !t.historyEpoch || t.sourcePending || t.sourceUnavailable || this.indexing ||
           this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
+      if (t.rangedHistory && !view.open && (t.filling || t.list.interacting)) { this.scheduleOverview(); return; }
       this.pendingOverview = true;
       void this.pump();
-    }, this.overview ? 350 : 0);
+    }, this.overview ? 350 : t.rangedHistory && !view.open ? 200 : 0);
   }
 
   private cacheWindow(window: UserWindow, q = "") {
@@ -268,6 +269,8 @@ export class UserNavigation implements UserNavigationActions {
       this.showRecent();
       if (this.overview) this.queueWindow({ offset: this.offset(Math.max(1, ordinal)), q: "", ordinal, show: true, commit: false, intent: ++this.intent });
       else {
+        clearTimeout(this.overviewTimer);
+        this.overviewTimer = undefined;
         setView("loading", true);
         if (!this.running && !this.indexing) this.pendingOverview = true;
         void this.pump();
@@ -468,6 +471,11 @@ export class UserNavigation implements UserNavigationActions {
       if (job && job.intent !== this.intent) {
         this.indexing = false;
         setView({ loading: false, loadingDirection: null });
+        this.scheduleOverview();
+        return;
+      }
+      if (!job && !view.open && (this.timeline.filling || this.timeline.list.interacting)) {
+        this.indexing = false;
         this.scheduleOverview();
         return;
       }

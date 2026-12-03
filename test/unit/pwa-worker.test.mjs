@@ -69,7 +69,7 @@ test("PWA public assets return cached bytes immediately and revalidate in the ba
   const caches = memoryCaches();
   let network = async request => assetResponse(`initial ${request.url}`);
   const f = await fixture(request => network(request), caches);
-  for (const path of ["/assets/app.js", "/fonts/plex-sans-400.woff2"]) {
+  for (const path of ["/assets/app.js?build=123", "/fonts/plex-sans-400.woff2"]) {
     const url = new URL(path, "https://abr.example").href;
     network = async request => assetResponse(`initial ${request.url}`);
     const initial = staticFetch(f, path);
@@ -90,6 +90,22 @@ test("PWA public assets return cached bytes immediately and revalidate in the ba
     assert.equal(await (await refreshed.response).text(), `updated ${url}`);
     assert.equal(refreshed.jobs.length, 1);
     await Promise.all(refreshed.jobs);
+  }
+});
+
+test("unversioned scripts and styles return the current deployment on the first online read", async () => {
+  const caches = memoryCaches(), cache = await caches.open("abr-static-v1");
+  let online = true;
+  const f = await fixture(async () => {
+    if (!online) throw new TypeError("Offline");
+    return assetResponse("New deployment");
+  }, caches);
+  for (const path of ["/assets/source-view.js", "/assets/terminal-surface.css"]) {
+    await cache.put(`https://abr.example${path}`, assetResponse("Previous deployment"));
+    online = true;
+    assert.equal(await (await staticFetch(f, path).response).text(), "New deployment");
+    online = false;
+    assert.equal(await (await staticFetch(f, path).response).text(), "New deployment");
   }
 });
 

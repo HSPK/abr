@@ -96,11 +96,10 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   await expect(page.locator("#events")).toContainText("New while reading");
   await expect(page.locator("#events")).toBeFocused();
   await page.locator("#events").evaluate(element => {
-    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true, cancelable: true }));
-    element.scrollTop -= 200;
+    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -24, bubbles: true, cancelable: true }));
+    element.scrollTop -= 24;
     element.dispatchEvent(new Event("scroll"));
   });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(latest).toHaveCount(0);
   await page.locator("#events").evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -450, bubbles: true, cancelable: true }));
@@ -110,8 +109,26 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   await expect(latest).toBeVisible();
   await expect(latest).not.toContainText("New messages");
   await page.screenshot({ path: info.outputPath("latest-cue-icon.png"), animations: "disabled" });
-  await control(request, "events", { type: "assistant.message", prefix: "Unread before switch" });
+  const viewport = page.locator("#events");
+  await control(request, "events", { type: "assistant.message", prefix: "Unread while away" });
   await expect(latest).toContainText("New messages");
+  for (const top of [-24, 0]) {
+    await viewport.evaluate(async (element, { top, touch }) => {
+      if (touch) {
+        const point = y => new Touch({ identifier: 1, target: element, clientX: 140, clientY: y });
+        element.dispatchEvent(new TouchEvent("touchstart", { touches: [point(420)] }));
+        element.dispatchEvent(new TouchEvent("touchmove", { touches: [point(240)] }));
+        element.dispatchEvent(new TouchEvent("touchend", { touches: [] }));
+      } else element.dispatchEvent(new WheelEvent("wheel", { deltaY: 300 }));
+      element.scrollTop = top;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { top, touch: width === 390 });
+    expect(await viewport.evaluate(element => element.scrollTop)).toBe(top);
+    await expect(latest).toHaveCount(0);
+    await control(request, "events", { type: "assistant.message", prefix: `Following again ${top}` });
+    await expect(viewport.getByText(`Following again ${top} 0`, { exact: true })).toBeInViewport();
+    await expect.poll(() => viewport.evaluate(el => Math.abs(el.scrollTop))).toBeLessThanOrEqual(1);
+  }
   if (width === 390) await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(latest).toHaveCount(0);

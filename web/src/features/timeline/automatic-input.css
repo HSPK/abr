@@ -1,4 +1,5 @@
 .event > .automatic-input { grid-column: 1 / -1; }
-.event.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 6px; background: var(--user-section); }
+.events .event.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 0; padding-inline-start: var(--activity-edge); }
+.event.compact-notification:not(.user-anchor-active) { background: transparent; }
 .event.compact-notification > .automatic-input { grid-column: 1; }
-.virtual-spaced > .virtual-item:has(> .event.compact-notification) { background: var(--user-section); }
+.event.user > .automatic-input > summary { padding-inline-start: calc(var(--activity-edge) - var(--message-edge)); }

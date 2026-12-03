@@ -1,6 +1,7 @@
 import { createMemo, splitProps, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 import { LoadingPlaceholder } from "./loading.tsx";
+import { textHint } from "../shared/text-hint.ts";
 
 interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "title" | "children"> {
   title: string;
@@ -22,12 +23,12 @@ export function InventoryRow(props: InventoryRowProps) {
     <Show when={local.leadingIndicator} fallback={<span class="session-avatar inventory-avatar" aria-hidden="true">{local.avatar}</span>}>
       <span class="session-leading">{status()}</span>
     </Show>
-    <span class={`card-title inventory-title ${local.titleClass ?? ""}`} title={local.tooltip}>{local.title}</span>
+    <span class={`card-title inventory-title ${local.titleClass ?? ""}`} ref={el => textHint(el, () => local.tooltip)}>{local.title}</span>
     {local.meta}
     <Show when={local.action}><span class="inventory-action-space" aria-hidden="true" /></Show>
     <Show when={!local.leadingIndicator}>{status()}</Show>
   </Button>;
-  return <Show when={local.action} fallback={row}><div {...local.shellProps} class={`inventory-row-shell ${local.shellProps?.class ?? ""}`}>{row}{local.action}</div></Show>;
+  return <Show when={local.shellProps || local.action} fallback={row}><div {...local.shellProps} class={`inventory-row-shell ${local.shellProps?.class ?? ""}`}>{row}{local.action}</div></Show>;
 }
 
 export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement> & { loading?: boolean; loadingLabel?: string }) {

@@ -1,5 +1,6 @@
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
-import { EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, lineNumbers } from "@codemirror/view";
+import { EditorView, GutterMarker, gutter, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
+import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { syntaxHighlighting } from "@codemirror/language";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
@@ -10,7 +11,9 @@ import { markdown } from "@codemirror/lang-markdown";
 import { yaml } from "@codemirror/lang-yaml";
 import { classHighlighter } from "@lezer/highlight";
 import type { OpenFile } from "./file-workspace.ts";
-import { gitLineStatus } from "./file-model.ts";
+import { gitLineStatus } from "./git-line-status.ts";
+import { diffHighlight } from "./diff-highlight.ts";
+import { sourceFind } from "./source-find.ts";
 
 class GitMarker extends GutterMarker {
   constructor(readonly status: "added" | "modified" | "deleted") { super(); }
@@ -22,6 +25,7 @@ const markers = {
 function language(path: string) {
   const name = path.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
   const extension = name.includes(".") ? name.split(".").at(-1) : "";
+  if (extension === "diff" || extension === "patch") return diffHighlight;
   if (["ts", "tsx", "mts", "cts"].includes(extension ?? "")) return javascript({ typescript: true, jsx: extension === "tsx" });
   if (["js", "jsx", "mjs", "cjs"].includes(extension ?? "")) return javascript({ jsx: extension === "jsx" });
   if (["py", "pyw", "pyi"].includes(extension ?? "")) return python();
@@ -33,20 +37,22 @@ function language(path: string) {
   return [];
 }
 
-export function createSourceView(host: HTMLElement) {
+export function createSourceView(host: HTMLElement, label = "File source") {
   const lineNumberConfig = new Compartment(), gitConfig = new Compartment(), languageConfig = new Compartment();
   const view = new EditorView({
     parent: host,
     state: EditorState.create({ extensions: [
-      EditorState.readOnly.of(true), EditorView.editable.of(true), drawSelection(), highlightSpecialChars(),
+      EditorState.readOnly.of(true), EditorView.editable.of(true), highlightSpecialChars(),
+      search({ top: true, literal: true, createPanel: sourceFind }), keymap.of(searchKeymap),
+      highlightSelectionMatches({ minSelectionLength: 1, maxMatches: 200 }),
       highlightActiveLine(), highlightActiveLineGutter(), syntaxHighlighting(classHighlighter),
       lineNumberConfig.of(lineNumbers()), gitConfig.of([]), languageConfig.of([]),
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name="abr-style-nonce"]')?.content ?? ""),
-      EditorView.contentAttributes.of({ "aria-label": "File source", tabindex: "0" }),
+      EditorView.contentAttributes.of({ "aria-label": label, tabindex: "0" }),
       EditorView.theme({
         "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)" },
         "&.cm-focused": { outline: "none" },
-        ".cm-scroller": { overflow: "auto", fontFamily: '"IBM Plex Mono", monospace', fontSize: "12px", lineHeight: "1.65" },
+        ".cm-scroller": { overflow: "auto", overscrollBehavior: "none", fontFamily: '"IBM Plex Mono", monospace', fontSize: "12px", lineHeight: "1.65" },
         ".cm-content": { padding: "10px 0", userSelect: "text", cursor: "text" },
         ".cm-gutters": { backgroundColor: "var(--panel)", color: "var(--muted)", border: "none" },
         ".cm-lineNumbers .cm-gutterElement": { padding: "0 10px 0 8px" },
@@ -56,10 +62,17 @@ export function createSourceView(host: HTMLElement) {
         ".cm-git-added": { backgroundColor: "light-dark(#1f883d, #73c991)" },
         ".cm-git-modified": { backgroundColor: "light-dark(#9a6700, #e2c08d)" },
         ".cm-git-deleted": { backgroundColor: "light-dark(#cf222e, #f48771)" },
-        ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--surface)" },
-        ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-          backgroundColor: "light-dark(rgb(9 105 218 / .24), rgb(38 139 210 / .42)) !important",
+        ".cm-diff-added": { color: "light-dark(#116329, #aff5b4)", backgroundColor: "light-dark(#2bba4b26, #39914b30)" },
+        ".cm-diff-deleted": { color: "light-dark(#82071e, #ffdcd7)", backgroundColor: "light-dark(#f5645826, #bd3b4730)" },
+        ".cm-diff-hunk": { color: "light-dark(#0550ae, #79c0ff)", backgroundColor: "light-dark(#84bfff25, #4082bd25)" },
+        ".cm-activeLine": { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1px var(--line)" },
+        ".cm-activeLineGutter": { backgroundColor: "var(--surface)" },
+        ".cm-content::selection, .cm-content ::selection": {
+          backgroundColor: "light-dark(#add6ff, #264f78)", color: "var(--text)",
         },
+        ".cm-selectionMatch": { backgroundColor: "light-dark(#007acc22, #add6ff20)", outline: "1px solid light-dark(#007acc50, #add6ff48)" },
+        ".cm-searchMatch": { backgroundColor: "light-dark(#edc55270, #d1861670)" },
+        ".cm-searchMatch-selected": { backgroundColor: "light-dark(#ea931c99, #c5742399)", outline: "1px solid light-dark(#a45000, #ffae56)" },
         ".tok-keyword, .tok-modifier": { color: "light-dark(#8250df, #c586c0)" },
         ".tok-string, .tok-regexp": { color: "light-dark(#0a7f3f, #ce9178)" },
         ".tok-number, .tok-bool, .tok-null": { color: "light-dark(#0550ae, #b5cea8)" },
@@ -75,26 +88,49 @@ export function createSourceView(host: HTMLElement) {
       }),
     ] }),
   });
+  let previous: OpenFile | undefined;
+  const workspace = host.closest<HTMLElement>(".vscode-files, #session-tools-panel");
+  function findFromExplorer(event: KeyboardEvent) {
+    if (event.defaultPrevented || (event.key.toLowerCase() !== "f" && event.code !== "KeyF") || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+      || !host.getClientRects().length || event.target instanceof Element && !host.contains(event.target) && event.target.closest("input, textarea, [contenteditable=true]")) return;
+    event.preventDefault(); openSearchPanel(view);
+  }
+  workspace?.addEventListener("keydown", findFromExplorer);
   return {
+    find() { openSearchPanel(view); },
     update(file: OpenFile) {
+      const sameFile = previous?.path === file.path && previous.startLine === file.startLine;
+      const targetChanged = !sameFile || previous?.targetLine !== file.targetLine || previous?.column !== file.column;
+      if (!sameFile) closeSearchPanel(view);
+      const contentChanged = previous?.content !== file.content;
+      const text = contentChanged ? view.state.toText(file.content) : undefined;
+      const scroll = sameFile && !targetChanged ? view.scrollSnapshot() : undefined;
       const ranges = file.gitLines ?? [];
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: file.content },
+      view.dispatch({
+        ...(text ? {
+          changes: { from: 0, to: view.state.doc.length, insert: text },
+          selection: sameFile ? EditorSelection.create(view.state.selection.ranges.map(range =>
+            EditorSelection.range(Math.min(range.anchor, text.length), Math.min(range.head, text.length))),
+          view.state.selection.mainIndex) : EditorSelection.cursor(0),
+        } : !sameFile ? { selection: EditorSelection.cursor(0) } : {}),
         effects: [
+          ...(scroll ? [scroll] : []),
           lineNumberConfig.reconfigure(lineNumbers({ formatNumber: value => String(value + file.startLine - 1) })),
           gitConfig.reconfigure(gutter({
             class: "cm-git-gutter",
             lineMarker: (_view, line) => markers[gitLineStatus(ranges, _view.state.doc.lineAt(line.from).number + file.startLine - 1)!] ?? null,
           })),
-          languageConfig.reconfigure(language(file.path)),
+          ...(!sameFile ? [languageConfig.reconfigure(language(file.path))] : []),
         ] });
-      if (file.targetLine) {
+      previous = file;
+      if (file.targetLine && targetChanged) {
         const number = file.targetLine - file.startLine + 1;
         if (number >= 1 && number <= view.state.doc.lines) {
           const line = view.state.doc.line(number), at = Math.min(line.to, line.from + (file.column ?? 1) - 1);
           view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: "center" }) });
         }
-      } else view.scrollDOM.scrollTop = 0;
+      } else if (!sameFile) view.scrollDOM.scrollTop = 0;
     },
-    destroy() { view.destroy(); },
+    destroy() { workspace?.removeEventListener("keydown", findFromExplorer); view.destroy(); },
   };
 }

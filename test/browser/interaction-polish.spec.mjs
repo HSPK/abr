@@ -32,7 +32,9 @@ for (const width of [1440, 844, 390, 320]) {
         const rail = await page.locator("#navigation-rail").boundingBox();
         const workspace = await page.locator("#workspace").boundingBox();
         expect(rail.width).toBe(width - 12);
-        expect(rail.height).toBe(44);
+        const selected = await page.locator("#sessions-tab[aria-selected=true]").boundingBox();
+        expect(selected.y - rail.y).toBe(8);
+        expect(rail.y + rail.height - selected.y - selected.height).toBe(8);
         expect(workspace.y).toBeGreaterThan(rail.y + rail.height);
         await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
       }
@@ -129,21 +131,21 @@ test("the running mark follows only the live tail and real session activity", as
   await expect(row).toHaveCount(1);
   await expect(row.locator(".running-mark")).toHaveCount(1);
   await expect(row.locator(".running-elapsed")).toHaveText(/^(?:\d+h \d+m )?(?:\d+m )?\d+s$/);
-  await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
+  await expect(page.locator('article[data-speaker="copilot"] > .running-row')).toBeVisible();
   const initialStartedAt = await row.getAttribute("data-started-at");
-  expect(await page.locator(".running-mark > span").first().evaluate(element => element.getAnimations().some(animation => animation.playState === "running"))).toBe(true);
+  expect(await row.evaluate(element => element.getAnimations().some(animation => animation.playState === "running"))).toBe(true);
   await control(request, "events", { type: "tool.execution_start", data: { toolCallId: "live-pulse", toolName: "bash" } });
   await expect(page.locator('[data-tool-call-id="live-pulse"] .running-mark')).toHaveCount(0);
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute("data-started-at", initialStartedAt);
-  await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
+  await expect(page.locator('article[data-speaker="copilot"] > .running-row')).toBeVisible();
   await page.screenshot({ path: info.outputPath("running-tool.png") });
   await page.locator("#workspace-menu-toggle").click();
   await page.locator("#theme-toggle").click();
   await page.keyboard.press("Escape");
   await page.screenshot({ path: info.outputPath("running-tool-dark.png") });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.locator(".running-mark > span").first()).toHaveCSS("animation-name", "none");
+  await expect(row).toHaveCSS("animation-name", "none");
   for (const patch of [{ activity: "idle" }, { activity: "waiting_permission" }, { activity: "running", connected: false }]) {
     await control(request, "session", { id: PAYMENTS, patch });
     await expect(page.locator(".running-row")).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventorySidebar } from "../../components/inventory.tsx";
 import { view } from "../../app/state.ts";
@@ -36,10 +37,10 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
                     <Button class="notification-item" data-session-id={session.id} onClick={() => props.actions().selectSession(session.id)}>
                       <span class="notification-leading"><Icon name="messages" /></span>
                       <span class="notification-copy">
-                        <span class="notification-title" title={session.title}>{session.title}</span>
+                        <span class="notification-title" ref={textHint}>{session.title}</span>
                         <span class="notification-meta">
                           <span class="notification-status"><span class="session-indicator" data-state="attention" aria-hidden="true" />{session.status}</span>
-                          <Show when={session.machine}><span class="notification-machine" title={session.machine}>{session.machine}</span></Show>
+                          <Show when={session.machine}><span class="notification-machine" ref={textHint}>{session.machine}</span></Show>
                         </span>
                       </span>
                       <span class="notification-open"><Icon name="forward" /></span>
@@ -56,7 +57,7 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
                     <Button class="notification-item" data-session-id={notice.sessionId} onClick={() => props.actions().openCompletion(notice)}>
                       <span class="notification-leading"><Icon name="check" /></span>
                       <span class="notification-copy">
-                        <span class="notification-title" title={notice.title}>{notice.title}</span>
+                        <span class="notification-title" ref={textHint}>{notice.title}</span>
                         <span class="notification-meta">
                           <span class="notification-status"><span class="session-indicator" data-state={notice.read ? "idle" : "unread"} aria-hidden="true" />{notice.read ? "Read" : "Unread"}</span>
                           <time dateTime={notice.at} title={new Date(notice.at).toLocaleString()}>
@@ -67,7 +68,7 @@ export function NotificationsPage(props: { actions: () => ApplicationActions }) 
                       <span class="notification-open"><Icon name="forward" /></span>
                     </Button>
                     <Button class="button icon-button notification-dismiss" aria-label={`Dismiss notification for ${notice.title}`}
-                      title="Dismiss notification" onClick={() => props.actions().dismissCompletion(notice.key)}><Icon name="close" /></Button>
+                      onClick={() => props.actions().dismissCompletion(notice.key)}><Icon name="close" /></Button>
                   </li>
                 }</For></ul>
               </section>

@@ -1,17 +1,9 @@
 import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
-import type { BoardSession } from "../features/boards/model.ts";
-import { defaultBoardWorkspace, type BoardWorkspace } from "../features/boards/tabs.ts";
-import {
-  readHideToolCalls,
-  readRunningMarkStyle,
-  writeHideToolCalls,
-  writeRunningMarkStyle,
-  type RunningMarkStyle,
-} from "../shared/running-style.ts";
+import type { SpaceSession } from "../features/spaces/session.ts";
 
-export type WorkspacePage = "notifications" | "sessions" | "boards" | "machines" | "connections" | "settings";
+export type WorkspacePage = "notifications" | "sessions" | "spaces" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface SessionRow {
   id: string;
@@ -26,7 +18,6 @@ export interface SessionRow {
   source: string;
   sourceLabel: string;
   machineId: string;
-  machineLabel: string;
   machineName: string;
   projectAlias?: string;
   model: string;
@@ -59,7 +50,6 @@ export interface TargetView {
   status?: string;
   statusState?: string;
   sdk?: boolean;
-  interruptTarget?: string;
 }
 export interface ControlsView {
   running?: boolean;
@@ -77,7 +67,6 @@ export interface ControlsView {
   showCharacters?: boolean;
   charactersLeft?: string;
   userNavigation?: boolean;
-  canInterrupt?: boolean;
   canChangeModel?: boolean;
   modelEnabled?: boolean;
 }
@@ -95,7 +84,6 @@ export interface RegistryView {
   activeFilters?: number;
   starredOnly?: boolean;
   machineId?: string;
-  multiMachine?: boolean;
   emptyMessage?: string;
   filtered?: boolean;
 }
@@ -111,6 +99,8 @@ export interface UIState {
   machinePreview: boolean;
   machineRefresh: number;
   inventoryRevision: number;
+  creations: { id: string; cwd: string }[];
+  activeCreation: string;
   expandedProjects: string[];
   projectOrder: string[];
   sessionOrder: string[];
@@ -121,6 +111,7 @@ export interface UIState {
   usagePage: "summary" | "context";
   sessionPanel: SessionPanelKind;
   sessionPanelWidth: number | null;
+  sessionPanelSide: "left" | "right";
   editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
   notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
@@ -129,15 +120,13 @@ export interface UIState {
   refreshing: string;
   notices: Record<string, string>;
   theme: "light" | "dark";
-  runningMarkStyle: RunningMarkStyle;
-  hideToolCalls: boolean;
   selected: boolean;
   target: TargetView;
   inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string; user?: string };
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
-  boards: { sessions: BoardSession[]; refresh: number; workspace: BoardWorkspace };
+  spaces: { sessions: SpaceSession[]; scope: string };
   machine: { rows: MachineRow[]; all: MachineRow[];
     total: number; online: number; matches: number; filtered: boolean; status: "all" | "online" | "offline" };
   dialogs: Record<string, boolean>;
@@ -156,6 +145,8 @@ function initialView(): UIState { return {
   machinePreview: false,
   machineRefresh: 0,
   inventoryRevision: 0,
+  creations: [],
+  activeCreation: "",
   expandedProjects: [],
   projectOrder: [],
   sessionOrder: [],
@@ -166,6 +157,7 @@ function initialView(): UIState { return {
   usagePage: "summary",
   sessionPanel: "",
   sessionPanelWidth: null,
+  sessionPanelSide: "right",
   editor: { mode: "name", busy: false, title: "", conflict: false },
   notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
@@ -174,20 +166,21 @@ function initialView(): UIState { return {
   refreshing: "",
   notices: {},
   theme: "light",
-  runningMarkStyle: typeof window === "undefined" ? "dots" : readRunningMarkStyle(),
-  hideToolCalls: typeof window === "undefined" ? false : readHideToolCalls(),
   selected: false,
   target: {},
   inspector: {},
   controls: { models: [] },
   usage: null,
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all", age: "all", sort: "manual" },
-  boards: { sessions: [], refresh: 0, workspace: defaultBoardWorkspace() },
+  spaces: { sessions: [], scope: "" },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
   dialogs: {},
   toast: "",
 }; }
 export const [view, setView] = createStore<UIState>(initialView());
+export function notice(id: string, message = "") {
+  setView("notices", id, message);
+}
 const closeHandlers = new Map<string, () => void>();
 export function onDialogClose(id: string, handler: () => void) {
   closeHandlers.set(id, handler);
@@ -197,22 +190,10 @@ export function onDialogClose(id: string, handler: () => void) {
     setView("dialogs", produce(dialogs => { delete dialogs[id]; }));
   };
 }
-export function setRunningMarkStyle(style: RunningMarkStyle) {
-  setView("runningMarkStyle", style);
-  writeRunningMarkStyle(style);
-}
-
-export function setHideToolCalls(hidden: boolean) {
-  setView("hideToolCalls", hidden);
-  writeHideToolCalls(hidden);
-}
-
 export function resetView() {
   setView(reconcile({
     ...initialView(),
     theme: view.theme,
-    runningMarkStyle: view.runningMarkStyle,
-    hideToolCalls: view.hideToolCalls,
     compact: view.compact,
   }));
 }

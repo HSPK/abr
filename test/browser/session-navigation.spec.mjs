@@ -17,6 +17,25 @@ async function login(page) {
 const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`);
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("inventory hover adds information only for a clipped name or a more specific path", async ({ page, request }) => {
+  await login(page);
+  const name = card(page, PAYMENTS).locator(".card-title");
+  await name.hover();
+  await expect(name).not.toHaveAttribute("title");
+  const group = page.locator(".project-group").filter({ has: card(page, PAYMENTS) });
+  const path = await group.getAttribute("data-project");
+  const project = group.locator(".project-name");
+  await project.hover();
+  await expect(project).toHaveAttribute("title", path);
+  const longName = "A session name too long for the sidebar";
+  await control(request, "session", { id: PAYMENTS, patch: { title: longName } });
+  await expect(name).toHaveText(longName);
+  await name.hover();
+  await expect(name).toHaveAttribute("title", longName);
+  await page.getByRole("button", { name: "New session", exact: true }).hover();
+  await expect(name).not.toHaveAttribute("title");
+});
+
 for (const width of [1440, 390]) test(`isolated offline missing-directory sessions leave the list without retargeting at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
@@ -99,7 +118,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await expect(page.locator("#session-panel")).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   expect(await page.evaluate(() => window.__sidebarOpacity.some(value => value > 0 && value < 1))).toBe(true);
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Sessions");
+  await expect(page.locator("#sessions-tab")).not.toHaveAttribute("title");
   await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Pin sessions");
   const after = await page.locator(".history-panel").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
@@ -127,7 +146,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await page.locator("#sessions-tab").hover();
   await page.locator("#session-pin").click();
   await expect(page.locator("#app")).not.toHaveClass(/sidebar-collapsed/);
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("title", "Sessions");
+  await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Sessions");
   await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Unpin sessions");
   await expect(page.locator("#session-add .icon-plus")).toBeVisible();
 });
@@ -160,7 +179,6 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
     const project = group.locator(".project-toggle");
     const folderOpen = project.locator(".icon-folder-open"), folderClosed = project.locator(".icon-folder"), chevron = project.locator(".icon-chevron");
-    const machine = project.locator(".project-machine");
     const star = row.locator(".favorite-toggle");
     await expect(session).toHaveClass(/inventory-row/);
     await expect(project).toHaveClass(/inventory-row/);
@@ -169,8 +187,12 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await expect(folderOpen).toHaveCSS("opacity", "1");
     await expect(folderClosed).toHaveCount(0);
     await expect(chevron).toHaveCSS("opacity", "0");
-    await expect(machine).toHaveCSS("opacity", width > 820 ? "0" : "1");
+    await expect(project.locator(".project-machine")).toHaveCount(0);
     if (width > 820) await row.hover();
+    await expect(star).toBeHidden();
+    await session.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Star", exact: true }).click();
+    await expect(star).toBeVisible();
     await expect(star).toHaveCSS("opacity", "1");
     const geometry = await group.evaluate(element => {
       const rect = selector => element.querySelector(selector).getBoundingClientRect();
@@ -180,8 +202,6 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       const title = titleEl.getBoundingClientRect(), project = projectEl.getBoundingClientRect();
       const titleStyle = getComputedStyle(titleEl), projectStyle = getComputedStyle(projectEl);
       const star = rect(".project-sessions .inventory-row-shell > .favorite-toggle");
-      const starIcon = rect(".project-sessions .inventory-row-shell > .favorite-toggle .ui-icon");
-      const machine = rect(".project-machine");
       const projectStarCount = element.querySelectorAll(".project-heading > .favorite-toggle").length;
       const railIcon = document.querySelector(".navigation-rail .workspace-tab[aria-selected='false'] svg");
       return { height: session.height, projectHeight: projectRow.height, folderFill: getComputedStyle(folderEl).fill,
@@ -191,7 +211,6 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         titleFont: [titleStyle.fontFamily, titleStyle.fontSize, titleStyle.fontWeight, titleStyle.lineHeight, titleStyle.color],
         projectFont: [projectStyle.fontFamily, projectStyle.fontSize, projectStyle.fontWeight, projectStyle.lineHeight, projectStyle.color],
         railDifference: folder.x + folder.width / 2 - dot.x - dot.width / 2, titleDifference: title.x - project.x,
-        machineStarDifference: machine.right - starIcon.right,
         dotBeforeTitle: dot.right <= title.left, starAfterTitle: star.left >= title.right,
         rightInset: session.right - star.right,
         starCenter: star.y + star.height / 2 - session.y - session.height / 2 };
@@ -209,7 +228,6 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     expect(geometry.dot[1]).toBeCloseTo(7, 1);
     expect(Math.abs(geometry.railDifference)).toBeLessThanOrEqual(1);
     expect(Math.abs(geometry.titleDifference)).toBeLessThanOrEqual(1);
-    expect(Math.abs(geometry.machineStarDifference)).toBeLessThanOrEqual(1);
     expect(geometry.dotBeforeTitle && geometry.starAfterTitle).toBe(true);
     expect(geometry.rightInset).toBeCloseTo(6, 1);
     expect(Math.abs(geometry.starCenter)).toBeLessThanOrEqual(1);
@@ -223,17 +241,14 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       await project.hover();
       await expect(folderOpen).toHaveCSS("opacity", "0");
       await expect(chevron).toHaveCSS("opacity", "1");
-      await expect(machine).toHaveCSS("opacity", "1");
       await expect(project).toHaveCSS("background-color", hoverBg);
       await page.screenshot({ path: info.outputPath("project-chevron-hover.png"), animations: "disabled" });
       await page.locator("#session-search").hover();
       await expect(folderOpen).toHaveCSS("opacity", "1");
-      await expect(machine).toHaveCSS("opacity", "0");
       await page.keyboard.press("Tab");
       await project.focus();
       await expect(folderOpen).toHaveCSS("opacity", "0");
       await expect(chevron).toHaveCSS("opacity", "1");
-      await expect(machine).toHaveCSS("opacity", "1");
       await session.focus();
       await expect(star).toHaveCSS("opacity", "1");
       await page.setViewportSize({ width: 900, height: 900 });

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, expandBoardProjects, expandSessionProjects } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
+import { control, login, openSessionSpace, pin } from "./spaces.mjs";
 
 async function start(page, request, extra = {}) {
   await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { speakerLayout: true, ...extra } });
@@ -8,7 +9,7 @@ async function start(page, request, extra = {}) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  await expect(page.locator(".speaker-row")).toHaveCount(1);
+  await expect(page.locator("#events .event.user").first()).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
 }
 async function avatarAvailable(page, source) {
@@ -20,10 +21,20 @@ async function avatarAvailable(page, source) {
   }, source);
 }
 
-for (const width of [1440, 390]) for (const style of ["dots", "beacon", "arc", "shimmer"]) {
-  test(`the ${style} running indicator has optical inset in main and board timelines at ${width}px`, async ({ page, request }) => {
+async function expectAvatarCentersAligned(timeline) {
+  const offsets = await timeline.evaluate(root => {
+    const center = element => { const { left, width } = element.getBoundingClientRect(); return left + width / 2; };
+    const user = root.querySelector(".user-avatar img") ?? root.querySelector(".user-avatar .avatar-initial");
+    return [...root.querySelectorAll(".copilot-avatar-icon")].map(icon => center(icon) - center(user));
+  });
+  expect(offsets.length).toBeGreaterThan(0);
+  for (const offset of offsets) expect(Math.abs(offset)).toBeLessThan(0.1);
+}
+
+for (const width of [1440, 390]) {
+  test(`the running indicator uses the activity inset in main and embedded space timelines at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 1000 });
-    await page.addInitScript(style => localStorage.setItem("abr.running-mark-style.v1", style), style);
+    await page.addInitScript(() => localStorage.setItem("abr.running-mark-style.v1", "arc"));
     await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
     await page.goto("/");
     await page.locator("#token").fill(TEST_TOKEN);
@@ -32,23 +43,79 @@ for (const width of [1440, 390]) for (const style of ["dots", "beacon", "arc", "
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     async function checkInset(root, expectedBase) {
       const row = root.locator(".running-row");
-      await expect(row).toHaveAttribute("data-running-style", style);
+      await expect(row).toHaveAttribute("data-running-style", "shimmer");
       await expect(row).toBeVisible();
       const inset = await row.evaluate(element => {
         const events = element.closest(".events");
-        const mark = element.querySelector(".running-mark");
-        return { base: Number.parseFloat(getComputedStyle(events).getPropertyValue("--message-inset-start")),
-          offset: mark.getBoundingClientRect().left - events.getBoundingClientRect().left };
+        const marker = element.querySelector(".activity-marker").getBoundingClientRect();
+        const bounds = events.getBoundingClientRect(), scale = bounds.width / events.offsetWidth;
+        return { base: Math.round((events.querySelector(".event-content, .markdown").getBoundingClientRect().left - bounds.left) / scale),
+          markerStart: Math.round((marker.left - bounds.left) / scale),
+          labelGap: Math.round((element.querySelector(".running-elapsed").getBoundingClientRect().left - marker.right) / scale) };
       });
       expect(inset.base).toBe(expectedBase);
-      expect(inset.offset).toBe(expectedBase + 4);
+      expect(inset.markerStart - inset.base).toBe(3);
+      expect(inset.labelGap).toBe(6);
     }
     await checkInset(page.locator("#events"), width === 390 ? 16 : 24);
-    await page.locator("#boards-tab").click();
-    await expandBoardProjects(page);
-    await checkInset(page.locator(`.board-panel[data-session-id="${PAYMENTS}"]`), 12);
+    await openSessionSpace(page, [PAYMENTS]);
+    await checkInset(pin(page), 12);
   });
 }
+
+test("main and Space tool rows hover without a fill and scale their text to the timeline", async ({ page, request }) => {
+  await start(page, request, { denseTools: 2, toolTail: true });
+  async function checkRows(log, labelSize, progressSize) {
+    const group = log.locator(".tool-toggle");
+    async function checkRow(row) {
+      await row.hover();
+      await expect(row.locator(".tool-name")).toHaveCSS("text-decoration-line", "underline");
+      await expect(row.locator(".tool-name")).toHaveCSS("font-size", labelSize);
+      await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    }
+    await expect(log.locator(".running-elapsed")).toHaveCSS("font-size", progressSize);
+    await checkRow(group);
+    await group.click();
+    await checkRow(log.locator(".tool-badge").first());
+  }
+  await checkRows(page.locator("#events"), "13px", "12px");
+  await openSessionSpace(page, [PAYMENTS]);
+  await checkRows(pin(page).getByRole("log"), "11px", "10px");
+});
+
+test("a zoomed Space card keeps activity labels aligned and fits short tool runs without blank scrolling", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await control(request, "reset", { denseTools: 2, toolTail: true });
+  await login(page);
+  await openSessionSpace(page, [PAYMENTS], { collapsed: true });
+  await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await pin(page).getByRole("button", { name: "Expand conversation" }).click();
+  const log = pin(page).getByRole("log");
+  await expect(log.locator(".tool-call-group .running-row")).toBeVisible();
+  const measure = () => log.evaluate(root => {
+    const box = selector => root.querySelector(selector).getBoundingClientRect();
+    const bounds = root.getBoundingClientRect(), scale = bounds.width / root.offsetWidth;
+    const px = distance => Math.round(distance / scale);
+    const toggle = box(".tool-toggle"), runner = box(".running-row");
+    const label = box(".tool-toggle .tool-name").left;
+    const members = [...root.querySelectorAll(".tool-group-member")];
+    return {
+      zoomedOut: scale < 1,
+      overflow: root.scrollHeight - root.clientHeight,
+      headerGap: px(toggle.top - box(".speaker-row").bottom),
+      labelOffsets: [box(".speaker-row .event-label").left, box(".running-elapsed").left].map(x => px(Math.abs(x - label))),
+      heights: [toggle, ...members.map(el => el.getBoundingClientRect())].map(rect => px(rect.height)),
+      memberIndents: members.map(el => px(el.querySelector(".tool-name").getBoundingClientRect().left - label)),
+      footerGap: px(runner.top - (members.at(-1)?.getBoundingClientRect() ?? toggle).bottom),
+      endPadding: px(bounds.bottom - runner.bottom),
+    };
+  });
+  await expect.poll(measure).toMatchObject({
+    zoomedOut: true, overflow: 0, headerGap: 4, labelOffsets: [0, 0], heights: [28], footerGap: 4, endPadding: 8,
+  });
+  await log.locator(".tool-toggle").click();
+  await expect.poll(measure).toMatchObject({ labelOffsets: [0, 0], heights: [28, 28, 28], memberIndents: [12, 12], footerGap: 4 });
+});
 
 for (const width of [1440, 390]) {
   test(`sender avatars, adjacent timestamps and tool boundaries are aligned at ${width}px`, async ({ page, request }, info) => {
@@ -61,10 +128,11 @@ for (const width of [1440, 390]) {
     await expect(page.locator("#composer-model")).toHaveText("Fixture model");
     await expect(page.locator('.copilot-avatar-icon[data-model-provider="openai"]')).toHaveCount(2);
     await expect(page.locator(".message-avatar img")).toHaveCount(0);
+    await expectAvatarCentersAligned(page.locator("#events"));
     const geometry = await page.locator("#events").evaluate((viewport) => {
       const user = viewport.querySelector(".event.user"), header = viewport.querySelector(".speaker-row");
       const avatar = user.querySelector(".message-avatar"), userCircle = user.querySelector(".user-avatar .avatar-initial"), name = user.querySelector(".event-label"), time = user.querySelector("time"), content = user.querySelector(".event-content");
-      const tools = [...viewport.querySelectorAll(".tool-badge")];
+      const tools = [...viewport.querySelectorAll(".tool-call-group button")];
       const reply = [...viewport.querySelectorAll(".event.assistant")][0];
       const rect = (element) => element.getBoundingClientRect();
       return {
@@ -95,8 +163,8 @@ for (const width of [1440, 390]) {
     expect(geometry.nameSize).toBeGreaterThanOrEqual(15);
     expect(geometry.avatars.every(([width, height]) => width === 24 && height === 24)).toBe(true);
     expect(geometry.senderCenters.flat().every((difference) => Math.abs(difference) < .5)).toBe(true);
-    expect(geometry.upperGap).toBeGreaterThanOrEqual(6);
-    expect(geometry.lowerGap).toBeGreaterThanOrEqual(8);
+    expect(geometry.upperGap).toBeCloseTo(8, 0);
+    expect(geometry.lowerGap).toBeCloseTo(4, 0);
     expect(geometry.fullBackground).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.mouse.move(0, 0);
@@ -105,9 +173,8 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const hideTools of [false, true]) test(`live turn shows its speaker before text with hide tools ${hideTools}`, async ({ page, request }) => {
-  await page.setViewportSize({ width: hideTools ? 390 : 1440, height: 900 });
-  if (hideTools) await page.addInitScript(() => localStorage.setItem("abr.hide-tool-calls.v1", "true"));
+for (const width of [1440, 390]) test(`live turn shows its speaker before text at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
   await start(page, request);
   const control = async (action, data) => {
     const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -119,13 +186,101 @@ for (const hideTools of [false, true]) test(`live turn shows its speaker before 
   const speaker = page.locator("#events .speaker-row").filter({ has: page.getByRole("heading", { name: "Live assistant", exact: true }) });
   await expect(speaker.locator('.copilot-avatar-icon[data-model-provider="claude"]')).toBeVisible();
   await expect(speaker).not.toContainText("Agent input");
+  await expect(speaker.locator(".reply-waiting")).toBeVisible();
   await control("session", { id: PAYMENTS, patch: { activity: "running" } });
-  await control("events", { type: "tool.execution_start", data: { toolCallId: "early-bash", toolName: "bash" } });
-  await expect(hideTools ? page.locator("#events .running-row .running-tool") : page.locator('[data-tool-call-id="early-bash"]')).toContainText("bash");
+  await expect(speaker.locator(".running-row")).toBeVisible();
+  await control("events", { type: "tool.execution_start", data: { toolCallId: "early-bash", toolName: "bash", toolDescription: "Inspect this new turn" } });
+  await expect(page.locator("#events .running-row")).not.toContainText("Inspect this new turn");
+  await expect(page.locator('#events [data-tool-call-id="early-bash"] .tool-name')).toHaveText("Inspect this new turn");
   await expect(speaker).toBeVisible();
   await control("events", { type: "assistant.message", data: { content: "Inspection complete." } });
   await expect(page.locator("#events .event.assistant").last()).toContainText("Inspection complete.");
   await expect(page.locator("#events").getByRole("heading", { name: "Live assistant", exact: true })).toHaveCount(1);
+  await expect(page.locator("#events .event.assistant").last().locator(".running-row")).toBeVisible();
+  await control("session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await expect(page.locator("#events .running-row, #events .tool-group-row")).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) test(`tool activity at ${width}px uses all available width for the latest call and folds to a summary`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 1100 });
+  const reads = [];
+  page.on("request", r => { if (r.url().includes("/tool-calls/")) reads.push(r.url()); });
+  await start(page, request);
+  const append = async (type, data) => {
+    const res = await request.post(`${CONTROL_URL}/events`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { type, data } });
+    expect(res.ok()).toBe(true);
+  };
+  await append("user.message", { content: "Check source and tests" });
+  await append("tool.execution_start", { toolName: "view", toolCallId: "source", toolDescription: "view the file at /private/project/source.ts." });
+  const label = "Run unit tests for history restoration across mobile viewports";
+  await append("tool.execution_start", { toolName: "bash", toolCallId: "checks", toolDescription: `${label} and verify the rendering of long mobile tool descriptions` });
+  const timeline = page.locator("#events");
+  const rows = timeline.locator('[data-tool-call-id="source"], [data-tool-call-id="checks"]');
+  const live = timeline.locator('.tool-call-group[data-phase="running"] button');
+  await expect(live).toHaveText(label);
+  await expect(rows).toHaveCount(0);
+  const runner = timeline.locator(".running-row");
+  const below = async button => {
+    await expect(runner).toHaveCount(1);
+    await expect.poll(async () => (await runner.boundingBox()).y - await button.evaluate(el => el.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+  };
+  await below(live);
+  const labelLayout = await live.evaluate(button => {
+    const label = button.querySelector(".tool-name");
+    const parent = button.parentElement, style = getComputedStyle(parent);
+    return { width: button.offsetWidth, available: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      height: button.offsetHeight, clipped: label.scrollWidth > label.clientWidth + 1, overflow: getComputedStyle(label).textOverflow };
+  });
+  expect(labelLayout.width).toBeCloseTo(labelLayout.available, 0);
+  expect(labelLayout.height).toBe(28);
+  expect(labelLayout.overflow).toBe("ellipsis");
+  if (width === 390) expect(labelLayout.clipped).toBe(true);
+  await live.click();
+  await expect(rows.locator(".tool-name")).toHaveText(["View source.ts", label]);
+  await expect(runner).toBeVisible();
+  await expect(runner).not.toContainText(/View source|Run unit/);
+  const metrics = await timeline.evaluate(root => {
+    const markerCenter = row => { const r = row.querySelector(".activity-marker").getBoundingClientRect(); return r.left + r.width / 2; };
+    const toggle = root.querySelector('.tool-call-group[data-phase="running"] button');
+    const children = [...root.querySelectorAll('[data-tool-call-id="source"] button, [data-tool-call-id="checks"] button')];
+    return { arrow: markerCenter(toggle), runner: markerCenter(root.querySelector(".running-row")),
+      segments: [toggle, ...children].map(row => {
+        const rect = row.getBoundingClientRect(), guide = getComputedStyle(row, "::before");
+        return { center: markerCenter(row), guide: rect.left + parseFloat(guide.left) + parseFloat(guide.width) / 2,
+          top: rect.top + parseFloat(guide.top), bottom: rect.bottom - parseFloat(guide.bottom) };
+      }) };
+  });
+  expect(metrics.runner).toBe(metrics.arrow);
+  expect(metrics.segments).toHaveLength(3);
+  for (const [i, segment] of metrics.segments.entries()) {
+    expect(segment.guide).toBeCloseTo(metrics.arrow, 1);
+    if (i) {
+      expect(segment.center - metrics.arrow).toBe(16);
+      expect(segment.top).toBeCloseTo(metrics.segments[i - 1].bottom, 1);
+    }
+  }
+  await below(rows.last().getByRole("button"));
+  await append("tool.execution_complete", { toolCallId: "source", success: true });
+  await expect(rows.first()).toHaveAttribute("data-tool-status", "Completed");
+  await expect(rows).toHaveCount(2);
+  await append("tool.execution_complete", { toolCallId: "checks", success: false });
+  const summary = timeline.getByRole("button", { name: "1 file read · 1 command, 2 tool calls, 1 failed" });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveCount(0);
+  await below(summary);
+  await summary.press("Enter");
+  await expect(rows.locator(".tool-name")).toHaveText(["View source.ts", label]);
+  const failed = rows.last().getByRole("button");
+  const bounds = await failed.boundingBox(), badge = await failed.locator(".tool-failure").boundingBox();
+  expect(bounds.height).toBe(28);
+  expect(badge.x + badge.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+  await rows.last().getByRole("button").click();
+  await expect(page.locator("#tool-dialog")).toHaveAttribute("data-tool-call-id", "checks");
+  await page.keyboard.press("Escape");
+  await expect(rows.last().getByRole("button")).toBeFocused();
+  await summary.click();
+  await expect(rows).toHaveCount(0);
+  expect(reads).toEqual([]);
 });
 
 test("GitHub avatars use the authenticated local route and keep a fixed-size fallback", async ({ page, request }) => {
@@ -169,6 +324,7 @@ test("a delayed GitHub avatar loads without moving the sender, message or timeli
   const image = page.locator(".event.user .message-avatar img").first();
   await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
   await expect(image).toBeVisible();
+  await expectAvatarCentersAligned(page.locator("#events"));
   await expect.poll(geometry).toEqual(before);
   const avatar = await image.boundingBox();
   expect(avatar.width).toBe(20);
@@ -295,7 +451,7 @@ for (const width of [1440, 390]) test(`a submitted message uses its ready avatar
   }
 });
 
-for (const width of [1440, 390]) test(`ready avatars survive board mounting and disposal without another fallback at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390]) test(`ready avatars survive space conversation mounting and disposal without another fallback at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 1000 });
   let requests = 0;
   await page.route("**/api/sessions/**/avatar?**", route => {
@@ -325,12 +481,12 @@ for (const width of [1440, 390]) test(`ready avatars survive board mounting and 
     data: { type: "user.message", data: { content: "A new message reuses the ready avatar." } } });
   expect(updated.ok()).toBe(true);
   await expect(page.locator("#events .event.user .message-avatar img")).toHaveCount(3);
-  await page.locator("#boards-tab").click();
-  await expandBoardProjects(page);
-  const board = page.locator(`.board-panel[data-session-id="${PAYMENTS}"]`);
-  const image = board.locator(".event.user .message-avatar img").first();
-  await expect(board.getByRole("log")).toContainText("Inspect this tool-first turn.");
+  await openSessionSpace(page, [PAYMENTS]);
+  const session = pin(page);
+  const image = session.locator(".event.user .message-avatar img").first();
+  await expect(session.getByRole("log")).toContainText("Inspect this tool-first turn.");
   await expect(image).toBeVisible();
+  await expectAvatarCentersAligned(session.getByRole("log"));
   await expect.poll(() => page.evaluate(() => window.__avatarFrames.length)).toBeGreaterThan(0);
   await info.attach("avatar-reuse-metrics", { contentType: "application/json", body: JSON.stringify({
     width, requests, imageSources: new Set([source, await image.getAttribute("src")]).size,
@@ -340,12 +496,12 @@ for (const width of [1440, 390]) test(`ready avatars survive board mounting and 
   expect(requests).toBe(1);
   expect(await page.evaluate(() => window.__avatarFrames.every(Boolean))).toBe(true);
   await page.evaluate(() => { window.__watchAvatars = false; });
-  await board.getByRole("button", { name: "Collapse card", exact: true }).click();
-  await board.getByRole("button", { name: "Restore card", exact: true }).click();
+  await session.getByRole("button", { name: "Collapse conversation", exact: true }).click();
+  await session.getByRole("button", { name: "Expand conversation", exact: true }).click();
   await expect(image).toHaveAttribute("src", source);
   expect(await avatarAvailable(page, source)).toBe(true);
   expect(requests).toBe(1);
-  await page.screenshot({ path: info.outputPath("shared-avatar-board.png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("shared-avatar-space.png"), animations: "disabled" });
   const logout = await page.request.post("/api/auth/logout", { headers: { origin: new URL(page.url()).origin } });
   expect(logout.ok()).toBe(true);
   await expect(page.locator("#auth-screen")).toBeVisible();
@@ -355,7 +511,7 @@ for (const width of [1440, 390]) test(`ready avatars survive board mounting and 
 for (const width of [1440, 390]) {
   test(`only the composer shows the current model without reflow or stale session labels at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 1000 });
-    await page.route("**/api/sessions", async (route) => {
+    await page.route(url => url.pathname === "/api/sessions", async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       if (Array.isArray(data?.sessions)) {

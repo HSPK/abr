@@ -40,7 +40,7 @@ for (const width of [1440, 390, 320]) {
       if (width < 820) {
         expect(bounds.history.top - bounds.rail.bottom).toBe(gap);
         expect(bounds.history.left).toBe(bounds.rail.left);
-        expect(bounds.rail.height).toBe(44);
+        expect(bounds.rail.height).toBe(52);
       } else {
         expect(bounds.rail.top).toBe(bounds.history.top);
         expect(bounds.rail.bottom).toBe(bounds.composer.bottom);

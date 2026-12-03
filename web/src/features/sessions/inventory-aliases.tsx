@@ -37,7 +37,7 @@ export class InventoryAliases {
     if (!this.context.state.authenticated) return;
     const current = this.items.get(inventoryAliasKey(target));
     this.edit = { target: { ...target }, name: current?.name ?? "", revision: current?.revision ?? 0 };
-    setEditor({ kind: target.kind, original, name: this.edit.name, busy: false, conflict: false, error: "" });
+    setEditor({ kind: target.kind, original, name: this.edit.name || original, busy: false, conflict: false, error: "" });
     openDialog("inventory-alias-dialog");
   }
   reset() {
@@ -50,7 +50,9 @@ export class InventoryAliases {
     event.preventDefault();
     const edit = this.edit, epoch = this.context.state.epoch;
     if (!edit || editor.busy || editor.conflict) return;
-    const parsed = inventoryAliasSchema.safeParse({ ...edit, name: editor.name });
+    const name = editor.name === editor.original ? "" : editor.name.trim();
+    if (name === edit.name) { closeDialog("inventory-alias-dialog"); return; }
+    const parsed = inventoryAliasSchema.safeParse({ ...edit, name });
     if (!parsed.success) { setEditor("error", "Use a single-line alias up to 128 characters."); return; }
     setEditor({ busy: true, error: "" });
     try {
@@ -81,7 +83,7 @@ export class InventoryAliases {
       this.receive(result.aliases);
       const current = this.items.get(inventoryAliasKey(edit.target));
       this.edit = activeEdit = { target: edit.target, name: current?.name ?? "", revision: current?.revision ?? 0 };
-      setEditor({ name: this.edit.name, conflict: false });
+      setEditor({ name: this.edit.name || editor.original, conflict: false });
       this.context.refresh();
     } catch (error) {
       if (epoch !== this.context.state.epoch || this.edit !== edit || error instanceof RequestFailure && error.kind === "cancelled") return;
@@ -95,7 +97,7 @@ export function InventoryAliasDialog(props: { controller: InventoryAliases }) {
   return <Modal id="inventory-alias-dialog" class="confirmation-dialog" title={editor.kind === "project" ? "Project alias" : "Machine alias"} initialFocus="inventory-alias-name">
     <form class="annotation-form" onSubmit={event => void props.controller.save(event)}>
       <label for="inventory-alias-name">Alias</label>
-      <input id="inventory-alias-name" value={editor.name} placeholder={editor.original} maxLength={128} autocomplete="off" disabled={editor.busy}
+      <input id="inventory-alias-name" value={editor.name} maxLength={128} autocomplete="off" disabled={editor.busy}
         onInput={event => setEditor("name", event.currentTarget.value)} />
       <Show when={editor.error}><p class="notice danger" role="alert">{editor.error}</p></Show>
       <div class="dialog-actions">

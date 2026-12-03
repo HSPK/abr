@@ -1,6 +1,6 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
-import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.ts";
-import type { RuntimeState, NamedSession, Page, SessionTarget, ComposerCommand } from "./runtime-state.ts";
+import { view, setView } from "./state.ts";
+import type { RuntimeState, Page, ComposerCommand } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
@@ -14,7 +14,6 @@ interface EventContext {
   timeline: TimelineController;
   browserConnection: BrowserConnection;
   mobile: MediaQueryList;
-  safe: (value: unknown) => string;
   notice: (id: string, message?: string) => void;
   controls: () => void;
   renderSessions: () => void;
@@ -27,8 +26,7 @@ interface EventContext {
   setSidebar: (open: boolean) => void;
   showSessions: () => void;
   storeDraft: () => void;
-  sendCommand: (kind: ComposerCommand["kind"], expected?: SessionTarget) => Promise<void>;
-  confirmedTarget: () => NamedSession | null;
+  sendCommand: (kind: ComposerCommand["kind"]) => Promise<void>;
   connection: (message: string) => void;
   onPresence: (visible: boolean) => void;
   restoreSession: () => Promise<void>;
@@ -37,7 +35,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, safe, notice, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, confirmedTarget, connection, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, notice, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
   let wasSuspended = document.visibilityState !== "visible";
@@ -71,6 +69,9 @@ export function bindEvents(context: EventContext) {
   browserConnection.setActive(document.visibilityState === "visible");
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" ? activate() : suspend());
   window.addEventListener("focus", activate);
+  window.addEventListener("hashchange", () => {
+    if (state.authenticated && location.hash.startsWith("#space=")) setPage("spaces", false);
+  });
   function updateFilters() { state.visibleSessions = SESSION_PAGE_SIZE; renderSessions(); }
   ui["auth-form"].addEventListener("submit", (event) => {
     event.preventDefault();
@@ -84,10 +85,7 @@ export function bindEvents(context: EventContext) {
     else browserConnection.recoverFromNetworkChange();
     requestSync({ sessions: true, events: true, commands: true }, 0);
   }
-  for (const id of ["connection-status", "network-reconnect"]) ui[id].addEventListener("click", reconnectNow);
-  ui["connection-status"].addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); reconnectNow(); }
-  });
+  ui["connection-status"].addEventListener("click", reconnectNow);
   for (const id of ["history-source-retry", "history-status-retry"]) ui[id].addEventListener("click", () => {
     timeline.retrySource();
     requestSync({ events: true }, 0);
@@ -141,21 +139,26 @@ export function bindEvents(context: EventContext) {
     ui["machine-search"].focus({ preventScroll: true });
   });
   const pageTabs = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>("[data-page]")];
-  function navigate(page: Page, focus = false) {
+  const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
+  let lastPointerType = "";
+  function navigate(page: Page, focus = false, togglePreview = false) {
     if (page === "sessions" && mobile.matches) showSessions();
     else {
       setPage(page, focus);
-      if (page === "machines") setView("machinePreview", false);
-      if (page === "sessions") { setView("sidebarPreview", false); setSidebar(false); }
+      if (page === "machines") setView("machinePreview", !mobile.matches && togglePreview && !view.machinePinned && !view.machinePreview);
+      if (page === "sessions") {
+        setView("sidebarPreview", togglePreview && state.sidebarCollapsed && !view.sidebarPreview);
+        setSidebar(false);
+      }
     }
     if (focus) {
       ui[`${page}-tab`].focus({ preventScroll: true });
       if (mobile.matches) ui[`${page}-tab`].scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
-  for (const tab of pageTabs) tab.addEventListener("click", () => {
+  for (const tab of pageTabs) tab.addEventListener("click", (event) => {
     if (tab.dataset.page === "sessions" && mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
-    else navigate(pageFor(tab));
+    else navigate(pageFor(tab), false, event.detail === 0 || lastPointerType === "touch" || lastPointerType === "pen" || !hoverFine.matches);
   });
   ui["workspace-tabs"].addEventListener("keydown", (event) => {
     if (!(event.target instanceof HTMLElement)) return;
@@ -181,21 +184,8 @@ export function bindEvents(context: EventContext) {
     }
   });
   ui.interrupt.addEventListener("click", () => {
-    const session = confirmedTarget();
-    if (!session || ui.interrupt.disabled) return;
-    state.confirmation = { id: session.id, generation: session.generation };
-    setView("target", "interruptTarget", safe(`${session.title}\n${session.id}\nGeneration ${session.generation}`));
-    openDialog("interrupt-dialog");
-    controls();
+    if (!ui.interrupt.hidden && !ui.interrupt.disabled) void sendCommand("interrupt");
   });
-  function cancelInterrupt() { closeDialog("interrupt-dialog"); }
-  onDialogClose("interrupt-dialog", () => { state.confirmation = null; });
-  function confirmInterrupt() {
-    if (!view.controls.canInterrupt || !state.confirmation) return;
-    const expected = state.confirmation;
-    closeDialog("interrupt-dialog");
-    void sendCommand("interrupt", expected);
-  }
   ui["workspace-menu-toggle"].addEventListener("click", () => setPage("settings"));
   ui.app.addEventListener("click", (event) => { if (mobile.matches && state.sidebarOpen && event.target instanceof Element && !event.target.closest("#session-panel,#navigation-rail")) setSidebar(false); });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
@@ -253,10 +243,8 @@ export function bindEvents(context: EventContext) {
   window.addEventListener("pagehide", () => { suspend(); context.suspend(); });
   window.addEventListener("pageshow", (event) => { activate(); if (event.persisted) void restoreSession(); });
 
-  const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
   const copyRevealSelector = ".markdown-table, .math-formula.math-display";
   let revealedCopyTarget: HTMLElement | null = null;
-  let lastPointerType = "";
   function clearRevealedCopy(keep: HTMLElement | null = null, blurFocus = false) {
     if (revealedCopyTarget && revealedCopyTarget !== keep) {
       revealedCopyTarget.removeAttribute("data-copy-revealed");
@@ -285,11 +273,11 @@ export function bindEvents(context: EventContext) {
     revealedCopyTarget = target;
   }, true);
 
-  return { clearFilters, setSessionFilter, renderTheme, cancelInterrupt, confirmInterrupt };
+  return { clearFilters, setSessionFilter, renderTheme };
 }
 
   function pageFor(element: HTMLElement): Page {
   const page = element.dataset.page;
-  if (page === "sessions" || page === "boards" || page === "machines" || page === "notifications" || page === "connections") return page;
+  if (page === "sessions" || page === "spaces" || page === "machines" || page === "notifications" || page === "connections") return page;
   throw new Error("Invalid navigation page");
 }

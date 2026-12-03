@@ -4,6 +4,7 @@ import type { SessionAge } from "./session-recency.ts";
 export type { ModelProvider };
 
 export type Session = ProtocolSession & {
+  restarting?: boolean;
   nativeTitle?: string;
   tags?: string[];
   machineName?: string;
@@ -37,7 +38,6 @@ export interface ProjectGroup<T extends ProjectSession> {
   machine: string | undefined;
   machineId: string;
   sessions: T[];
-  fullPath: boolean;
 }
 
 export interface EventData extends Record<string, unknown> {
@@ -49,6 +49,7 @@ export interface EventData extends Record<string, unknown> {
   parentToolCallId?: string;
   toolCallId?: string;
   toolName?: string;
+  toolDescription?: string;
   mcpToolName?: string;
   model?: string;
   modelName?: string;
@@ -144,21 +145,7 @@ export interface ToolView extends EventData {
   detailError?: string;
   detailLoading?: boolean;
 }
-export interface ToolGroupSummary {
-  startedAt: string;
-  endedAt: string;
-  durationMs: number;
-  toolCount: number;
-  completedCount: number;
-  lastToolName?: string;
-  inputTokens?: number;
-  outputTokens?: number;
-}
 export interface TurnProgress {
-  toolCount: number;
-  activeToolCount: number;
-  currentToolIndex?: number;
-  currentToolName?: string;
   inputTokens?: number;
   outputTokens?: number;
 }
@@ -170,7 +157,8 @@ export interface TimelineItem extends TimelineEntry {
   revision: string;
   sequences?: number[];
   tool?: ToolView;
-  toolGroup?: ToolGroupSummary;
+  toolGroup?: { count: number; label: string; expanded: boolean; running: boolean; failed: number };
+  toolGroupMember?: boolean;
   start?: TimelineEntry | null;
   completion?: TimelineEntry | null;
   agentTask?: AgentRecord;
@@ -191,21 +179,21 @@ export interface TimelineItem extends TimelineEntry {
   sourceRevision?: string;
   highlightRevision?: string;
   activeAnchor?: boolean;
-  runningRow?: {
+  waitingForReply?: boolean;
+  runProgress?: {
+    ownerKey: string;
     startedAt: string;
-    forceShow?: boolean;
-    showTurnProgress?: boolean;
-    turnProgress?: TurnProgress | null;
-    fallbackProgress?: TurnProgress;
+    clippedStart?: true;
+    subagent?: boolean;
+    progress?: TurnProgress;
   };
 }
 export interface ConversationItem {
   isUserMessage?: boolean;
   tool?: unknown;
-  toolGroup?: unknown;
   agentTask?: unknown;
-  runningRow?: unknown;
   speakerHeader?: boolean;
+  runProgress?: unknown;
   showAssistantHeader?: boolean;
   event?: { type: string };
 }

@@ -24,6 +24,8 @@ async function menu(page, id = DOCS) {
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
 }
+const restart = page => page.getByRole("menuitem", { name: "Restart session", exact: true });
+const card = (page, id = DOCS) => page.locator(`.session-card[data-session-id="${id}"]`);
 for (const width of [1440, 390]) test(`restart targets the menu session, keeps drafts and prevents duplicate requests at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
@@ -36,37 +38,30 @@ for (const width of [1440, 390]) test(`restart targets the menu session, keeps d
   }))).toBe(true);
   await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeInViewport();
   await page.screenshot({ path: info.outputPath("session-menu.png"), animations: "disabled" });
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  const dialog = page.locator("#restart-dialog");
-  await expect(dialog).toContainText("Documentation build");
-  await expect(dialog.locator("p")).toHaveText(["Documentation build"]);
-  await page.screenshot({ path: info.outputPath("restart-dialog.png"), animations: "disabled" });
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  expect((await control(request, "commands")).commands).toHaveLength(0);
-  await menu(page);
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  await dialog.getByRole("button", { name: "Restart", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await restart(page).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(card(page).locator(".session-indicator")).toHaveAccessibleName("Restarting");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   expect((await control(request, "commands")).commands[0]).toMatchObject({
     sessionId: DOCS, generation: "generation-1", kind: "slash", text: "/restart",
   });
   await expect(page.locator("#message")).toHaveValue("Keep my active draft");
+  await expect(page.locator("#message")).toBeEditable();
+  await expect(page.locator("#toast")).toBeHidden();
   await menu(page);
-  await expect(page.getByRole("menuitem", { name: "Restart session", exact: true })).toBeDisabled();
+  await expect(restart(page)).toBeDisabled();
   await page.keyboard.press("Escape");
   await menu(page, PAYMENTS);
-  await expect(page.getByRole("menuitem", { name: "Restart session", exact: true })).toBeDisabled();
+  await expect(restart(page)).toBeDisabled();
 });
 
-test("restart rejects a generation changed while confirmation was open", async ({ page, request }) => {
+test("restart rejects a generation changed while the menu was open", async ({ page, request }) => {
   await login(page, request);
   await menu(page);
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  await expect(page.locator("#restart-dialog")).toBeVisible();
   await control(request, "session", { id: DOCS, patch: { generation: "replacement", title: "Replaced session" } });
   await expect(page.locator(`.session-card[data-session-id="${DOCS}"] .card-title`)).toHaveText("Replaced session");
-  await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
+  await restart(page).click();
   await expect(page.locator("#toast")).toContainText("changed");
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
@@ -79,39 +74,88 @@ test("an unconfirmed restart is not resubmitted and does not create a feedback p
     return route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' });
   });
   await menu(page);
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
-  await expect(page.locator("#toast")).toContainText("Restart unconfirmed; check the session status. Nothing was resent.");
+  const receipt = page.waitForResponse(r => r.url().includes("/api/commands/") && r.request().method() === "GET");
+  await restart(page).click();
+  await receipt;
+  await expect(card(page).locator(".session-indicator")).toHaveAccessibleName("Restarting");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#command-feedback")).toBeHidden();
   await menu(page);
-  await expect(page.getByRole("menuitem", { name: "Restart session", exact: true })).toBeDisabled();
+  await expect(restart(page)).toBeDisabled();
   expect(submissions).toBe(1);
 });
 
-test("a late restart receipt cannot close a newer confirmation", async ({ page, request }) => {
+for (const admitted of [true, false]) test(`a slow restart releases the old session after rechecking inventory, admitted=${admitted}`, async ({ page, request }) => {
   await login(page, request);
-  const { sessions } = await control(request, "commands");
-  await control(request, "session", { id: PAYMENTS, patch: { capabilities: sessions.find(session => session.id === DOCS).capabilities } });
-  let release, blocked = false;
+  await card(page).click();
+  const message = page.locator("#message");
+  await message.fill("Keep editing this draft");
+  let submissions = 0;
   await page.route("**/api/commands", async route => {
-    const response = await route.fetch();
-    blocked = true;
-    await new Promise(resolve => { release = resolve; });
-    await route.fulfill({ response });
+    submissions++;
+    if (admitted) await route.continue();
+    else await route.fulfill({ status: 503, json: { error: "unavailable" } });
   });
+  await page.locator("#session-actions-toggle").click();
+  await restart(page).click();
+  await expect(message).not.toBeEditable();
+  await expect(page.locator("#toast")).toContainText(admitted ? "queued the restart" : "Restart is not confirmed", { timeout: 12000 });
+  await expect(message).toBeEditable();
+  await expect(message).toHaveValue("Keep editing this draft");
+  await expect(card(page).locator(".session-indicator")).not.toHaveAccessibleName("Restarting");
   await menu(page);
-  await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
-  await page.locator("#restart-dialog").getByRole("button", { name: "Restart", exact: true }).click();
-  await expect.poll(() => blocked).toBe(true);
+  await expect(restart(page)).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await control(request, "session", { id: DOCS, patch: { generation: "restarted-later", connected: true, title: "Reconnected docs" } });
+  await expect(card(page).locator(".card-title")).toHaveText("Reconnected docs");
+  await menu(page);
+  await expect(restart(page)).toBeEnabled();
+  expect(submissions).toBe(1);
+});
+
+for (const status of ["accepted", "rejected"]) test(`active restart locks immediately and reconciles a later ${status} receipt`, async ({ page, request }) => {
+  await login(page, request);
+  await card(page).click();
+  const message = page.locator("#message"), dot = page.locator(".conversation-status .session-indicator");
+  await message.fill("Keep docs draft");
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...data, result: { ...data.result, status: "queued" } } });
+  });
+  await page.route("**/api/commands/*", async route => {
+    const data = await (await route.fetch()).json();
+    await held;
+    await route.fulfill({ json: { ...data, result: { ...data.result, status, ...(status === "rejected" && { error: "CLI refused restart" }) } } });
+  });
   try {
-    await expect(page.locator("#restart-dialog")).toBeHidden();
-    await menu(page, PAYMENTS);
-    await page.getByRole("menuitem", { name: "Restart session", exact: true }).click();
+    await page.locator("#session-actions-toggle").click();
+    await restart(page).click();
+    await expect(page.getByRole("status", { name: "Session status" })).toHaveText("Restarting");
+    await expect(dot).toHaveCSS("animation-name", "session-restarting");
+    await expect(dot).toHaveCSS("background-color", "rgb(102, 102, 102)");
+    await expect(message).not.toBeEditable();
+    await message.press("Enter");
+    await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+    await expect(page.locator("#toast")).toBeHidden();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(dot).toHaveCSS("animation-name", "none");
+    const receipt = page.waitForResponse(r => r.url().includes("/api/commands/") && r.request().method() === "GET");
     release();
-    await expect(page.locator("#toast")).toContainText("Restart command handled");
-    await expect(page.locator("#restart-dialog")).toBeVisible();
-    await expect(page.locator("#restart-dialog")).toContainText("Payments API");
+    await receipt;
+    if (status === "accepted") {
+      await control(request, "session", { id: DOCS, patch: { connected: false, processState: "missing", title: "Reconnecting docs" } });
+      await expect(card(page).locator(".card-title")).toHaveText("Reconnecting docs");
+      await expect(card(page).locator(".session-indicator")).toHaveAccessibleName("Restarting");
+      await expect(message).not.toBeEditable();
+      await control(request, "session", { id: DOCS, patch: { connected: true, processState: "present", generation: "restarted" } });
+      await expect(page.locator("#toast")).toBeHidden();
+    } else await expect(page.locator("#toast")).toContainText("Documentation build: Restart rejected: CLI refused restart");
+    await expect(message).toBeEditable();
+    await expect(message).toHaveValue("Keep docs draft");
+    await expect(card(page).locator(".session-indicator")).not.toHaveAccessibleName("Restarting");
     expect((await control(request, "commands")).commands).toHaveLength(1);
   } finally { release(); }
 });

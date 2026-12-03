@@ -20,11 +20,10 @@ export function createFavorites(context: {
       if (target.kind === "session") sessions.add(target.sessionId);
     }
   }
-  async function toggle(target: FavoriteTarget) {
-    if (target.kind !== "session") return;
+  async function setStarred(target: FavoriteTarget, starred: boolean) {
+    if (target.kind !== "session" || sessions.has(target.sessionId) === starred) return;
     const { state } = context, epoch = state.epoch, key = favoriteKey(target);
     if (!state.authenticated || busy.has(key)) return;
-    const starred = !sessions.has(target.sessionId);
     busy.add(key); setView("favoriteBusy", [...busy]);
     try {
       const result = await context.request("/api/favorites", { method: "PUT", body: { target, starred } });
@@ -40,7 +39,9 @@ export function createFavorites(context: {
     }
   }
   return {
-    receive, toggle, isStarred: (id: string) => sessions.has(id),
+    receive, setStarred, toggle: async (target: FavoriteTarget) => {
+      if (target.kind === "session") await setStarred(target, !sessions.has(target.sessionId));
+    }, isStarred: (id: string) => sessions.has(id),
     sort<T extends Session>(items: T[]) {
       return [...items].sort((a, b) => Number(sessions.has(b.id)) - Number(sessions.has(a.id)));
     },

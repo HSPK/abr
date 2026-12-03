@@ -20,19 +20,19 @@ async function harness(page) {
     const list = new VirtualList({
       viewport, render: (item, existing) => render.event(item, existing), estimate: () => 34,
       dispose: render.disposeEvent,
-      inlineWidth: (item, element, open) => !open && !element?.open ? render.toolWidth(item.tool.toolName) : null,
+      inlineWidth: (item, element, open) => item.tool && !open && !element?.open ? 80 : null,
       maximum: 400, cacheLimit: 64, overscan: 1,
     });
     window.flowFixture = { list, items, render };
     list.setItems(items, { follow: false });
     await document.fonts.ready;
-    render.clearToolMeasurements();
     list.refreshLayout();
   });
 }
 
 test("task dialog survives source capsule eviction without changing timeline geometry", async ({ page }) => {
   await harness(page);
+  await page.evaluate(() => { window.flowFixture.list.cacheLimit = 12; });
   const tool = page.locator('.tool-call[data-tool-call-id="call-0"]');
   const height = await page.locator("#flow-viewport").evaluate((element) => element.scrollHeight);
   await tool.locator(".tool-badge").click();
@@ -112,7 +112,7 @@ test("fractional viewport widths keep physical tool rows aligned with their pack
   await harness(page);
   const geometry = await page.evaluate(() => {
     const { list, items, render } = window.flowFixture;
-    const start = 46, end = 46, width = render.toolWidth("view");
+    const start = 46, end = 46, width = list.inlineWidth(items[0]);
     list.inlineInsets = () => ({ start, end });
     list.viewport.style.padding = "0";
     list.viewport.style.width = `${start + end + width * 10 + 6 * 9 - .25}px`;
@@ -141,7 +141,7 @@ test("subpixel resizing repacks capsules even when rounded clientWidth does not 
     const { list, items, render } = window.flowFixture;
     list.inlineInsets = () => ({ start: 46, end: 46 });
     list.viewport.style.padding = "0";
-    list.viewport.style.width = `${92 + render.toolWidth("view") * 10 + 6 * 9 + .25}px`;
+    list.viewport.style.width = `${92 + list.inlineWidth(items[0]) * 10 + 6 * 9 + .25}px`;
     list.setItems(items.slice(0, 40));
     return { client: list.viewport.clientWidth, available: list.availableWidth };
   });
@@ -208,6 +208,7 @@ test("prepending row gaps preserves the content anchor rather than its former sp
   await harness(page);
   await page.evaluate(() => {
     const { list, items } = window.flowFixture;
+    list.inlineWidth = undefined;
     list.rowGap = (_item, previous) => previous ? 6 : 0;
     list.estimate = () => 28;
     list.rows.classList.add("virtual-spaced");
@@ -238,7 +239,7 @@ for (const kind of ["tools", "messages"]) {
       const present = (start) => presentTimeline(projectTimeline(entries.slice(start)));
       list.canAnchor = (item) => !item.speakerHeader;
       list.anchorElement = render.anchorElement;
-      list.inlineWidth = (item) => item.tool ? render.toolWidth(item.tool.toolName) : null;
+      list.inlineWidth = undefined;
       list.estimate = (item) => item.speakerHeader ? 32 : item.tool ? 28 : 90;
       list.rowGap = conversationGap;
       list.rowAfter = conversationAfter;

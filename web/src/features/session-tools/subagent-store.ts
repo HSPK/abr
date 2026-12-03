@@ -3,10 +3,9 @@ import type { TimelineAgentsSnapshot, TimelineItem } from "../../domain/types.ts
 
 export interface SubagentConversationHost {
   openTool(item: TimelineItem): void;
-  renderEvent(item: TimelineItem, existing?: HTMLElement | null): HTMLElement;
+  renderEvent(item: TimelineItem, existing?: HTMLElement | null, toggleGroup?: (key: string) => void): HTMLElement;
   disposeEvent(element: HTMLElement | null): void;
   setEventActive(element: HTMLElement | null, active: boolean): void;
-  toolWidth(name: string): number;
   anchorElement(item: TimelineItem, element: HTMLElement | null): HTMLElement | null | undefined;
   decorate(item: TimelineItem): TimelineItem;
   onMount?(item: TimelineItem): void;

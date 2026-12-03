@@ -73,16 +73,20 @@ test("only a confirmed live prompt opens an assistant header, without inventing 
   t.render.isRunning = () => true;
   add("prompt", "native");
   t.paint(true);
-  assert.deepEqual(t.list.items.map(item => item.key), ["outgoing:prompt"]);
+  assert.deepEqual(t.list.items.map(item => item.key), ["outgoing:prompt", "speaker:outgoing:prompt"]);
+  assert.equal(t.list.items[1].waitingForReply, true);
+  assert.equal(t.list.items[1].runProgress, undefined, "delivery alone is not activity");
   const prompt = native(11, "native", "prompt");
   prompt.event.timestamp = new Date().toISOString();
+  prompt.event.generation = "native:epoch";
   t.window.merge([prompt]);
   t.paint(true);
-  const [user, header, progress] = t.list.items;
+  const [user, header] = t.list.items;
   assert.equal(t.list.replacements.get("outgoing:prompt"), user);
   assert.equal(header.speaker.name, "Live model");
   assert.equal(header.speaker.provider, "openai");
-  assert.ok(header.speakerHeader && progress.runningRow);
+  assert.equal(t.list.items.length, 2);
+  assert.ok(header.speakerHeader && header.runProgress);
   assert.ok(t.list.items.every(item => item.event.type !== "assistant.message"));
   t.render.isRunning = () => false;
   t.window.merge([{ sequence: 12, event: { ...prompt.event, id: "idle", type: "session.idle", data: {} } }]);
@@ -101,6 +105,55 @@ test("releasing a receipt publication wakes recovery after its native handoff is
   assert.deepEqual(states, []);
   release();
   assert.deepEqual(states, [{ waiting: false, published: 1 }]);
+});
+
+test("a queued receipt keeps progress on the published turn, even when the next native prompt arrives first", () => {
+  const { t, native } = timeline();
+  t.session.connected = true;
+  t.render.isRunning = () => true;
+  const first = native(9, "first", "First");
+  first.event.timestamp = "2026-04-20T10:00:00Z";
+  const reply = { sequence: 10, event: { ...first.event, id: "reply", type: "assistant.message", data: { content: "Working" } } };
+  t.window.merge([first, reply]);
+  t.outbox.add({ id: "next", sessionId: "s", generation: "g", kind: "prompt", mode: "immediate", text: "Next" }, t.session, 10, "epoch");
+  t.outbox.update("next", "queued");
+  const next = native(11, "next-native", "Next");
+  next.event.timestamp = "2026-04-20T10:01:00Z";
+  t.window.merge([next]);
+  t.paint(true);
+  assert.equal(t.list.items.at(-1).localStatus, "Pending");
+  assert.equal(t.list.items.at(-2).runProgress.ownerKey, "event:reply");
+  assert.equal(t.list.items.at(-2).runProgress.startedAt, first.event.timestamp);
+  assert.equal(t.outbox.blocksReply(10, "epoch", t.session), false);
+  t.outbox.update("next", "accepted", { messageId: "next-native" });
+  t.paint(true);
+  assert.equal(t.list.items.at(-1).runProgress.startedAt, next.event.timestamp);
+  assert.equal(t.outbox.entries.size, 0);
+});
+
+test("user-index pagination does not hide current assistant progress; incomplete event pages still do", () => {
+  const { t, native } = timeline();
+  t.session.connected = true;
+  t.render.isRunning = () => true;
+  const prompt = native(11, "native", "Check the changes");
+  prompt.event.timestamp = "2026-04-20T10:00:00Z";
+  prompt.event.generation = "native:epoch";
+  t.window.merge([prompt]);
+  t.live.merge([prompt]);
+  t.moreSync = true;
+  t.moreEvents = false;
+  t.paint(true);
+  assert.ok(t.list.items.find(row => row.speakerHeader)?.runProgress);
+  t.moreEvents = true;
+  t.paint(true);
+  assert.ok(!t.list.items.some(row => row.runProgress));
+  Object.assign(t, { moreEvents: false, mainTail: false, windowReady: true, liveCursor: 20,
+    historyAfter: { newest: 11, cursor: 20 } });
+  t.paint(false);
+  assert.ok(t.list.items.find(row => row.speakerHeader)?.runProgress);
+  t.historyAfter.cursor = 15;
+  t.paint(false);
+  assert.ok(!t.list.items.some(row => row.runProgress));
 });
 
 test("an identity-only native record filtered out of the projection is not a visible handoff", () => {

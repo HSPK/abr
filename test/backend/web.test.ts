@@ -42,7 +42,7 @@ test("bearer tokens are not persisted by JavaScript; authentication uses HttpOnl
   assert.doesNotMatch(html, /name="token"/);
 });
 
-test("console declares keyboard-accessible navigation, safety confirmation and reduced-motion support", () => {
+test("console declares keyboard-accessible navigation and reduced-motion support", () => {
   for (const id of ["token", "message"]) assert.ok(shell.includes(`for="${id}"`));
   assert.match(shell, /InventoryToolbar searchId="session-search" label="Search sessions"/);
   assert.match(read("components/inventory.tsx"), /<label[^>]+for=\{props.searchId\}/);
@@ -52,7 +52,7 @@ test("console declares keyboard-accessible navigation, safety confirmation and r
   assert.doesNotMatch(html, /id="previous-user"|id="next-user"|id="pause-events"|id="crypto-warning"|id="history-window"/);
   assert.match(shell, /id="user-message-rail"/);
   assert.match(shell, /role="log"/);
-  assert.match(shell, /<Modal id="interrupt-dialog"/);
+  assert.match(shell, /id="interrupt"[^>]*aria-label="Interrupt session"/);
   assert.doesNotMatch(components + app + shell, /Sent messages|refreshDeliveryPanel|updateReceipts/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /:focus-visible/);

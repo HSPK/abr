@@ -1,6 +1,6 @@
 .inventory-row-shell { position: relative; min-width: 0; }
 .inventory-action-space { flex: 0 0 24px; }
-.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); opacity: 0; pointer-events: none; }
+.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--star-color); }
 .inventory-row-shell > .favorite-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
 .session-card .inventory-action-space { flex-basis: 28px; }
 .favorite-toggle .ui-icon { width: 15px; height: 15px; }
@@ -8,12 +8,10 @@
 .favorite-toggle:focus-visible { color: var(--text); background: var(--surface); }
 @media (hover: hover) and (pointer: fine) { .favorite-toggle:hover { color: var(--text); background: var(--surface); } }
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
-.favorite-toggle[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 .starred-scope .icon-star { fill: currentColor; }
-.inventory-row-shell:hover > .favorite-toggle, .inventory-row-shell:focus-within > .favorite-toggle { opacity: 1; pointer-events: auto; }
 .favorite-toggle:disabled { cursor: progress; }
 @media (hover: none), (pointer: coarse) {
-  .favorite-toggle { opacity: 1; pointer-events: auto; width: 36px; height: 36px; min-height: 36px; flex-basis: 36px; }
+  .favorite-toggle { width: 36px; height: 36px; min-height: 36px; flex-basis: 36px; }
   .inventory-action-space { flex-basis: 32px; }
   .session-card .inventory-action-space { flex-basis: 36px; }
 }

@@ -209,7 +209,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
         <p>Upload the ZIP as a custom app in Teams, then send the bot a message.</p>
       </li>
       <li><div class="teams-step-heading"><h3>Sign in on the server</h3>
-        <Button class="button icon-button" aria-label="Refresh Azure accounts" title="Refresh accounts" disabled={state().accountsLoading} aria-busy={state().accountsLoading}
+        <Button class="button icon-button" aria-label="Refresh Azure accounts" disabled={state().accountsLoading} aria-busy={state().accountsLoading}
           onClick={() => void props.controller.refreshAccounts()}><Icon name="refresh" /></Button>
         </div>
         <p>Use the same work account as Teams. Server requires CorpNet/VPN.</p>
@@ -221,11 +221,11 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
               disabled={!account.id || account.type !== "user" || state().busy || state().accountsLoading}
               onChange={() => { if (account.id) props.controller.selectAccount(account.id); }} />
             <Icon name={account.type === "user" ? "user" : "machines"} />
-            <span class="teams-account-name" title={account.name}>{account.name}</span>
+            <span class="teams-account-name">{account.name}</span>
             <span class="teams-account-type">{account.type === "user" ? "User" : account.type === "service" ? "Service" : "Unknown"}</span>
             <Show when={account.current}><span class="teams-account-current">Current</span></Show>
             <Show when={account.tenant && state().accounts!.accounts.filter(item => item.name.toLowerCase() === account.name.toLowerCase()).length > 1}>
-              <span class="teams-account-tenant" title={account.tenant}>Tenant {account.tenant}</span>
+              <span class="teams-account-tenant">Tenant {account.tenant}</span>
             </Show>
           </label>}</For>
           <Show when={accountNote()}><p class="teams-account-note">{accountNote()}</p></Show>
@@ -235,7 +235,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
       <li><h3>Connect this session</h3></li>
     </ol>
     <div class="dialog-actions">
-      <Button class="button icon-button" aria-label="Reload status" title="Reload status" disabled={state().busy || state().loading} aria-busy={state().loading} onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
+      <Button class="button icon-button" aria-label="Reload status" disabled={state().busy || state().loading} aria-busy={state().loading} onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
       <Button id="teams-close" class="button secondary" onClick={() => closeDialog("teams-dialog")}>Close</Button>
       <Button class="button primary" aria-description={state().title} disabled={disabled()} onClick={() => void props.controller.change(active() ? "disconnect" : "connect")}>
         {state().busy ? "Updating…" : active() ? "Disconnect Teams" : "Connect Teams"}

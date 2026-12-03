@@ -18,10 +18,10 @@ export function createTargetedSubmit(context: {
   function validate(target: SessionTarget, text: string, timeline: TimelineController) {
     const { state } = context;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
-    const active = context.origin === "panel" ? state.page === "boards" : state.page === "sessions" &&
+    const active = context.origin === "panel" ? state.page === "spaces" : state.page === "sessions" &&
       state.selection?.id === target.id && state.selection.generation === target.generation;
     if (!state.authenticated || !state.viewVisible || !active || !state.online || state.socketStatus.state !== "connected" ||
-        state.authBusy || state.sending || !session?.connected || !session.capabilities.prompt || modelChangePending(state, session) ||
+        state.authBusy || state.sending || !session?.connected || session.restarting || !session.capabilities.prompt || modelChangePending(state, session) ||
         !state.inventory.machineById.get(session.machineId)?.connected ||
         timeline.session?.id !== target.id || timeline.session.generation !== target.generation) {
       throw new Error("This session is not ready to send. Check its connection and generation; nothing was sent.");

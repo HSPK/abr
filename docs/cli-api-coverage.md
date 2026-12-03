@@ -88,6 +88,36 @@ without this advertised control require a one-time native extension reload.
 Neither machine processes nor tmux panes are searched or manipulated to bypass
 that bootstrap requirement.
 
+## Agent access to a Space selection
+
+The owner selects nodes and a connected Copilot session **and generation** before
+creating a handoff. The handoff UUID identifies that selection; it is not a
+bearer credential. Creating a grant does not itself send a prompt. The selected
+session can use the native `abr_space_read` and `abr_space_apply` tools; these
+do not use owner CLI credentials. The read returns scoped structured nodes and
+links. The write takes the read revision, a unique request UUID and a batch of
+`add`, `update` or `link` operations. An agent can ask the owner for a decision
+on a work item with `status: "decision"` and 2–8 `decisionOptions`. Only the
+owner can answer; the agent must leave pending decisions open.
+The write returns a revision receipt, not the
+entire Space. If the reply is lost, read again; do not generate a replacement
+request just to retry.
+
+The extension connects to its loopback daemon. The daemon must connect to the
+server over loopback or TLS; remote plaintext daemon links do not advertise
+Spaces. Both services must support the Space protocol. Use `abr ext
+update` (or `abr ext install` on first install) and reload the target session's
+extensions to load abr extension 0.1.36 or later. A reload changes the session
+generation and requires a new handoff. Grants expire after one hour and can
+also be revoked by the owner. This flow has no agent shell/CLI fallback:
+an ordinary shell cannot prove it is the selected SDK session. The scoped tools
+do not list other Spaces, choose sessions, enqueue prompts, or start processes.
+Calls attributed by the SDK to a child agent are rejected. The trust boundary
+is the selected session/generation; older SDKs may omit child attribution.
+This is an application-level boundary, not OS isolation from an agent separately
+allowed to run arbitrary shell commands as the abr owner. Protect owner config
+and credentials with the host's sandbox/account permissions.
+
 ## Deliberately not exposed as direct CLI commands
 
 | API / transport | Reason |
@@ -95,7 +125,7 @@ that bootstrap requirement.
 | `/health` persistence details | Service diagnostics; use existing server/daemon status, not a public persistence dump |
 | `/api/auth/login`, `/api/auth/session`, `/api/auth/logout` | Browser HttpOnly-cookie lifecycle; CLI already uses bearer credentials |
 | `/api/sessions/:id/avatar` | Browser image proxy bound to recorded identity; session metadata already includes the user |
-| `/local-report`, file-origin grants and automatic workspace `asset` | Browser links, sandbox rendering and scoped relative assets; CLI reads/downloads original files instead |
+| Local file links and automatic workspace `asset` | Links open the built-in file browser with sandboxed previews and scoped relative assets; CLI reads/downloads original files instead |
 | `/api/sessions/:id/images/:event/:index` | Native message-image rendering/recovery protocol (including pending backward scan), not a separate user action; no private image decoding wire command |
 | `/api/sessions/:id/user-overview`, `user-window` | Virtual message-rail sampling/geometry; `session messages/search` provide user-facing history access |
 | `/api/sessions/:id/sync`, `bootstrap`, browser change WebSocket | Browser composite hydration/invalidation; CLI uses explicit paged history without an automatic poll/tail loop |

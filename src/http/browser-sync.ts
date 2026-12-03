@@ -1,23 +1,26 @@
 import type { IncomingMessage } from "node:http";
 import WebSocket, { WebSocketServer } from "ws";
 import type { BridgeStore, StoreChange } from "../storage/store.js";
+import { MAX_SPACE_NODES } from "../protocol/space-protocol.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 
 const COALESCE_MS = 50;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
-const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4 } as const;
+const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, spaces: 8 } as const;
 
 interface BrowserClient {
   request: IncomingMessage;
   pending: number;
   sessionIds: Set<string>;
+  staging?: Set<string>;
   changedIds?: Set<string>;
 }
 type BrowserMessage =
   | { type: "ping"; id: string }
   | { type: "subscribe"; sessionId: string | null }
-  | { type: "subscribe-many"; sessionIds: string[] };
+  | { type: "subscribe-many" | "subscribe-part"; sessionIds: string[] }
+  | { type: "subscribe-commit"; id: string };
 
 function parseBrowserMessage(data: string): BrowserMessage {
   const value: unknown = JSON.parse(data);
@@ -31,10 +34,14 @@ function parseBrowserMessage(data: string): BrowserMessage {
       (typeof message.sessionId === "string" && message.sessionId.length > 0 && message.sessionId.length <= 512))) {
     return { type: "subscribe", sessionId: message.sessionId };
   }
-  if (message.type === "subscribe-many" && Array.isArray(message.sessionIds) && message.sessionIds.length <= 64 &&
+  if (message.type === "subscribe-commit" && typeof message.id === "string" && /^\d{1,16}$/.test(message.id)) {
+    return { type: "subscribe-commit", id: message.id };
+  }
+  if ((message.type === "subscribe-many" || message.type === "subscribe-part") &&
+      Array.isArray(message.sessionIds) && message.sessionIds.length <= 64 &&
       message.sessionIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 512) &&
       new Set(message.sessionIds).size === message.sessionIds.length) {
-    return { type: "subscribe-many", sessionIds: message.sessionIds };
+    return { type: message.type, sessionIds: message.sessionIds };
   }
   throw new Error("Invalid browser message");
 }
@@ -86,18 +93,31 @@ export class BrowserSync {
       if (message.type === "ping") {
         this.send(socket, { type: "pong", id: message.id });
       } else if (message.type === "subscribe") {
+        delete client.staging;
         this.setSubscription(socket, client, message.sessionId ? [message.sessionId] : []);
         delete client.changedIds;
         // The acknowledgement triggers cursor catchup for the new selection, including pre-subscription writes.
         client.pending &= ~CHANGE_FLAGS.events;
         this.send(socket, { type: "subscribed", sessionId: message.sessionId });
+      } else if (message.type === "subscribe-part") {
+        // Keep the previous subscription live until the entire replacement arrives.
+        const staged = client.staging ??= new Set();
+        if (!message.sessionIds.length || staged.size + message.sessionIds.length > MAX_SPACE_NODES + 1 ||
+            message.sessionIds.some(id => staged.has(id))) {
+          this.closeClient(socket, 1008, "Invalid subscription batch"); return;
+        }
+        for (const id of message.sessionIds) staged.add(id);
       } else {
+        const ids = message.type === "subscribe-many" ? message.sessionIds : client.staging;
+        if (!ids) { this.closeClient(socket, 1008, "Missing subscription batch"); return; }
+        delete client.staging;
         const changedIds = client.changedIds ?? new Set(client.pending & CHANGE_FLAGS.events ? client.sessionIds : []);
-        this.setSubscription(socket, client, message.sessionIds);
+        this.setSubscription(socket, client, ids);
         for (const id of changedIds) if (!client.sessionIds.has(id)) changedIds.delete(id);
         client.changedIds = changedIds;
         client.pending = (client.pending & ~CHANGE_FLAGS.events) | (changedIds.size ? CHANGE_FLAGS.events : 0);
-        this.send(socket, { type: "subscribed-many", sessionIds: message.sessionIds });
+        this.send(socket, message.type === "subscribe-commit" ? { type: "subscribed-commit", id: message.id }
+          : { type: "subscribed-many", sessionIds: message.sessionIds });
       }
     });
     socket.on("error", () => {
@@ -112,7 +132,7 @@ export class BrowserSync {
     this.send(socket, { type: "ready" });
   };
 
-  private setSubscription(socket: WebSocket, client: BrowserClient, ids: string[]): void {
+  private setSubscription(socket: WebSocket, client: BrowserClient, ids: Iterable<string>): void {
     const previous = client.sessionIds;
     const next = new Set(ids);
     for (const id of previous) {
@@ -160,9 +180,13 @@ export class BrowserSync {
       if (!client?.pending) continue;
       const changes = client.pending;
       client.pending = 0;
+      const ids = client.changedIds && [...client.changedIds];
+      // An exceptionally wide burst can invalidate the watched set without a giant hint frame.
+      const targeted = ids && Buffer.byteLength(JSON.stringify(ids)) <= 32 * 1024;
       this.send(socket, { type: "changed",
         sessions: Boolean(changes & CHANGE_FLAGS.sessions), events: Boolean(changes & CHANGE_FLAGS.events),
-        commands: Boolean(changes & CHANGE_FLAGS.commands), ...(client.changedIds ? { sessionIds: [...client.changedIds] } : {}) });
+        ...(changes & CHANGE_FLAGS.spaces ? { spaces: true } : {}),
+        commands: Boolean(changes & CHANGE_FLAGS.commands), ...(targeted ? { sessionIds: ids } : {}) });
       client.changedIds?.clear();
     }
   }

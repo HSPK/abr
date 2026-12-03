@@ -14,6 +14,10 @@ async function login(page, count = 3) {
   await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+async function starFromMenu(page, card) {
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Star", exact: true }).click();
+}
 
 test("star and tag filters reveal matches without saving implicit project expansion", async ({ page }) => {
   await page.goto("/");
@@ -22,8 +26,7 @@ test("star and tag filters reveal matches without saving implicit project expans
   await expect(page.locator('.project-toggle[aria-expanded="false"]')).toHaveCount(3);
   await page.locator("#session-search").fill("Documentation");
   const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
-  await docs.locator("..").hover();
-  await docs.locator("..").getByRole("button", { name: "Star session Documentation build", exact: true }).click();
+  await starFromMenu(page, docs);
   await expect(docs).toHaveAttribute("data-starred", "true");
   await page.locator("#session-search").fill("");
   await expect(docs).toBeHidden();
@@ -60,15 +63,13 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#message").fill("Preserve my draft");
       if (width < 820) await page.locator("#sessions-tab").click();
       const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
-      const row = card.locator(".."), star = row.getByRole("button", { name: "Star session Payments API", exact: true });
-      if (width > 820) {
-        await page.locator("#session-search").hover();
-        await expect(star).toHaveCSS("opacity", "0");
-        await row.hover();
-      }
-      await expect(star).toHaveCSS("opacity", "1");
-      await star.click();
+      const row = card.locator("..");
+      if (width > 820) await row.hover();
+      await card.focus();
+      await expect(row.locator(".favorite-toggle, .inventory-action-space")).toHaveCount(0);
+      await starFromMenu(page, card);
       await expect(card).toHaveAttribute("data-starred", "true");
+      await expect(row.locator(".favorite-toggle")).toBeVisible();
       await expect(row.locator(".favorite-toggle")).toHaveAttribute("aria-pressed", "true");
       await expect(card.locator(".star-marker")).toHaveCount(0);
       await page.locator("#session-search").click();
@@ -87,7 +88,15 @@ for (const width of [1440, 390, 320]) {
       if (width < 820 && await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
       await expect(card).toHaveAttribute("data-starred", "true");
       await expect(page.locator(".project-heading .favorite-toggle")).toHaveCount(0);
-      await row.hover(); await row.getByRole("button", { name: "Unstar session Payments API", exact: true }).click();
+      if (width > 820) {
+        await row.hover(); await row.getByRole("button", { name: "Unstar session Payments API", exact: true }).click();
+      } else {
+        await card.tap();
+        await page.locator("#session-actions-toggle").tap();
+        await page.getByRole("menuitem", { name: "Unstar", exact: true }).tap();
+        await page.locator("#sessions-tab").tap();
+        await expect(row.locator(".favorite-toggle")).toBeHidden();
+      }
       await expect(group.locator(".session-card").first()).toHaveAttribute("data-session-id", DOCS);
       expect((await control(request, "commands")).commands).toHaveLength(0);
     });
@@ -161,8 +170,7 @@ test("a starred session remains in the first page after clearing a search", asyn
   await expect(card).toHaveCount(0);
   await page.locator("#session-search").fill(PAYMENTS);
   await expect(card).toBeVisible();
-  await card.locator("..").hover();
-  await card.locator("..").getByRole("button", { name: "Star session Payments API", exact: true }).click();
+  await starFromMenu(page, card);
   await expect(card).toHaveAttribute("data-starred", "true");
   await page.locator("#session-search").fill("");
   await expect(page.locator(".session-card")).toHaveCount(100);
@@ -176,7 +184,7 @@ test("stars synchronize between independent browser sessions and failed writes s
   try {
     await login(peer);
     const row = page.locator(`.session-card[data-session-id="${DOCS}"]`).locator("..");
-    await row.hover(); await row.getByRole("button", { name: "Star session Documentation build", exact: true }).click();
+    await starFromMenu(page, row.locator(".session-card"));
     await expect(peer.locator(`.session-card[data-session-id="${DOCS}"]`)).toHaveAttribute("data-starred", "true");
     await page.route("**/api/favorites", route => route.fulfill({ status: 503, json: { error: "Storage unavailable" } }));
     await row.hover(); await row.getByRole("button", { name: "Unstar session Documentation build", exact: true }).click();
@@ -254,10 +262,9 @@ test("sessions reorder fluidly within starred and unstarred groups without cross
   const sessionIds = () => project.locator(".session-card").evaluateAll(nodes => nodes.map(node => node.dataset.sessionId));
 
   // Star Alpha Worker and Beta Worker so the project has 2 starred + 2 unstarred sessions.
-  for (const [id, title] of [[extra0, "Alpha Worker"], [extra1, "Beta Worker"]]) {
+  for (const id of [extra0, extra1]) {
     const row = project.locator(`.inventory-row-shell[data-session-key="${id}"]`);
-    await row.hover();
-    await row.getByRole("button", { name: `Star session ${title}`, exact: true }).click();
+    await starFromMenu(page, row.locator(".session-card"));
     await expect(row.locator(".session-card")).toHaveAttribute("data-starred", "true");
   }
   await expect.poll(sessionIds).toEqual([extra0, extra1, extra2, PAYMENTS]);

@@ -15,10 +15,27 @@ async function login(page, count = names.length) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  if (count === 0) {
+    await expect(page.locator("#events .tool-toggle")).toHaveAttribute("aria-expanded", "false");
+    return;
+  }
+  await page.locator("#events .tool-toggle").click();
   if (count === null) await expect(page.locator(".tool-call").first()).toBeVisible();
   else await expect(page.locator(".tool-call")).toHaveCount(count);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { toolBadges: names }); });
+
+test("keyboard focus underlines the tool group label without boxing the disclosure icon", async ({ page }) => {
+  await login(page, 0);
+  const toggle = page.locator("#events .tool-toggle");
+  await page.keyboard.press("Tab");
+  await toggle.focus();
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toBeFocused();
+  await expect(toggle.locator(".activity-marker")).toHaveCSS("outline-style", "none");
+  await expect(toggle.locator(".tool-name")).toHaveCSS("text-decoration-line", "underline");
+});
 
 test("tool calls use compact neutral labels with readable contrast and unchanged hit areas in both themes", async ({ page }, info) => {
   await login(page);
@@ -35,11 +52,12 @@ test("tool calls use compact neutral labels with readable contrast and unchanged
     }
     for (let index = 0; index < names.length; index++) {
       const badge = page.locator(".tool-badge").nth(index);
-      await expect(badge).toHaveText(names[index]);
+      const name = names[index];
+      await expect(badge.locator(".tool-name")).toHaveText(({ rg: "Search files", glob: "Find files", web_search: "Search the web" })[name] ?? `Inspect ${name}`);
       await badge.hover();
       const appearance = await badge.evaluate((element) => {
         const style = getComputedStyle(element);
-        const surface = getComputedStyle(element, "::before");
+        const surface = getComputedStyle(element.closest(".events"));
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
         const context = canvas.getContext("2d");
@@ -52,22 +70,18 @@ test("tool calls use compact neutral labels with readable contrast and unchanged
           });
           return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
         };
-        const foreground = luminance(style.color), background = luminance(surface.backgroundColor);
+        const foreground = luminance(getComputedStyle(element.querySelector(".tool-name")).color), background = luminance(surface.backgroundColor);
         const bounds = element.getBoundingClientRect();
         return {
           ratio: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05),
-          width: bounds.width, height: bounds.height, radius: parseFloat(surface.borderRadius),
-          visualHeight: parseFloat(surface.height), fontSize: style.fontSize, padding: style.paddingLeft,
+          width: bounds.width, height: bounds.height, available: element.parentElement.clientWidth
+            - parseFloat(getComputedStyle(element.parentElement).paddingLeft) - parseFloat(getComputedStyle(element.parentElement).paddingRight),
           outline: style.outlineWidth, border: style.borderTopWidth,
         };
       });
       expect(appearance.ratio).toBeGreaterThanOrEqual(4.5);
-      expect(appearance.width).toBeLessThan(180);
+      expect(appearance.width).toBeCloseTo(appearance.available, 0);
       expect(appearance.height).toBe(28);
-      expect(appearance.visualHeight).toBe(22);
-      expect(appearance.radius).toBe(8);
-      expect(appearance.fontSize).toBe("11px");
-      expect(appearance.padding).toBe("7px");
       expect(appearance.outline).toBe("0px");
       expect(appearance.border).toBe("0px");
     }
@@ -78,19 +92,18 @@ test("tool calls use compact neutral labels with readable contrast and unchanged
   }
 });
 
-test("consecutive capsules wrap across rows without merging identities or crossing message boundaries", async ({ page, request }, info) => {
-  await control(request, "reset", { toolBadges: Array.from({ length: 24 }, (_, index) => names[index % names.length]) });
-  await login(page, 24);
+test("expanded calls keep separate rows across widths without losing identity or crossing messages", async ({ page }, info) => {
+  await login(page);
   await page.evaluate(async () => { await document.fonts.ready; });
   const rows = () => page.locator(".tool-badge").evaluateAll((badges) => new Set(badges.map((badge) => Math.round(badge.getBoundingClientRect().top))).size);
   await expect.poll(rows).toBeGreaterThan(1);
   const wideRows = await rows();
-  expect(wideRows).toBeLessThan(24);
+  expect(wideRows).toBe(names.length);
   const first = page.locator('.tool-call[data-tool-call-id="badge-0"]');
   await first.evaluate((element) => { element.dataset.preserved = "yes"; });
   await page.setViewportSize({ width: 900, height: 1000 });
   await page.getByRole("separator", { name: "Resize sidebar" }).press("End");
-  await expect.poll(rows).toBeGreaterThan(wideRows);
+  await expect.poll(rows).toBe(wideRows);
   await expect(first).toHaveAttribute("data-preserved", "yes");
   await expect(page.locator(".tool-call .tool-body")).toHaveCount(0);
   const boundaries = await page.evaluate(() => ({
@@ -104,8 +117,13 @@ test("consecutive capsules wrap across rows without merging identities or crossi
   expect(boundaries.response).toBeGreaterThanOrEqual(boundaries.last);
   expect(boundaries.overflow).toBe(false);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(rows).toBeGreaterThan(wideRows);
-  expect(await page.locator(".tool-call").evaluateAll((items) => new Set(items.map((item) => item.dataset.entryKey)).size)).toBe(24);
+  const viewport = page.locator("#events");
+  await expect(viewport).toHaveAttribute("data-total-items", String(names.length + 4));
+  await viewport.press("End");
+  await expect(viewport.locator('[data-tool-call-id="badge-8"] .tool-name')).toHaveText("Inspect view");
+  const mounted = await viewport.locator(".tool-call").evaluateAll(items => items.map(item => item.dataset.entryKey));
+  expect(new Set(mounted).size).toBe(mounted.length);
+  expect(await rows()).toBe(mounted.length);
   await page.screenshot({ path: info.outputPath("wrapped-capsules-mobile.png") });
 });
 
@@ -153,6 +171,8 @@ test("explicit message jumps supersede background filling of a wrapped tail", as
     await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: Dense tool workload start/ }).click();
     await expect(page.locator(".user-anchor-active")).toContainText("Dense tool workload start");
+    const summary = page.locator("#events .tool-toggle[aria-expanded=false]");
+    if (await summary.count()) await summary.click();
     await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-rows"))).toBeGreaterThan(20);
     let previous = -1, stable = 0;
     await expect.poll(async () => {
@@ -171,7 +191,7 @@ test("explicit message jumps supersede background filling of a wrapped tail", as
 });
 
 test("focused capsules track lifecycle changes without creating previews", async ({ page, request }) => {
-  await login(page);
+  await login(page, 0);
   await control(request, "events", { type: "tool.execution_start", data: { toolCallId: "live-badge", toolName: "view", arguments: "Read current content" } });
   const tool = page.locator('.tool-call[data-tool-call-id="live-badge"]');
   await expect(tool).toHaveCount(1);
@@ -194,7 +214,7 @@ test("scrolling a capsule into view does not create hover overlays", async ({ pa
   await login(page, null);
   await page.locator("#events").hover();
   await page.mouse.wheel(0, -10000);
-  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "163");
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "164");
   await page.mouse.wheel(0, -10000);
   await expect.poll(() => page.locator("#events").evaluate((element) => element.scrollHeight - element.clientHeight + element.scrollTop)).toBeLessThan(1);
   await page.locator(".tool-badge").last().hover();

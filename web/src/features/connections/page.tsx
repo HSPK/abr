@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventoryRow, InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
@@ -64,7 +65,7 @@ function ConnectionPanel(props: {
       <InventorySidebar id="connection-list-panel" class="connections-sidebar" aria-label="Connection browser" loading={state().loading}>
         <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}
           value={search()} onInput={event => setSearch(event.currentTarget.value)}>
-          <Button class="button icon-button" aria-label="Reload connections" title="Reload connections" disabled={state().loading}
+          <Button class="button icon-button" aria-label="Reload connections" disabled={state().loading}
             aria-busy={state().loading}
             onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
         </InventoryToolbar>
@@ -74,7 +75,7 @@ function ConnectionPanel(props: {
             <div class="connection-list">
               <For each={visible()}>{id => <InventoryRow id={`connection-account-${id}`} class="connection-select" data-account-id={id}
                 aria-label={`Open Teams connection ${accountLabel(props.controller, id)}`} title={accountLabel(props.controller, id)}
-                tooltip={accountLabel(props.controller, id)} selected={props.selected === id} onClick={() => select(id)}
+                selected={props.selected === id} onClick={() => select(id)}
                 avatar={<Icon name="plug" />} indicator={{
                   state: props.controller.status(id)?.status === "connected" ? "working"
                     : props.controller.status(id)?.status === "connecting" ? "waiting" : props.controller.status(id)?.status === "error" ? "attention" : "offline",
@@ -123,7 +124,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; br
   return <article class="connection-content" aria-label={`Teams ${label()}`} data-account-id={props.id}>
     <header class="connection-account-heading">
       <Button class="button icon-button connection-back" aria-label="Browse connections" onClick={props.browse}><Icon name="back" /></Button>
-      <h2 id="connection-detail-heading" tabIndex={-1} title={label()}>{label()}</h2>
+      <h2 id="connection-detail-heading" tabIndex={-1} ref={textHint}>{label()}</h2>
       <span class="connection-state" data-state={status()?.status ?? "disconnected"} role="status">
         <span class="connection-state-dot" aria-hidden="true" />
         {connectionLabel(props.controller, props.id)}

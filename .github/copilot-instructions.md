@@ -63,7 +63,7 @@ for workloads, sampling conventions and limitations.
 - `src/sessions/`: extension installation, command validation, session observation,
   reads, tmux/Herdr launch lifecycle, receipts and native API forks.
 - `src/workspace/`: machine file browsing/search, Git, independent terminals,
-  workspace RPC and the isolated file-serving origin.
+  workspace RPC and sandboxed file previews.
 - `src/teams/`: server-side connector and selected Azure account handling.
 - `web/src/app/`: composition, typed state, delivery and layout.
   The global context menu belongs here, not in reusable controls.
@@ -155,13 +155,17 @@ anchored popup with spaced inline chips, and the
 message rail centered. Account for message spacing in virtual geometry.
 
 Sanitize Markdown and sandbox file previews; do not load arbitrary remote images.
-Local file links use a separate authenticated file-serving origin, not an inline
-preview. Stream bounded chunks, preserve source bytes, confine relative assets to
-the served directory and never expose abr APIs or credentials on the file origin.
+Local file links open the owning session's Files panel. Keep previews
+sandboxed, stream bounded chunks, preserve source bytes and confine relative
+assets to the selected directory.
 Avatars use the authenticated bounded proxy. Preserve DOM IDs, accessible names,
 data attributes, keyboard containment, reading anchors and reduced-motion behavior.
 
 ## Deployment
+
+For abr, publish completed changes to the existing deployment after the relevant
+checks pass; do not wait for a separate release request. For frontend-only
+changes, publish the built web assets without restarting services.
 
 Build before updating services. Check active Teams delivery and independent
 terminals before restarting; do not end them without authorization. Backend

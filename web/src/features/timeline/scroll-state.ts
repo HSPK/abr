@@ -23,7 +23,6 @@ export class TimelineScrollState {
   private epoch: string | null = null;
   private newest = 0;
   private ready = false;
-  private away = false;
 
   constructor(timeline: TimelineController) {
     this.timeline = timeline;
@@ -40,15 +39,11 @@ export class TimelineScrollState {
     });
   }
 
-  scroll(bottom: number, following: boolean) {
+  scroll(following: boolean) {
     const t = this.timeline;
     const behindLive = Boolean(t.booted && t.windowReady && t.window.newest < t.live.newest);
-    const viewportHeight = t.list.viewport.clientHeight;
-    const showThreshold = viewportHeight > 0 ? Math.max(280, Math.min(480, Math.round(viewportHeight * 0.55))) : 360;
-    const hideThreshold = Math.min(100, Math.round(showThreshold * 0.25));
-    const threshold = this.away ? hideThreshold : showThreshold;
-    const away = Boolean(t.session && (behindLive || (!following && bottom > threshold)));
-    this.away = away;
+    const distance = t.list.nearEndDistance * (timelineScroll.awayFromBottom ? 1 : 2);
+    const away = Boolean(t.session && (behindLive || !following && t.list.distanceFromEnd > distance));
     if (t.navigationEnabled) setTimelineScrollAway(away);
     return away;
   }
@@ -57,7 +52,7 @@ export class TimelineScrollState {
     const t = this.timeline;
     if (!t.navigationEnabled) return;
     batch(() => {
-      const away = this.scroll(t.list.distanceFromEnd, t.list.following);
+      const away = this.scroll(t.list.following);
       setTimelineScroll("hasItems", t.list.items.length > 0);
       if (!t.booted || t.sourcePending) return;
       if (this.ready && this.epoch === t.historyEpoch && t.live.newest > this.newest && away) {
@@ -73,7 +68,6 @@ export class TimelineScrollState {
     this.epoch = null;
     this.newest = 0;
     this.ready = false;
-    this.away = false;
     if (this.timeline.navigationEnabled) setTimelineScroll({ awayFromBottom: false, hasNewActivity: false, hasItems: false });
   }
 

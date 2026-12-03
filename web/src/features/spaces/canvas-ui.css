@@ -1,0 +1,19 @@
+.context-menu.space-create-menu {
+  min-width: min(190px, calc(100vw - 16px));
+  max-height: min(var(--kb-popper-content-available-height, 100dvh), calc(var(--viewport-height, 100dvh) - 16px));
+}
+.space-node.space-pending {
+  pointer-events: none;
+  border-style: dashed;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--panel) 75%, transparent);
+  color: var(--muted);
+}
+.space-pending > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.space-pending .ui-icon { width: 15px; height: 15px; }

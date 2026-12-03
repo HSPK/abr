@@ -1,4 +1,5 @@
 import { Show, type JSX } from "solid-js";
+import { Icon } from "./icon.tsx";
 import "./compact-notice.css";
 
 interface CompactNoticeProps {
@@ -14,9 +15,11 @@ interface CompactNoticeProps {
 export function CompactNotice(props: CompactNoticeProps) {
   return <details class="compact-notice automatic-input" data-input-kind={props.kind} open={props.open}
     onToggle={event => props.onToggle?.(event.currentTarget.open)}>
-    <summary><svg class="automatic-input-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-      <span class="automatic-input-label">{props.label}</span>
-      <Show when={props.title}><span class="automatic-input-preview">{props.title}</span></Show>
+    <summary class="activity-row activity-action">
+      <span class="activity-marker automatic-input-chevron"><Icon name="forward" /><Icon name="chevron" /></span>
+      <span class="tool-caption"><span class="tool-name automatic-input-label">{props.label}</span>
+        <Show when={props.title}><span class="automatic-input-preview">{props.title}</span></Show>
+      </span>
     </summary>
     <pre class="event-content">{props.body}</pre>
     {props.children}

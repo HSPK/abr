@@ -110,7 +110,7 @@ for (const reason of ["closed", "other-panel", "other-page", "hidden", "signed-o
     f.controller.notifyLiveActivity();
     if (reason === "closed") setView("sessionPanel", "");
     if (reason === "other-panel") setView("sessionPanel", "schedules");
-    if (reason === "other-page") setView("page", "boards");
+    if (reason === "other-page") setView("page", "spaces");
     if (reason === "hidden") f.document.hidden = true;
     if (reason === "signed-out") setView("signedIn", false);
     if (reason === "not-ready") f.controller.setSession(f.session, false);

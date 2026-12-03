@@ -1,4 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { EmptyState, Icon } from "../../components/index.ts";
 import { layoutTodoGraph, type TodoNode, type TodoProgress, type TodoRowInput } from "./todo-graph.ts";
 import "./todos.css";
@@ -38,14 +39,14 @@ function TodoItem(props: { node: TodoNode }) {
     <div class="session-tool-row todo-item" data-todo-id={props.node.id} data-tool-status={props.node.status} data-progress={props.node.progress}>
       <div class="todo-item-row">
         <TodoStatusIcon status={props.node.status} progress={props.node.progress} />
-        <span class="session-tool-label todo-item-label"><strong title={props.node.title}>{props.node.title}</strong></span>
+        <span class="session-tool-label todo-item-label"><strong ref={textHint}>{props.node.title}</strong></span>
       </div>
     </div>
   }>
     <details class="session-tool-row todo-item todo-item-expandable" data-todo-id={props.node.id} data-tool-status={props.node.status} data-progress={props.node.progress}>
       <summary class="todo-item-row">
         <TodoStatusIcon status={props.node.status} progress={props.node.progress} />
-        <span class="session-tool-label todo-item-label"><strong title={props.node.title}>{props.node.title}</strong></span>
+        <span class="session-tool-label todo-item-label"><strong ref={textHint}>{props.node.title}</strong></span>
         <span class="todo-item-chevron" aria-hidden="true"><Icon name="chevron" /></span>
       </summary>
       <pre class="todo-item-description">{props.node.description}</pre>

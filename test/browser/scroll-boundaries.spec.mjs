@@ -59,6 +59,23 @@ async function swipe(context, page, viewport, distance) {
   } finally { await cdp.detach(); }
 }
 
+test("the session list scrolls normally and contains swipes at its boundaries", async ({ page, context, request }) => {
+  const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 100 } });
+  expect(reset.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expandSessionProjects(page);
+  const viewport = page.locator("#session-browser .registry-scroll");
+  await expect(viewport).toHaveCSS("overscroll-behavior", "none");
+  await viewport.evaluate(el => { el.scrollTop = 0; });
+  await swipe(context, page, viewport, 100);
+  expect(await viewport.evaluate(el => el.scrollTop)).toBe(0);
+  await swipe(context, page, viewport, -100);
+  await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
 for (const origin of ["start", "end"]) for (const edge of ["start", "end"]) {
   test(`${origin}-origin messages stop at the ${edge} boundary and still accept history updates`, async ({ page, context }) => {
     await setup(page, edge, origin);

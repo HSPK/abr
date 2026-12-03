@@ -6,11 +6,13 @@ import type { Request } from "../shared/request.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { CommandResult } from "../../../src/protocol.ts";
+import type { RendererOptions } from "../features/timeline/renderer.tsx";
 
 export function createApplicationPanels(context: {
   state: RuntimeState; request: Request; timeline: TimelineController; ui: UIElements; input: InputComposer;
   notify(message: string): void; disconnect(message: string): void; persist(): void;
   subscribe(ids: string[]): void; refresh(): void;
+  localLink: RendererOptions["localLink"];
   update(record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>): void;
 }) {
   const panels = new PanelServices({

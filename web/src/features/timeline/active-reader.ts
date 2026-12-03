@@ -20,7 +20,7 @@ export class ActiveReader {
   private dirty = false;
 
   constructor(options: ReaderOptions) { this.options = options; }
-  request(delay = 0) {
+  request(delay = 0, immediate = false) {
     const session = this.options.current();
     if (!session) { this.clear(); return; }
     if (session.id !== this.binding?.id || session.generation !== this.binding?.generation) {
@@ -30,8 +30,14 @@ export class ActiveReader {
     this.options.pending(true);
     if (this.running) return;
     const due = performance.now() + delay;
-    if (this.due <= due) return;
+    if (!immediate && this.due <= due) return;
     clearTimeout(this.timer);
+    if (immediate) {
+      this.timer = undefined;
+      this.due = Infinity;
+      void this.run();
+      return;
+    }
     this.due = due;
     this.timer = setTimeout(() => {
       this.timer = undefined;

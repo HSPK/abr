@@ -53,32 +53,11 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   }
   expect(subagentHistoryRequests).toHaveLength(0);
   expect(await row.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");
-  const sessionTimer = page.locator("#events .running-elapsed").first();
-  await expect(sessionTimer).toBeVisible();
-  const sessionTimerStyle = await sessionTimer.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { fontFamily: s.fontFamily, fontSize: s.fontSize };
-  });
-  expect(await row.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).fontFamily)).toBe(sessionTimerStyle.fontFamily);
+  // The root turn is idle; only the child still has live progress.
+  await expect(page.locator("#events .running-row")).toHaveCount(0);
   await expect(row).toHaveCSS("font-size", "13px");
   await expect(row.locator(".subagent-progress")).toHaveCSS("font-size", "12px");
-  await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", sessionTimerStyle.fontSize);
-  // Subagent icon horizontal center aligns with runner marker across all runner styles.
-  const iconCenter = (locator) => locator.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return r.left + r.width / 2;
-  });
-  const subagentIconCenter = await iconCenter(row.locator(".subagent-icon"));
-  const runningMarkCenter = await iconCenter(page.locator("#events .running-row .running-mark").first());
-  expect(Math.abs(subagentIconCenter - runningMarkCenter)).toBeLessThanOrEqual(0.5);
-  for (const style of ["beacon", "arc", "shimmer", "dots"]) {
-    await page.evaluate((next) => {
-      document.querySelector("#events .running-row")?.setAttribute("data-running-style", next);
-      document.querySelector("#events .running-row .running-mark")?.setAttribute("data-running-style", next);
-    }, style);
-    const center = await iconCenter(page.locator("#events .running-row .running-mark").first());
-    expect(Math.abs(subagentIconCenter - center), `alignment for style ${style}`).toBeLessThanOrEqual(0.5);
-  }
+  await expect(row.locator(".subagent-elapsed")).toHaveCSS("font-size", "12px");
   // Child events and subagent prompts stay collapsed out of the main conversation stream.
   await expect(page.locator('.event[data-speaker="subagent"]')).toHaveCount(0);
   await expect(page.locator('.speaker-row[data-agent-id="review-worker"]')).toHaveCount(0);
@@ -91,6 +70,8 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   await expect(rootTool).toHaveCount(1);
   await expect(rootTool).toHaveAttribute("data-tool-status", "Completed");
   await row.hover();
+  await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(row.locator(".subagent-name")).toHaveCSS("text-decoration-line", "underline");
   await expect(page.locator("#tool-preview")).toHaveCount(0);
   expect(detailRequests).toHaveLength(0);
 
@@ -109,12 +90,12 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
   await expect(subagentStream.locator(".event.user .event-label")).toHaveText(["Prompt"]);
   await expect(subagentStream.locator(".event.user")).toContainText("Inspect the database adapter.");
   await expect(subagentStream.locator(".speaker-row .event-label")).toHaveText(["fixture-worker"]);
-  await expect(subagentStream.locator(".tool-call .tool-name")).toHaveText(["view"]);
+  await expect(subagentStream.locator(".tool-call .tool-name")).toHaveText(["View file"]);
   await expect(subagentStream.locator(".event.assistant .markdown")).toContainText("Checking query behavior.");
   const subagentRunning = subagentStream.locator(".running-row");
   await expect(subagentRunning).toHaveCount(1);
   await expect(subagentRunning.locator(".running-elapsed")).toHaveText(ELAPSED_RE);
-  await expect(subagentRunning.locator(".running-tool")).toHaveText("1 tool");
+  await expect(subagentRunning.locator(".running-description")).toHaveCount(0);
   // Root session turn progress does not leak into the subagent runner marker.
   await control(request, "session", {
     id: PAYMENTS,
@@ -134,41 +115,27 @@ test("subagents render borderless single-line rows, lazy-load conversation histo
       },
     },
   });
-  await expect(subagentRunning.locator(".running-tool")).toHaveText("1 tool");
+  await expect(subagentRunning).not.toContainText("root_only_tool");
   await expect(subagentRunning.locator(".running-tokens")).toHaveCount(0);
   // Subagent's own active tool + token counts render in the exact same runner-marker format.
   await control(request, "events", { type: "tool.execution_start", data: {
     agentId: "review-worker", toolCallId: "child-bash-live", toolName: "bash",
-    usageInputTokens: 3200, usageOutputTokens: 420, turnInputTokens: 3200, turnOutputTokens: 420,
+    usageInputTokens: 3200, usageOutputTokens: 420, turnInputTokens: 3200, turnOutputTokens: 420, toolDescription: "Check database adapter",
   } });
-  await expect(subagentRunning.locator(".running-tool")).toHaveText("#2 bash");
+  await expect(subagentStream.locator('[data-tool-call-id="child-bash-live"] .tool-name')).toHaveText("Check database adapter");
+  await expect(subagentRunning).not.toContainText("Check database adapter");
   await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
   await control(request, "events", { type: "tool.execution_complete", data: {
     agentId: "review-worker", toolCallId: "child-bash-live", toolName: "bash", success: true,
   } });
-  await expect(subagentRunning.locator(".running-tool")).toHaveText("2 tools");
+  await expect(subagentRunning).not.toContainText("2 tools");
   await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
   expect(subagentHistoryRequests.length).toBeGreaterThanOrEqual(1);
   expect(subagentHistoryRequests[0]).toContain("agentId=review-worker");
   expect(detailRequests).toHaveLength(0);
   await page.screenshot({ path: info.outputPath("subagent-panel-desktop.png"), animations: "disabled" });
 
-  // Enabling Hide tool calls hides tool capsules inside both main timeline and subagent conversation, pinning settled tool groups.
-  await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#hide-tool-calls-toggle").click();
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#events .tool-call")).toHaveCount(0);
-  await expect(page.locator("#events .tool-group-row").first()).toBeVisible();
-  const groupMarkCenter = await iconCenter(page.locator("#events .tool-group-row .tool-group-mark").first());
-  expect(Math.abs(subagentIconCenter - groupMarkCenter)).toBeLessThanOrEqual(0.5);
-  await expect(subagentStream.locator(".tool-call")).toHaveCount(0);
-  await expect(subagentStream.locator(".tool-group-row").first()).toBeVisible();
-  await expect(subagentRunning.locator(".running-tool")).toHaveText("2 tools");
-  await expect(subagentRunning.locator(".running-tokens")).toHaveText("\u21913.2k \u2193420");
-  await page.locator("#workspace-menu-toggle").click();
-  await page.locator("#hide-tool-calls-toggle").click();
-  await page.keyboard.press("Escape");
-  await expect(subagentStream.locator(".tool-call .tool-name").first()).toHaveText("view");
+  expect(subagentHistoryRequests.every(url => !new URL(url).searchParams.has("excludeTools"))).toBe(true);
 
   // Details button in the header opens a popup with status, description, metadata, and "View launch call".
   await panel.getByRole("button", { name: "Subagent details", exact: true }).click();
@@ -256,15 +223,15 @@ for (const width of [1440, 390]) {
     const stream = panel.locator(".subagent-events");
     await expect(stream.locator(".event.assistant .markdown strong").last()).toHaveText("Final child reply");
     await expect(stream.locator(".event.assistant .markdown code").last()).toHaveText("inline_code");
-    await expect(stream.locator(".tool-call .tool-name")).toHaveText(["view", "grep", "glob"]);
+    await stream.locator(".tool-toggle").click();
+    await expect(stream.locator(".tool-call .tool-name")).toHaveText(["View file", "Search files", "Find files"]);
     expect(subagentRequests.length).toBeGreaterThanOrEqual(1);
-    // Consecutive tool calls pack inline horizontally just like the main conversation.
-    const packedInline = await stream.locator(".virtual-inline .tool-call").evaluateAll((elements) => {
+    const alignedRows = await stream.locator(".tool-call").evaluateAll((elements) => {
       const grep = elements.find((el) => el.dataset.toolCallId === "child-grep")?.getBoundingClientRect();
       const glob = elements.find((el) => el.dataset.toolCallId === "child-glob")?.getBoundingClientRect();
-      return Boolean(grep && glob && Math.abs(grep.top - glob.top) <= 2 && glob.left > grep.left);
+      return Boolean(grep && glob && glob.top >= grep.bottom && glob.left === grep.left);
     });
-    expect(packedInline).toBe(true);
+    expect(alignedRows).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`subagent-detail-${width}.png`), animations: "disabled" });
 
@@ -424,18 +391,31 @@ test("multiple subagent rows stack cleanly as single lines without overflow", as
   for (let index = 1; index <= 12; index++) {
     await control(request, "events", { type: "subagent.started", data: { agentId: `review-${index}`, agentDisplayName: `Reviewer ${index}`, agentDescription: `Inspect task ${index}` } });
   }
+  await control(request, "events", { type: "user.message", data: { content: "Check progress" } });
   await login(page);
   await expect(page.locator(".subagent-task")).toHaveCount(13);
+  await expect(page.locator("#events .running-mark")).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const rowMetrics = await page.locator(".subagent-task .subagent-row-button").evaluateAll((buttons) => {
-      const tops = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
-      const singleLine = buttons.every((button) => button.getBoundingClientRect().height <= 36);
-      return { uniqueRows: tops.size, count: buttons.length, singleLine };
+    const metrics = await page.locator("#events").evaluate(root => {
+      const rect = (row, selector) => row.querySelector(selector).getBoundingClientRect();
+      const center = box => box.left + box.width / 2;
+      const dot = center(rect(root, ".running-mark")), label = rect(root, ".running-elapsed").left;
+      return [...root.querySelectorAll(".subagent-row-button")].map(row => {
+        const name = rect(row, ".subagent-name"), progress = rect(row, ".subagent-progress"), elapsed = rect(row, ".subagent-elapsed");
+        return { centerOffset: center(rect(row, ".subagent-icon svg")) - dot, labelOffset: name.left - label,
+          gaps: [progress.left - name.right, elapsed.left - progress.right], box: row.getBoundingClientRect().toJSON() };
+      });
     });
-    expect(rowMetrics.uniqueRows).toBe(rowMetrics.count);
-    expect(rowMetrics.singleLine).toBe(true);
+    for (const [i, row] of metrics.entries()) {
+      expect(Math.abs(row.centerOffset)).toBeLessThan(0.1);
+      expect(Math.abs(row.labelOffset)).toBeLessThan(0.1);
+      expect(row.gaps).toEqual([6, 6]);
+      expect(row.box.height).toBe(32);
+      // The original task is separated from the batch by an assistant message.
+      if (i > 1) expect(row.box.top - metrics[i - 1].box.bottom).toBeCloseTo(2, 1);
+    }
     expect(await page.locator("#events").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
 });
@@ -457,7 +437,7 @@ test("mobile single-panel Agents view streams live activity and opens tool dialo
     type: "assistant.message",
     data: { agentId: "review-worker", parentToolCallId: "launch-review", content: "Streaming live on mobile." },
   });
-  await expect(panel.locator(".subagent-events .tool-call .tool-name")).toHaveText(["view", "bash"]);
+  await expect(panel.locator(".subagent-events .tool-call .tool-name")).toHaveText(["View file", "Run shell command"]);
   await expect(panel.locator(".subagent-events .event.assistant .markdown").last()).toContainText("Streaming live on mobile.");
 
   // Launch call (via header details popover) and child tool buttons open #tool-dialog cleanly in single-panel mode.
@@ -477,6 +457,7 @@ test("mobile single-panel Agents view streams live activity and opens tool dialo
 
 test("running row stays accurate when activity changes while timeline is hidden", async ({ page, request }) => {
   await login(page);
+  await control(request, "events", { type: "user.message", data: { content: "Start another foreground turn" } });
   await expect(page.locator(".running-row")).toHaveCount(1);
   await expect(page.locator(".running-row")).not.toHaveAttribute("aria-live", "polite");
   await expect(page.locator(".running-elapsed")).toHaveAttribute("role", "timer");

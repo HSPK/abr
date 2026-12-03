@@ -44,20 +44,23 @@ test("local search and selection reuse inventory projections while fresh snapsho
       ? { ...session, title: "Updated title", generation: "g2", tags: ["updated"], projectAlias: "New alias" } : session);
     state.inventory = new SessionInventory(state.sessions, [{ ...machine, hostname: "Renamed workstation", connected: false }, otherMachine]);
     renderer.render(context);
-    const updated = { title: view.boards.sessions.at(-1).title, generation: view.boards.sessions.at(-1).generation,
-      alias: view.boards.sessions.at(-1).projectAlias, machine: view.registry.machines[0].label,
-      connected: view.boards.sessions.at(-1).machineConnected, notification: view.notifications.sessions[0].title,
+    const updated = { title: view.spaces.sessions.at(-1).title, generation: view.spaces.sessions.at(-1).generation,
+      machine: view.registry.machines[0].label,
+      connected: view.spaces.sessions.at(-1).machineConnected, notification: view.notifications.sessions[0].title,
       tags: [...view.registry.tags], revision: view.inventoryRevision - revision };
+    ui["session-search"].value = "New alias";
+    renderer.render(context);
+    updated.alias = view.registry.sessions[0].projectAlias;
     renderer.clear();
     resetView();
     renderer.render(context);
-    return { publication, local, updated, reset: { boards: view.boards.sessions.length, notification: view.notifications.sessions[0].title } };
+    return { publication, local, updated, reset: { pins: view.spaces.sessions.length, notification: view.notifications.sessions[0].title } };
   });
   expect(result.publication).toEqual({ activityReads: 4, machineLabelReads: 252 });
   expect(result.local).toEqual({ offscreenReads: 0, revision: 0, matches: 150, selected: "session-002", draft: "draft", machine: "all" });
   expect(result.updated).toEqual({ title: "Updated title", generation: "g2", alias: "New alias", machine: "Renamed workstation",
     connected: false, notification: "Updated title", tags: ["updated"], revision: 1 });
-  expect(result.reset).toEqual({ boards: 150, notification: "Updated title" });
+  expect(result.reset).toEqual({ pins: 150, notification: "Updated title" });
 });
 
 test("large inventories keep filtering and composer input responsive", async ({ page, request }, info) => {

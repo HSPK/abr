@@ -441,6 +441,7 @@ export class NativeHistoryReader {
   private readonly scans = new Map<string, Promise<JournalIndex>>();
   private readonly emptySyncs = new Map<string, EmptySync>();
   private readonly bootstrapPages = new Map<string, BootstrapPage>();
+  private readonly earlierPages = new Map<string, EarlierRootPage>();
   private readonly navigationPages = new Map<string, NavigationPage>();
   private readonly toolPositions = new Map<string, ToolPositions>();
   private readonly watchers = new Map<string, { path: string; listener: (current: Stats, previous: Stats) => void }>();
@@ -552,6 +553,7 @@ export class NativeHistoryReader {
     this.scans.clear();
     this.emptySyncs.clear();
     this.bootstrapPages.clear();
+    this.earlierPages.clear();
     this.navigationPages.clear();
     this.toolPositions.clear();
     this.eventPositions.clear();
@@ -612,6 +614,10 @@ export class NativeHistoryReader {
           return { sequence: query.sequence, event };
         }
         const bootstrapQuery = query.operation === "sync" && query.options.tail ? JSON.stringify(query.options) : undefined;
+        if (query.operation === "history" && journal.signature === index.signature) {
+          const cached = this.earlierPages.get(session.id)?.page(query.options, index);
+          if (cached) return cached;
+        }
         const bootstrap = query.operation === "sync" ? this.bootstrapPages.get(session.id) : undefined;
         if (bootstrap && bootstrap.query === bootstrapQuery && bootstrap.source === index && journal.signature === index.signature) {
           this.bootstrapPages.delete(session.id);
@@ -894,6 +900,7 @@ export class NativeHistoryReader {
     }
     const mapper = cachedMapper ? cachedMapper.mapper.fork() : new NativeEventMapper(session.id, `native:${index.historyEpoch}`, this.secrets);
     const observeContext = (record: ParsedNativeRecord) => {
+      mapper.observeUserBoundary(record.event);
       if (object(record.event) && typeof record.event.type === "string" &&
           ["user.message", "assistant.message", "session.task_complete"].includes(record.event.type)) return;
       mapper.map(record.event, record.message);
@@ -913,16 +920,18 @@ export class NativeHistoryReader {
     rememberMapper(range.from, mapper.fork());
     const budget = query.operation === "sync" ? Math.floor((HISTORY_REPLY_BUDGET - 4096) / 3) : HISTORY_REPLY_BUDGET - 4096;
     const collectors: PageCollector[] = [];
+    const earlier = reversed && (query.operation === "sync" && query.options.excludeSubagents && !query.options.excludeTools ||
+      query.operation === "history" && EarlierRootPage.matches(options)) ? new EarlierRootPage(session.nativeSessionId, index) : undefined;
     if (query.operation === "sync") {
       collectors.push(new PageCollector({
         after: query.options.after, tail: query.options.tail === true, limit: query.options.limit ?? 200, compact: true, visible: true,
         ...(query.options.excludeSubagents ? { excludeSubagents: true } : {}),
         ...(query.options.excludeTools ? { excludeTools: true } : {}),
-      }, budget));
+      }, budget, false, undefined, earlier));
       collectors.push(new PageCollector({ after: query.options.usersAfter, tail: query.options.tail === true, limit: query.options.limit ?? 200, view: "user", compact: true, visible: true }, budget, true));
     } else if (query.operation === "user-messages") collectors.push(new PageCollector({ ...options, view: "user", compact: true, visible: true }, budget, true));
     else if (query.operation === "search") collectors.push(searchCollector(query.options, budget));
-    else collectors.push(new PageCollector(options, budget));
+    else collectors.push(new PageCollector(options, budget, false, undefined, earlier));
     const rootOnly = (query.operation === "sync" || query.operation === "history") && query.options.excludeSubagents;
     await scanRange(range.from, range.to, (parsed, offset, length, digest) => {
       const position = { offset, length };
@@ -942,11 +951,18 @@ export class NativeHistoryReader {
       hasMore: !reversed && (page.hasMore || range.to < end && after < highWatermark),
       scanBefore: reversed && !page.hasEarlier ? range.from + 1 : page.oldestCursor ?? range.from + 1,
     });
+    if (query.operation === "user-messages") return finish(collectors[0]!.userPage());
+    const events = finish(collectors[0]!.page(), query.operation === "sync" ? query.options.after ?? 0 : options.after ?? 0);
+    if (earlier?.boundary && this.indexes.get(session.nativeSessionId) === index && journal.signature === index.signature) {
+      this.earlierPages.delete(session.id);
+      this.earlierPages.set(session.id, earlier);
+      while (this.earlierPages.size > maxBootstrapPages) this.earlierPages.delete(this.earlierPages.keys().next().value!);
+    }
     if (query.operation === "sync") return {
-      events: finish(collectors[0]!.page(), query.options.after ?? 0),
+      events,
       users: finish(collectors[1]!.userPage(), query.options.usersAfter ?? 0), highWatermark,
     };
-    return query.operation === "user-messages" ? finish(collectors[0]!.userPage()) : finish(collectors[0]!.page());
+    return events;
   }
 
   private beginRead(): void {
@@ -1298,6 +1314,7 @@ export class NativeHistoryReader {
     this.emptySyncs.delete(key);
     this.toolPositions.delete(key);
     for (const [id, page] of this.bootstrapPages) if (page.nativeSessionId === key) this.bootstrapPages.delete(id);
+    for (const [id, page] of this.earlierPages) if (page.nativeSessionId === key) this.earlierPages.delete(id);
     for (const [id, page] of this.navigationPages) if (page.nativeSessionId === key) this.navigationPages.delete(id);
     const watcher = this.watchers.get(key);
     if (watcher) unwatchFile(watcher.path, watcher.listener);
@@ -1317,6 +1334,35 @@ export class NativeHistoryReader {
   }
 }
 
+// A backward scan often projects an earlier screenful before reaching its tail. Retain only
+// already-compacted root rows, never raw records or tool bodies. A miss does the normal read.
+class EarlierRootPage {
+  private readonly rows: { stored: StoredEvent; bytes: number }[] = [];
+  private bytes = 0;
+  boundary: number | undefined;
+  constructor(readonly nativeSessionId: string, readonly source: JournalIndex) {}
+  static matches(options: HistoryOptions) {
+    return !options.after && options.visible && options.compact && options.excludeSubagents && !options.excludeTools &&
+      !options.agentId && !options.parentToolCallId && (!options.view || options.view === "all") && options.snapshot === undefined;
+  }
+  add(stored: StoredEvent, bytes: number, boundary: number) {
+    this.boundary = boundary;
+    this.rows.push({ stored, bytes });
+    this.bytes += bytes;
+    while (this.rows.length > 256 || this.bytes > Math.min(256 * 1024, HISTORY_REPLY_BUDGET - 4096)) this.bytes -= this.rows.shift()!.bytes;
+  }
+  page(options: HistoryOptions, index: JournalIndex): HistoryPage | undefined {
+    if (index !== this.source || !options.before || options.tail || !EarlierRootPage.matches(options)) return;
+    const end = options.before === this.boundary ? this.rows.length : this.rows.findIndex(row => row.stored.sequence === options.before);
+    const start = end - (options.limit ?? 100);
+    // Require a known predecessor too: hasEarlier and the exclusive cursor must be exact.
+    if (start < 1 || start >= end) return;
+    const events = structuredClone(this.rows.slice(start, end).map(row => row.stored));
+    const oldestCursor = events[0]!.sequence;
+    return { events, oldestCursor, cursor: events.at(-1)!.sequence, scanBefore: oldestCursor, highWatermark: index.indexedBytes, hasEarlier: true, hasMore: false };
+  }
+}
+
 class PageCollector {
   private readonly rows: { sequence: number; endSequence: number; bytes: number; stored?: StoredEvent; user?: UserMessageEntry }[] = [];
   private readonly reversed: boolean;
@@ -1332,6 +1378,7 @@ class PageCollector {
     private readonly budget: number,
     private readonly users = false,
     private readonly search?: string,
+    private readonly earlier?: EarlierRootPage,
   ) {
     this.reversed = options.tail === true || options.before !== undefined;
     this.limit = Math.min(users ? 1000 : 500, Math.max(1, options.limit ?? 100));
@@ -1350,7 +1397,11 @@ class PageCollector {
     if (!this.reversed && this.bytes + bytes > this.budget) { this.bytes = this.budget; return; }
     this.rows.push({ sequence: selected.sequence, endSequence, bytes, stored: selected });
     this.bytes += bytes;
-    while (this.rows.length > this.limit || this.bytes > this.budget) this.bytes -= this.rows.shift()!.bytes;
+    while (this.rows.length > this.limit || this.bytes > this.budget) {
+      const removed = this.rows.shift()!;
+      this.bytes -= removed.bytes;
+      this.earlier?.add(removed.stored!, removed.bytes, this.rows[0]!.sequence);
+    }
   }
 
   private flushFolder(): void {

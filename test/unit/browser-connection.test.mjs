@@ -96,6 +96,15 @@ test("activation probes keep healthy sockets and ignore pongs from suspended mea
   assert.equal(socket.readyState, 3);
 });
 
+test("Space changes invalidate the canvas without waking session histories", t => {
+  const f = fixture(t);
+  f.connection.start();
+  const socket = Socket.instances.at(-1);
+  socket.open();
+  socket.message({ type: "changed", spaces: true, sessions: false, events: false, commands: false });
+  assert.deepEqual(f.changes, [{ spaces: true, sessions: false, events: false, commands: false }]);
+});
+
 test("panel subscriptions preserve the selection, deduplicate targets and resume after reconnect", async t => {
   const f = fixture(t);
   f.connection.subscribe("selected");
@@ -109,7 +118,6 @@ test("panel subscriptions preserve the selection, deduplicate targets and resume
   assert.deepEqual(f.changes.pop(), { events: true, sessionIds: subscription.sessionIds });
   socket.message({ type: "changed", sessions: false, events: true, commands: false, sessionIds: ["b"] });
   assert.deepEqual(f.changes.pop(), { sessions: false, events: true, commands: false, sessionIds: ["b"] });
-  assert.throws(() => f.connection.watch(Array.from({ length: 64 }, (_, i) => String(i))), RangeError);
   socket.close(1006);
   f.connection.start();
   const next = Socket.instances.at(-1);
@@ -118,6 +126,26 @@ test("panel subscriptions preserve the selection, deduplicate targets and resume
   f.connection.watch([]);
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.deepEqual(next.sent.at(-1), { type: "subscribe", sessionId: "selected" });
+});
+
+test("large visible sets resubscribe atomically in bounded frames, without rereading retained targets", async t => {
+  const f = fixture(t), ids = Array.from({ length: 96 }, (_, i) => `${i}:${"\u0001".repeat(490)}`);
+  f.connection.watch(ids);
+  f.connection.start();
+  const socket = Socket.instances.at(-1);
+  socket.open();
+  const parts = socket.sent.filter(frame => frame.type === "subscribe-part");
+  assert.deepEqual(parts.flatMap(p => p.sessionIds), ids);
+  assert.ok(parts.every(frame => Buffer.byteLength(JSON.stringify(frame)) < 36 * 1024));
+  const commit = socket.sent.find(frame => frame.type === "subscribe-commit");
+  socket.message({ type: "subscribed-commit", id: commit.id });
+  assert.deepEqual(f.changes.splice(0), [{ events: true, sessionIds: ids }]);
+  f.connection.watch([...ids.slice(1), "replacement"]);
+  await new Promise(resolve => setTimeout(resolve, 25));
+  socket.message({ type: "subscribed-commit", id: commit.id });
+  assert.deepEqual(f.changes, []);
+  socket.message({ type: "subscribed-commit", id: socket.sent.at(-1).id });
+  assert.deepEqual(f.changes, [{ events: true, sessionIds: ["replacement"] }]);
 });
 
 test("mounting many panels batches subscriptions and only newly acknowledged targets catch up", async t => {

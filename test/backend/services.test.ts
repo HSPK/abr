@@ -40,7 +40,7 @@ test("service groups require explicit run and reject legacy runtime flags", asyn
   };
   await program().parseAsync(["server", "run", "--host", "0.0.0.0", "--port", "7789", "--allow-remote"], { from: "user" });
   await program().parseAsync(["daemon", "run", "--offline"], { from: "user" });
-  assert.deepEqual(invocations, [{ host: "0.0.0.0", port: 7789, filePort: 7790, allowRemote: true }, { offline: true }]);
+  assert.deepEqual(invocations, [{ host: "0.0.0.0", port: 7789, allowRemote: true }, { offline: true }]);
   for (const name of ["server", "daemon"]) {
     await assert.rejects(program().parseAsync([name], { from: "user" }),
       error => error instanceof CommanderError && error.exitCode === 1);

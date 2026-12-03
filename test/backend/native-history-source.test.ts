@@ -963,8 +963,9 @@ test("native history excludeTools folds contiguous tool events into tool.group_s
   const records = [
     { ...event("user.message", { content: "Check files" }), timestamp: at(0) },
     { ...event("session.usage_record", { usage: { inputTokens: 1200, outputTokens: 180, cacheReadTokens: 800 } }), timestamp: at(100) },
-    { ...event("tool.execution_start", { toolCallId: "tc-1", toolName: "bash" }), timestamp: at(1000) },
+    { ...event("tool.execution_start", { toolCallId: "tc-1", toolName: "bash", arguments: { description: "Inspect\nfiles", command: "not-a-label" } }), timestamp: at(1000) },
     { ...event("tool.execution_complete", { toolCallId: "tc-1", toolName: "bash", success: true, result: { content: "ok" } }), timestamp: at(4000) },
+    { ...event("assistant.message", { content: "", toolRequests: [{ toolCallId: "tc-2", intentionSummary: "Review settings" }] }), timestamp: at(4200) },
     { ...event("tool.execution_start", { toolCallId: "tc-2", toolName: "view" }), timestamp: at(4500) },
     { ...event("tool.execution_complete", { toolCallId: "tc-2", toolName: "view", success: true, result: { content: "ok" } }), timestamp: at(6000) },
     { ...event("subagent.started", { agentId: "agent-1", toolCallId: "tc-sub", agentDisplayName: "Reviewer" }), timestamp: at(6100) },
@@ -993,6 +994,9 @@ test("native history excludeTools folds contiguous tool events into tool.group_s
     ["user.message", "tool.group_summary", "subagent.started", "assistant.message", "session.error", "tool.group_summary"],
   );
   const firstGroup = filtered.events[1]!.event.data;
+  assert.equal(firstGroup.lastToolDescription, "Review settings");
+  assert.equal(unfiltered.events.find(item => item.event.type === "tool.execution_start")?.event.data.toolDescription, "Inspect files");
+  assert.doesNotMatch(JSON.stringify(filtered), /not-a-label/);
   assert.equal(firstGroup.toolCount, 2);
   assert.equal(firstGroup.completedCount, 2);
   assert.equal(firstGroup.durationMs, 5000);

@@ -108,6 +108,20 @@ test("line windows include the exact requested line, including after long preced
   assert.ok(bounded.content.length <= 262144);
   assert.ok(Buffer.byteLength(JSON.stringify(bounded.content)) <= 480 * 1024);
 });
+test("metadata checks match the opened revision and detect same-size replacements", async context => {
+  const { root, workspace } = await fixture(context);
+  const path = join(root, "preview.txt");
+  await writeFile(path, "old\n");
+  const first = await workspace.run({ operation: "file-document", path, trackRevision: true });
+  assert.ok(first.operation === "file-document" && first.revision);
+  assert.deepEqual(await workspace.run({ operation: "file-stat", path }), { operation: "file-stat", path, revision: first.revision });
+  await rm(path); await writeFile(path, "new\n");
+  const next = await workspace.run({ operation: "file-window", path, line: 1, trackRevision: true });
+  assert.ok(next.operation === "file-window" && next.revision && next.revision !== first.revision);
+  const dir = await workspace.run({ operation: "directory", path: root, offset: 0, trackRevision: true });
+  assert.ok(dir.operation === "directory" && dir.signature);
+  assert.deepEqual(await workspace.run({ operation: "file-stat", path: root, directory: true }), { operation: "file-stat", path: root, revision: dir.signature });
+});
 test("static assets are scoped to the chosen folder and only permit bounded image, font and stylesheet files", async context => {
   const { root, workspace } = await fixture(context);
   await mkdir(join(root, "project", "reports"), { recursive: true });
@@ -143,6 +157,8 @@ test("new file tools are negotiated without sending unsupported operations to a 
   assert.equal(capabilities.status, 200);
   assert.equal((await capabilities.json() as { search: boolean }).search, false);
   assert.equal((await post({ operation: "search", id: randomUUID(), query: "needle" })).status, 409);
+  assert.equal((await post({ operation: "git-diff", cwd: root, path: join(root, "file.txt") })).status, 409);
+  assert.equal((await post({ operation: "file-stat", path: root })).status, 409);
   assert.equal(messages.some(message => message.type === "machine-workspace-request"), false);
   assert.equal(socket.readyState, WebSocket.OPEN);
 });

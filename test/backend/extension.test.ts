@@ -1066,7 +1066,9 @@ for (const scenario of [
     }));
     await writeFile(join(sdk, "extension.mjs"), `
     ${namespace === "@microsoft" && scenario.failure === "dependency" ? 'import "./missing-sdk-dependency.mjs";' : ""}
-    export async function joinSession() {
+    export async function joinSession(options) {
+      if (!["abr_space_read", "abr_space_apply"].every(name =>
+        options?.tools?.some(tool => tool.name === name && typeof tool.handler === "function"))) throw new Error("Missing Space tool");
       ${namespace === "@microsoft" && scenario.failure === "join" ? `
         const error = new Error("Cannot find package '@microsoft/copilot-sdk' inside joinSession");
         error.code = "ERR_MODULE_NOT_FOUND";

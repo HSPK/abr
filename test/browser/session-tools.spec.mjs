@@ -199,6 +199,35 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
+test("the session title highlight leaves room above and below without shrinking its menu trigger", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, request);
+  const trigger = page.getByRole("button", { name: "Choose session panel" });
+  for (const [id, next] of [["message-panel-choice", "TODO"], ["session-tools-choice", "Messages"]]) {
+    await expect(trigger).toHaveAttribute("id", id);
+    await trigger.hover();
+    const sample = button => {
+      const box = button.getBoundingClientRect(), header = button.closest(".conversation-heading, .session-tools-heading").getBoundingClientRect();
+      const surface = getComputedStyle(button, "::before");
+      return { button: getComputedStyle(button).backgroundColor, highlight: surface.backgroundColor, hitHeight: box.height,
+        top: box.top + parseFloat(surface.top) - header.top, bottom: header.bottom - box.bottom + parseFloat(surface.bottom) };
+    };
+    const hover = await trigger.evaluate(sample);
+    expect(hover.hitHeight).toBeGreaterThanOrEqual(44);
+    expect(hover.top).toBeGreaterThanOrEqual(7);
+    expect(hover.bottom).toBeGreaterThanOrEqual(7);
+    expect(hover.button).toBe("rgba(0, 0, 0, 0)");
+    expect(hover.highlight).not.toBe(hover.button);
+    await trigger.click({ position: { x: 8, y: 2 } });
+    const menu = page.getByRole("menu", { name: "Choose session panel" });
+    await expect(menu).toBeVisible();
+    await menu.hover();
+    expect(await trigger.evaluate(sample)).toEqual(hover);
+    if (next === "TODO") await page.screenshot({ path: info.outputPath("session-title-menu.png"), animations: "disabled" });
+    await menu.getByRole("menuitem", { name: next, exact: true }).click();
+  }
+});
+
 for (const width of [390, 320]) test(`tools share the message panel and keep the composer usable at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
@@ -441,7 +470,8 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
     holdWorkspace("directory");
     await panel.getByRole("button", { name: "Session working folder", exact: true }).click();
     const treeLoading = panel.locator(".file-tree-host .list-loading[role='status']");
-    await expectSharedSkeleton(treeLoading, false);
+    await expect(panel.getByRole("tree")).toHaveAttribute("aria-busy", "true");
+    await expect(treeLoading).toHaveCount(0);
     releaseWorkspace();
     await expect(treeLoading).toHaveCount(0);
   } finally {
@@ -478,6 +508,7 @@ test("empty list panels share the centered EmptyState layout", async ({ page, re
 });
 
 test("session files repository preserves expanded folders across refresh and page reload", async ({ page, request }) => {
+  await page.clock.install();
   await login(page, request);
   const info = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
@@ -494,7 +525,11 @@ test("session files repository preserves expanded folders across refresh and pag
   await expect(nestedFolder).toBeVisible();
   await nestedFolder.click();
   await expect(panel.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: "Refresh files", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
+  const refreshed = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname.endsWith("/workspace") && ["directory", "file-stat"].includes(response.request().postDataJSON().operation));
+  await page.clock.fastForward(60100);
+  await refreshed;
   await expect(srcFolder).toHaveAttribute("aria-expanded", "true");
   await expect(panel.getByRole("treeitem", { name: "deeper", exact: true })).toBeVisible();
   await page.reload();

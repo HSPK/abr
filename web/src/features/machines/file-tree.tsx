@@ -12,7 +12,7 @@ function FolderMenuLifecycle(props: { root: string; register(close: () => void):
   createEffect(on(() => props.root, () => menu.close()));
   return null;
 }
-export function FileTree(props: { model: FileWorkspace; openFile(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
+export function FileTree(props: { model: FileWorkspace; openFile(path: string, preview: boolean): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
   const rows = props.model.rows;
   const rootBranch = () => props.model.branches().get(props.model.root());
@@ -41,11 +41,11 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
   })));
   const current = createMemo(() => rows().find(row => row.id === selectedId() && row.path === props.model.activePath())
     ?? rows().find(row => row.path === props.model.activePath() && row.kind !== "more"));
-  function activate(row: TreeRow) {
+  function activate(row: TreeRow, preview = false) {
     setSelectedId(row.id);
     props.model.setActivePath(row.path);
     if (row.kind === "directory" || row.kind === "more") props.model.toggle(row);
-    else if (row.kind !== "other") props.openFile(row.path);
+    else if (row.kind !== "other") props.openFile(row.path, preview);
     scroll.focus({ preventScroll: true });
   }
   function move(index: number) {
@@ -87,7 +87,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
         closeMenu(); setMenuTarget(undefined);
       } else if (event.pointerType !== "mouse") prepareMenu(event);
     }}
-    aria-activedescendant={current()?.id} aria-busy={rootBranch()?.busy} onKeyDown={keyboard}>
+    aria-activedescendant={current()?.id} aria-busy={rootBranch()?.busy || props.model.changingRoot()} onKeyDown={keyboard}>
     <Show when={rootBranch()?.error}>{error => <div class="file-tree-error" role="alert">{error()}</div>}</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
@@ -96,16 +96,17 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
         return <div id={row().id} class="file-tree-row" role="treeitem" tabIndex="-1" data-path={row().path}
           aria-level={row().depth + 1} aria-selected={current()?.id === row().id}
           aria-expanded={row().kind === "directory" ? props.model.expanded().has(row().path) : undefined}
-          aria-busy={branch()?.busy} title={row().path}
+          aria-busy={branch()?.busy} aria-description={row().path}
           style={{ transform: `translateY(${visibleRows().get(key)!.start}px)`, "padding-left": `${6 + row().depth * 14}px` }}
-          onClick={() => activate(row())}>
+          onClick={event => { if (event.detail <= 1) activate(row(), true); }}
+          onDblClick={() => { const item = row(); if (item.kind === "file" || item.kind === "link") props.pinFile?.(item.path); }}>
           <span class="file-tree-chevron" data-open={props.model.expanded().has(row().path)}>
             <Show when={row().kind === "directory"}><Icon name="chevron" /></Show>
           </span>
           <Icon name={row().kind === "directory" ? "folder" : row().kind === "more" ? "more" : "file"} />
           <span class="file-tree-name">{row().name}</span>
           <Show when={props.status?.(row().path)}>{status => <span class="file-tree-status" data-git-status={status()}>{status()}</span>}</Show>
-          <Show when={branch()?.busy}><span class="file-tree-loading" aria-label="Loading" /></Show>
+          <Show when={branch()?.busy && !branch()?.data}><span class="file-tree-loading" aria-label="Loading" /></Show>
           <Show when={branch()?.error}><span class="file-tree-warning" title={branch()?.error}>!</span></Show>
         </div>;
       }}</For>
@@ -119,6 +120,6 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string): 
       }}><Icon name="folder" />Set as top-level folder</ContextMenu.Item>
     </ContextMenu.Content></ContextMenu.Portal>
   </ContextMenu>
-    <Show when={rootBranch()?.busy || props.model.changingRoot()}><LoadingPlaceholder variant="overlay" label="Loading files" /></Show>
+    <Show when={!rootBranch()?.data && rootBranch()?.busy}><LoadingPlaceholder variant="overlay" label="Loading files" /></Show>
   </div>;
 }

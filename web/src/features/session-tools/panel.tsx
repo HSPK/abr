@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
@@ -14,6 +15,7 @@ import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
 import "./panel.css";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
+import { startPanelDrag } from "../../shared/panel-drag.ts";
 
 const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
   { id: "tasks", label: "Tasks", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
@@ -28,7 +30,7 @@ function hasObservedAgents() {
   return !sessionId || snapshot.sessionId === sessionId;
 }
 export function SessionToolsToggle(props: { actions: () => ApplicationActions }) {
-  return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools" title="Session tools"
+  return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools"
     hidden={sessionToolsView.singlePanel} disabled={!view.selected} data-active={Boolean(view.sessionPanel)} aria-expanded={Boolean(view.sessionPanel)}
     aria-controls="session-tools-panel" onClick={() => {
       props.actions().closeComposerPanel();
@@ -37,8 +39,9 @@ export function SessionToolsToggle(props: { actions: () => ApplicationActions })
 }
 export function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
   return <DropdownMenu placement="bottom-start" modal={false}>
-    <DropdownMenu.Trigger id={props.id} class="button session-panel-choice" aria-label="Choose session panel" title={panelTitle()}><span>{panelTitle()}</span><Icon name="chevron" /></DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Session panels" onCloseAutoFocus={event => {
+    <DropdownMenu.Trigger id={props.id} class="session-panel-choice" aria-label="Choose session panel"><span ref={textHint}>{panelTitle()}</span><Icon name="chevron" /></DropdownMenu.Trigger>
+    <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Session panels"
+      onEscapeKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => {
       event.preventDefault();
       const focused = document.activeElement;
       if (view.contextOpen || (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".context-menu[data-closed]"))) return;
@@ -66,6 +69,12 @@ function progress(status: string) {
   return "pending";
 }
 export function SessionToolsPanel(props: { actions: () => ApplicationActions }) {
+  const [dragging, setDragging] = createSignal(false);
+  let cancelDrag: (() => void) | undefined;
+  createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, sessionToolsView.singlePanel] as const, () => {
+    cancelDrag?.(); cancelDrag = undefined;
+  }));
+  onCleanup(() => cancelDrag?.());
   const [query, setQuery] = createSignal("");
   const [searchOpen, setSearchOpen] = createSignal(false);
   const kind = () => inspectionForPanel(view.sessionPanel);
@@ -142,10 +151,11 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
     return stableRows.filter(row => !search || `${row.title} ${row.status} ${row.description ?? ""}`.toLowerCase().includes(search));
   });
   return <Show when={view.sessionPanel}>
-    <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1}
+    <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1} data-dragging={dragging() || undefined}
       loading={panelLoading()} loadingLabel={`Loading ${panelTitle()}`}
       onKeyDown={event => { if (!event.defaultPrevented && event.key === "Escape") {
-        if (document.querySelector(".subagent-details-popover")) return;
+        if (document.querySelector(".subagent-details-popover") || (event.target instanceof Element
+          && event.target.closest('[aria-haspopup="menu"][aria-expanded="true"]'))) return;
         event.preventDefault(); event.stopPropagation();
         if (searchOpen()) toggleSearch();
         else if (agentDetailOpen()) {
@@ -156,7 +166,24 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
           });
         } else props.actions().sessionTools.setPanel("");
       } }}>
-      <header class="session-tools-heading"><h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
+      <header class="session-tools-heading" role="group" aria-label="Session panel header" tabIndex={sessionToolsView.singlePanel ? undefined : 0}
+        aria-description="Drag the header left or right, or focus it and use the arrow keys to position this panel."
+        onPointerDown={event => {
+          if (sessionToolsView.singlePanel || !(event.target instanceof Element)
+            || event.target.closest("button,a,input,textarea,select,[contenteditable]")) return;
+          const panel = event.currentTarget.closest<HTMLElement>("#session-tools-panel");
+          if (!panel) return;
+          cancelDrag?.();
+          cancelDrag = startPanelDrag(event, panel, {
+            side: () => view.sessionPanelSide, change: side => props.actions().sessionTools.setSide(side), dragging: setDragging,
+          });
+        }}
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || sessionToolsView.singlePanel
+            || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          event.preventDefault(); props.actions().sessionTools.setSide(event.key === "ArrowLeft" ? "left" : "right");
+        }}>
+        <h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
         <div class="session-tools-actions">
           <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
@@ -193,7 +220,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
                 <summary><Show when={view.sessionPanel === "tasks"} fallback={<span class="session-tool-dot" role="img" aria-label={row.status.replaceAll("_", " ")} />}>
                     <TodoStatusIcon status={row.status} progress={rowProgress()} />
                   </Show>
-                  <span class="session-tool-label"><strong title={row.title}>{row.title}</strong><Show when={row.subtitle}><span title={row.subtitle}>{row.subtitle}</span></Show></span></summary>
+                  <span class="session-tool-label"><strong ref={textHint}>{row.title}</strong><Show when={row.subtitle}><span ref={textHint}>{row.subtitle}</span></Show></span></summary>
                 <Show when={row.description}><pre>{row.description}</pre></Show>
               </details>;
             }}</For>
@@ -203,7 +230,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
           </Show>
         </Show>
       </div>
-      <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction="left"
+      <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction={view.sessionPanelSide === "left" ? "right" : "left"}
         width={sessionToolsView.width} min={220} max={sessionToolsView.maxWidth} preferred={view.sessionPanelWidth}
         disabled={sessionToolsView.singlePanel} change={value => props.actions().sessionTools.resize(value)} />
     </InventorySidebar>

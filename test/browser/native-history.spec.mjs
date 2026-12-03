@@ -111,7 +111,7 @@ for (const width of [1440, 390]) {
       await control(request, "native-history", { unavailable: true });
       await expect(page.locator("#history-status-retry")).toBeVisible();
       await expect(page.locator("#history-status-retry")).toHaveAttribute("aria-label", "Reload");
-      await expect(page.locator("#history-status-retry")).toHaveAttribute("title", "Reload");
+      await expect(page.locator("#history-status-retry")).not.toHaveAttribute("title");
       await expect(page.locator("#history-state")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Retry strategy");
       await expect(page.locator("#connection-notice")).toBeHidden();

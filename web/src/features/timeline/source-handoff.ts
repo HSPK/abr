@@ -102,7 +102,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
   if (sequence === undefined) return fallback();
   let page = tail;
   if (!present) {
-    const suffix = `compact=true&visible=true&excludeSubagents=true${t.toolsQuery()}&limit=${JUMP_PAGE}${t.scope()}`;
+    const suffix = `compact=true&visible=true&excludeSubagents=true&limit=${JUMP_PAGE}${t.scope()}`;
     const [older, newer] = await Promise.all([
       t.request(t.path(`events?before=${sequence}&${suffix}`, epoch), { signal }),
       t.request(t.path(`events?after=${sequence - 1}&${suffix}`, epoch), { signal }),
@@ -131,7 +131,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
 export async function bootstrap(t: TimelineController, version: number, signal: AbortSignal) {
   const session = t.session!;
   const source = session.adapter === "extension"
-    ? await readBootstrap(t.request, session, signal, t.hideToolCalls) : null;
+    ? await readBootstrap(t.request, session, signal) : null;
   if (!t.active(version) || signal.aborted) return;
   let events: TimelinePage, users: UserPage;
   let epoch = source?.epoch ?? null;
@@ -140,7 +140,7 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
     users = source.users;
   } else {
     const [rawEvents, rawUsers] = await Promise.all([
-      t.request(t.path(`events?tail=true&visible=true&compact=true&excludeSubagents=true${t.toolsQuery()}&limit=${HISTORY_PAGE}${t.scope()}`, null), { signal }),
+      t.request(t.path(`events?tail=true&visible=true&compact=true&excludeSubagents=true&limit=${HISTORY_PAGE}${t.scope()}`, null), { signal }),
       session.adapter === "extension" ? t.request(t.path("user-messages?tail=true&limit=1000", null), { signal })
         : Promise.resolve({ messages: [], cursor: 0, hasEarlier: false, hasMore: false }),
     ]);

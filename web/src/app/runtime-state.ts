@@ -5,7 +5,7 @@ import type { InputMode } from "../features/composer/controller.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 
 export const MAX_PENDING_COMMANDS = 100;
-export type Page = "sessions" | "boards" | "machines" | "notifications" | "connections" | "settings";
+export type Page = import("./state.ts").WorkspacePage;
 export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
@@ -28,7 +28,7 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
 }
 export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
 export interface PendingCommand<T extends ComposerCommand = ComposerCommand> {
-  origin?: "panel" | "message-edit";
+  origin?: "panel" | "message-edit" | "space";
   readonly command: Readonly<T>;
   readonly inputBytes: number;
   status: Result["status"] | "sending";
@@ -78,7 +78,7 @@ export function createRuntimeState() {
     controllers: new Set<AbortController>(), pendingCommands: new Map<string, PendingCommand>(),
     feedbackCommandId: null as string | null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all" as SessionFilter,
     starredOnly: false, machineFilter: "all", tagFilter: "", sessionAge: "all" as SessionAge, sessionSort: "manual" as SessionSort,
-    inventory: new SessionInventory(), confirmation: null as SessionTarget | null, sidebarOpen: false, sidebarCollapsed: false,
+    inventory: new SessionInventory(), sidebarOpen: false, sidebarCollapsed: false,
     page: "sessions" as Page, visibleMachines: SESSION_PAGE_SIZE,
     viewVisible: document.visibilityState === "visible",
   };

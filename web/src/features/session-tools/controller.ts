@@ -1,4 +1,4 @@
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
 import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
@@ -9,6 +9,8 @@ import { isRecord } from "../../shared/guards.ts";
 import type { TimelineEntry } from "../../domain/model.ts";
 import type { AgentSelectionTarget } from "./subagent-store.ts";
 import { SubagentHistoryController, type SubagentHistoryTarget } from "./subagent-history.ts";
+import { setSessionFileTarget } from "./file-state.ts";
+import type { MachineFileTarget } from "../machines/file-navigation.ts";
 
 const LIVE_DEBOUNCE_MS = 600;
 const LIVE_COOLDOWN_MS = 1200;
@@ -53,11 +55,9 @@ export class SessionToolsController {
     this.subagentHistory = new SubagentHistoryController({
       request,
       disconnect,
-      hideToolCalls: view.hideToolCalls,
       onEventsLoaded: entries => this.onSubagentEvents?.(entries),
       onHistoryChanged: () => this.onSubagentHistoryChanged?.(),
     });
-    createEffect(on(() => view.hideToolCalls, hidden => this.subagentHistory.setHideToolCalls(hidden), { defer: true }));
     createEffect(() => {
       view.sessionPanel; view.composerPanel; view.usagePage; view.page; view.signedIn;
       if (view.composerPanel !== "usage" && view.usagePage !== "summary") setView("usagePage", "summary");
@@ -121,6 +121,15 @@ export class SessionToolsController {
       void this.read("tasks", { announce: false, manual: false });
     }
   }
+  openFile(target: MachineFileTarget) {
+    if (target.machineId !== sessionToolsView.machineId || !sessionToolsView.binding) return;
+    setSessionFileTarget({ binding: sessionToolsView.binding, target });
+    this.setPanel("files");
+  }
+  setSide(side: "left" | "right") {
+    this.layout.changeViewport(() => { setView("sessionPanelSide", side); this.layout.resizeComposer(); });
+    document.dispatchEvent(new Event("abr:layout"));
+  }
   selectAgent(target: AgentSelectionTarget | null) {
     setTools("selectedAgent", target);
   }
@@ -137,7 +146,7 @@ export class SessionToolsController {
     if (!grid?.clientWidth) return;
     const singlePanel = view.compact || grid.clientWidth <= 620;
     const max = Math.max(220, Math.min(720, singlePanel ? grid.clientWidth : grid.clientWidth - 360));
-    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (singlePanel ? 320 : 300)));
+    const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? (singlePanel ? 320 : view.sessionPanel === "files" ? 600 : 300)));
     setTools({ width, maxWidth: max, singlePanel });
     const root = document.documentElement, value = `${width}px`;
     if (root.style.getPropertyValue("--session-tools-width") !== value) {

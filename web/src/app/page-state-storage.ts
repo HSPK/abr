@@ -1,7 +1,5 @@
 import { z } from "zod";
 import { completionNoticeSchema } from "../domain/completion-notifications.ts";
-import { boardPreferencesSchema } from "../features/boards/preferences.ts";
-import { boardWorkspaceSchema } from "../features/boards/tabs.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
 export const READING_STATE_KEY = "abr.reading-state.v1";
@@ -9,6 +7,14 @@ const maximumLength = 1_000_000;
 const target = z.object({ id: z.string().min(1).max(512), generation: z.string().min(1).max(128) });
 // Safari's rubber-band scrolling can report a negative scrollTop for ordinary lists.
 const position = z.number().finite().max(100_000_000).transform(value => Math.max(0, value));
+const fileWorkspace = z.object({
+  files: z.array(z.object({ path: z.string().min(1).max(4096),
+    line: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    column: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(20).optional(),
+  activeFile: z.string().max(4096).optional(),
+  sidebarHidden: z.boolean().optional(),
+  listWidth: z.number().finite().min(160).max(500).nullable().optional(),
+}).strict();
 export const pageStateSchema = z.object({
   version: z.literal(1),
   scope: z.string().regex(/^[a-f0-9]{64}$/),
@@ -20,12 +26,13 @@ export const pageStateSchema = z.object({
   sessionFileStates: z.array(z.union([
     z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"])]),
     z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"]), z.array(z.string().min(1).max(4096)).max(256)]),
+    z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"]),
+      z.array(z.string().min(1).max(4096)).max(256), fileWorkspace]),
   ])).max(100).optional(),
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().min(220).max(720).nullable().optional(),
-  page: z.enum(["sessions", "boards", "machines", "notifications", "connections", "settings"]),
-  boardPreferences: boardPreferencesSchema.optional(),
-  boardWorkspace: boardWorkspaceSchema.optional(),
+  sessionPanelSide: z.enum(["left", "right"]).optional(),
+  page: z.enum(["sessions", "spaces", "machines", "notifications", "connections", "settings"]),
   completionNotices: z.array(completionNoticeSchema).max(100).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
@@ -57,6 +64,7 @@ export const pageStateSchema = z.object({
 export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
+  sessionFileStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
 
@@ -65,6 +73,17 @@ function mergeOrder(previous: readonly string[] | undefined, stored: readonly st
   const changed = before.length !== next.length || before.some((id, index) => next[index] !== id);
   const resolved = changed ? incoming : (stored ?? incoming);
   return resolved === undefined ? undefined : [...resolved];
+}
+
+function mergeFileStates(previous: SavedReadingState["sessionFileStates"], stored: SavedReadingState["sessionFileStates"],
+  incoming: SavedReadingState["sessionFileStates"]): SavedReadingState["sessionFileStates"] {
+  if (!previous && !stored && !incoming) return undefined;
+  const before = new Map((previous ?? []).map(entry => [entry[0], entry]));
+  const next = new Map((incoming ?? []).map(entry => [entry[0], entry]));
+  const merged = new Map((stored ?? []).map(entry => [entry[0], entry]));
+  for (const [id, entry] of next) if (JSON.stringify(before.get(id)) !== JSON.stringify(entry)) merged.set(id, entry);
+  for (const [id, entry] of before) if (!next.has(id) && JSON.stringify(merged.get(id)) === JSON.stringify(entry)) merged.delete(id);
+  return [...merged.values()].slice(-100);
 }
 
 /** Apply this tab's read-marker changes without replacing other tabs' progress. */
@@ -81,10 +100,19 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const expandedProjects = mergeOrder(previous?.expandedProjects, stored.expandedProjects, incoming.expandedProjects);
   const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
+  const sessionFileStates = mergeFileStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
+  const sessionPanel = previous?.sessionPanel === incoming.sessionPanel ? stored.sessionPanel ?? incoming.sessionPanel : incoming.sessionPanel;
+  const sessionPanelSide = previous?.sessionPanelSide === incoming.sessionPanelSide ? stored.sessionPanelSide ?? incoming.sessionPanelSide : incoming.sessionPanelSide;
+  const sessionPanelWidth = previous?.sessionPanelWidth === incoming.sessionPanelWidth && stored.sessionPanelWidth !== undefined
+    ? stored.sessionPanelWidth : incoming.sessionPanelWidth;
   return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512),
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
-    ...(sessionOrder === undefined ? {} : { sessionOrder }) };
+    ...(sessionOrder === undefined ? {} : { sessionOrder }),
+    ...(sessionFileStates === undefined ? {} : { sessionFileStates }),
+    ...(sessionPanel === undefined ? {} : { sessionPanel }),
+    ...(sessionPanelSide === undefined ? {} : { sessionPanelSide }),
+    ...(sessionPanelWidth === undefined ? {} : { sessionPanelWidth }) };
 }
 
 export class PageStateStorage<T extends { scope: string } = SavedPageState> {
@@ -120,6 +148,11 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
     let value: unknown;
     try { value = raw.length <= maximumLength ? JSON.parse(raw) : null; }
     catch (error) { if (!(error instanceof SyntaxError)) throw error; value = null; }
+    if (this.key === PAGE_STATE_KEY && value && typeof value === "object") {
+      if ("boardPreferences" in value) delete value.boardPreferences;
+      if ("boardWorkspace" in value) delete value.boardWorkspace;
+      if ("page" in value && value.page === "boards") value.page = "spaces";
+    }
     const parsed = this.schema.safeParse(value);
     if (!parsed.success) {
       this.clear();

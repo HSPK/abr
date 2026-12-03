@@ -199,6 +199,7 @@ export function compactPublicEvent(event: BridgeEvent, knownMessageText?: string
     const compactData = safeRecord();
     copyDefined(compactData, tool, ["toolCallId", "toolName", "agentId", "parentToolCallId", "success", "startedAt", "endedAt", "detailsCaptured", "detailsTruncated", "detailsRedacted", "recovered"]);
     copyDefined(compactData, data, [...AGENT_FIELDS, ...SENDER_FIELDS, ...USAGE_FIELDS]);
+    if (typeof data.toolDescription === "string") compactData.toolDescription = preview(data.toolDescription);
     boundAgentMetadata(compactData);
     boundSenderMetadata(compactData);
     const status = toolStatus(event, tool);

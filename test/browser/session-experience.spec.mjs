@@ -59,9 +59,7 @@ test("session actions open Files and resize handles occupy the gutters", async (
   await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".session-files > .file-pane-note")).toHaveCount(0);
-  const refresh = page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true });
-  await expect(refresh).toHaveCSS("width", "24px");
-  await expect(refresh.locator(".ui-icon")).toHaveCSS("width", "14px");
+  await expect(page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
   const toolResize = page.getByRole("separator", { name: "Resize session tools" });
   expect(Number(await toolResize.getAttribute("aria-valuemax"))).toBeGreaterThan(480);
   await expectDividerCentered(toolResize, page.locator("#conversation-column"), page.locator("#session-tools-panel"));
@@ -114,6 +112,7 @@ test("untracked files, including hidden files, show green U badges in both views
 });
 
 for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and focus and recovers after failure at ${width}px`, async ({ page }, info) => {
+  await page.clock.install();
   await page.setViewportSize({ width, height: 900 });
   const names = Array.from({ length: 128 }, (_, index) => `file-${String(index).padStart(3, "0")}.ts`);
   let conflicted = false, failed = false, reads = 0, commands = 0;
@@ -139,9 +138,9 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
   await page.locator("#message").fill("Keep this draft through Git refreshes");
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
-  const rows = page.locator(".session-change-row"), refresh = page.getByRole("button", { name: "Refresh files", exact: true });
+  const rows = page.locator(".session-change-row");
   await expect(rows).toHaveCount(names.length);
-  await expect(refresh).toBeEnabled();
+  await expect(page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
   await page.evaluate(() => {
     const sample = window.__gitRefresh = { added: 0, removed: 0 };
     sample.observer = new MutationObserver(records => {
@@ -166,9 +165,8 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
     const previousReads = reads;
     const completed = page.waitForResponse(response => response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith("/workspace") && response.request().postDataJSON().operation === "git-status");
-    await refresh.evaluate(button => button.click());
+    await page.clock.fastForward(3100);
     await completed;
-    await expect(refresh).toBeEnabled();
     if (stage === "failure") {
       await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -313,7 +311,7 @@ for (const width of [1440, 390]) test(`accepted idle prompts stay visible until 
     await expect(page.locator(".event.assistant .running-mark")).toHaveCount(0);
     await control(request, "events", { type: "assistant.message", data: { content: "This is the new reply.", phase: "commentary" } });
     await expect(page.locator(".running-row .running-mark")).toHaveCount(1);
-    await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(0);
+    await expect(page.locator(".event.assistant").filter({ hasText: "This is the new reply." }).locator(".running-mark")).toHaveCount(1);
     await expect(page.locator(".event.assistant").filter({ hasText: "Retry strategy" }).locator(".running-mark")).toHaveCount(0);
     await expect(page.locator(".event.user").filter({ hasText: text })).toHaveCount(1);
     expect(await page.evaluate(() => window.__sentCounts.every(count => count === 1))).toBe(true);

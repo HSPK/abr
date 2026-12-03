@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
@@ -157,7 +158,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
       <InventoryToolbar searchId="machine-search" label="Search machines by name or ID" icon={<Icon name="search" />}>
         <Button class="button icon-button" aria-label="Filter machines" aria-expanded={filters()} onClick={() => setFilters(!filters())}><Icon name="filter" /></Button>
         <Button id="machine-pin" class="button icon-button pin-button" hidden={view.compact}
-          aria-label={view.machinePinned ? "Unpin machines" : "Pin machines"} title={view.machinePinned ? "Unpin machines" : "Pin machines"}
+          aria-label={view.machinePinned ? "Unpin machines" : "Pin machines"}
           aria-pressed={view.machinePinned} onClick={() => { setView("machinePinned", !view.machinePinned); setView("machinePreview", false); }}><Icon name="pin" /></Button>
       </InventoryToolbar>
       <div class="machine-filters" hidden={!filters()}>
@@ -195,10 +196,10 @@ export function MachinesPage(props: { actions: MachineActions }) {
           </div>
           <div class="machine-tab-actions">
             <DropdownMenu modal={false} placement="bottom-end" open={newTabOpen()} onOpenChange={setNewTabOpen}>
-              <DropdownMenu.Trigger class="button icon-button" aria-label="New tab" title="New tab" disabled={!machine()?.connected || !details()}><Icon name="plus" /></DropdownMenu.Trigger>
-              <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="machine-new-tab-menu">
-                <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("files")}><Icon name="folder" />Files</DropdownMenu.Item>
-                <DropdownMenu.Item class="machine-new-tab-item" onSelect={() => addTab("terminal")}><Icon name="terminal" />Terminal</DropdownMenu.Item>
+              <DropdownMenu.Trigger class="button icon-button" aria-label="New tab" disabled={!machine()?.connected || !details()}><Icon name="plus" /></DropdownMenu.Trigger>
+              <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu machine-new-tab-menu">
+                <DropdownMenu.Item class="context-item" onSelect={() => addTab("files")}><Icon name="folder" />Files</DropdownMenu.Item>
+                <DropdownMenu.Item class="context-item" onSelect={() => addTab("terminal")}><Icon name="terminal" />Terminal</DropdownMenu.Item>
               </DropdownMenu.Content></DropdownMenu.Portal>
             </DropdownMenu>
           </div>
@@ -241,7 +242,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
       </div>}</For>
       <Show when={machine()}>{item => <footer class="machine-target-footer" aria-label="Current machine" data-machine-id={item().id}
         hidden={tabs().some(tab => tab.id === currentTab() && tab.kind === "terminal")}>
-        <span class="machine-target-name" title={item().hostname || item().id}>{item().alias || item().hostname || "Unnamed machine"}</span>
+        <span class="machine-target-name" ref={el => textHint(el, () => item().hostname || item().id)}>{item().alias || item().hostname || "Unnamed machine"}</span>
         <span class="machine-target-status" data-online={item().connected}><span aria-hidden="true" />{item().connected ? "Online" : "Offline"}</span>
       </footer>}</Show>
     </section>

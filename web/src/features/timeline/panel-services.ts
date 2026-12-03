@@ -1,4 +1,5 @@
 import type { CommandResult } from "../../../../src/protocol.ts";
+import { MAX_SPACE_NODES } from "../../../../src/protocol/space-protocol.ts";
 import { draftKey, restoreDraft, type PendingCommand, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
 import type { Request } from "../../shared/request.ts";
 import { RequestQueue } from "../../shared/request-queue.ts";
@@ -7,10 +8,12 @@ import type { TimelineController } from "./controller.ts";
 import type { Outbox } from "./outbox.ts";
 import { MessageImageReader } from "./message-image-cache.ts";
 import type { SavedReading } from "./reading-view.ts";
+import type { RendererOptions } from "./renderer.tsx";
 
 interface PanelContext {
   state: RuntimeState; request: Request; outbox: Outbox; notify(message: string): void; disconnect(message: string): void;
   subscribe(ids: string[]): void; draftChanged(target: SessionTarget, text: string): void;
+  localLink?: RendererOptions["localLink"];
   submit(target: SessionTarget, text: string, timeline: TimelineController): Promise<void>;
 }
 type PanelUpdate = (read: boolean, interactions?: boolean) => void;
@@ -27,7 +30,8 @@ export class PanelServices {
   readonly context: PanelContext;
   constructor(context: PanelContext) {
     this.context = context;
-    this.queue = new RequestQueue(context.request);
+    // Allow a history and pending-input read per visible pin without increasing concurrent I/O.
+    this.queue = new RequestQueue(context.request, 3, MAX_SPACE_NODES * 2);
     this.images = new MessageImageReader(this.queue.read);
   }
   session(id: string) {
@@ -57,7 +61,6 @@ export class PanelServices {
       Boolean(session && state.inventory.machineById.get(session.machineId)?.connected);
   }
   watch(id: string, update: PanelUpdate) {
-    if (!this.watchers.has(id) && this.watchers.size >= 63) throw new Error("Too many visible conversations. Collapse a group, then refresh this history to enable live updates.");
     const callbacks = this.watchers.get(id) ?? new Set();
     callbacks.add(update); this.watchers.set(id, callbacks);
     const session = this.session(id);

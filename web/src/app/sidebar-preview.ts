@@ -21,7 +21,6 @@ export function bindInventoryPreview(options: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const inside = (target: EventTarget | null) => target instanceof Node &&
     (options.trigger.contains(target) || options.panel.contains(target) || popupContains(options.related?.(), target));
-  const enabled = () => hover.matches && options.enabled();
   function cancel() { clearTimeout(timer); timer = undefined; }
   function close() {
     cancel();
@@ -31,10 +30,10 @@ export function bindInventoryPreview(options: {
   }
   function open(event: PointerEvent) {
     cancel();
-    if (event.pointerType !== "mouse" || !enabled()) return;
+    if (event.pointerType !== "mouse" || !hover.matches || !options.enabled()) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!enabled()) return;
+      if (!hover.matches || !options.enabled()) return;
       options.setVisible(true);
       options.update?.();
     }, 100);
@@ -46,13 +45,14 @@ export function bindInventoryPreview(options: {
       if (!options.blocked() && !inside(document.activeElement)) close();
     }, 180);
   }
-  const focusout = () => { if (options.visible()) leave(); };
+  const pointerleave = (event: PointerEvent) => { if (event.pointerType === "mouse" && hover.matches) leave(); };
+  const focusout = (event: FocusEvent) => { if (options.visible() && inside(event.target)) leave(); };
   const pointerdown = (event: PointerEvent) => {
     if (options.visible() && !inside(event.target) &&
       !(event.target instanceof Element && event.target.closest(".context-menu"))) close();
   };
   const pointermove = (event: PointerEvent) => {
-    if (options.visible() && !inside(event.target) && !options.blocked() && !timer) leave();
+    if (event.pointerType === "mouse" && hover.matches && options.visible() && !inside(event.target) && !options.blocked() && !timer) leave();
   };
   const keydown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && options.visible() && !options.blocked() && !event.defaultPrevented) {
@@ -62,24 +62,24 @@ export function bindInventoryPreview(options: {
     }
   };
   options.trigger.addEventListener("pointerenter", open);
-  options.trigger.addEventListener("pointerleave", leave);
+  options.trigger.addEventListener("pointerleave", pointerleave);
   // A click must not leave a delayed hover preview queued behind navigation.
   options.trigger.addEventListener("click", cancel);
   options.panel.addEventListener("pointerenter", cancel);
-  options.panel.addEventListener("pointerleave", leave);
+  options.panel.addEventListener("pointerleave", pointerleave);
   document.addEventListener("focusout", focusout);
   document.addEventListener("pointerdown", pointerdown);
   document.addEventListener("pointermove", pointermove);
   document.addEventListener("keydown", keydown);
   hover.addEventListener("change", close);
-  createEffect(() => { if (!enabled()) close(); });
+  createEffect(() => { if (!options.enabled()) close(); });
   onCleanup(() => {
     cancel();
     options.trigger.removeEventListener("pointerenter", open);
-    options.trigger.removeEventListener("pointerleave", leave);
+    options.trigger.removeEventListener("pointerleave", pointerleave);
     options.trigger.removeEventListener("click", cancel);
     options.panel.removeEventListener("pointerenter", cancel);
-    options.panel.removeEventListener("pointerleave", leave);
+    options.panel.removeEventListener("pointerleave", pointerleave);
     document.removeEventListener("focusout", focusout);
     document.removeEventListener("pointerdown", pointerdown);
     document.removeEventListener("pointermove", pointermove);

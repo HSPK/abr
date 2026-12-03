@@ -61,7 +61,7 @@ for (const width of [1440, 390]) test(`context menus omit notification controls 
   await page.screenshot({ path: info.outputPath("session-menu.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
-  for (const selector of ["#workspace-tabs", "#boards-tab svg", "#workspace-menu-toggle"]) {
+  for (const selector of ["#workspace-tabs", "#spaces-tab svg", "#workspace-menu-toggle"]) {
     const target = page.locator(selector);
     await target.click({ button: "right", position: { x: 2, y: 2 } });
     await expect(actions).toHaveCount(0);
@@ -76,10 +76,10 @@ for (const width of [1440, 390]) test(`context menus omit notification controls 
       await expect(actions).toHaveCount(0);
     }
   }
-  await page.locator("#boards-tab").focus();
+  await page.locator("#spaces-tab").focus();
   await page.keyboard.press("Shift+F10");
   await expect(actions).toHaveCount(0);
-  await expect(page.locator("#boards-tab")).toHaveAttribute("aria-selected", "false");
+  await expect(page.locator("#spaces-tab")).toHaveAttribute("aria-selected", "false");
   await page.screenshot({ path: info.outputPath("tabs-without-menu.png"), animations: "disabled" });
   await expect(page.locator("#message")).toHaveValue("Keep this draft while using context menus.");
   expect((await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS].notifyWhenFinish).toBe(true);
@@ -114,15 +114,15 @@ test("extension-only grouped chat list and vertical navigation replace the page 
   expect((await inventory.json()).sessions.every(session => session.adapter === "extension")).toBe(true);
 });
 
-test("same-named projects omit shared prefixes and regroup without tooltip overlap", async ({ page, request }) => {
+test("same-named project folders stay separate without adding path prefixes", async ({ page, request }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/documentation/payments-api" } });
   await login(page, false);
   const original = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
   await original.evaluate(element => { window.originalProjectCard = element; });
-  await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-name')).toHaveText("services/payments-api");
-  await expect(page.locator('.project-group[data-project="/workspace/documentation/payments-api"] .project-name')).toHaveText("documentation/payments-api");
+  await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-name')).toHaveText("payments-api");
+  await expect(page.locator('.project-group[data-project="/workspace/documentation/payments-api"] .project-name')).toHaveText("payments-api");
   expect(await page.locator(".project-toggle").first().getAttribute("title")).toBeNull();
   const bounds = await page.evaluate(() => ({
     toolbar: document.querySelector(".sidebar-toolbar").getBoundingClientRect().bottom,
@@ -131,7 +131,7 @@ test("same-named projects omit shared prefixes and regroup without tooltip overl
   expect(bounds.project - bounds.toolbar).toBeGreaterThanOrEqual(4);
   await page.setViewportSize({ width: 320, height: 844 });
   await page.locator("#sessions-tab").click();
-  for (const label of await page.locator('.project-toggle[data-full-path="true"] .project-name').all()) {
+  for (const label of await page.locator(".project-name").all()) {
     await expect(label).toHaveCSS("white-space", "nowrap");
     await expect(label).toHaveCSS("text-overflow", "ellipsis");
     expect(await label.evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(20);
@@ -157,6 +157,7 @@ test("right-click rename and tags persist across browsers without renaming Copil
   await login(page);
   await page.locator("#message").fill("Keep my active Payments draft.");
   await menu(page, DOCS, "Rename");
+  await expect(page.locator("#session-name")).toHaveValue("Documentation build");
   await page.locator("#session-name").fill("Docs <review>");
   await save(page);
   const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
@@ -310,7 +311,7 @@ for (const width of [390, 320]) {
     expect(await page.locator(".session-card[aria-pressed=true]").evaluate(element => getComputedStyle(element).color)).toBe("rgb(237, 237, 237)");
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator("#navigation-rail").evaluate(element => element.getBoundingClientRect().height)).toBe(44);
+    expect(await page.locator("#navigation-rail").evaluate(element => element.getBoundingClientRect().height)).toBe(52);
     await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
     await page.locator("#sessions-tab").click();
     await expect(page.locator(".project-group")).toHaveCount(3);

@@ -2,7 +2,7 @@ import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js
 import { render } from "solid-js/web";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { SessionList } from "../features/sessions/list.tsx";
-import { InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
+import { InventoryRow, InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
 import { view } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
@@ -13,7 +13,7 @@ import { NotificationsPage } from "../features/notifications/page.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionsPage } from "../features/connections/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
-import { BoardsPage } from "../features/boards/page.tsx";
+import { SpacesPage } from "../features/spaces/page.tsx";
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog, openNewSessionDialog } from "../features/sessions/create.tsx";
@@ -28,6 +28,7 @@ import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
 import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
 import "../styles/style.css";
 import "../styles/console.css";
+import "../components/control-surfaces.css";
 import "../components/form.css";
 import "../features/machines/machines.css";
 import "../features/machines/explorer.css";
@@ -36,6 +37,9 @@ import "../features/sessions/favorites.css";
 export function App() {
   let actions: ApplicationActions;
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
+  const statusState = () => view.activeCreation ? "creating" : view.target.statusState;
+  const statusText = () => view.activeCreation ? "Creating" : view.target.status;
+  const showStatus = () => statusState() === "creating" || statusState() === "restarting";
   const owner = getOwner();
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(); })));
   const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "contextFor" | "contextAction"> = {
@@ -66,7 +70,7 @@ export function App() {
           <label for="token" class="visually-hidden">Server access token</label>
           <div class="auth-entry">
             <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="Access token" disabled={view.auth.busy} />
-            <Button id="connect" class="button primary icon-button" type="submit" disabled={view.auth.busy} aria-label={view.auth.label} title={view.auth.label}>
+            <Button id="connect" class="button primary icon-button" type="submit" disabled={view.auth.busy} aria-label={view.auth.label}>
               <span class="visually-hidden" data-label>{view.auth.label}</span><Icon name="arrow" />
             </Button>
           </div>
@@ -78,33 +82,32 @@ export function App() {
           <aside id="navigation-rail" class="navigation-rail" aria-label="Navigation">
             <span class="rail-brand" aria-label="abr"><BrandMark /></span>
             <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
-              <For each={["notifications", "sessions", "boards", "machines", "connections"]}>{page =>
+              <For each={["notifications", "sessions", "spaces", "machines", "connections"]}>{page =>
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
-                  title={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
                   aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
-                  <Icon name={page === "sessions" ? "messages" : page === "boards" ? "grid" : page === "connections" ? "plug" : page} />
+                  <Icon name={page === "sessions" ? "messages" : page === "connections" ? "plug" : page} />
                   <Show when={page === "notifications" && (view.notifications.sessions.length || view.notifications.unread)}><span class="notification-dot" aria-label="Unread notifications" /></Show>
                 </Button>
               }</For>
             </div>
             <div class="system-bar">
-              <span id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
-                hidden={view.connection.connected && !view.connection.degraded} tabIndex={0}
+              <button type="button" id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
+                hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
                 title={view.connection.degraded ? view.connection.reason : view.connection.label}
-                aria-label={view.connection.degraded ? view.connection.reason : view.connection.label} role="img"><span class="connection-light" aria-hidden="true" /></span>
-              <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
+                aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
+              <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Session browser" tabIndex="-1"
             hidden={view.page !== "sessions"} loading={view.page === "sessions" && Boolean(view.refreshing)}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
-                title="Sort and filter sessions" aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters) || view.registry.sort === "updated"}><Icon name="filter-lines" /></Button>
-              <Button id="session-add" class="button icon-button" aria-label="New session" title="New session"
+                aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters) || view.registry.sort === "updated"}><Icon name="filter-lines" /></Button>
+              <Button id="session-add" class="button icon-button" aria-label="New session"
                 onClick={openNewSessionDialog}><Icon name="plus" /></Button>
               <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
-                aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"} title={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
+                aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
                 aria-pressed={!view.sidebarCollapsed} onClick={() => actions.toggleSessionPin()}><Icon name="pin" /></Button>
             </InventoryToolbar>
             <div id="session-browser" class="session-browser">
@@ -122,9 +125,12 @@ export function App() {
               </div>
               <div class="registry-scroll">
                 <div id="session-list" class="session-list" aria-label="Available sessions">
+                  <For each={view.creations}>{item => <InventoryRow class="session-card" data-creating-id={item.id} title="New session"
+                    tooltip={item.cwd} leadingIndicator indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === item.id}
+                    meta={<span class="field-help">Creating</span>} onClick={() => actions.sessionCreations.select(item.id)} />}</For>
                   <SessionList actions={callbacks} />
                 </div>
-                <EmptyState id="no-sessions" hidden={view.registry.matches > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
+                <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
                   title="No sessions found" message={view.registry.emptyMessage} messageId="no-sessions-help"
                   actions={<Button id="clear-filters" class="button secondary compact" hidden={!view.registry.filtered}>Clear filters</Button>} />
                 <Button id="more-sessions" class="button secondary load-sessions" hidden={view.registry.sessions.length >= view.registry.matches}>Show more sessions</Button>
@@ -142,31 +148,31 @@ export function App() {
           <section id="sessions-page" class="session-page" role="tabpanel" aria-labelledby="sessions-tab" hidden={view.page !== "sessions"}>
           <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
-            <div id="choose-session" class="empty-workspace" hidden={view.selected}>
+            <div id="choose-session" class="empty-workspace" hidden={view.selected || Boolean(view.activeCreation)}>
               <Show when={view.compact || view.sidebarCollapsed} fallback={<p>Select a session from the sidebar.</p>}>
                 <Button class="button text-button" onClick={() => actions.showSessions()}>Browse sessions</Button>
               </Show>
             </div>
-            <div id="selected-workspace" class="selected-workspace" hidden={!view.selected}>
-              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel}><div id="conversation-column" class="conversation-column">
+            <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation} data-creating={view.activeCreation ? true : undefined}>
+              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column">
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="conversation-heading">
                     <div class="conversation-identity">
-                      <h1 title={`${view.target.path ?? ""}\n${view.target.status ?? ""}`}><Show when={sessionToolsView.singlePanel} fallback={view.target.title}>
+                      <h1 title={sessionToolsView.singlePanel || view.activeCreation ? undefined : view.target.path}><Show when={sessionToolsView.singlePanel && !view.activeCreation} fallback={view.activeCreation ? "New session" : view.target.title}>
                         <SessionPanelChoice actions={() => actions} id="message-panel-choice" />
                       </Show></h1>
-                      <span class="conversation-status" title={view.target.status}>
-                        <Show when={sessionToolsView.singlePanel}>
-                          <span class="session-indicator" data-state={view.target.statusState} aria-hidden="true" />
+                      <span class="conversation-status" title={statusText()}>
+                        <Show when={sessionToolsView.singlePanel || showStatus()}>
+                          <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
                         </Show>
-                        <span role="status" aria-label="Session status" class="visually-hidden">{view.target.status}</span>
+                        <span role="status" aria-label="Session status" classList={{ "visually-hidden": !showStatus() }}>{statusText()}</span>
                       </span>
                     </div>
                     <div class="history-status-slot">
                       <div id="history-loading" class="history-loading" role="status" hidden><span class="visually-hidden">Loading conversation…</span></div>
                       <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
                     </div>
-                    <Button id="history-status-retry" class="button icon-button" aria-label="Reload" title="Reload" hidden><Icon name="refresh" /></Button>
+                    <Button id="history-status-retry" class="button icon-button" aria-label="Reload" hidden><Icon name="refresh" /></Button>
                     <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
@@ -179,10 +185,6 @@ export function App() {
                     </div>
                   </section>
                   <div id="conversation-view" class="timeline-scroll">
-                    <div class="network-status-chip" hidden={!view.signedIn || view.connection.connected || view.connection.label === "Connecting" || view.connection.label === "Checking server connection"} title={view.connection.label}>
-                      <span role="status">{view.connection.label === "Offline" ? "Offline" : "Reconnecting"} · Live updates paused</span>
-                      <Button id="network-reconnect" class="button text-button compact">Reconnect</Button>
-                    </div>
                     <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabIndex="0"><div id="history-empty" class="empty-copy" role="status">Loading conversation…</div></div>
                     <UserNavigation actions={() => actions.userNavigation} hidden={!view.controls.userNavigation} />
                     <ScrollToBottom />
@@ -235,7 +237,7 @@ export function App() {
           </section>
         </section>
         <MachinesPage actions={callbacks} />
-        <BoardsPage actions={() => actions} />
+        <SpacesPage actions={() => actions} />
       </div>
       </ContextSurface>
     </main>

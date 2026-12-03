@@ -77,7 +77,6 @@ export class SubagentHistoryController {
   private activeTarget: SubagentHistoryTarget | null = null;
   private activeCacheKey = "";
   private active = false;
-  private hideToolCalls = false;
   private version = 0;
   private revision = 0;
   private inflight: { kind: "initial" | "earlier" | "live"; cacheKey: string; controller: AbortController } | null = null;
@@ -87,23 +86,13 @@ export class SubagentHistoryController {
   constructor(options: {
     request: Request;
     disconnect: (message: string) => void;
-    hideToolCalls?: boolean;
     onEventsLoaded?: (entries: readonly TimelineEntry[]) => void;
     onHistoryChanged?: () => void;
   }) {
     this.request = options.request;
     this.disconnect = options.disconnect;
-    this.hideToolCalls = Boolean(options.hideToolCalls);
     this.onEventsLoaded = options.onEventsLoaded;
     this.onHistoryChanged = options.onHistoryChanged;
-  }
-
-  setHideToolCalls(hidden: boolean) {
-    if (this.hideToolCalls === hidden) return;
-    this.hideToolCalls = hidden;
-    this.resetCache();
-    if (this.active && this.activeTarget) this.ensureActiveLoaded();
-    else this.publish();
   }
 
   state(): SubagentHistoryViewState {
@@ -393,7 +382,6 @@ export class SubagentHistoryController {
     const params = new URLSearchParams(cursorQuery);
     params.set("compact", "true");
     params.set("visible", "true");
-    if (this.hideToolCalls) params.set("excludeTools", "true");
     if (target.id) params.set("agentId", target.id);
     if (target.toolCallId) params.set("parentToolCallId", target.toolCallId);
     if (session.adapter !== "extension") params.set("generation", session.generation);

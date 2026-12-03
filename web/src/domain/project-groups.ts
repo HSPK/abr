@@ -4,22 +4,30 @@ import type { SessionSort } from "./session-recency.ts";
 
 export const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
+export function projectFolderName(cwd: string) {
+  return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || "No project";
+}
+
+export function projectChoices(sessions: readonly ProjectSession[]) {
+  return [...groupSessionProjects(sessions.filter(s => s.cwd)).values()].map(g => ({
+    value: g.id, label: g.label, detail: [g.machine, g.path].filter(Boolean).join(" · "), path: g.path,
+  }));
+}
+
 export function groupSessionProjects<T extends ProjectSession>(
   sessions: readonly T[], order: readonly string[] = [], sessionOrder: readonly string[] = [], sort: SessionSort = "manual",
 ) {
   const groups = new Map<string, ProjectGroup<T>>();
   for (const session of sessions) {
-    const path = session.cwd.replace(/[\\/]+$/, "") || session.cwd;
     const id = projectKey(session.machineId, session.cwd);
     if (!groups.has(id)) groups.set(id, {
-      id, path: session.cwd, label: session.projectAlias || path.split(/[\\/]/).filter(Boolean).at(-1) || path || "No project",
-      machine: session.machineName, machineId: session.machineId, sessions: [], fullPath: false,
+      id, path: session.cwd, label: session.projectAlias || projectFolderName(session.cwd),
+      machine: session.machineName, machineId: session.machineId, sessions: [],
     });
     groups.get(id)!.sessions.push(session);
   }
   const sessionOrderIndex = new Map<string, number>();
   sessionOrder.forEach((id, index) => { if (!sessionOrderIndex.has(id)) sessionOrderIndex.set(id, index); });
-  const names = new Map<string, ProjectGroup<T>[]>();
   for (const group of groups.values()) {
     if (sort === "manual") group.sessions.sort((a, b) => {
       const starredDiff = Number(Boolean(b.starred)) - Number(Boolean(a.starred));
@@ -28,31 +36,15 @@ export function groupSessionProjects<T extends ProjectSession>(
       const rightOrder = b.id ? (sessionOrderIndex.get(b.id) ?? Infinity) : Infinity;
       return leftOrder === rightOrder ? 0 : leftOrder - rightOrder;
     });
-    if (group.sessions[0]?.projectAlias) continue;
-    if (!names.has(group.label)) names.set(group.label, []);
-    names.get(group.label)!.push(group);
-  }
-  for (const matches of names.values()) {
-    if (matches.length < 2) continue;
-    const paths = matches.map(group => group.path.split(/[\\/]/).filter(Boolean));
-    const limit = Math.max(0, Math.min(...paths.map(parts => parts.length)) - 1);
-    let prefix = 0;
-    while (prefix < limit && paths.every(parts => parts[prefix] === paths[0][prefix])) prefix++;
-    matches.forEach((group, index) => {
-      group.label = paths[index].slice(prefix).join("/") || group.label;
-      group.fullPath = group.label.includes("/");
-    });
   }
   // The registry ranks all matches before pagination; the first member is the project's newest match.
   if (sort === "updated") return groups;
   const orderIndex = new Map<string, number>();
   order.forEach((id, index) => { if (!orderIndex.has(id)) orderIndex.set(id, index); });
-  const sortNames = new Map([...groups.values()].map(group =>
-    [group, group.sessions[0]?.projectAlias || group.path.split(/[\\/]/).filter(Boolean).at(-1) || "No project"]));
   return new Map([...groups].sort(([, left], [, right]) => {
     const leftOrder = orderIndex.get(left.id) ?? Infinity, rightOrder = orderIndex.get(right.id) ?? Infinity;
     return (leftOrder === rightOrder ? 0 : leftOrder - rightOrder) ||
-      compareNames(sortNames.get(left)!, sortNames.get(right)!) ||
+      compareNames(left.label, right.label) ||
       left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId);
   }));
 }

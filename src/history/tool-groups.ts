@@ -25,6 +25,7 @@ interface PendingGroup {
   turnInputTokens: number;
   turnOutputTokens: number;
   lastToolName?: string;
+  lastToolDescription: string | undefined;
   model?: string;
   modelName?: string;
   agentId?: string;
@@ -110,6 +111,7 @@ export class ToolGroupFolder {
         startedAt,
         endedAt: maxIso(startedAt, endedAt),
         toolCount: 0,
+        lastToolDescription: undefined,
         completedCount: 0,
         inputTokens: 0,
         outputTokens: 0,
@@ -130,6 +132,7 @@ export class ToolGroupFolder {
     group.endedAt = maxIso(group.endedAt, endedAt);
     if (isStart) {
       group.toolCount++;
+      group.lastToolDescription = nonEmptyText(event.data.toolDescription, 240);
       if (toolName) group.lastToolName = toolName;
     } else if (isComplete) {
       group.completedCount++;
@@ -167,6 +170,7 @@ export class ToolGroupFolder {
       toolCount: group.toolCount,
       completedCount: group.completedCount,
       ...(group.lastToolName ? { lastToolName: group.lastToolName } : {}),
+      ...(group.lastToolDescription ? { lastToolDescription: group.lastToolDescription } : {}),
       ...(group.inputTokens > 0 ? { inputTokens: group.inputTokens } : {}),
       ...(group.outputTokens > 0 ? { outputTokens: group.outputTokens } : {}),
       ...(group.turnInputTokens > 0 ? { turnInputTokens: group.turnInputTokens } : {}),

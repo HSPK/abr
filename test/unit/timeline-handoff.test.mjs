@@ -37,7 +37,7 @@ function fixture(context) {
     navigation: { clear() {} }, agents: { clear() {} },
     messageRecovery: { clear() {}, reconnect() {} }, messageArrival: { stop() {} },
     list: { items: [], positions: new Map(), following: false, anchor: () => ({ key: "event:anchor", offset: 19 }),
-      invalidations: 0, invalidateItems() { this.invalidations++; } },
+      resetFollowGap() {}, invalidations: 0, invalidateItems() { this.invalidations++; } },
     userList: { invalidations: 0, invalidateItems() { this.invalidations++; } },
     sourceRecovered() { this.cached = this.sourceUnavailable = false; }, cancelOlderUsers() {}, cancelHistory() {},
     paintUsers() {}, stateChanged() {}, scheduleOlderUsers() {}, fillViewport() {}, closeTool() {}, retrySource() {},
@@ -123,6 +123,25 @@ test("nonadvancing partial pages fail before any state is committed", context =>
     events: page([], { hasMore: true, cursor: 110 }) }, false), /did not advance/);
   assert.equal(t.liveCursor, 110);
   assert.equal(t.historyEpoch, "old");
+});
+
+test("validating a cached or partial event tail republishes progress even on an empty final event page", context => {
+  const { t, paints } = fixture(context);
+  t.ui.events = { dataset: {} };
+  t.ui["user-message-markers"] = { dataset: {} };
+  t.agents.observe = () => false;
+  t.cached = true;
+  t.moreEvents = false;
+  const source = { epoch: "old", events: page([], { historyEpoch: "old", cursor: 120, highWatermark: 120 }),
+    users: { messages: [], cursor: 115, hasMore: true } };
+  applyLiveUpdate(t, source, false);
+  assert.equal(paints.length, 1);
+  assert.equal(t.moreSync, true);
+  assert.equal(t.moreEvents, false);
+  t.moreEvents = true;
+  applyLiveUpdate(t, { ...source, users: { messages: [], cursor: 120, hasMore: false } }, false);
+  assert.equal(paints.length, 2);
+  assert.equal(t.moreEvents, false);
 });
 
 test("a new source stages a contiguous identity-relocated window before publishing any epoch or cursor", async context => {

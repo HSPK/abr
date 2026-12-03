@@ -21,6 +21,7 @@ test("100k dense tool events stay virtualized and never load details on hover", 
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   const viewport = page.locator("#events");
+  await viewport.locator(".tool-toggle").click();
   await expect.poll(async () => Number(await viewport.getAttribute("data-total-rows"))).toBeGreaterThan(20);
   const openMs = Date.now() - started;
   expect(openMs).toBeLessThan(3000);
@@ -49,9 +50,10 @@ test("100k dense tool events stay virtualized and never load details on hover", 
     badges: element.querySelectorAll(".tool-badge").length,
     heapBytes: performance.memory?.usedJSHeapSize,
   }));
-  expect(bounds.badges).toBeGreaterThan(100);
+  expect(bounds.badges).toBeGreaterThan(5);
   expect(bounds.badges).toBeLessThanOrEqual(512);
-  expect(bounds.renderedRows).toBeLessThan(bounds.badges / 3);
+  expect(bounds.renderedRows).toBeGreaterThanOrEqual(bounds.badges);
+  expect(bounds.renderedRows).toBeLessThan(bounds.totalItems);
   expect(bounds.cachedItems).toBeLessThanOrEqual(Math.max(2400, bounds.renderedItems));
   expect(bounds.cachedWeight).toBeLessThanOrEqual(Math.max(2400, bounds.renderedItems));
   expect(bounds.totalItems).toBeLessThanOrEqual(10000);

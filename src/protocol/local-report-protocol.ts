@@ -1,10 +1,4 @@
-import { z } from "zod";
-
 export const FILE_SERVE_CHUNK_BYTES = 256 * 1024;
-export const reportRequestSchema = z.object({
-  href: z.string().min(1).max(8192),
-  generation: z.string().min(1).max(128),
-}).strict();
 export function localFileReference(href: string): { path: string; fragment: string; search?: string } | null {
   const value = href.trim();
   if (!value || value.length > 8192 || /[\u0000-\u001f\u007f]/u.test(value) || value.startsWith("#") || value.startsWith("//")) return null;

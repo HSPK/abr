@@ -23,8 +23,9 @@ import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSch
 import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
 import { PersistenceError } from "../storage/store-persistence.js";
-import { reportRequestSchema } from "../protocol/local-report-protocol.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
+import { spaceRoute } from "./space-routes.js";
+import { SpaceError } from "../storage/space-domain.js";
 
 const assets: Record<string, { file: string; type: string }> = {
   "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
@@ -140,7 +141,7 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
-  openLocalFile?: (session: import("../protocol.js").Session, href: string, request: IncomingMessage, origin: string) => Promise<string>;
+  spaceAgentAvailable?: (session: import("../protocol.js").Session) => boolean;
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
@@ -166,7 +167,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
       else if (error instanceof PersistenceError && error.status === 503) json(response, error.status, { error: error.message, code: "storage_unavailable" }, redact);
-      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError) json(response, error.status, { error: error.message }, redact);
+      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError || error instanceof SpaceError) json(response, error.status, { error: error.message }, redact);
       else {
         console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
         json(response, 500, { error: "Internal bridge error; consult the service log" }, redact);
@@ -264,6 +265,10 @@ export function createHttpService(options: HttpOptions): Server {
       if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
       webAuth.authenticate(request, { requireOrigin: unsafe });
     }
+    if (options.web && (url.pathname === "/api/spaces" || url.pathname.startsWith("/api/spaces/"))) {
+      const result = await spaceRoute(request.method, url, options.store, limit => body(request, limit), options.spaceAgentAvailable);
+      return json(response, 200, result, redact, request);
+    }
     if (request.method === "GET" && url.pathname === "/api/sessions") {
       const clientVersion = optionalBounded(url.searchParams.get("version"), 64, "version");
       if (clientVersion !== undefined && !/^[a-zA-Z0-9]+$/.test(clientVersion)) throw new HttpError(400, "Invalid version");
@@ -352,21 +357,6 @@ export function createHttpService(options: HttpOptions): Server {
         return;
       }
       throw new HttpError(405, "Method not allowed");
-    }
-    if (request.method === "GET" && url.pathname === "/local-report") {
-      webAuth?.sameOrigin(request, false);
-      const id = url.searchParams.get("session"), parsed = reportRequestSchema.safeParse({
-        href: url.searchParams.get("href"), generation: url.searchParams.get("generation"),
-      });
-      if (!id || id.length > 512) throw new HttpError(400, "Invalid session identifier");
-      if (!parsed.success) throw new HttpError(400, "Invalid local report request");
-      const session = options.store.getSession(id);
-      if (!session || session.adapter !== "extension") throw new HttpError(404, "Session not found");
-      if (session.generation !== parsed.data.generation) throw new HttpError(409, "Session changed. Reopen the report link.");
-      if (!options.openLocalFile) throw new HttpError(409, "Local file serving is not enabled on this server.");
-      const location = await options.openLocalFile(session, parsed.data.href, request, url.searchParams.get("origin") ?? "");
-      response.writeHead(302, { location, "cache-control": "no-store", "referrer-policy": "no-referrer" }); response.end();
-      return;
     }
     const workspace = /^\/api\/machines\/([^/]+)\/workspace$/.exec(url.pathname);
     if (request.method === "POST" && workspace?.[1]) {

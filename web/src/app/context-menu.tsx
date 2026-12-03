@@ -8,6 +8,7 @@ import { Icon } from "../components/index.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
+import { favoriteKey } from "../../../src/protocol/favorites.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
 const tabBars = "#navigation-rail,[role=tablist]";
@@ -175,6 +176,10 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
+          <Show when={sessionContext()}>{session =>
+            <ContextMenu.Item class="context-item" disabled={view.favoriteBusy.includes(favoriteKey({ kind: "session", sessionId: session().id }))}
+              onSelect={() => run(session().starred ? "unstar" : "star")}><Icon name="star" />{session().starred ? "Unstar" : "Star"}</ContextMenu.Item>
+          }</Show>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.switchUser} onSelect={() => run("switch-user")}><Icon name="user" />Switch user</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.restart} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
@@ -200,7 +205,6 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" disabled={!projectContext()?.canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
           <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="machines" />Set machine alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>
         </Show>
         <Show when={context()?.kind === "machine"}>

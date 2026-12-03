@@ -58,6 +58,43 @@ async function fixture(context: TestContext, secrets: string[] = []) {
   return { home, directory, path, reader, session, enableDetails() { details = true; } };
 }
 
+test("reply totals survive streamed usage, billing checkpoints and automatic continuations until the next human prompt", async context => {
+  const f = await fixture(context);
+  const records = [
+    event("user.message", { content: "Begin" }),
+    event("session.usage_record", { usage: { inputTokens: 100, outputTokens: 10, ignored: "x".repeat(300 * 1024) } }),
+    event("tool.execution_start", { toolName: "view", toolCallId: "a" }),
+    event("session.usage_checkpoint", {}),
+    event("user.message", { source: "skill-instructions", content: "continue" }),
+    event("assistant.usage", { inputTokens: 20, outputTokens: 2 }),
+    event("assistant.message", { content: "First reply" }),
+    event("user.message", { content: "Next prompt" }),
+    event("assistant.usage", { inputTokens: 5, outputTokens: 1 }),
+    event("assistant.message", { content: "Second reply" }),
+  ];
+  await writeFile(f.path, records.map(e => JSON.stringify(e) + "\n").join(""));
+  const page = (await f.reader.read(f.session, { operation: "history", options: { compact: true } })).data as HistoryPage;
+  assert.deepEqual(page.events.filter(e => e.event.type === "assistant.message").map(({ event: { data } }) =>
+    [data.turnInputTokens, data.turnOutputTokens]), [[120, 12], [5, 1]]);
+});
+
+test("streamed tool starts carry only a redacted one-line label while detail reads stay disabled", async context => {
+  const f = await fixture(context, ["label-secret"]);
+  const id = randomUUID();
+  await writeFile(f.path, JSON.stringify(event("assistant.message", { toolRequests: [
+    { toolCallId: "call", intentionSummary: "Run the command at /private-dir" },
+    { toolCallId: "file", intentionSummary: "view the file at /private-dir/module.ts." },
+  ] })) + "\n");
+  await appendParts(f.path, ['{"data":{"toolCallId":"call","toolName":"bash","arguments":{"command":"',
+    { unit: "unpublished ", repeat: 32000 }, '","description":"Check\\nlabel-secret"}}', headers(id, "tool.execution_start")]);
+  await appendParts(f.path, ['{"data":{"toolCallId":"file","toolName":"view","arguments":{"path":"/private-dir/module.ts","ignored":"',
+    { unit: "unpublished ", repeat: 32000 }, '"}}', headers(randomUUID(), "tool.execution_start")]);
+  const page = (await f.reader.read(f.session, { operation: "history", options: { compact: true } })).data as HistoryPage;
+  assert.equal(page.events[0]?.event.data.toolDescription, "Check [redacted]");
+  assert.equal(page.events[1]?.event.data.toolDescription, "View module.ts");
+  assert.doesNotMatch(JSON.stringify(page), /label-secret|unpublished|private-dir/);
+});
+
 test("large late-header task summaries retain message hydration, redaction and bounded length metadata", async context => {
   const f = await fixture(context, ["completion-secret"]);
   const id = randomUUID(), prefix = "## Result completion-secret ";

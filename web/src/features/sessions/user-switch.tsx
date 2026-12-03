@@ -91,7 +91,7 @@ export class SessionUserSwitch {
   available(session: NamedSession) {
     const { state } = this.context;
     return state.authenticated && state.online && state.socketStatus.state === "connected" && !state.authBusy &&
-      session.connected && session.adapter === "extension" && session.capabilities.prompt &&
+      session.connected && !session.restarting && session.adapter === "extension" && session.capabilities.prompt &&
       Boolean(session.capabilities.inspection?.includes("accounts")) && Boolean(userCommand(session)) &&
       supportsSecureIds() && state.pendingCommands.size < MAX_PENDING_COMMANDS;
   }
@@ -270,7 +270,7 @@ export function SessionUserSwitchDialog(props: { controller: SessionUserSwitch }
   const state = () => props.controller.view;
   const refreshLabel = () => state().loadError ? "Retry" : "Refresh";
   return <Modal id={dialog} title="Switch user" class="confirmation-dialog user-switch-dialog" initialFocus="user-switch-cancel"
-    actions={<Button class="button icon-button" aria-label={refreshLabel()} title={refreshLabel()}
+    actions={<Button class="button icon-button" aria-label={refreshLabel()}
       disabled={state().busy || state().loading} onClick={() => void props.controller.refresh()}>
       <Icon name="refresh" />
     </Button>}>

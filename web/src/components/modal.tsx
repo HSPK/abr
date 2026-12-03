@@ -1,4 +1,4 @@
-import { children, type JSX } from "solid-js";
+import { children, Show, type JSX } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { view, closeDialog, openDialog } from "../app/state.ts";
 import { Icon } from "./icon.tsx";
@@ -10,6 +10,7 @@ export interface ModalProps {
   titleId?: string;
   closeId?: string;
   closeLabel?: string;
+  hideCloseButton?: boolean;
   initialFocus?: string;
   toolCallId?: string;
   agentId?: string;
@@ -54,9 +55,11 @@ export function Modal(props: ModalProps) {
           <Dialog.Title id={props.titleId} as="h2" class={header() ? "visually-hidden" : undefined}>{props.title}</Dialog.Title>
           {header()}
           {props.actions}
-          <Dialog.CloseButton id={props.closeId} class="button icon-button" aria-label={props.closeLabel ?? `Close ${props.title}`}>
-            <Icon name="close" />
-          </Dialog.CloseButton>
+          <Show when={!props.hideCloseButton}>
+            <Dialog.CloseButton id={props.closeId} class="button icon-button" aria-label={props.closeLabel ?? `Close ${props.title}`}>
+              <Icon name="close" />
+            </Dialog.CloseButton>
+          </Show>
         </div>
         {props.children}
       </Dialog.Content>

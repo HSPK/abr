@@ -34,8 +34,9 @@ async function control(request, action, data = {}) {
   return response.json();
 }
 
-for (const width of [1440, 390]) for (const example of examples) {
-  test(`ask_user ${example.name} without root type renders and submits at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}px`, () => {
+  test.use({ hasTouch: width !== 1440, isMobile: width !== 1440 });
+  for (const example of examples) test(`ask_user ${example.name} without root type renders and submits`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await control(request, "reset");
     const adapter = createInteractions({ session: { rpc: { ui: { handlePendingElicitation: async () => ({ success: true }) } } } });
@@ -47,6 +48,9 @@ for (const width of [1440, 390]) for (const example of examples) {
       [pending] = (await adapter.snapshot()).requests;
     } finally { adapter.close(); }
     expect(pending.canRespond).toBe(true);
+    for (const [toolCallId, toolName, toolDescription] of [
+      ["read-config", "view", "View config"], ["ask-config", "ask_user", example.message],
+    ]) await control(request, "events", { type: "tool.execution_start", data: { toolCallId, toolName, toolDescription } });
     await control(request, "interactions", { requests: [pending] });
     await page.goto("/");
     await page.locator("#token").fill(TEST_TOKEN);
@@ -55,13 +59,37 @@ for (const width of [1440, 390]) for (const example of examples) {
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     const panel = page.getByTestId("interaction-panel");
     await expect(panel).toContainText(example.message);
+    const conversationSize = width === 1440 ? "15px" : "16px";
+    const formSize = "13px";
+    await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "13px");
+    const preview = page.locator("#events .tool-toggle .tool-name").filter({ hasText: example.message });
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveCSS("font-size", "13px");
+    await expect(page.locator("#message")).toHaveCSS("font-size", conversationSize);
+    await expect(page.locator("#events .event.user .event-content, #events .event.user .markdown").first()).toHaveCSS("font-size", conversationSize);
+    for (const element of await panel.locator("h2, .interaction-message, legend, .interaction-note, .interaction-choice span, .interaction-actions button").all()) {
+      await expect(element).toHaveCSS("font-size", formSize);
+    }
     if (example.name === "boolean") {
       await expect(panel.getByRole("radiogroup", { name: "使用独立 worktree", exact: true }).getByRole("radio", { name: "Yes", exact: true })).toBeChecked();
     } else {
       const installation = panel.getByRole("button", { name: /^Claude Code 安装方式/ });
       await expect(installation).toContainText("预装模式");
-      await expect(panel.getByRole("textbox", { name: "Claude Code 精确版本", exact: true })).toHaveValue("2.1.198");
-      await installation.click();
+      await expect(installation).toHaveCSS("font-size", formSize);
+      const version = panel.getByRole("textbox", { name: "Claude Code 精确版本", exact: true });
+      await expect(version).toHaveValue("2.1.198");
+      await expect(version).toHaveCSS("font-size", formSize);
+      await version.focus();
+      await expect(version).toHaveCSS("font-size", width === 1440 ? formSize : "16px");
+      const toggle = () => width === 390 ? installation.tap() : installation.click();
+      await toggle();
+      await expect(page.getByRole("option").first()).toHaveCSS("font-size", formSize);
+      await expect(version).toHaveCSS("font-size", formSize);
+      await toggle();
+      await expect(installation).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByRole("listbox")).toBeHidden();
+      await expect(installation).toContainText("预装模式");
+      await toggle();
       await page.getByRole("option", { name: "原生安装：在任务环境中安装，需要网络", exact: true }).click();
       await expect(installation).toContainText("原生安装");
       await installation.click();
@@ -81,7 +109,7 @@ for (const width of [1440, 390]) for (const example of examples) {
       response: { action: "submit", values: example.values },
     });
   });
-}
+});
 
 for (const width of [1440, 390]) test(`short choices stay inline and custom dropdown/multiselect answers reach the SDK at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });

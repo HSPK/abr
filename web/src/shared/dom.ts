@@ -36,7 +36,7 @@ export interface UIElements {
   interrupt: HTMLButtonElement;
   "notifications-tab": HTMLButtonElement;
   "sessions-tab": HTMLButtonElement;
-  "boards-tab": HTMLButtonElement;
+  "spaces-tab": HTMLButtonElement;
   "machines-tab": HTMLButtonElement;
   "workspace-menu-toggle": HTMLButtonElement;
   "session-actions-toggle": HTMLButtonElement;
@@ -49,7 +49,7 @@ export interface UIElements {
   "more-sessions": HTMLButtonElement;
   "history-source-retry": HTMLButtonElement;
   "history-status-retry": HTMLButtonElement;
-  "network-reconnect": HTMLButtonElement;
+  "connection-status": HTMLButtonElement;
   "user-index-close": HTMLButtonElement;
   "model-settings": HTMLButtonElement;
   "usage-toggle": HTMLButtonElement;
@@ -58,8 +58,6 @@ export interface UIElements {
   "more-machines": HTMLButtonElement;
   "copy-workspace": HTMLButtonElement;
   "copy-session": HTMLButtonElement;
-  "cancel-interrupt": HTMLButtonElement;
-  "confirm-interrupt": HTMLButtonElement;
   "inspector-close": HTMLButtonElement;
   "signout-retry": HTMLButtonElement;
   "theme-toggle": HTMLButtonElement;

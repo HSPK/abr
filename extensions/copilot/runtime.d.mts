@@ -1,6 +1,7 @@
 import type { Config } from "../../src/shared/config.js";
 import type { Registration } from "../../src/protocol.js";
 import type { InteractionRpc } from "./interactions.mjs";
+import type { createSpaceTools } from "./space-tools.mjs";
 
 export interface CopilotEvent {
   type: string;
@@ -87,6 +88,7 @@ export interface JoinedSession {
 
 export interface BridgeOptions {
   session: JoinedSession;
+  spaceTools?: ReturnType<typeof createSpaceTools>;
   closeHost?: () => Promise<void>;
   home?: string;
   cwd?: string;

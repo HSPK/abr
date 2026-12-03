@@ -45,7 +45,7 @@ export class MessageControls {
   }
   private session() {
     return this.epoch === this.context.state.epoch && this.target
-      ? this.context.state.sessions.find(item => item.id === this.target!.id && item.generation === this.target!.generation && item.connected)
+      ? this.context.state.sessions.find(item => item.id === this.target!.id && item.generation === this.target!.generation && item.connected && !item.restarting)
       : undefined;
   }
   private open(target: SessionTarget) {

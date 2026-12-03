@@ -1,3 +1,4 @@
+.vscode-files, .session-files { container: file-workspace / inline-size; }
 .vscode-files { min-height: 0; min-width: 0; }
 .file-workspace-toolbar { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; min-height: 38px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
 .file-navigation-actions { display: flex; flex: 0 0 auto; gap: 2px; }
@@ -11,13 +12,13 @@
 .file-preview-pane { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .file-tree-pane, .file-search-container { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .file-tree-host { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.file-tree-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-block: 4px; user-select: none; -webkit-user-select: none; }
+.file-tree-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; padding-block: 4px; user-select: none; -webkit-user-select: none; }
 .file-tree-error { position: absolute; inset: 4px 8px auto; z-index: 1; padding: 4px; color: var(--muted); background: var(--panel); font-size: 11px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .file-tree-scroll:focus-visible { background: var(--panel); }
 .file-tree-extent { position: relative; }
 .file-tree-row { position: absolute; top: 0; left: 0; width: 100%; height: 28px; display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 8px; cursor: pointer; font-size: 12px; color: var(--text); }
 .file-tree-row[aria-selected="true"] { background: var(--surface); }
-.file-tree-scroll:focus .file-tree-row[aria-selected="true"] { background: var(--hover); }
+.file-tree-scroll:focus .file-tree-row[aria-selected="true"] { background: light-dark(#e4effa, #223647); box-shadow: inset 0 0 0 1px light-dark(#93badb, #45647e); }
 .file-tree-row > .ui-icon { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted); }
 .file-tree-chevron { display: grid; place-items: center; flex: 0 0 12px; width: 12px; height: 14px; }
 .file-tree-chevron .ui-icon { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform var(--motion-fast) var(--ease-out); }
@@ -35,7 +36,7 @@
 .file-search-options { display: flex; align-items: center; gap: 4px; }
 .file-search-options .button { min-height: 25px; padding: 3px 7px; font-size: 11px; }
 .file-search-options [aria-pressed="true"] { background: var(--hover); color: var(--text); }
-.file-search-results { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: none; -webkit-user-select: none; }
+.file-search-results { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
 .file-search-group > summary { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; font-size: 11px; }
 .file-search-group > summary .ui-icon { width: 13px; height: 13px; flex: 0 0 auto; }
 .file-search-group > summary > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -47,22 +48,29 @@
 .file-match-copy { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .file-match-copy mark { color: inherit; background: light-dark(#eee0a6, #65572c); }
 .file-search-foot { border-top: 1px solid var(--line); font-size: 10px; }
-.file-document { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.file-document { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overscroll-behavior: none; }
 .file-document-progress { position: absolute; inset: 0 0 auto; height: 2px; overflow: hidden; z-index: 1; background: var(--line); pointer-events: none; }
 .file-document-progress::after { content: ""; display: block; width: 35%; height: 100%; background: var(--muted); animation: file-document-loading 1.2s ease-in-out infinite; }
 @keyframes file-document-loading { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .file-document[data-loading="true"] > .file-source-view, .file-document[data-loading="true"] > .file-html-preview { opacity: .65; }
 .file-document-empty { position: relative; flex: 1; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
 .file-document-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
-.file-preview-modes { display: flex; gap: 2px; }
+.file-document-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.file-preview-actions, .file-preview-modes { display: flex; align-items: center; gap: 2px; }
 .file-preview-modes .button { font-size: 10px; padding: 4px 7px; min-height: 26px; }
 .file-preview-modes [aria-pressed="true"] { background: var(--surface); color: var(--text); }
-.file-source-view, .file-html-preview { flex: 1; min-height: 0; min-width: 0; width: 100%; border: 0; transition: opacity var(--motion-fast); }
+.file-source-view, .file-html-preview { flex: 1; min-height: 0; min-width: 0; width: 100%; border: 0; transition: opacity var(--motion-fast); overscroll-behavior: none; }
 .file-source-view { overflow: hidden; }
+.file-source-view .cm-panels-top { position: absolute; inset: 3px 4px auto auto; z-index: 5; max-width: calc(100% - 8px); border: 0; background: transparent; }
+.file-find { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: 0 2px 6px #0002; }
+.file-find input { flex: 1 1 70px; min-width: 46px; width: 130px; height: 26px; min-height: 26px; padding: 2px 5px; background: var(--surface); color: inherit; border: 0; font: 12px var(--mono); }
+.file-find button { flex: none; min-height: 26px; min-width: 24px; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: 12px var(--mono); }
+.file-find button:hover, .file-find button[aria-pressed="true"] { background: var(--hover); }
+.file-find button[aria-label="Match whole word"] { text-decoration: underline; }
+.file-find output { padding-inline: 3px; color: var(--muted); font: 11px var(--mono); }
+.file-diff-view { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overscroll-behavior: none; }
 .file-document-footer { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: 10px; color: var(--muted); border-top: 1px solid var(--line); }
 .file-document-footer .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
-.file-document-footer .file-refresh-button { width: 24px; height: 24px; min-height: 24px; padding: 4px; }
-.file-document-footer .file-refresh-button .ui-icon { width: 14px; height: 14px; }
 .file-document-meta { flex: 0 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .file-document-footer .file-explorer-back { display: none; }
 .vscode-files[data-compact="true"] .file-workspace-toolbar { flex-wrap: wrap; }
@@ -72,6 +80,17 @@
 .vscode-files[data-compact="true"][data-document="true"] .file-explorer-pane { display: none; }
 .vscode-files[data-compact="true"] .file-document-footer .file-explorer-back { display: inline-flex; }
 .vscode-files[data-compact="true"] .file-tree-row { font-size: 13px; }
+@container file-workspace (max-width: 500px) {
+  .vscode-files .file-document-footer {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 1px 2px;
+  }
+  .vscode-files .file-document-footer > * { grid-row: 2; }
+  .vscode-files .file-document-footer .file-document-info { grid-row: 1; grid-column: 1 / -1; min-height: 20px; }
+  .vscode-files .file-document-footer .file-explorer-back { grid-column: 1; }
+  .vscode-files .file-preview-actions { grid-column: 3; }
+  .vscode-files .file-preview-modes .button { padding-inline: 3px; }
+  .vscode-files .file-preview-close { grid-column: 4; }
+}
 @media (prefers-reduced-motion: reduce) {
   .file-tree-loading, .file-document-progress::after { animation: none; }
   .file-source-view, .file-html-preview { transition: none; }

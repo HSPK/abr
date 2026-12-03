@@ -1,4 +1,5 @@
 import { For, Show } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { MachineRow } from "../../app/state.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
@@ -27,7 +28,7 @@ export function MachineOverview(props: {
       <div><dt>Shell</dt><dd><code>{props.info?.shell || "—"}</code></dd></div>
       <div><dt>Browse root</dt><dd><code>{props.info?.root || "—"}</code></dd></div>
       <div><dt>Machine ID</dt><dd><code>{props.machine.id}</code>
-        <Button class="button icon-button overview-copy" aria-label={`Copy machine ID ${props.machine.id}`} title="Copy ID"
+        <Button class="button icon-button overview-copy" aria-label={`Copy machine ID ${props.machine.id}`}
           onClick={() => props.actions.copy(props.machine.id, "Machine ID copied")}><Icon name="copy" /></Button></dd></div>
     </dl>
     <Show when={props.info?.terminals.length}><div class="machine-overview-section machine-open-terminals">
@@ -36,7 +37,7 @@ export function MachineOverview(props: {
         <Button class="button text-button" aria-label={`Open terminal ${terminal.id.slice(0, 8)}`} title={terminal.id} onClick={() => props.restore(terminal)}>
           <Icon name="terminal" /><span>Terminal</span>
         </Button>
-        <span class="terminal-entry-path" title={terminal.cwd}>{terminal.cwd}</span>
+        <span class="terminal-entry-path" ref={textHint}>{terminal.cwd}</span>
         <span class="field-help">{terminal.exited ? "Exited" : "Running"}</span>
         <Button class="button icon-button" aria-label={`Close terminal ${terminal.id.slice(0, 8)}`} onClick={() => props.stop(terminal.id)}><Icon name="close" /></Button>
       </div>}</For>

@@ -29,7 +29,7 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 test("compressed startup assets and inventory render the conversation with smaller transfers", async ({ page }, info) => {
   await login(page);
   const transfers = await page.evaluate(paths => paths.map(path => {
-    const entry = performance.getEntriesByName(location.origin + path, "resource").at(-1);
+    const entry = performance.getEntriesByType("resource").findLast(entry => new URL(entry.name).pathname === path);
     return { path, encodedBytes: entry?.encodedBodySize ?? 0, decodedBytes: entry?.decodedBodySize ?? 0 };
   }), ["/assets/app.js", "/assets/index.css", "/api/sessions"]);
   for (const transfer of transfers) {
@@ -46,7 +46,7 @@ test("refresh reuses unchanged public assets and still receives a fresh HTML non
   await expect(page.locator("#events")).toContainText("Retry strategy");
   expect(await page.locator('meta[name="abr-style-nonce"]').getAttribute("content")).not.toBe(nonce);
   const transfers = await page.evaluate(() => ["/assets/app.js", "/assets/index.css"].map(path => {
-    const entry = performance.getEntriesByName(location.origin + path, "resource").at(-1);
+    const entry = performance.getEntriesByType("resource").findLast(entry => new URL(entry.name).pathname === path);
     return { path, transferBytes: entry?.transferSize, decodedBytes: entry?.decodedBodySize };
   }));
   for (const transfer of transfers) {
@@ -89,7 +89,7 @@ test("a cold conversation opens with one small bootstrap without waiting for a s
   });
   await control(request, "session", { id: DOCS, patch: { connected: false } });
   await login(page);
-  await page.route("**/api/sessions", async route => {
+  await page.route(url => url.pathname === "/api/sessions", async route => {
     const response = await route.fetch();
     await new Promise(resolve => { release = resolve; });
     await route.fulfill({ response });
@@ -143,7 +143,7 @@ for (const blocked of ["inventory", "command"]) test(`a warm session reads new m
   await select(page, PAYMENTS);
   await expect(page.locator("#events")).toContainText("Retry strategy");
   let release, submissions = 0;
-  await page.route(blocked === "inventory" ? "**/api/sessions" : "**/api/commands", async route => {
+  await page.route(blocked === "inventory" ? url => url.pathname === "/api/sessions" : "**/api/commands", async route => {
     if (blocked === "command") submissions++;
     const response = await route.fetch();
     await new Promise(resolve => { release = resolve; });
@@ -223,7 +223,7 @@ for (const blocked of ["inventory", "submission", "receipt"]) test(`active histo
   let release, submissions = 0;
   const pending = new Promise(resolve => { release = resolve; });
   let entered = false;
-  const routePattern = blocked === "inventory" ? "**/api/sessions"
+  const routePattern = blocked === "inventory" ? url => url.pathname === "/api/sessions"
     : blocked === "submission" ? "**/api/commands" : "**/api/commands/*";
   await page.route(routePattern, async route => {
     if (route.request().method() === "POST") submissions++;

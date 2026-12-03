@@ -35,12 +35,10 @@ export interface TimelineRenderer {
   isRunning: () => boolean;
   setRunningEntry: (key: string | null) => void;
   isRunningEntry: (key: string) => boolean;
-  event: (item: TimelineItem, existing: HTMLElement | null) => HTMLElement;
+  event: (item: TimelineItem, existing: HTMLElement | null, toggleGroup?: (key: string) => void) => HTMLElement;
   setEventActive?: (element: HTMLElement | null, active: boolean) => void;
   disposeEvent: (element: HTMLElement) => void;
-  toolWidth: (name: string) => number;
   anchorElement: (item: TimelineItem, element: HTMLElement) => Element | null | undefined;
-  clearToolMeasurements: () => void;
   selectedTool: () => TimelineItem | null | undefined;
   toolDataVisible: () => boolean;
   closeToolDialog: (restoreFocus?: boolean) => void;
@@ -62,7 +60,7 @@ export interface TimelineOptions {
   onAgentsChange?: (snapshot: TimelineAgentsSnapshot) => void;
   onLiveCursorChange?: (cursor: number, epoch: string | null) => void;
   navigation?: boolean;
-  hideToolCalls?: boolean;
+  compact?: boolean;
   outbox?: import("./outbox.ts").Outbox;
 }
 export interface HistorySource { historyEpoch?: unknown }

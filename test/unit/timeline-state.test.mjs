@@ -166,9 +166,9 @@ test("message rhythm adds one gap per physical row, including wrapped capsule ro
   const tool = { tool: {}, event: { type: "tool.execution_start", data: {} }, width: 70, height: 28 };
   const items = [user, assistant, tool, tool, tool, assistant, { ...assistant, height: 50 }, user];
   const layout = packRows(items, 150, (item) => item.width, (item) => item.height, 6, conversationGap, { start: 0, end: 0 }, conversationAfter);
-  assert.deepEqual(layout.rows.map((row) => row.gap), [0, 0, 0, 6, 0, 0, 0]);
+  assert.deepEqual(layout.rows.map((row) => row.gap), [0, 0, 0, 2, 0, 0, 0]);
   assert.deepEqual(layout.rows.map((row) => row.after), [0, 0, 0, 0, 0, 12, 0]);
-  assert.deepEqual(layout.prefix, [0, 60, 160, 188, 222, 322, 384, 444]);
+  assert.deepEqual(layout.prefix, [0, 60, 160, 188, 218, 318, 380, 440]);
   assert.deepEqual(layout.rows.map((row) => [row.start, row.end]), [[0, 1], [1, 2], [2, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
 });
 
@@ -183,15 +183,23 @@ test("capsule rows reserve text insets without narrowing full-width message sect
 test("tool runs stay compact within a turn and reserve space before the next human turn", () => {
   const tool = { tool: {} };
   const continuation = { event: { type: "assistant.message" }, showAssistantHeader: false };
-  assert.equal(conversationGap(tool, continuation) + 8, 8);
-  assert.equal(conversationAfter(tool, continuation), 8);
+  assert.equal(conversationGap(tool, continuation), 0);
+  assert.equal(conversationAfter(tool, continuation), 4);
   assert.equal(conversationAfter(tool, { ...continuation, showAssistantHeader: true }), 0);
   assert.equal(conversationAfter(tool, { ...continuation, speakerHeader: true }), 0);
   assert.equal(conversationAfter(tool, { event: { type: "user.message" }, showAssistantHeader: false }), 0);
   assert.equal(conversationAfter(tool, { isUserMessage: true, event: { type: "user.message" } }), 12);
   assert.equal(conversationAfter(continuation, { isUserMessage: true, event: { type: "user.message" } }), 12);
-  assert.equal(conversationAfter(tool, undefined), 8);
+  assert.equal(conversationAfter(tool, undefined), 4);
   assert.equal(conversationAfter(tool, tool), 0);
+});
+
+test("compact panels keep expanded tool hit boxes adjacent without merging text or turn boundaries", () => {
+  const tool = { tool: {} }, human = { isUserMessage: true }, header = { speakerHeader: true };
+  const reply = { event: { type: "assistant.message" }, showAssistantHeader: false };
+  const { rows } = packRows([header, tool, tool, reply, human, header, tool], 320, () => null, () => 28, 6,
+    (item, previous) => conversationGap(item, previous, true), undefined, (item, next) => conversationAfter(item, next, true));
+  assert.deepEqual(rows.map(({ gap, after }) => [gap, after]), [[0, 0], [4, 0], [0, 2], [0, 6], [0, 0], [0, 0], [4, 0]]);
 });
 
 test("ordered windows merge monotonically, deduplicate and preserve independent views", () => {

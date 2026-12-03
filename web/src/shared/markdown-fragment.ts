@@ -10,18 +10,26 @@ export function sanitizeMarkdownFragment(html: string) {
   });
 }
 
-export function secureMarkdownLinks(fragment: DocumentFragment, localLink?: (href: string) => string | null | undefined) {
+export function secureMarkdownLinks(fragment: DocumentFragment, localLink?: (href: string) => (() => void) | null | undefined) {
   for (const anchor of fragment.querySelectorAll("a")) {
     try {
       const href = anchor.getAttribute("href");
       const local = href && localFileReference(href);
-      const destination = local ? localLink?.(href!) : href;
+      if (local) {
+        const open = localLink?.(href!);
+        if (!open) { anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue; }
+        anchor.href = "#";
+        anchor.classList.add("local-report-link");
+        anchor.title = `Open in file browser: ${local.path}`;
+        anchor.addEventListener("click", event => { event.preventDefault(); open(); });
+        continue;
+      }
+      const destination = href;
       const url = destination && new URL(destination, location.origin);
       if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
         anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue;
       }
       anchor.href = url.href;
-      if (local) { anchor.classList.add("local-report-link"); anchor.title = `Open local file: ${local.path}`; }
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
       anchor.referrerPolicy = "no-referrer";

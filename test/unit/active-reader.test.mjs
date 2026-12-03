@@ -21,6 +21,16 @@ function fixture(context) {
     select: value => { session = value; }, backlog: value => { more = value; } };
 }
 
+test("explicit selection starts the bound read before painting chrome and consumes a pending debounce", async context => {
+  const f = fixture(context);
+  f.reader.request(40);
+  f.reader.request(0, true);
+  assert.equal(f.reads.length, 1);
+  f.reads[0].resolve(); await f.tick(100);
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.pending.at(-1), false);
+});
+
 test("updates during a read coalesce into one immediate follow-up using current metadata", async context => {
   const f = fixture(context);
   f.reader.request(); await f.tick();

@@ -50,33 +50,170 @@ test("source preview highlights TypeScript syntax", async ({ page }) => {
   await page.keyboard.down("Shift");
   for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowRight");
   await page.keyboard.up("Shift");
-  await expect(page.locator(".cm-selectionBackground")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString().length)).toBe(6);
 });
 
-test("same-file refresh keeps rendered content and display mode during a read and failure", async ({ page }) => {
+for (const width of [1440, 390]) test(`double-click selection and editor-local find at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  let reads = 0;
+  await page.route("**/workspace", route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "file-document" || !query.path.endsWith("/README.txt")) return route.continue();
+    reads++;
+    const content = "first shared_token\nsecond shared_token\nlast SHARED_TOKEN longer_shared_token";
+    return route.fulfill({ json: { operation: "file-document", path: query.path, content, size: content.length, binary: false, truncated: false } });
+  });
+  const row = page.getByRole("treeitem", { name: "README.txt", exact: true });
+  if (width > 800) await row.dblclick(); else await row.click();
+  const source = page.getByRole("textbox", { name: "File source" });
+  const word = source.locator(".cm-line").first();
+  await expect(word).toHaveText("first shared_token");
+  await word.dblclick({ position: { x: 70, y: 8 } });
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe("shared_token");
+  await expect(source.locator(".cm-selectionMatch").first()).toBeVisible();
+  await source.press("Control+f");
+  const find = page.getByRole("search", { name: "Find in file" }), input = find.getByRole("textbox");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("shared_token");
+  await expect(find.locator("output")).toHaveText("1 / 4");
+  await find.getByRole("button", { name: "Match whole word" }).click();
+  await find.getByRole("button", { name: "Match case" }).click();
+  await expect(find.locator("output")).toHaveText("1 / 2");
+  await input.press("Enter");
+  await expect(find.locator("output")).toHaveText("2 / 2");
+  await input.press("Shift+Enter");
+  await expect(find.locator("output")).toHaveText("1 / 2");
+  await find.getByRole("button", { name: "Use regular expression" }).click();
+  await input.fill("[");
+  await expect(find.locator("output")).toHaveText("Invalid regex");
+  await input.fill("not_here");
+  await expect(find.locator("output")).toHaveText("No results");
+  await input.fill("shared_\\w+");
+  await expect(find.locator("output")).toHaveText("1 / 2");
+  await expect(source.locator(".cm-searchMatch-selected")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("find-in-file.png"), animations: "disabled" });
+  await input.press("Escape");
+  await expect(find).toHaveCount(0);
+  await expect(source).toBeFocused();
+  expect(reads).toBe(1);
+});
+
+test("automatic file refresh keeps rendered content and display mode during a read and failure", async ({ page }) => {
+  await page.clock.install();
   await login(page);
   await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   const source = page.getByLabel("File source", { exact: true });
   await expect(source).toContainText("Preview guide");
-  let release;
+  let release, started = false;
   const held = new Promise(resolve => { release = resolve; });
   await page.route("**/workspace", async route => {
-    if (!["file-document", "file-lines"].includes(route.request().postDataJSON().operation)) return route.continue();
+    if (!["file-document", "file-stat"].includes(route.request().postDataJSON().operation)) return route.continue();
+    started = true;
     await held;
     await route.fulfill({ status: 503, json: { error: "Read temporarily unavailable" } });
   });
   try {
-    const refresh = page.getByRole("button", { name: "Reload file", exact: true });
-    await refresh.click();
-    await expect(refresh).toHaveAttribute("aria-busy", "true");
+    await expect(page.getByRole("button", { name: "Reload file", exact: true })).toHaveCount(0);
+    await page.clock.fastForward(15100);
+    await expect.poll(() => started).toBe(true);
+    await expect(page.locator(".file-document")).toHaveAttribute("data-loading", "false");
     await expect(source).toContainText("Preview guide");
     release();
-    await expect(refresh).toHaveAttribute("aria-busy", "false");
     await expect(source).toContainText("Preview guide");
     await expect(page.getByRole("button", { name: "Source", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".machine-files").getByRole("alert")).toBeVisible();
+    await page.unroute("**/workspace");
+    await page.clock.fastForward(30100);
+    await expect(page.locator(".machine-files").getByRole("alert")).toHaveCount(0);
+    await expect(source).toContainText("Preview guide");
   } finally { release(); }
+});
+
+test("automatic file refresh preserves source selection and scrolling and pauses in hidden tabs", async ({ page }) => {
+  await page.clock.install();
+  await login(page);
+  let revision = 0, reads = 0, checks = 0;
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "file-stat" && query.path.endsWith("/README.txt")) {
+      checks++;
+      return route.fulfill({ json: { operation: "file-stat", path: query.path, revision: String(revision) } });
+    }
+    if (query.operation !== "file-document" || !query.path.endsWith("/README.txt")) return route.continue();
+    reads++;
+    const content = Array.from({ length: 200 }, (_, index) => `line ${String(index).padStart(3, "0")} version ${revision}`).join("\n");
+    return route.fulfill({ json: { operation: "file-document", path: query.path, content, size: content.length, binary: false, truncated: false, revision: String(revision) } });
+  });
+  await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+  const source = page.getByLabel("File source", { exact: true }), scroller = page.locator(".cm-scroller");
+  await expect(source).toContainText("version 0");
+  await source.press("Control+Home");
+  await source.press("Shift+ArrowRight");
+  await source.press("Shift+ArrowRight");
+  const selected = await page.evaluate(() => getSelection()?.toString());
+  expect(selected).toBe("li");
+  await scroller.evaluate(element => { element.scrollTop = 500; });
+  const top = await scroller.evaluate(element => element.scrollTop);
+  await page.clock.fastForward(3100);
+  expect(checks).toBe(0);
+  await page.clock.fastForward(12100);
+  await expect.poll(() => checks).toBe(1);
+  expect(reads).toBe(1);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(selected);
+  expect(await scroller.evaluate(element => element.scrollTop)).toBe(top);
+  revision++;
+  await page.clock.fastForward(30100);
+  await expect(source).toContainText("version 1");
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(selected);
+  expect(await scroller.evaluate(element => element.scrollTop)).toBe(top);
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  const before = [reads, checks];
+  await page.clock.fastForward(61100);
+  expect([reads, checks]).toEqual(before);
+  revision++;
+  await page.getByRole("tab", { name: "Files", exact: true }).click();
+  await expect(source).toContainText("version 2");
+});
+
+for (const width of [1440, 390]) test(`Markdown automatically refreshes without preview noise or scroll bounce at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.clock.install();
+  await login(page);
+  let revision = 0, remoteRequests = 0;
+  await page.route("https://example.invalid/**", route => { remoteRequests++; return route.abort(); });
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "file-document" || !query.path.endsWith("/README.md")) return route.continue();
+    const content = `# Markdown version ${revision}\n\n![Remote](https://example.invalid/blocked.png)\n\n${"Preview paragraph.\n\n".repeat(100)}`;
+    return route.fulfill({ json: { operation: "file-document", path: query.path, content, size: content.length, binary: false, truncated: false } });
+  });
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  const preview = page.frameLocator(".file-html-preview:visible"), footer = page.locator(".file-document-footer:visible");
+  await expect(preview.getByRole("heading", { name: "Markdown version 0" })).toBeVisible();
+  await expect(page.locator(".file-document > .file-pane-note")).toHaveCount(0);
+  await expect(footer).not.toContainText(/Read-only|Static preview/);
+  await expect(footer).toContainText("Markdown");
+  await expect(footer).toContainText("lines");
+  await expect(footer.getByRole("button", { name: "Diff", exact: true })).toHaveCount(0);
+  await expect(footer.getByRole("button", { name: "Reload file", exact: true })).toHaveCount(0);
+  await expect(preview.locator("html")).toHaveCSS("overscroll-behavior", "none");
+  await expect(preview.locator("body")).toHaveCSS("overscroll-behavior", "none");
+  await preview.locator("body").evaluate(() => window.scrollTo(0, 400));
+  revision++;
+  await page.clock.fastForward(15100);
+  await expect(preview.getByRole("heading", { name: "Markdown version 1" })).toHaveCount(1);
+  await expect.poll(() => preview.locator("body").evaluate(() => window.scrollY)).toBe(400);
+  await preview.locator("body").evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const scroll = await preview.locator("body").evaluate(() => window.scrollY);
+  const outer = await page.evaluate(() => window.scrollY);
+  await page.locator(".file-html-preview:visible").hover();
+  await page.mouse.wheel(0, 1000);
+  await expect.poll(() => preview.locator("body").evaluate(() => window.scrollY)).toBe(scroll);
+  expect(await page.evaluate(() => window.scrollY)).toBe(outer);
+  expect(remoteRequests).toBe(0);
+  await page.screenshot({ path: info.outputPath("clean-markdown-preview.png"), animations: "disabled" });
 });
 
 test("switching files immediately identifies the target while retaining the previous source", async ({ page }) => {
@@ -135,6 +272,7 @@ for (const paths of [["/a/b", "/a", "/"], ["C:\\a\\b", "C:\\a", "C:\\"]]) {
 }
 
 test("Session Files updates Git decorations without reloading unchanged directory structure", async ({ page }) => {
+  await page.clock.install();
   await login(page);
   const root = "/workspace/services/payments-api", modified = `${root}/existing.ts`, added = `${root}/new.ts`;
   const entry = (path, status, options = {}) => ({ path, status, staged: false, unstaged: true, untracked: false, conflicted: false, ...options });
@@ -156,24 +294,29 @@ test("Session Files updates Git decorations without reloading unchanged director
   await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   const files = page.getByRole("region", { name: "Session files", exact: true });
-  const refresh = files.getByRole("button", { name: "Refresh files", exact: true });
-  await expect(refresh).toBeEnabled();
+  await expect(files.getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
+  const refresh = async () => {
+    const response = page.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname.endsWith("/workspace") && response.request().postDataJSON().operation === "git-status");
+    await page.clock.fastForward(60100);
+    await response;
+  };
   await files.getByRole("button", { name: "Repository", exact: true }).click();
   await expect(files.getByRole("treeitem", { name: "existing.ts M", exact: true })).toBeVisible();
   expect(directoryReads).toBe(1);
   entries = [entry(modified, "M", { staged: true, unstaged: false })];
-  await refresh.click(); await expect(refresh).toBeEnabled();
+  await refresh();
   expect(directoryReads).toBe(1);
   entries = [entry(modified, "M"), entry(added, "?", { untracked: true })];
-  await refresh.click();
+  await refresh();
   await expect(files.getByRole("treeitem", { name: "new.ts U", exact: true })).toBeVisible();
   expect(directoryReads).toBe(2);
   entries = [entry(modified, "M"), entry(added, "A", { staged: true, unstaged: false })];
-  await refresh.click(); await expect(refresh).toBeEnabled();
+  await refresh();
   await expect(files.getByRole("treeitem", { name: "new.ts A", exact: true }).locator(".file-tree-status")).toHaveAttribute("data-git-status", "A");
   expect(directoryReads).toBe(2);
   entries = [entry(modified, "M"), entry(`${root}/renamed.ts`, "R", { staged: true, unstaged: false })];
-  await refresh.click();
+  await refresh();
   await expect(files.getByRole("treeitem", { name: "renamed.ts R", exact: true })).toBeVisible();
   expect(directoryReads).toBe(3);
 });
@@ -213,10 +356,16 @@ for (const width of [1440, 390]) test(`Git gutter renders compact million-line c
   await expect(page.locator(".cm-git-modified")).toHaveCount(2);
   await expect(page.locator(".cm-git-added")).toHaveCount(6);
   await expect(page.getByRole("textbox", { name: "File source" })).toHaveAttribute("aria-readonly", "true");
+  await expect(page.locator('[id="app"]')).toHaveCount(1);
   await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
   expect(commands).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("compact-git-gutter.png"), animations: "disabled" });
+  if (width === 390) {
+    await page.getByRole("button", { name: "Back to files", exact: true }).click();
+    await expect(page.locator(".session-change-row").filter({ hasText: "range.ts" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "File source" })).toBeHidden();
+  }
 });
 for (const width of [1440, 390]) test(`file browsing and search can leave Home and return at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
@@ -243,6 +392,25 @@ for (const width of [1440, 390]) test(`file browsing and search can leave Home a
   await expect(page.getByRole("treeitem", { name: "outside.txt", exact: true })).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("a pending tree refresh leaves existing rows interactive and does not cover them", async ({ page }) => {
+  await login(page);
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/workspace", async route => {
+    if (route.request().postDataJSON().operation === "directory") await held;
+    return route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Refresh files", exact: true }).click();
+    await expect(tree).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator(".file-tree-host .list-loading")).toHaveCount(0);
+    await tree.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "File source" })).toContainText("Machine workspace fixture");
+  } finally { release(); }
+  await expect(tree.getByRole("treeitem", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
 test("nested directory expansion retains row identity and geometry when earlier siblings change", async ({ page }) => {
@@ -306,8 +474,8 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   await source.press("Backspace");
   await source.press("x");
   await expect(source).toHaveText(original);
-  await expect(page.locator(".file-document-footer")).toContainText("Read-only");
-  await expect(page.getByRole("button", { name: "Reload file" })).toBeVisible();
+  await expect(page.locator(".file-document-footer")).not.toContainText(/Read-only|Static preview/);
+  await expect(page.getByRole("button", { name: "Reload file" })).toHaveCount(0);
   const footerBelowSource = await page.evaluate(() => {
     const source = document.querySelector(".file-source-view").getBoundingClientRect();
     const footer = document.querySelector(".file-document-footer").getBoundingClientRect();

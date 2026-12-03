@@ -1,4 +1,5 @@
 import { Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
+import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
@@ -11,6 +12,7 @@ import type { Session } from "../../domain/model.ts";
 import { createInteractionState, InteractionController } from "../interactions/controller.ts";
 import { InteractionPanel } from "../interactions/panel.tsx";
 import "./panel.css";
+import "./panel-detail.css";
 
 export interface PanelHistoryControls {
   refresh(): void;
@@ -19,10 +21,10 @@ export interface PanelHistoryControls {
 }
 
 export function SessionConversation(props: {
-  sessionId: string; title: string; height: number; active: boolean; services: PanelServices;
+  sessionId: string; generation: string; title: string; active: boolean; services: PanelServices;
   onControls?(controls: PanelHistoryControls | undefined): void;
 }) {
-  let root!: HTMLDivElement, timeline: TimelineController | undefined;
+  let root!: HTMLDivElement, detailHost!: HTMLDivElement, timeline: TimelineController | undefined;
   const id = createUniqueId();
   const [session, setSession] = createSignal<Session>();
   const generation = createMemo(() => session()?.generation);
@@ -51,7 +53,7 @@ export function SessionConversation(props: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let subscribe: (() => void) | undefined;
-  const ready = () => props.active && connected() && session()?.connected && session()?.capabilities.prompt && !sending();
+  const ready = () => props.active && connected() && session()?.connected && !session()?.restarting && session()?.capabilities.prompt && !sending();
   const issue = () => readError() || sourceIssue();
   const busy = () => availability() === "ready" && reading() && !issue();
   const initialLoading = () => !hasHistory() && availability() === "ready" && !issue() && !booted() && !firstMessage();
@@ -81,14 +83,14 @@ export function SessionConversation(props: {
   function invalidate(read = true, readInteractions = read) {
     if (disposed) return;
     const wasAvailable = availability() === "ready", wasLive = live();
-    const next = props.services.session(props.sessionId);
-    if (next && timeline && timeline.session?.generation !== next.generation) timeline.select(next);
+    const observed = props.services.session(props.sessionId);
+    const next = observed?.generation === props.generation ? observed : undefined;
     setSession(next);
-    setConnected(props.services.connected(props.sessionId));
-    setAvailability(props.services.historyAvailability(props.sessionId));
+    setConnected(Boolean(next && props.services.connected(props.sessionId)));
+    setAvailability(next ? props.services.historyAvailability(props.sessionId) : "unavailable");
     setLive(props.services.live());
     const wasEnabled = interactions.view.enabled;
-    interactions.setSession(next ?? null, props.active && connected());
+    interactions.setSession(next ?? null, props.active && connected() && !next?.restarting);
     if (readInteractions && wasEnabled && interactions.view.enabled &&
         (interactions.view.waiting || interactions.view.requests.length || interactions.view.error)) void interactions.sync();
     if (next) { setDraft(props.services.draft(next)); setCommandError(props.services.error(next)); }
@@ -138,10 +140,10 @@ export function SessionConversation(props: {
     } });
     const services = props.services;
     const renderer = createRenderer(services.context.notify, {
-      idPrefix: id, root, running: () => connected() && session()?.connected === true && session()?.activity === "running",
+      idPrefix: id, root, inlineDetailHost: detailHost, running: () => connected() && session()?.connected === true && session()?.activity === "running",
+      liveProgress: () => session()?.usage?.turn,
       localLink: (sessionId, href) => {
-        const current = generation();
-        return current && props.sessionId === sessionId ? `/local-report?${new URLSearchParams({ session: sessionId, generation: current, href, origin: location.origin })}` : null;
+        return generation() && props.sessionId === sessionId ? services.context.localLink?.(sessionId, href) ?? null : null;
       },
       readImage: (entry, image, signal) => services.images.read(entry, image, timeline?.historyEpoch ?? null, signal),
       onToolOpen: (item, force) => timeline?.openTool(item, force),
@@ -149,7 +151,7 @@ export function SessionConversation(props: {
       onToolClose: () => timeline?.closeTool(), onMessageRetry: item => timeline?.messageRecovery.load(item),
     });
     timeline = new TimelineController({
-      ui, request: services.queue.read, render: renderer, navigation: false, outbox: services.context.outbox,
+      ui, request: services.queue.read, render: renderer, navigation: false, compact: true, outbox: services.context.outbox,
       notify: services.context.notify, onHistoryReset: invalidate,
       onChange: updateHistoryState, onLoadingChange: updateHistoryState,
       onError: (error, options) => {
@@ -162,7 +164,7 @@ export function SessionConversation(props: {
       },
     });
     const current = services.session(props.sessionId);
-    if (current) { timeline.select(current, false); services.restore(props.sessionId, timeline); }
+    if (current?.generation === props.generation) { timeline.select(current, false); services.restore(props.sessionId, timeline); }
     let unwatch: (() => void) | undefined;
     subscribe = () => {
       if (unwatch) return;
@@ -192,17 +194,17 @@ export function SessionConversation(props: {
     event.preventDefault();
     if (composing || sending() || !timeline) return;
     const current = session(), text = draft();
-    if (!current || !ready() || !text.trim()) return;
+    if (!current || current.generation !== props.generation || !ready() || !text.trim()) return;
     const target = { id: current.id, generation: current.generation };
     setSending(true); setError(""); setCommandError("");
     try { await props.services.context.submit(target, text, timeline); }
     catch (error) { if (!disposed) setError(error instanceof Error ? error.message : failureMessage(error)); }
     finally { if (!disposed) { setSending(false); invalidate(); } }
   }
-  return <div ref={root} class="session-conversation" style={{ height: `${props.height + 38}px` }}
+  return <div ref={root} class="session-conversation"
     data-pending-input={pendingInput()} data-input-expanded={inputExpanded()}>
     <div class="panel-history" inert={inputExpanded()}>
-      <Show when={hasHistory() && notice()}><span class="panel-history-notice" role="status" title={issue() || notice()}>{notice()}</span></Show>
+      <Show when={hasHistory() && notice()}><span class="panel-history-notice" role="status" ref={el => textHint(el, issue)}>{notice()}</span></Show>
       <div data-timeline="events" class="events" role="log" aria-live="off" aria-label={`Conversation for ${props.title}`} tabIndex={0}>
         <div data-timeline="history-empty" class="panel-native-empty" />
       </div>
@@ -210,23 +212,27 @@ export function SessionConversation(props: {
       <Show when={!hasHistory() && !initialLoading()}>
         <Show when={firstMessage()} fallback={
           <EmptyState layout="overlay" class="panel-empty" role="status" title={emptyTitle()} message={emptyDetail() || undefined}
-            actions={<Show when={availability() === "ready" && issue()}><Button class="button compact" onClick={retry} disabled={reading()}>Retry history</Button></Show>} />
+            actions={<Show when={availability() === "ready" && issue()}><Button class="button compact" onClick={retry} disabled={reading()}><Icon name="refresh" />Retry history</Button></Show>} />
         }>
           <EmptyState layout="overlay" class="panel-empty panel-first-message" role="status" icon="messages" message="Send a message to start" />
         </Show>
       </Show>
+      <div ref={detailHost} class="panel-detail-host" />
     </div>
     <div class="panel-interaction-region">
     <Show when={subscriptionError() || error() || commandError()}><p class="panel-feedback" role="status">{subscriptionError() || error() || commandError()}</p></Show>
-    <InteractionPanel view={interactions.view} respond={(request, response) => interactions.respond(request, response)} refresh={() => interactions.refresh()}
+    <InteractionPanel compact view={interactions.view} respond={(request, response) => interactions.respond(request, response)} refresh={() => interactions.refresh()}
       onVisibilityChange={setPendingInput} headingActions={
         <Button type="button" class="button icon-button panel-input-expand" aria-label={inputExpanded() ? "Restore conversation history" : "Expand pending input"}
-          title={inputExpanded() ? "Restore conversation history" : "Expand pending input"} aria-expanded={inputExpanded()}
-          onClick={() => setInputExpanded(value => !value)}><Icon name={inputExpanded() ? "chevron" : "sidebar"} /></Button>
+          aria-expanded={inputExpanded()}
+          onClick={() => {
+            if (!inputExpanded()) timeline?.render.closeToolDialog(false);
+            setInputExpanded(value => !value);
+          }}><Icon name={inputExpanded() ? "chevron" : "sidebar"} /></Button>
       } />
     <form class="panel-composer" aria-label={`Message ${props.title}`} onSubmit={submit}>
       <input type="text" aria-label={`Message ${props.title}`} value={draft()} maxLength={65536} autocomplete="off"
-        placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || sending()}
+        placeholder="Message Copilot…" readOnly={!session()?.capabilities.prompt || session()?.restarting || sending()}
         onInput={event => {
           const current = session(); if (!current) return;
           setDraft(event.currentTarget.value); props.services.writeDraft(current, draft()); setError("");
@@ -235,7 +241,7 @@ export function SessionConversation(props: {
         onKeyDown={event => {
           if (event.key === "Enter" && (composing || event.isComposing || event.keyCode === 229 || event.repeat)) event.preventDefault();
         }} />
-      <Button type="submit" class="button icon-button" aria-label="Send message" title="Send message" disabled={!ready() || !draft().trim()}><Icon name="arrow" /></Button>
+      <Button type="submit" class="button icon-button" aria-label="Send message" disabled={!ready() || !draft().trim()}><Icon name="arrow" /></Button>
     </form>
     </div>
     <div hidden>

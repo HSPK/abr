@@ -366,23 +366,18 @@ test("multiline keyboard submission produces one scoped command without a sent-m
   await expect(page.locator("#message")).toHaveValue("");
 });
 
-test("interrupt requires confirmation and a changing target invalidates the dialog", async ({ page, request }) => {
+test("Stop immediately interrupts only the current generation and preserves the draft", async ({ page, request }) => {
   await login(page);
   await select(page);
-  await page.locator("#interrupt").click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("button", { name: "Keep running" }).click();
-  expect((await control(request, "commands")).commands).toHaveLength(0);
-  await page.locator("#interrupt").click();
   await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
-  await expect(page.locator("#confirm-interrupt")).toBeDisabled();
-  await expect(page.locator("#interrupt-error")).toBeVisible();
-  await page.getByRole("button", { name: "Keep running" }).click();
-  await page.locator("#interrupt").click();
-  await page.locator("#confirm-interrupt").click();
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", "generation-2");
+  await page.locator("#message").fill("Keep this for later.");
+  await page.getByRole("button", { name: "Interrupt session" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
-  expect((await control(request, "commands")).commands[0]).toMatchObject({ kind: "interrupt", generation: "generation-2", sessionId: PAYMENTS });
+  await expect.poll(async () => (await control(request, "commands")).commands).toEqual([
+    expect.objectContaining({ kind: "interrupt", generation: "generation-2", sessionId: PAYMENTS }),
+  ]);
+  await expect(page.locator("#message")).toHaveValue("Keep this for later.");
 });
 
 test("long histories keep synchronizing while the reading window remains stable and virtualized", async ({ page, request }) => {

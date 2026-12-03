@@ -131,6 +131,8 @@ export function createRequest(state: RequestContext): Request {
             if (object(detail) && typeof detail.code === "string" && ["history_changed", "history_unavailable", "history_busy", "history_missing", "machine_workspace", "storage_unavailable"].includes(detail.code)) {
               failure.code = detail.code;
               if (typeof detail.error === "string") failure.sourceMessage = detail.error.slice(0, 1024);
+            } else if ((path === "/api/spaces" || path.startsWith("/api/spaces/")) && response.status < 500 && object(detail) && typeof detail.error === "string") {
+              failure.sourceMessage = detail.error.slice(0, 1024);
             }
           } catch (error) {
             if (controller.signal.aborted) throw aborted();
