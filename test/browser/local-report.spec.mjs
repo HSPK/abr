@@ -144,6 +144,53 @@ test("session Source supports desktop word selection, dragging and find after an
   await expect(page.locator("#message")).toHaveValue("Preserved draft");
 });
 
+test("sending leaves Session Files untouched and a resumed diff stays visible until its replacement arrives", async ({ page, request }) => {
+  await page.clock.install();
+  const { root, path } = await setup(page, request, "relative");
+  const command = Promise.withResolvers(), refresh = Promise.withResolvers();
+  const reads = [];
+  let revision = 0;
+  await page.route("**/workspace", async route => {
+    const { operation } = route.request().postDataJSON();
+    reads.push(operation);
+    if (operation === "git-status") return route.fulfill({ json: { operation, root, branch: "fixture", entries: [
+      { path, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false },
+    ] } });
+    if (operation === "git-lines") return route.fulfill({ json: { operation, path, lines: [] } });
+    if (operation !== "git-diff") return route.continue();
+    if (revision) await refresh.promise;
+    await route.fulfill({ json: { operation, path, content: `+diff version ${revision}`, truncated: false } });
+  });
+  await page.route("**/api/commands", async route => { await command.promise; await route.continue(); });
+  await page.getByRole("link", { name: "Open report" }).click();
+  await page.getByRole("button", { name: "Diff", exact: true }).click();
+  const diff = page.getByRole("textbox", { name: "Git diff" }), row = page.locator(".session-change-row");
+  await expect(diff).toHaveText("+diff version 0");
+  await expect(row).toContainText("interactive.html");
+  reads.length = 0;
+  try {
+    await page.locator("#message").press("Enter");
+    const composer = page.locator("#message-form");
+    await expect(composer).toHaveAttribute("aria-busy", "true");
+    await expect(diff).toBeVisible();
+    await expect(row).toBeVisible();
+    command.resolve();
+    await expect(composer).toHaveAttribute("aria-busy", "false");
+    await page.clock.runFor(100);
+    expect(reads).toEqual([]);
+
+    await page.locator("#workspace-menu-toggle").click();
+    revision++;
+    await page.locator("#sessions-tab").click();
+    await expect.poll(() => reads.includes("git-diff")).toBe(true);
+    await expect(diff).toBeVisible();
+    await expect(diff).toHaveText("+diff version 0");
+    await expect(row).toBeVisible();
+    refresh.resolve();
+    await expect(diff).toHaveText("+diff version 1");
+  } finally { command.resolve(); refresh.resolve(); }
+});
+
 test("background report refresh keeps the visible file and the latest scroll position while assets load", async ({ page, request }) => {
   await page.clock.install();
   const { path } = await setup(page, request, "relative");
@@ -405,6 +452,19 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   await setup(page, request, "relative");
   await page.getByRole("link", { name: "Open report", exact: true }).click();
   const grid = page.locator(".operation-grid"), panel = page.locator("#session-tools-panel"), handle = panel.getByRole("group", { name: "Session panel header", exact: true });
+  async function expectUnclipped() {
+    expect(await panel.evaluate(element => {
+      const bounds = element.getBoundingClientRect(), clipped = [];
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent), clip = parent.getBoundingClientRect();
+        if (style.overflowX !== "visible" && (bounds.left < clip.left - 0.5 || bounds.right > clip.right + 0.5))
+          clipped.push(`${parent.id || parent.className}: horizontal`);
+        if (style.overflowY !== "visible" && (bounds.top < clip.top - 0.5 || bounds.bottom > clip.bottom + 0.5))
+          clipped.push(`${parent.id || parent.className}: vertical`);
+      }
+      return clipped;
+    })).toEqual([]);
+  }
   await expect(page.locator(".icon-grip")).toHaveCount(0);
   await panel.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Files", exact: true })).toBeVisible();
@@ -416,6 +476,8 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   await page.mouse.move(bounds.x + 30, grip.y + grip.height / 2, { steps: 12 });
   await expect(grid).toHaveAttribute("data-panel-side", "left");
   await expect(panel).toHaveAttribute("data-dragging", "true");
+  await expectUnclipped();
+  await page.screenshot({ path: info.outputPath("files-drag-left.png"), animations: "disabled" });
   await page.mouse.up();
   await expect(panel).not.toHaveAttribute("data-dragging", "true");
   await expect.poll(async () => {
@@ -430,6 +492,7 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width - 30, movedGrip.y + 10, { steps: 12 });
   await expect(grid).toHaveAttribute("data-panel-side", "right");
+  await expectUnclipped();
   await page.keyboard.press("Escape"); await page.mouse.up();
   await expect(grid).toHaveAttribute("data-panel-side", "left");
   await handle.press("ArrowRight");
@@ -440,6 +503,22 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   await page.reload();
   await expect(grid).toHaveAttribute("data-panel-side", "left");
   await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+  const divider = await separator.boundingBox();
+  await page.mouse.move(divider.x + divider.width / 2, divider.y + divider.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width, divider.y + divider.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.locator("#conversation-column")).toBeHidden();
+  const wideGrip = await handle.boundingBox();
+  await page.mouse.move(wideGrip.x + wideGrip.width / 2, wideGrip.y + wideGrip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x, wideGrip.y + wideGrip.height / 2, { steps: 10 });
+  await expect(panel).toHaveAttribute("data-dragging", "true");
+  await expectUnclipped();
+  await page.mouse.move(bounds.x + bounds.width, wideGrip.y + wideGrip.height / 2, { steps: 10 });
+  await expectUnclipped();
+  await page.screenshot({ path: info.outputPath("files-drag-wide.png"), animations: "disabled" });
+  await page.keyboard.press("Escape"); await page.mouse.up();
 });
 
 test("file links retain line positions and code scrolling stays inside the file panel", async ({ page, request }) => {

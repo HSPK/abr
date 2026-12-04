@@ -7,7 +7,7 @@ import { requirePrivate, setStorageHome, storageHome } from "../shared/config.js
 import { BridgeStore } from "./store.js";
 import { SPACE_TABLES } from "./space-store.js";
 
-const retainedTables = ["sessions", "machines", "commands", "browser_sessions", "session_annotations", "connection_deliveries", "favorites", "inventory_aliases", ...SPACE_TABLES] as const;
+const retainedTables = ["sessions", "machines", "commands", "browser_sessions", "session_annotations", "session_read_markers", "connection_deliveries", "favorites", "inventory_aliases", ...SPACE_TABLES] as const;
 const retainedNames = new Set<string>(retainedTables);
 const historicalTables = new Set(["events", "event_projection", "event_search", "tool_details", "store_meta", "sqlite_sequence", "sqlite_stat1", "sqlite_stat4"]);
 const identifier = (value: string): string => `"${value.replaceAll('"', '""')}"`;

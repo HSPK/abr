@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { PAYMENTS, DOCS } from "./fixtures.mjs";
+import { PAYMENTS, DOCS, serverReadMarker } from "./fixtures.mjs";
 import { control, login, openSessionSpace, pin as panel } from "./spaces.mjs";
 
 async function open(page, ids) {
@@ -26,7 +26,7 @@ test("focusing a session pin reads only that session and keeps subsequent focuse
   await expect(grip).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(dot(PAYMENTS)).toHaveAttribute("data-state", "idle");
   await complete(PAYMENTS, "payment-two");
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.readResponses)).toContainEqual([PAYMENTS, "payment-two"]);
+  await expect.poll(() => serverReadMarker(page, PAYMENTS)).toMatchObject({ responseId: "payment-two", manualUnread: false });
   await expect(dot(DOCS)).toHaveAttribute("data-state", "unread");
   await expect(page.locator("#spaces-tab")).toHaveAttribute("aria-selected", "true");
 });

@@ -15,12 +15,13 @@ import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage, type ResultWrite, type ResultWriteOutcome } from "./store-protocol.js";
 import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type FavoriteTarget, type FavoriteChange } from "../protocol/favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
+import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { SPACE_SCHEMA, SPACE_TABLES, SpaceStore } from "./space-store.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "favorites", "inventory_aliases", ...SPACE_TABLES] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", ...SPACE_TABLES] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -177,6 +178,7 @@ export class BridgeStore {
     for (const [table, expression] of [
       ["sessions", "length(body)"], ["session_annotations", "length(body)"],
       ["favorites", "length(body)"],
+      ["session_read_markers", "length(session_id)+length(body)"],
       ["inventory_aliases", "length(body)"],
       ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
       ["browser_sessions", "length(session_hash)+length(credential_fingerprint)+length(expires_at)"],
@@ -186,7 +188,7 @@ export class BridgeStore {
       if (Number(size.count) > 16384 || bytes > MAX_REALTIME_BYTES) throw new Error("Realtime metadata cache exceeds its limit");
     }
     return {
-      sessions: this.sessions(), machines: this.machines(), annotations: this.annotations(),
+      sessions: this.sessions(), machines: this.machines(), annotations: this.annotations(), readMarkers: this.readMarkers(),
       browserSessions: this.db.prepare("SELECT session_hash,credential_fingerprint,expires_at FROM browser_sessions").all().map(row => ({
         sessionHash: String(row.session_hash), credentialFingerprint: String(row.credential_fingerprint), expiresAt: String(row.expires_at),
       })),
@@ -251,6 +253,7 @@ export class BridgeStore {
       PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_annotations (session_id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_read_markers (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -421,6 +424,25 @@ export class BridgeStore {
   aliases(): InventoryAlias[] {
     return inventoryAliasesSchema.parse(this.db.prepare("SELECT body FROM inventory_aliases ORDER BY key").all()
       .map(row => JSON.parse(String(row.body))));
+  }
+
+  readMarkers() {
+    return Object.fromEntries(this.statement("SELECT session_id,body FROM session_read_markers").all()
+      .map(row => [String(row.session_id), readMarkerSchema.parse(JSON.parse(String(row.body)))] as const));
+  }
+
+  setReadMarker(input: ReadMarkerMutation) {
+    const session = this.getSession(input.sessionId);
+    if (session?.adapter !== "extension" || session.generation !== input.generation ||
+        (session.lastResponse?.id ?? null) !== input.responseId) return undefined;
+    const row = this.statement("SELECT body FROM session_read_markers WHERE session_id=?").get(input.sessionId);
+    const previous = row ? readMarkerSchema.parse(JSON.parse(String(row.body))) : { revision: 0, responseId: null, manualUnread: false };
+    const next = { revision: previous.revision + 1, responseId: input.manualUnread ? previous.responseId : input.responseId ?? previous.responseId, manualUnread: input.manualUnread };
+    if (next.responseId === previous.responseId && next.manualUnread === previous.manualUnread) return previous;
+    if (previous.revision !== input.revision) return undefined;
+    this.run("INSERT INTO session_read_markers VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET body=excluded.body", input.sessionId, JSON.stringify(next));
+    this.changed({ type: "sessions" });
+    return next;
   }
 
   setAlias(value: InventoryAlias): InventoryAlias | undefined {

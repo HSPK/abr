@@ -70,8 +70,6 @@ export class PageState {
       : (this.progress?.expandedProjects ?? []);
     setView("expandedProjects", [...restoredExpanded]);
     setView("spaces", "scope", scope);
-    this.options.state.readResponses = new Map(this.progress?.readResponses ?? this.saved?.readResponses ?? []);
-    this.options.state.manualUnread = new Set(this.progress?.manualUnread ?? this.saved?.manualUnread ?? []);
     setView("projectOrder", [...(this.progress?.projectOrder ?? this.saved?.projectOrder ?? [])]);
     setView("sessionOrder", [...(this.progress?.sessionOrder ?? this.saved?.sessionOrder ?? [])]);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
@@ -155,7 +153,7 @@ export class PageState {
     this.scroll = { sidebarScroll: snapshot.sidebarScroll, machineScroll: snapshot.machineScroll };
     this.storage.write(snapshot);
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
-      reading: snapshot.reading, readResponses: snapshot.readResponses, manualUnread: snapshot.manualUnread,
+      reading: snapshot.reading,
       expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder,
       sessionFileStates: snapshot.sessionFileStates, sessionPanel: snapshot.sessionPanel,
@@ -170,8 +168,6 @@ export class PageState {
     this.frame = 0;
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     setView("spaces", "scope", "");
-    this.options.state.readResponses.clear();
-    this.options.state.manualUnread.clear();
     restoreSessionFileStates([]);
     if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
   }
@@ -207,8 +203,6 @@ export class PageState {
         const target = { id: key.slice(0, separator), generation: key.slice(separator + 1) };
         return { ...target, ...draft, text: this.options.savedDraftText?.(target, draft.text) ?? draft.text };
       }),
-      readResponses: [...state.readResponses],
-      manualUnread: [...state.manualUnread],
       recentSessions: state.recentSessions,
       sessionFileStates: savedSessionFileStates(),
       completionNotices: state.completionNotices,

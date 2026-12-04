@@ -262,6 +262,12 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   await page.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
+  const message = page.locator("#message"), pending = page.locator(".session-card[data-creating-id]");
+  await expect(pending).toBeInViewport();
+  await expect(pending).toHaveText("New session");
+  await message.fill("Draft for the delayed launch");
+  await message.press("Enter");
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   if (dismiss) await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   const response = await request.post(`${CONTROL_URL}/session`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
     data: { id: PAYMENTS, patch: { id: `${MACHINE}:extension:${created.id}`, nativeSessionId: created.id,
@@ -270,7 +276,20 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   await expect(page.locator(".session-card .card-title", { hasText: "Delayed launch" })).toBeVisible();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator(".conversation-identity h1")).toHaveText(dismiss ? "Payments API" : "Delayed launch");
-  await expect(page.locator("#message")).toHaveValue(dismiss ? "Keep this draft" : "");
+  const registered = page.locator(`.session-card[data-session-id="${MACHINE}:extension:${created.id}"]`);
+  await expect(registered.locator(".session-indicator")).toHaveAttribute("data-state", "unread");
+  await expect(message).toHaveValue(dismiss ? "Keep this draft" : "Draft for the delayed launch");
+  if (!dismiss) await expect(message).toBeFocused();
+  await registered.click();
+  await expect(registered.locator(".session-indicator")).not.toHaveAttribute("data-state", "unread");
+  await expect(message).toHaveValue("Draft for the delayed launch");
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+  const recorded = await request.post(`${CONTROL_URL}/commands`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
+  expect((await recorded.json()).commands).toHaveLength(0);
+  const sent = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/commands");
+  await message.press("Enter");
+  expect((await sent).postDataJSON()).toMatchObject({ sessionId: `${MACHINE}:extension:${created.id}`,
+    generation: "late-launch", text: "Draft for the delayed launch" });
   expect(submissions).toBe(1);
 });
 for (const width of [1440, 390]) test(`session Add creates on the chosen directory without consuming the old draft at ${width}px`, async ({ page, request }, info) => {
@@ -359,7 +378,10 @@ for (const width of [1440, 390, 320]) test(`background startup waits quietly bef
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
   await expect(page.locator(".conversation-status .session-indicator")).toHaveCSS("animation-name", "session-restarting");
   await expect(page.locator("#message")).toBeVisible();
-  await expect(page.locator("#message")).not.toBeEditable();
+  await expect(page.locator("#message")).toBeEditable();
+  await page.locator("#message").fill("Write while starting");
+  await page.locator("#message").press("Enter");
+  await expect(page.locator("#message")).toHaveValue("Write while starting");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   if (width === 1440) await expect(page.locator(".session-card[data-creating-id]")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("starting-session.png"), animations: "disabled" });

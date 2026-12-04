@@ -9,6 +9,11 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export async function serverReadMarker(page, id) {
+  const response = await page.request.get("/api/sessions");
+  if (!response.ok()) throw new Error(`Read marker lookup failed: HTTP ${response.status()}`);
+  return (await response.json()).readMarkers[id];
+}
 export async function expandSessionProjects(page) {
   await page.locator("#app").waitFor({ state: "visible" });
   for (const toggle of await page.locator("#session-list .project-toggle").all()) {

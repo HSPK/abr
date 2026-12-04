@@ -450,7 +450,7 @@ async function reset(options = {}) {
   await service.close();
   database.exec("BEGIN IMMEDIATE");
   try {
-    database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM favorites; DELETE FROM inventory_aliases;
+    database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM session_read_markers; DELETE FROM favorites; DELETE FROM inventory_aliases;
       DELETE FROM space_grant_items; DELETE FROM space_grants; DELETE FROM space_receipts; DELETE FROM spaces;
       DELETE FROM sessions; DELETE FROM machines; COMMIT;`);
   } catch (error) {

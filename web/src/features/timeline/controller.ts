@@ -5,7 +5,7 @@ import type { ReadingAnchor } from "./virtual-list.ts";
 import { messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
 import { COMPACT_LAYOUT_QUERY } from "../../shared/viewport.ts";
 import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem } from "../../domain/model.ts";
-import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
+import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, awaitingFirstJournal, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
 import { openTool, closeTool, observeSubagentToolEvents, refreshToolDialog, loadTool, queueDetail, drainDetails } from "./tool-details.ts";
 import { historyEpoch, timelinePage, userPage, validObject } from "./history-validation.ts";
 import { ReadingView } from "./reading-view.ts";
@@ -326,7 +326,7 @@ export class TimelineController {
       : code === "history_missing"
       ? "History file not found." : code === "history_busy" ? "History busy" :
       typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable";
-    this.ui["history-source-notice"].hidden = false;
+    this.ui["history-source-notice"].hidden = awaitingFirstJournal(this);
     this.ui["history-empty"].textContent = code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.";
     this.stateChanged();
     return true;
@@ -347,7 +347,7 @@ export class TimelineController {
     this.ui.events.closest(".history-panel")?.setAttribute("data-has-history", String(this.list.items.length > 0));
     this.ui["history-source-retry"].disabled = Boolean(this.busy);
     this.ui["history-status-retry"].disabled = Boolean(this.busy);
-    this.ui["history-status-retry"].hidden = !this.sourceUnavailable || this.list.items.length === 0;
+    this.ui["history-status-retry"].hidden = !this.sourceUnavailable || !this.list.items.length || awaitingFirstJournal(this);
     this.updateLoading();
     this.updateCurrentUser();
     this.ui["history-progress"].hidden = true;

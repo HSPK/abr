@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
 
 const key = "abr.page-state.v1";
 async function control(request, action, data = {}) {
@@ -322,8 +322,7 @@ for (const width of [1440, 390]) for (const marker of ["read", "unread"]) test(`
   }
   await select(page, PAYMENTS);
   await page.locator("#message").fill("Original tab private draft");
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.readResponses)).toContainEqual([DOCS, "docs-cold-read"]);
-  if (marker === "unread") await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.manualUnread)).toContain(DOCS);
+  await expect.poll(() => serverReadMarker(page, DOCS)).toMatchObject({ responseId: "docs-cold-read", manualUnread: marker === "unread" });
   await page.close();
   const resumed = await context.newPage();
   await resumed.setViewportSize({ width, height: 900 });
@@ -331,8 +330,6 @@ for (const width of [1440, 390]) for (const marker of ["read", "unread"]) test(`
   await expect(resumed.locator(".conversation-heading h1")).toHaveText("Payments API");
   await expect(resumed.locator("#message")).toHaveValue("");
   await expect(resumed.locator(`.session-card[data-session-id="${DOCS}"] .session-indicator`)).toHaveAttribute("data-state", marker === "unread" ? "unread" : "idle");
-  await expect.poll(() => resumed.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.readResponses)).toContainEqual([DOCS, "docs-cold-read"]);
-  if (marker === "unread") await expect.poll(() => resumed.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.manualUnread)).toContain(DOCS);
   expect((await control(request, "commands")).commands).toHaveLength(0);
   await resumed.screenshot({ path: info.outputPath("cold-read-marker-restored.png"), animations: "disabled" });
 });

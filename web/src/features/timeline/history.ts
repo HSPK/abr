@@ -27,11 +27,16 @@ function pageSize(t: TimelineController) {
   return Math.min(cap, Math.max(JUMP_PAGE, Math.ceil(t.window.entries.length * height * 2 / total)));
 }
 
+export function awaitingFirstJournal(t: TimelineController): boolean {
+  return Boolean(t.sourceMissing && t.session?.connected && t.session.adapter === "extension" && t.session.capabilities.prompt &&
+    !t.session.lastResponse && !t.liveCursor && !t.userCursor && !t.hasEarlier && !t.window.entries.length);
+}
+
 export function firstMessageReady(t: TimelineController): boolean {
-  return Boolean(t.session?.connected && t.session.adapter === "extension" &&
-    t.session.capabilities.prompt && !t.session.lastResponse && !t.list.items.length && t.mainTail &&
-    (t.sourceMissing && !t.historyEpoch ||
-      !t.sourceUnavailable && t.windowReady && !t.loading && !t.hasEarlier));
+  if (t.list.items.length) return false;
+  return awaitingFirstJournal(t) || Boolean(t.session?.connected && t.session.adapter === "extension" &&
+    t.session.capabilities.prompt && !t.session.lastResponse && t.mainTail &&
+    !t.sourceUnavailable && t.windowReady && !t.loading && !t.hasEarlier);
 }
 
 export function resolveSourceErrorCode(t: TimelineController, error: Record<string, unknown>): string | null {

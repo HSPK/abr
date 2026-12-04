@@ -3,6 +3,7 @@ import type { Session, Machine, SessionAnnotations, Command, CommandResult } fro
 import type { ConnectionDelivery } from "../protocol/connection-delivery.js";
 import type { Favorites, FavoriteTarget, FavoriteChange } from "../protocol/favorites.js";
 import type { InventoryAlias } from "../protocol/inventory-aliases.js";
+import type { ReadMarker, ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { SpaceAgentBinding, SpaceCreate, SpaceDoc, SpaceGrant, SpaceList, SpaceOpsRequest, SpaceSelection } from "../protocol/space-protocol.js";
 import type { SpaceFence, SpaceOwnerAccess } from "./space-store.js";
 
@@ -11,6 +12,7 @@ export interface RealtimeSnapshot {
   sessions: Session[];
   machines: Machine[];
   annotations: Record<string, SessionAnnotations>;
+  readMarkers: Record<string, ReadMarker>;
   browserSessions: BrowserSession[];
   pendingBytes: number;
   favorites: Favorites;
@@ -27,6 +29,7 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
+  setReadMarker: { args: [mutation: ReadMarkerMutation]; result: ReadMarker | undefined };
   spaceList: { args: []; result: SpaceList };
   spaceCreate: { args: [input: SpaceCreate]; result: SpaceDoc };
   spaceGet: { args: [id: string]; result: SpaceDoc };
@@ -61,9 +64,9 @@ export function isReceiptRead(method: keyof StoreCalls): method is ReceiptReadMe
 export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
-export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "machines" | "hasMachine" | "hasProject" |
+export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases"> & {
   [K in "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
-    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias"]:
+    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 } & { space: SpaceOwnerAccess };

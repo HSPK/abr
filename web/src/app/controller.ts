@@ -12,7 +12,7 @@ import { InputComposer, inputOptions } from "../features/composer/controller.ts"
 import { ImageDrafts } from "../features/composer/images.ts";
 import { reconcile } from "solid-js/store";
 import { batch, createEffect, on } from "solid-js";
-import { markResponseRead, unreadResponse } from "../domain/response-read-state.ts";
+import { createReadMarkers } from "../features/sessions/read-markers.ts";
 import type { UIElements } from "../shared/dom.ts";
 import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState } from "./runtime-state.ts";
 import type { Page, Selection } from "./runtime-state.ts";
@@ -63,6 +63,8 @@ export function startApplication(): ApplicationActions {
     persist: () => pageState?.schedule() });
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
+  const readMarkers = createReadMarkers({ state, request, notify, disconnect, sync: () => requestSync({ sessions: true }, 0),
+    render: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -189,7 +191,7 @@ export function startApplication(): ApplicationActions {
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
   const { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
-    state, aliases, setStarred: favorites.setStarred, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
+    state, aliases, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
     restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); panels.invalidate({ sessions: true }); },
@@ -278,25 +280,16 @@ export function startApplication(): ApplicationActions {
   function rebuildInventory() {
     state.sessions = state.nativeSessions.map(session => {
       const annotation = state.annotations[session.id];
-      if (!state.authenticating && conversationVisible() && state.selection?.id === session.id) {
-        if (markResponseRead(session, state.readResponses, state.manualUnread)) pageState?.schedule();
-      }
       return { ...session, restarting: sessionRestart.restarting(session), nativeTitle: session.title, title: annotation?.name || session.title, tags: annotation?.tags ?? [], starred: favorites.isStarred(session.id),
         projectAlias: aliases.name({ kind: "project", machineId: session.machineId, cwd: session.cwd }), machineName: aliases.name({ kind: "machine", machineId: session.machineId }),
-        unread: unreadResponse(session, state.readResponses, state.manualUnread), manualUnread: state.manualUnread.has(session.id) };
+        ...readMarkers.status(session) };
     });
     state.inventory = new SessionInventory(state.sessions, state.machineRegistry.map(machine => ({ ...machine, alias: aliases.name({ kind: "machine", machineId: machine.id }) })));
     sessionUserSwitch.syncSessions();
   }
 
   function markCurrentResponseRead() {
-    const session = currentSession();
-    if (!session || !conversationVisible() || state.authenticating ||
-        !markResponseRead(session, state.readResponses, state.manualUnread)) return;
-    rebuildInventory();
-    renderSessions();
-    renderTarget();
-    pageState?.schedule();
+    if (state.selection && conversationVisible()) readMarkers.set(state.selection, false, true);
   }
 
   function currentSession() { return state.sessions.find((session) => session.id === state.selection?.id); }
@@ -305,7 +298,10 @@ export function startApplication(): ApplicationActions {
     return session && state.selection && session.generation === state.selection.generation ? session : null;
   }
   function storeDraft() {
-    if (!state.selection) return;
+    if (!state.selection) {
+      if (view.activeCreation) sessionCreations.storeDraft(view.activeCreation, ui.message.value);
+      return;
+    }
     const key = draftKey(state.selection);
     if (ui.message.value || input.mode !== input.defaultMode) state.drafts.set(key, { text: ui.message.value, mode: input.mode });
     else state.drafts.delete(key);
@@ -529,12 +525,13 @@ export function startApplication(): ApplicationActions {
   function selectSession(id: string, restored?: Selection) {
     const session = state.sessions.find((item) => item.id === id);
     if (!session) { notify("That session is no longer available."); return; }
+    const keepTyping = view.activeCreation === id && document.activeElement === ui.message;
     setView("activeCreation", "");
     if (!restored) {
       state.recentSessions = [id, ...state.recentSessions.filter(item => item !== id)].slice(0, 100);
       pageState?.schedule();
     }
-    if (!restored && state.manualUnread.delete(id)) { rebuildInventory(); renderSessions(); pageState?.schedule(); }
+    if (!restored) readMarkers.set(session, false);
     setPage("sessions", false);
     setView("sidebarPreview", false);
     if (!restored && state.selection?.id === id && state.selection.generation === session.generation) {
@@ -547,10 +544,9 @@ export function startApplication(): ApplicationActions {
     storeDraft();
     state.revision++;
     state.selection = { id, generation: session.generation };
-    if (!restored && markResponseRead(session, state.readResponses)) rebuildInventory();
     state.inputVersion++;
     const draft = restoreDraft(state.drafts, state.selection, previous);
-    ui.message.value = draft?.text ?? "";
+    if (ui.message.value !== (draft?.text ?? "")) ui.message.value = draft?.text ?? "";
     input.configure(draftKey(state.selection), inputOptions(session), draft?.mode);
     notice("draft-notice");
     notice("command-feedback");
@@ -566,7 +562,7 @@ export function startApplication(): ApplicationActions {
     renderSessions();
     renderTarget();
     setSidebar(false);
-    ui.events.focus({ preventScroll: true });
+    if (!keepTyping) ui.events.focus({ preventScroll: true });
     layout.resizeComposer();
     if (restored) return;
     requestSync({ events: !openingHistory, commands: true }, 0);
@@ -607,6 +603,7 @@ export function startApplication(): ApplicationActions {
           if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
           const firstConnection = state.authenticating;
           favorites.receive(data.favorites);
+          readMarkers.receive(data.readMarkers);
           aliases.receive(data.aliases);
           const annotations = data.annotations ?? {};
           if (!object(annotations)) throw new RequestFailure("protocol");
@@ -716,6 +713,7 @@ export function startApplication(): ApplicationActions {
     state.machineRegistry = [];
     state.annotations = {};
     favorites.reset();
+    readMarkers.reset();
     aliases.reset();
     state.inventory = new SessionInventory();
     state.selection = null;

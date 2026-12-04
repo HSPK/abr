@@ -27,7 +27,7 @@ export function startPanelDrag(event: PointerEvent, panel: HTMLElement, options:
     if (center < middle - 20) layout("left");
     else if (center > middle + 20) layout("right");
     offset = left - (bounds.left + panel.offsetLeft);
-    panel.style.transform = `translate3d(${offset}px, 0, 0) scale(1.005)`;
+    panel.style.transform = `translate3d(${offset}px, 0, 0)`;
   }
   function finish(cancelled: boolean) {
     if (ended) return;
@@ -42,7 +42,7 @@ export function startPanelDrag(event: PointerEvent, panel: HTMLElement, options:
     panel.style.transform = "";
     options.dragging(false);
     if (!reduced && panel.isConnected) panelAnimation = panel.animate([
-      { transform: `translate3d(${offset}px, 0, 0) scale(1.005)` }, { transform: "translate3d(0, 0, 0)" },
+      { transform: `translate3d(${offset}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" },
     ], { duration: 160, easing });
     if (handle?.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
   }

@@ -72,7 +72,7 @@ export function SessionConversation(props: {
     setHasHistory(timeline.list.items.length > 0);
     setBooted(timeline.booted);
     setReading(timeline.busy || timeline.filling || timeline.pendingDetails.size > 0);
-    setSourceIssue(timeline.sourceUnavailable && !invitingFirstMessage ? timeline.ui["history-source-message"].textContent ?? "" : "");
+    setSourceIssue(timeline.sourceUnavailable && !timeline.ui["history-source-notice"].hidden && !invitingFirstMessage ? timeline.ui["history-source-message"].textContent ?? "" : "");
     timeline.ui.events.setAttribute("aria-busy", String(busy()));
     props.onControls?.({ refresh: retry, reading: reading(), available: availability() === "ready" });
   }

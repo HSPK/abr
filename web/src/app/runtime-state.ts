@@ -10,7 +10,7 @@ export type SessionFilter = "all" | "working" | "attention" | "offline";
 export interface SessionTarget { id: string; generation: string }
 export type Selection = SessionTarget;
 export interface NamedSession extends DisplaySession { nativeTitle: string; tags: string[] }
-export interface Draft { text: string; mode: InputMode }
+export interface Draft { text: string; mode?: InputMode | undefined }
 export function draftKey(target: SessionTarget) { return `${target.id}\0${target.generation}`; }
 export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, previous?: SessionTarget) {
   if (!drafts.size) return;
@@ -70,7 +70,7 @@ export function createRuntimeState() {
     completionNotices: [] as import("../domain/completion-notifications.ts").CompletionNotice[],
     connectionMessage: "Connecting", socketStatus: { state: "disconnected", latencyMs: null } as ConnectionStatus,
     selection: null as Selection | null, revision: 0, inputVersion: 0,
-    drafts: new Map<string, Draft>(), readResponses: new Map<string, string>(), manualUnread: new Set<string>(),
+    drafts: new Map<string, Draft>(),
     recentSessions: [] as string[], forceSessions: true, syncCommands: false,
     timer: null as ReturnType<typeof setTimeout> | null,
     syncPromise: null as Promise<void> | null, syncController: null as AbortController | null,

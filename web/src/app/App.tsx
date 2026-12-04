@@ -127,7 +127,7 @@ export function App() {
                 <div id="session-list" class="session-list" aria-label="Available sessions">
                   <For each={view.creations}>{item => <InventoryRow class="session-card" data-creating-id={item.id} title="New session"
                     tooltip={item.cwd} leadingIndicator indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === item.id}
-                    meta={<span class="field-help">Creating</span>} onClick={() => actions.sessionCreations.select(item.id)} />}</For>
+                    onClick={() => actions.sessionCreations.select(item.id)} />}</For>
                   <SessionList actions={callbacks} />
                 </div>
                 <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
@@ -214,7 +214,7 @@ export function App() {
                     aria-orientation="horizontal" aria-controls="message" aria-valuemin="44" aria-valuemax="420" aria-valuenow="44" tabIndex={0} />
                   <label for="message" class="visually-hidden">Instruction</label>
                   <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message Copilot..." enterkeyhint="send" hidden={imageView.items.length > 0}
-                    readOnly={view.controls.readOnly} onPaste={event => actions.images.paste(event)} aria-describedby="draft-notice input-help character-count"
+                    readOnly={!view.activeCreation && view.controls.readOnly} onPaste={event => actions.images.paste(event)} aria-describedby="draft-notice input-help character-count"
                     aria-controls="slash-suggestions" aria-expanded="false" aria-keyshortcuts="Enter Shift+Enter Control+Enter Meta+Enter" autocomplete="off" />
                     <div id="message-rich" class="rich-message" role="textbox" aria-label="Instruction" aria-multiline="true" enterkeyhint="send"
                       contentEditable={!view.controls.readOnly} hidden={!imageView.items.length}

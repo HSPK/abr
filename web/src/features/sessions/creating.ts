@@ -1,12 +1,15 @@
 import { createEffect, on, onCleanup } from "solid-js";
 import { view, setView } from "../../app/state.ts";
-import { MAX_PENDING_COMMANDS, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
+import { draftKey, MAX_PENDING_COMMANDS, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
+import { sessionToolsView } from "../session-tools/controller.ts";
 
 interface Context {
   state: RuntimeState;
   release(target: SessionTarget): (() => void) | undefined;
   closeSidebar(): void;
+  showDraft(text: string): void;
+  markUnread(target: SessionTarget): void;
   renderSessions(): void;
   selectSession(id: string): void;
   notify(message: string): void;
@@ -28,15 +31,26 @@ export class SessionCreations {
     if (!attempt) return;
     const previous = this.context.state.selection;
     if (previous) attempt.restore = this.context.release(previous);
+    if (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation) setView("sessionPanel", "");
     setView("activeCreation", id);
+    this.context.showDraft(this.context.state.drafts.get(this.draftKey(id))?.text ?? "");
     this.context.closeSidebar();
     this.context.renderSessions();
+  }
+  // Only for local drafts until the exact launch ID registers a real generation.
+  private draftKey(id: string) { return draftKey({ id, generation: "pending-launch" }); }
+  storeDraft(id: string, text: string) {
+    if (!this.attempts.has(id)) return;
+    const key = this.draftKey(id);
+    if (text) this.context.state.drafts.set(key, { text });
+    else this.context.state.drafts.delete(key);
   }
   begin(id: string, cwd: string) {
     if (this.attempts.size >= MAX_PENDING_COMMANDS || this.attempts.has(id)) return false;
     this.attempts.set(id, {});
-    setView("creations", rows => [...rows, { id, cwd }]);
+    setView("creations", rows => [{ id, cwd }, ...rows]);
     this.select(id);
+    document.querySelector("#session-panel .registry-scroll")?.scrollTo({ top: 0 });
     return true;
   }
   private remove(id: string) {
@@ -52,12 +66,13 @@ export class SessionCreations {
       const session = this.context.state.sessions.find(s => s.id === id && s.connected);
       if (!session) continue;
       const selected = this.current(id);
-      this.remove(id);
       if (selected) {
         const key = projectKey(session.machineId, session.cwd);
         if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
         this.context.selectSession(id);
       }
+      this.remove(id);
+      this.context.markUnread(session);
     }
   }
   fail(id: string, message: string) {

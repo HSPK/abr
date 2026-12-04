@@ -26,7 +26,7 @@ export function SpaceCard(props: {
   const [focusWithin, setFocusWithin] = createSignal(false);
   createEffect(on(() => focusWithin() && live()?.statusTone === "unread", unread => {
     const session = live();
-    if (unread && session && document.hasFocus() && !document.hidden) props.actions().markSessionRead(session);
+    if (unread && session && document.hasFocus() && !document.hidden) props.actions().markSessionRead(session, true);
   }));
   const foldLabel = () => props.folded ? "Expand conversation" : "Collapse conversation";
   const binding = createMemo(() => {

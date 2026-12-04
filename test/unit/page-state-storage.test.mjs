@@ -53,7 +53,7 @@ test("durable reading metadata survives a new tab without retaining its private 
   const progress = new PageStateStorage(() => durable.storage, message => durable.warnings.push(message), READING_STATE_KEY, readingStateSchema);
   const reading = { id: saved.selection.id, generation: saved.selection.generation,
     epoch: "native:fixture", sequence: 42, key: "event:fixture", offset: -12, eventId: "fixture" };
-  const value = { version: 1, scope: saved.scope, selection: saved.selection, reading, readResponses: [["session", "reply-42"]], manualUnread: [] };
+  const value = { version: 1, scope: saved.scope, selection: saved.selection, reading };
   tab.state.write(saved);
   progress.write(value);
   const newTab = fixture();
@@ -65,14 +65,12 @@ test("durable reading metadata survives a new tab without retaining its private 
   assert.equal(tab.state.read(saved.scope).drafts[0].text, "Keep private draft");
   assert.deepEqual(durable.warnings, []);
 });
-test("read-marker deltas preserve another tab's newer response, explicit unread changes, expanded projects, project order, and session order", () => {
+test("reading metadata preserves another tab's expanded projects, project order, and session order", () => {
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
-    readResponses: [["first", "reply-1"], ["second", "reply-1"]], manualUnread: ["first"], expandedProjects: ["p1"], projectOrder: ["p1", "p2"], sessionOrder: ["s1", "s2"] };
-  const stored = { ...base, readResponses: [["first", "reply-2"], ["second", "reply-1"], ["third", "reply-3"]], manualUnread: [], expandedProjects: ["p1", "p2"], projectOrder: ["p2", "p1"], sessionOrder: ["s2", "s1"] };
-  const incoming = { ...base, readResponses: [["first", "reply-1"], ["second", "reply-2"]], manualUnread: ["first", "fourth"] };
+    expandedProjects: ["p1"], projectOrder: ["p1", "p2"], sessionOrder: ["s1", "s2"] };
+  const stored = { ...base, expandedProjects: ["p1", "p2"], projectOrder: ["p2", "p1"], sessionOrder: ["s2", "s1"] };
+  const incoming = { ...base };
   const merged = mergeReadingState(base, stored, incoming);
-  assert.deepEqual(merged.readResponses, [["first", "reply-2"], ["second", "reply-2"], ["third", "reply-3"]]);
-  assert.deepEqual(merged.manualUnread, ["fourth"]);
   assert.deepEqual(merged.expandedProjects, ["p1", "p2"]);
   assert.deepEqual(merged.projectOrder, ["p2", "p1"]);
   assert.deepEqual(merged.sessionOrder, ["s2", "s1"]);
@@ -85,8 +83,7 @@ test("read-marker deltas preserve another tab's newer response, explicit unread 
 test("shared reading storage can be saved again after another tab removes its cached entry", () => {
   const shared = fixture();
   const progress = new PageStateStorage(() => shared.storage, message => shared.warnings.push(message), READING_STATE_KEY, readingStateSchema);
-  const value = { version: 1, scope: snapshot().scope, selection: snapshot().selection, reading: null,
-    readResponses: [["session", "reply-42"]], manualUnread: [] };
+  const value = { version: 1, scope: snapshot().scope, selection: snapshot().selection, reading: null };
   progress.write(value);
   shared.entries.delete(READING_STATE_KEY);
   assert.equal(progress.read(value.scope), null);
@@ -109,16 +106,11 @@ test("local file tabs and panel placement preserve other tabs' unrelated session
   assert.equal(merged.sessionPanelWidth, 600);
   assert.equal(readingStateSchema.safeParse(merged).success, true);
 });
-test("read-marker pruning cannot remove another tab's newer value and merged metadata remains bounded", () => {
-  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null,
-    readResponses: [["old", "reply-1"]], manualUnread: [] };
-  const stored = { ...base, readResponses: [["old", "reply-2"], ...Array.from({ length: 511 }, (_, i) => [`session-${i}`, "reply"])] };
-  const incoming = { ...base, readResponses: [] };
-  assert.equal(mergeReadingState(base, stored, incoming).readResponses[0][1], "reply-2");
-  const merged = mergeReadingState(base, stored, { ...incoming, readResponses: [["new", "reply-3"]] });
-  assert.equal(merged.readResponses.length, 512);
-  assert.deepEqual(merged.readResponses.at(-1), ["new", "reply-3"]);
-  assert.equal(readingStateSchema.safeParse(merged).success, true);
+test("pre-sync local markers cannot override server state or discard a private draft", () => {
+  const f = fixture(), value = snapshot();
+  f.entries.set(PAGE_STATE_KEY, JSON.stringify({ ...value, readResponses: [["session", "old"]], manualUnread: ["session"] }));
+  assert.deepEqual(f.state.read(value.scope), value);
+  assert.deepEqual(f.warnings, []);
 });
 test("malformed or oversized state fails explicitly and never leaves an older saved draft behind", () => {
   const f = fixture();
@@ -179,7 +171,7 @@ test("legacy snapshots discard only obsolete layouts and map the boards page to 
     { id: "status", name: "Operations", type: "status", preferences: { ...preferences, layout: "columns" } },
   ] };
   for (const page of ["boards", "sessions"]) for (const obsolete of [{}, { boardPreferences: preferences }, { boardWorkspace: workspace }]) {
-    const f = fixture(), saved = { ...snapshot(), page, manualUnread: ["session"], sessionPanel: "files" };
+    const f = fixture(), saved = { ...snapshot(), page, sessionPanel: "files" };
     f.entries.set(PAGE_STATE_KEY, JSON.stringify({ ...saved, ...obsolete }));
     const restored = f.state.read(saved.scope);
     assert.deepEqual(restored, { ...saved, page: page === "boards" ? "spaces" : page });

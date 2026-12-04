@@ -61,6 +61,7 @@ for (const width of [1440, 390]) test(`a missing first journal invites a first m
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   await expect(page.locator(".history-first-message")).toBeHidden();
   await expect(page.locator("#events")).toContainText("First message for a new session");
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeHidden();
   const command = (await control(request, "commands")).commands[0];
   missing = false;
   await control(request, "events", { id: DOCS, type: "user.message", data: {

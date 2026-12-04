@@ -9,6 +9,7 @@ import { authorized } from "../shared/transport.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
 import { favoriteMutationSchema } from "../protocol/favorites.js";
 import { inventoryAliasSchema } from "../protocol/inventory-aliases.js";
+import { readMarkerMutationSchema } from "../protocol/read-markers.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "../history/history-source.js";
@@ -277,11 +278,18 @@ export function createHttpService(options: HttpOptions): Server {
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
-      const payload = { sessions, machines: options.store.machines(), annotations, favorites: options.store.favorites(), aliases: options.store.aliases(),
+      const payload = { sessions, machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
         ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
       const serialized = JSON.stringify(payload);
       const version = createHash("sha256").update(redact ? redact(serialized) : serialized).digest("hex").slice(0, 24);
       return json(response, 200, clientVersion === version ? { unchanged: true, version } : { ...payload, version }, redact, request);
+    }
+    if (url.pathname === "/api/session-read-marker" && request.method === "PUT") {
+      const parsed = readMarkerMutationSchema.safeParse(await body(request, 4096));
+      if (!parsed.success) throw new HttpError(400, "Invalid session read marker");
+      const marker = await options.store.setReadMarker(parsed.data);
+      if (!marker) throw new HttpError(409, "The session, reply or read marker changed.");
+      return json(response, 200, { marker }, redact);
     }
     if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
       const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));

@@ -31,7 +31,7 @@ export const [sessionToolsView, setTools] = createStore({
   slots: slots(),
 });
 export class SessionToolsController {
-  private lastPanel: SessionPanelKind = "todos";
+  private lastPanel: SessionPanelKind = "files";
   private session: Session | null = null;
   private ready = false;
   private epoch = 0;

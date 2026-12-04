@@ -11,7 +11,6 @@ import type { ContextTarget, ContextAction } from "./context-types.ts";
 import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.ts";
 import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
-import { markResponseRead, MAX_READ_RESPONSES } from "../domain/response-read-state.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
 import { SessionCreations } from "../features/sessions/creating.ts";
 import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
@@ -37,6 +36,7 @@ interface SessionActionsContext {
   storeDraft(): void;
   closeSidebar(): void;
   state: RuntimeState;
+  setRead(target: SessionTarget, manualUnread: boolean, automatic?: boolean): void;
   aliases: InventoryAliases;
   setStarred(target: FavoriteTarget, starred: boolean): Promise<void>;
   ui: UIElements;
@@ -78,7 +78,8 @@ export function createSessionActions(context: SessionActionsContext) {
           state.sessions.some(s => s.id === target.id && s.generation === target.generation)) selectSession(target.id);
     };
   }
-  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify });
+  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify,
+    markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; layout.resizeComposer(); } });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
   const teamsConnection = new TeamsConnection({ state, request, disconnect });
@@ -258,13 +259,8 @@ export function createSessionActions(context: SessionActionsContext) {
     return null;
   }
 
-  function markSessionRead(target: SessionTarget) {
-    const session = state.sessions.find(s => s.id === target.id && s.generation === target.generation);
-    if (!state.authenticated || !session) return;
-    const manual = state.manualUnread.delete(session.id);
-    if (!markResponseRead(session, state.readResponses) && !manual) return;
-    rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); persist();
-  }
+  function markSessionRead(target: SessionTarget, automatic = false) { context.setRead(target, false, automatic); }
+  function markSessionUnread(target: SessionTarget) { context.setRead(target, true); }
 
   function contextAction(action: ContextAction, context: ContextTarget) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
@@ -321,15 +317,7 @@ export function createSessionActions(context: SessionActionsContext) {
       void setStarred({ kind: "session", sessionId: context.id }, action === "star");
     }
     else if (action === "mark-read" && context.kind === "session") markSessionRead(context);
-    else if (action === "mark-unread" && context.kind === "session") {
-      const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
-      if (!session) return;
-      state.manualUnread.delete(session.id);
-      state.manualUnread.add(session.id);
-      while (state.manualUnread.size > MAX_READ_RESPONSES) state.manualUnread.delete(state.manualUnread.values().next().value!);
-      rebuildInventory(); renderSessions(); renderMachines(); renderTarget();
-      persist();
-    }
+    else if (action === "mark-unread" && context.kind === "session") markSessionUnread(context);
     else if (action === "tool-details" && context.kind === "tool") {
       const trigger = context.key && context.revision === state.revision && document.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(context.key)}"] .tool-badge`);
       if (trigger) trigger.click();

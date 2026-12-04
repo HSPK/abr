@@ -6,6 +6,7 @@ import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } from "../protocol/favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
+import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { SpaceAgentBinding, SpaceOpsRequest } from "../protocol/space-protocol.js";
 import { checkSpaceFence, type SpaceFence, type SpaceOwnerAccess } from "./space-store.js";
 
@@ -13,6 +14,7 @@ export class RuntimeStore {
   private readonly sessionCache = new Map<string, Session>();
   private readonly machineCache = new Map<string, Machine>();
   private readonly annotationCache = new Map<string, SessionAnnotations>();
+  private readonly readMarkerCache = new Map<string, ReadMarker>();
   private readonly browserCache = new Map<string, BrowserSession>();
   private readonly favoriteCache = new Map<string, FavoriteTarget>();
   private readonly aliasCache = new Map<string, InventoryAlias>();
@@ -30,6 +32,7 @@ export class RuntimeStore {
     for (const value of snapshot.sessions) this.cache(this.sessionCache, "s:", value.id, value);
     for (const value of snapshot.machines) this.cache(this.machineCache, "m:", value.id, value);
     for (const [id, value] of Object.entries(snapshot.annotations)) this.cache(this.annotationCache, "a:", id, value);
+    for (const [id, value] of Object.entries(snapshot.readMarkers)) this.cache(this.readMarkerCache, "r:", id, value);
     for (const value of snapshot.browserSessions) this.cache(this.browserCache, "b:", value.sessionHash, value);
     for (const value of snapshot.favorites.items) this.cache(this.favoriteCache, "f:", favoriteKey(value), value);
     for (const value of snapshot.aliases) this.cache(this.aliasCache, "l:", inventoryAliasKey(value.target), value);
@@ -112,6 +115,18 @@ export class RuntimeStore {
   }
   machines() { return [...this.machineCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => ({ ...value })); }
   annotations() { return structuredClone(Object.fromEntries(this.annotationCache)); }
+  readMarkers() { return structuredClone(Object.fromEntries(this.readMarkerCache)); }
+  setReadMarker(input: ReadMarkerMutation) {
+    const parsed = readMarkerMutationSchema.parse(input), id = parsed.sessionId;
+    const previous = this.readMarkerCache.get(id);
+    const settled = this.reserveCache("r:" + id, { revision: parsed.revision + 1,
+      responseId: (!parsed.manualUnread && parsed.responseId) || previous?.responseId || null, manualUnread: parsed.manualUnread });
+    return this.persistence.call("setReadMarker", [parsed], result => {
+      if (result && result.revision > (this.readMarkerCache.get(id)?.revision ?? 0)) {
+        this.cache(this.readMarkerCache, "r:", id, result); this.changed({ type: "sessions" });
+      }
+    }, settled);
+  }
   aliases() { return structuredClone([...this.aliasCache].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)); }
   setAlias(value: InventoryAlias) {
     const parsed = inventoryAliasSchema.parse(value), key = inventoryAliasKey(parsed.target);

@@ -19,9 +19,7 @@ export const pageStateSchema = z.object({
   version: z.literal(1),
   scope: z.string().regex(/^[a-f0-9]{64}$/),
   selection: target.extend({ needsConfirmation: z.boolean().optional() }).nullable(),
-  drafts: z.array(target.extend({ text: z.string().max(65536), mode: z.enum(["auto", "immediate", "enqueue"]) })).max(100),
-  readResponses: z.array(z.tuple([z.string().min(1).max(512), z.string().min(1).max(128)])).max(512).optional(),
-  manualUnread: z.array(z.string().min(1).max(512)).max(512).optional(),
+  drafts: z.array(target.extend({ text: z.string().max(65536), mode: z.enum(["auto", "immediate", "enqueue"]).optional() })).max(100),
   recentSessions: z.array(z.string().min(1).max(512)).max(100).optional(),
   sessionFileStates: z.array(z.union([
     z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"])]),
@@ -63,7 +61,7 @@ export const pageStateSchema = z.object({
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
-  version: true, scope: true, selection: true, reading: true, readResponses: true, manualUnread: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
+  version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
   sessionFileStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
@@ -86,17 +84,8 @@ function mergeFileStates(previous: SavedReadingState["sessionFileStates"], store
   return [...merged.values()].slice(-100);
 }
 
-/** Apply this tab's read-marker changes without replacing other tabs' progress. */
 export function mergeReadingState(previous: SavedReadingState | null, stored: SavedReadingState | null, incoming: SavedReadingState): SavedReadingState {
   if (!stored) return incoming;
-  const before = new Map(previous?.readResponses ?? []), next = new Map(incoming.readResponses ?? []);
-  const responses = new Map(stored.readResponses ?? []);
-  for (const [id, value] of next) if (before.get(id) !== value) responses.set(id, value);
-  for (const [id, value] of before) if (!next.has(id) && responses.get(id) === value) responses.delete(id);
-  const oldUnread = new Set(previous?.manualUnread ?? []), newUnread = new Set(incoming.manualUnread ?? []);
-  const unread = new Set(stored.manualUnread ?? []);
-  for (const id of newUnread) if (!oldUnread.has(id)) unread.add(id);
-  for (const id of oldUnread) if (!newUnread.has(id)) unread.delete(id);
   const expandedProjects = mergeOrder(previous?.expandedProjects, stored.expandedProjects, incoming.expandedProjects);
   const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
@@ -105,7 +94,7 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const sessionPanelSide = previous?.sessionPanelSide === incoming.sessionPanelSide ? stored.sessionPanelSide ?? incoming.sessionPanelSide : incoming.sessionPanelSide;
   const sessionPanelWidth = previous?.sessionPanelWidth === incoming.sessionPanelWidth && stored.sessionPanelWidth !== undefined
     ? stored.sessionPanelWidth : incoming.sessionPanelWidth;
-  return { ...incoming, readResponses: [...responses].slice(-512), manualUnread: [...unread].slice(-512),
+  return { ...incoming,
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }),
@@ -148,6 +137,10 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
     let value: unknown;
     try { value = raw.length <= maximumLength ? JSON.parse(raw) : null; }
     catch (error) { if (!(error instanceof SyntaxError)) throw error; value = null; }
+    if (value && typeof value === "object") {
+      if ("readResponses" in value) delete value.readResponses;
+      if ("manualUnread" in value) delete value.manualUnread;
+    }
     if (this.key === PAGE_STATE_KEY && value && typeof value === "object") {
       if ("boardPreferences" in value) delete value.boardPreferences;
       if ("boardWorkspace" in value) delete value.boardWorkspace;

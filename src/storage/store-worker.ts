@@ -55,6 +55,7 @@ function execute(call: StoreCall, id: number, deadline: number): unknown {
     case "spaceAgentRead": return db.space.agentRead(call.args[0], check(call.args[1]));
     case "spaceAgentOperations": return db.space.agentOperations(call.args[0], call.args[1], check(call.args[2]));
     case "setAlias": return db.setAlias(...call.args);
+    case "setReadMarker": return db.setReadMarker(...call.args);
     case "setFavorite": return db.setFavorite(...call.args);
     case "command": return db.command(...call.args);
     case "commandReceipt": return db.commandReceipt(...call.args);

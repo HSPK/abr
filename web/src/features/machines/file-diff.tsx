@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { EmptyState, LoadingPlaceholder } from "../../components/index.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import type { createSourceView } from "./source-view.ts";
@@ -12,11 +12,13 @@ export function FileDiff(props: { path: string; root: string; machineId: string;
   const [diff, setDiff] = createSignal<Diff>();
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
-  createEffect(() => {
-    const active = props.active, path = props.path, root = props.root, machineId = props.machineId;
+  const filePath = createMemo(() => props.path);
+  createEffect(on([() => props.machineId, () => props.root, filePath, () => props.active] as const, ([machineId, root, path, active], previous) => {
     let disposed = false;
     let controller: AbortController | undefined;
-    setDiff(undefined); setError("");
+    if (!previous || machineId !== previous[0] || root !== previous[1] || path !== previous[2]) {
+      setDiff(undefined); setError("");
+    }
     if (!active) return;
     async function refresh() {
       controller = new AbortController();
@@ -34,8 +36,8 @@ export function FileDiff(props: { path: string; root: string; machineId: string;
       finally { if (!disposed) setLoading(false); }
     }
     const stop = watchFileResource(refresh, true);
-    onCleanup(() => { disposed = true; stop(); controller?.abort(); });
-  });
+    onCleanup(() => { disposed = true; stop(); controller?.abort(); setLoading(false); });
+  }));
   createEffect(() => {
     const current = diff();
     if (!current?.content || !props.active) return;

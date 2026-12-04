@@ -309,9 +309,8 @@ test("Session Files updates Git decorations without reloading unchanged director
   await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   const files = page.getByRole("region", { name: "Session files", exact: true });
+  await expect(files).toBeVisible();
   await expect(files.getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
   const refresh = async () => {
     const response = page.waitForResponse(response => response.request().method() === "POST"

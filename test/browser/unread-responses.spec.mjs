@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
+import { expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -21,6 +21,52 @@ async function complete(request, id) {
   await control(request, "session", { id: DOCS, patch: { activity: "idle", lastResponse: { id, completed: true } } });
 }
 
+test("independent signed-in browsers share read and manual unread changes live", async ({ browser, page, request }) => {
+  await control(request, "reset");
+  await complete(request, "shared-reply");
+  const other = await browser.newContext();
+  try {
+    const mobile = await other.newPage();
+    await mobile.setViewportSize({ width: 390, height: 900 });
+    for (const client of [page, mobile]) {
+      await client.goto("/");
+      await client.locator("#token").fill(TEST_TOKEN);
+      await client.locator("#connect").click();
+      await expandSessionProjects(client);
+      await expect(card(client, DOCS).locator(".session-indicator")).toHaveAttribute("data-state", "unread");
+    }
+    const mobileDot = card(mobile, DOCS).locator(".session-indicator");
+    await select(page, DOCS);
+    await expect(mobileDot).toHaveAttribute("data-state", "idle");
+    await card(mobile, DOCS).click({ button: "right" });
+    await mobile.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+    await expect(card(page, DOCS).locator(".session-indicator")).toHaveAttribute("data-state", "unread");
+    await page.reload();
+    await expect(card(page, DOCS).locator(".session-indicator")).toHaveAttribute("data-state", "unread");
+    await select(page, DOCS);
+    await expect(mobileDot).toHaveAttribute("data-state", "idle");
+  } finally { await other.close(); }
+});
+
+test("a failed read update restores the server indicator and allows an explicit retry", async ({ page, request }) => {
+  await control(request, "reset");
+  await complete(request, "retry-reply");
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expandSessionProjects(page);
+  await page.route("**/api/session-read-marker", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }));
+  await select(page, DOCS);
+  await expect(page.getByText(/Read status could not be synced/)).toBeVisible();
+  const dot = card(page, DOCS).locator(".session-indicator");
+  await expect(dot).toHaveAttribute("data-state", "unread");
+  expect(await serverReadMarker(page, DOCS)).toBeUndefined();
+  await page.unroute("**/api/session-read-marker");
+  await select(page, DOCS);
+  await expect.poll(() => serverReadMarker(page, DOCS)).toMatchObject({ responseId: "retry-reply", manualUnread: false });
+  await expect(dot).toHaveAttribute("data-state", "idle");
+});
+
 test("manual unread survives sync and refresh without selecting the session or losing drafts", async ({ page, request }) => {
   await control(request, "reset");
   await page.goto("/");
@@ -36,7 +82,7 @@ test("manual unread survives sync and refresh without selecting the session or l
   await complete(request, "manual-new-reply");
   await expect(dot).toHaveAttribute("data-state", "unread");
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.manualUnread)).toContain(DOCS);
+  await expect.poll(() => serverReadMarker(page, DOCS)).toMatchObject({ manualUnread: true });
   await page.reload();
   await expect(dot).toHaveAttribute("data-state", "unread");
   await card(page, DOCS).click({ button: "right" });
@@ -77,7 +123,7 @@ for (const width of [1440, 390]) test(`completed unread replies are orange until
   await select(page, DOCS);
   await expect(dot).toHaveAttribute("data-state", "idle");
   await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.readResponses)).toContainEqual([DOCS, "reply-1"]);
+  await expect.poll(() => serverReadMarker(page, DOCS)).toMatchObject({ responseId: "reply-1", manualUnread: false });
   await page.reload();
   await expect(dot).toHaveAttribute("data-state", "idle");
   await select(page, PAYMENTS);

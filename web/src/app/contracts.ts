@@ -29,7 +29,7 @@ export interface ApplicationActions {
   images: import("../features/composer/images.ts").ImageDrafts;
   userNavigation: UserNavigationActions;
   selectSession(id: string): void;
-  markSessionRead(target: { id: string; generation: string }): void;
+  markSessionRead(target: { id: string; generation: string }, automatic?: boolean): void;
   browseMachine(id: string): void;
   setMachineStatus(status: string | undefined): void;
   machineRequest(id: string, query: WorkspaceQuery, signal?: AbortSignal): Promise<WorkspaceReply>;

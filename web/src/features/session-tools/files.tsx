@@ -85,7 +85,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
     persist();
   }
-  const active = () => view.page === "sessions" && view.sessionPanel === "files" && Boolean(machineId() && cwd() && view.controls.ready);
+  const active = createMemo(() => view.page === "sessions" && view.sessionPanel === "files" && Boolean(machineId() && cwd() && sessionToolsView.online));
   createEffect(on(active, enabled => {
     model.activate(enabled);
     if (enabled) {
