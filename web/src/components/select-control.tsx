@@ -9,6 +9,13 @@ interface Choice { value: string; label: string; detail?: string; disabled?: boo
 // Kobalte interpolates collection keys into quoted attribute selectors.
 const optionKey = (option: Choice) => `option:${encodeURIComponent(option.value)}`;
 interface Option { key: string; value: string | undefined; label: string; detail?: string; disabled?: boolean }
+
+function popupMount(trigger: () => HTMLElement) {
+  const [mount, setMount] = createSignal<HTMLElement>();
+  onMount(() => setMount(trigger().closest<HTMLElement>('dialog, .modal[role="dialog"]') ?? undefined));
+  return mount;
+}
+
 export interface SelectControlProps {
   id: string;
   label: string;
@@ -30,8 +37,7 @@ export interface SelectControlProps {
 export function SelectControl(props: SelectControlProps) {
   const [open, setOpen] = createSignal(false);
   let trigger!: HTMLButtonElement;
-  const [mount, setMount] = createSignal<HTMLDialogElement>();
-  onMount(() => setMount(trigger.closest("dialog") ?? undefined));
+  const mount = popupMount(() => trigger);
   const options = createMemo<Option[]>(() => [
     ...(props.clearable ? [{ key: "unset", value: undefined, label: props.placeholder ?? "Choose…" }] : []),
     ...props.options.map(option => ({ ...option, key: optionKey(option) })),
@@ -101,9 +107,8 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
   onSearchStart?(): void;
 }) {
   let input!: HTMLInputElement;
-  const [mount, setMount] = createSignal<HTMLDialogElement>();
+  const mount = popupMount(() => input);
   const [typing, setTyping] = createSignal(false);
-  onMount(() => setMount(input.closest("dialog") ?? undefined));
   return <Combobox<Choice> class="select-control" options={props.options} optionValue={optionKey} optionTextValue="label"
     optionLabel="label" optionDisabled="disabled" value={props.options.find(o => o.value === props.value) ?? null}
     onChange={o => { if (o && !o.disabled && o.value !== props.value) props.onChange(o.value); }}

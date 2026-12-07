@@ -1,8 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
 
-async function setup(page, request) {
+async function openForm(page, request) {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   expect(reset.ok()).toBe(true);
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
@@ -12,10 +11,34 @@ async function setup(page, request) {
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   await page.locator("#session-add").click();
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
+}
+async function setup(page, request) {
+  await openForm(page, request);
   await page.locator("#new-session-launcher").click();
   await page.getByRole("option", { name: "Herdr", exact: true }).click();
   await expect(page.locator("#herdr-space")).toBeEnabled();
 }
+test.describe("phone launch dropdowns", () => {
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+  test("options stay inside the dialog and remain tappable when the viewport shrinks", async ({ page, request }) => {
+    await openForm(page, request);
+    const dialog = page.locator("#new-session-dialog");
+    const launcher = dialog.locator("#new-session-launcher");
+    await launcher.tap();
+    const herdr = dialog.getByRole("option", { name: "Herdr", exact: true });
+    await expect(herdr).toBeInViewport();
+    await page.setViewportSize({ width: 390, height: 430 });
+    await herdr.tap();
+    await expect(launcher).toHaveText("Herdr");
+    await expect(dialog.locator("#herdr-session")).toBeEnabled();
+    await dialog.getByRole("button", { name: "Show project options" }).tap();
+    const project = dialog.getByRole("option").first();
+    await expect(project).toBeVisible();
+    await project.tap();
+    await expect(dialog.getByRole("listbox")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+  });
+});
 for (const width of [1440, 390, 320]) {
   test(`compact Herdr creation supports blank default session and custom Space/tab at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 900 }); await setup(page, request);
@@ -23,6 +46,8 @@ for (const width of [1440, 390, 320]) {
     await expect(page.locator("#herdr-session-name")).toHaveCount(0);
     await page.locator("#herdr-space-name").fill("Feature work");
     await page.locator("#herdr-tab").fill("Copilot review");
+    const directory = page.locator("#new-session-directory");
+    await directory.fill(await directory.getAttribute("placeholder"));
     const dialog = page.getByRole("dialog", { name: "New session", exact: true });
     const geometry = await dialog.evaluate(element => {
       const machine = element.querySelector("#new-session-machine").getBoundingClientRect();
@@ -75,6 +100,9 @@ test("Space reads cannot carry a previous session or machine choice into a new t
     await page.keyboard.press("Escape");
     await page.locator("#new-session-machine").click();
     await page.getByRole("option", { name: "review-node", exact: true }).click();
+    await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
+    await page.locator("#new-session-launcher").click();
+    await page.getByRole("option", { name: "Herdr", exact: true }).click();
     await expect(page.locator("#herdr-session")).toHaveText("Default session");
     await expect(page.locator("#herdr-space")).toHaveText("New Space");
   } finally { release?.(); }
