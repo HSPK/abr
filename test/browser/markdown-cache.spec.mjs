@@ -77,6 +77,28 @@ test("cached Markdown clones keep citations and local file links bound to each m
   expect(await page.evaluate(() => window.unsafe)).toBeUndefined();
 });
 
+test("hydrating a compact reply retains the reading range but replaces changed Markdown and controls", async ({ page }) => {
+  await harness(page);
+  const result = await page.evaluate(() => {
+    const { entry, render } = window.markdownFixture;
+    const prefix = "A stable **reading line**.\n\n[File](file:///workspace/report.html)\n\n";
+    const preview = entry(prefix + "Last *partial");
+    preview.event.data.contentTruncated = true;
+    const row = render.event(preview);
+    document.body.append(row);
+    const node = row.querySelector("strong").firstChild, link = row.querySelector(".markdown a");
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const before = range.getBoundingClientRect().top;
+    render.event({ ...entry(prefix + "Last *partial paragraph*, now complete."), messageDetailLoaded: true }, row);
+    const currentLink = row.querySelector(".markdown a");
+    currentLink.click();
+    return { connected: node.isConnected, text: range.toString(), shift: range.getBoundingClientRect().top - before,
+      newLink: link !== currentLink, linkWorks: window.openedFile?.id === "one", completed: row.querySelector("em")?.textContent };
+  });
+  expect(result).toEqual({ connected: true, text: "reading line", shift: 0, newLink: true, linkWorks: true, completed: "partial paragraph" });
+});
+
 test("cached Markdown controls and formulas survive disposal of the original row", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await harness(page);

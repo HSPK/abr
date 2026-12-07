@@ -49,9 +49,16 @@ test.describe("touch orientation changes", () => {
   test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
   test("rail history access survives rotation without a stuck panel", async ({ page }) => {
     await login(page);
+    const reply = page.locator("#events .assistant .markdown").last();
+    await expect(reply).toHaveCSS("font-size", "15px");
+    await expect(page.locator("#message")).toHaveCSS("font-size", "15px");
+    await expect(page.locator("#message-rich")).toHaveCSS("font-size", "15px");
     await page.locator("#message").fill("Keep draft across rotation.");
     await page.locator("#user-overview").tap();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(reply).toHaveCSS("font-size", "16px");
+    await expect(page.locator("#message")).toHaveCSS("font-size", "16px");
+    await expect(page.locator("#message-rich")).toHaveCSS("font-size", "16px");
     await expect(page.locator("#user-index-panel")).toBeInViewport({ ratio: 1 });
     await expect(page.locator("#user-index-toggle")).toHaveCount(0);
     await page.locator("#user-index-close").tap();
@@ -59,6 +66,7 @@ test.describe("touch orientation changes", () => {
     await page.locator("#user-overview").tap();
     await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
     await page.setViewportSize({ width: 844, height: 390 });
+    await expect(reply).toHaveCSS("font-size", "15px");
     await expect(page.locator("#user-index-panel")).toBeInViewport({ ratio: 1 });
     await page.locator("#user-index-close").tap();
     await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);

@@ -12,6 +12,20 @@ node scripts/benchmark-session-browser.mjs
 
 The session benchmarks print JSON lines. `ABR_BENCH_SAMPLES` defaults to 5; increase it for better tail-latency estimates. Run sequentially, not alongside builds or tests. Install Playwright's matching Chromium if missing. The benchmarks create and remove dedicated fixture homes, honor `TMPDIR`, and do not read real conversations, launch a model, restart services, or connect to a real extension.
 
+### Diagnosing an upward scroll in the browser
+
+Open a loaded conversation in the main view. In its browser console, run `abrScrollDiagnostics.start()`, scroll up through several pages, then run `abrScrollDiagnostics.stop()`. Optionally use the browser's network throttling to reproduce a slow read. The recorder is off by default. It runs locally for at most 60 seconds, keeps the latest 32 reads, and stops on a view or session change or an explicit message jump. `stop()` still returns the last recording after an automatic stop. It sends nothing and reports no message text, URLs, session IDs or credentials.
+
+| What the report shows | How to interpret it |
+| --- | --- |
+| `prefetchChecks`, `closestPrefetchMiss` | If no request started, compare the distance to the old edge with the prefetch threshold at the closest rejected check. Zero checks means no eligible older-page distance check was observed, not a slow server. |
+| `requestedAtMs`, `readyAtMs`, `readMs` | Times use one clock relative to recording start. Read time includes the client request, transport, native read and JSON decoding; it is not server-only latency. A previously cached page has no invented network duration. |
+| `edgeReachedAtMs`, `startDistancePx`, `edgeWaitMs` | Compare first observed edge arrival against request start. A request starting at the edge had no head start. Wait sums frame-sampled intervals within 2 px of the old edge, not the whole request duration. `edgeWaitP95Ms` uses only displayed pages; always check the count. |
+| `applyAtMs`, `displayedAtMs`, `applyToDisplayMs` | A ready page can deliberately wait in the prefetch cache. `applyAtMs` starts the merge; display is the first sampled animation frame with older rows in the virtual list, **not** a compositor timestamp. `usedCache` links reuse to the original read when observed. Incomplete pages retain their last phase. |
+| `maxIdleShiftPx`, `anchorKind`, `anchorLost` | Position of the same visible text range (or message block fallback), relative to the viewport, sampled across the prepend and two more frames. Over 2 px while stationary is worth investigating. `null` means no comparable sample, not zero motion. A removed anchor is flagged separately; active gestures are not counted as layout drift. |
+
+For a repeatable comparison, run `npm run test:browser -- test/browser/history-smoothness.spec.mjs -g 'scroll diagnostics'`. The consecutive-page fixture injects 240/320/400 ms delays and writes `scroll-diagnostics.json` under its `test-results/` directory. A separate positive control injects a 12 px shift to check that the recorder can detect one. These are fixture measurements, not estimates of production latency.
+
 ### Opt-in replay of a representative local session
 
 `ABR_BENCH_SAMPLES=7 node scripts/benchmark-session-replay.mjs /path/to/events.jsonl` explicitly opts into reading that journal. Select an inactive file you own. The harness checks that it did not change during copying, uses a private temporary copy and fresh loopback-only registrations, blocks off-origin browser requests and avatars, and prints aggregate timings rather than messages or session identifiers. No prompt, command or append is sent. The temporary home is removed on normal exit; use a private `TMPDIR` when measuring sensitive journals.

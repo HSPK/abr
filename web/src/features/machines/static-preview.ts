@@ -103,7 +103,7 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
     doc.body.dataset.dark = String(options.dark);
   }
   const scrollStyle = doc.createElement("style");
-  scrollStyle.textContent = "*{overscroll-behavior:none!important}";
+  scrollStyle.textContent = "html,body{overscroll-behavior:none!important}";
   doc.head.append(scrollStyle);
   win.scrollTo(left, top);
   const ElementClass = (win as unknown as { Element: typeof Element }).Element;

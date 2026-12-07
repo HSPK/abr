@@ -223,13 +223,17 @@ export function App() {
                   <div class="composer-footer">
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
-                    <Button id="input-mode" class="button queue-control queue-button" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help">Queue</Button>
+                    <Button id="input-mode" class="button queue-control queue-button" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
+                      aria-description="When selected, queue the next prompt. Otherwise send immediately.">Queue</Button>
                     <Button id="input-mode-reset" class="button text-button compact" hidden>Reset mode</Button>
                     <ComposerMetadata actions={() => actions} />
                     <SessionToolsToggle actions={() => actions} />
                     </div>
                     <div class="composer-actions">
                       <Button id="interrupt" class="button icon-button stop-button" aria-label="Interrupt session" hidden={!view.controls.interrupt || !view.controls.running} disabled={!view.controls.ready}><Icon name="stop" /></Button>
+                      <Show when={view.controls.canSend}>
+                        <Button id="send" class="button icon-button send-button" type="submit" aria-label="Send message"><Icon name="arrow-up" /></Button>
+                      </Show>
                     </div>
                   </div>
                 </form>

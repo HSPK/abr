@@ -37,6 +37,8 @@
   .effort-option:hover { background: var(--hover); }
   .composer-actions .stop-button:hover:not(:disabled) { background: transparent; }
   .composer-actions .stop-button:hover:not(:disabled)::before { background: light-dark(#faf1f1, #2b1d1d); border-color: light-dark(#b96d6d, #ad7373); }
+  .composer-actions .send-button:hover:not(:disabled) { background: transparent; }
+  .composer-actions .send-button:hover:not(:disabled)::before { opacity: .85; }
 }
 :root.theme-changing *, :root.theme-changing *::before, :root.theme-changing *::after { transition: none !important; animation: none !important; }
 .ui-icon { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -243,6 +245,12 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .composer-actions .stop-button:focus-visible { background: transparent; }
 .composer-actions .stop-button:focus-visible::before { background: light-dark(#faf1f1, #2b1d1d); border-color: light-dark(#b96d6d, #ad7373); }
 .composer-actions #interrupt .ui-icon { width: 15px; height: 15px; fill: currentColor; stroke: none; }
+.composer-actions .send-button { position: relative; color: var(--bg); border: 0; border-radius: 50%; background: transparent; animation: send-in var(--motion-fast) var(--ease-out); }
+.composer-actions .send-button::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--text); pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out); }
+.composer-actions .send-button:focus-visible { background: transparent; color: var(--bg); text-decoration: none; }
+.composer-actions .send-button:focus-visible::before { outline: 2px solid var(--muted); outline-offset: 2px; }
+.composer-actions #send .ui-icon { position: relative; width: 15px; height: 15px; stroke-width: 2; }
+@keyframes send-in { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: scale(1); } }
 .composer-model-button { min-width: 0; max-width: 300px; padding: 5px 6px; gap: 6px; border: 0; background: transparent; }
 .composer-model { color: var(--muted); min-width: 0; }
 .composer-effort { flex: 0 0 auto; padding: 2px 5px; border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 10px; line-height: 16px; text-transform: capitalize; }
@@ -459,7 +467,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   .auth-screen { justify-content: flex-start; }
 }
 @media (max-width: 980px), (hover: none), (pointer: coarse) {
-  .project-toggle, .session-card { height: 44px; min-height: 44px; }
+  .project-toggle, .session-card, .global-search-result { height: 44px; min-height: 44px; }
 }
 @media (max-width: 360px) {
   .navigation-rail .rail-brand { display: none; }

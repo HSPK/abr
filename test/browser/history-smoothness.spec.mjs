@@ -109,6 +109,169 @@ test("slow history is prefetched before the edge without shifting the visible me
   } finally { release?.(); }
 });
 
+test("a delayed earlier page stays scrollable without lifting the finger at the old edge", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 120, longMessages: true });
+  const gate = Promise.withResolvers(), requested = Promise.withResolvers();
+  await page.route("**/events?before=*", async route => {
+    requested.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  const viewport = page.locator("#events");
+  try {
+    await connect(page);
+    await viewport.evaluate(el => {
+      el.dispatchEvent(new TouchEvent("touchstart", { touches: [new Touch({ identifier: 1, target: el, clientY: 100 })] }));
+      el.dispatchEvent(new TouchEvent("touchmove", { touches: [new Touch({ identifier: 1, target: el, clientY: 140 })] }));
+      el.scrollTop = -el.scrollHeight;
+    });
+    await requested.promise;
+    const snapshot = () => viewport.evaluate(el => {
+      const top = el.getBoundingClientRect().top;
+      const line = [...el.querySelectorAll(".event .markdown, .event .event-content")].find(node => node.getBoundingClientRect().bottom > top + 1);
+      return { key: line.closest(".event").dataset.entryKey, y: line.getBoundingClientRect().top - top };
+    });
+    const before = await snapshot();
+    gate.resolve();
+    await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.clientHeight + el.scrollTop)).toBeGreaterThan(64);
+    const after = await snapshot();
+    expect(after.key).toBe(before.key);
+    expect(Math.abs(after.y - before.y)).toBeLessThan(2);
+    const delta = await viewport.evaluate(el => {
+      const top = el.scrollTop;
+      el.scrollTop -= 64;
+      return el.scrollTop - top;
+    });
+    expect(delta).toBe(-64);
+    await viewport.evaluate(el => el.dispatchEvent(new TouchEvent("touchend", { touches: [] })));
+    const line = viewport.locator(`[data-entry-key="${before.key}"]`).locator(":scope > .markdown, :scope > .event-content");
+    const settled = await line.evaluate(async node => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return node.getBoundingClientRect().top - node.closest("#events").getBoundingClientRect().top;
+    });
+    expect(Math.abs(settled - before.y - 64)).toBeLessThan(2);
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("scroll diagnostics separate slow reads, edge stalls and idle line movement across pages", async ({ page, request }, info) => {
+  await seed(request, { smoothHistory: 160, longMessages: true });
+  await connect(page);
+  const viewport = page.locator("#events");
+  await page.evaluate(() => window.abrScrollDiagnostics.start());
+  const delays = [240, 320, 400];
+  let requests = 0;
+  await page.route("**/events?before=*", async route => {
+    const delay = delays[requests++];
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    await route.continue();
+  });
+  for (const [index] of delays.entries()) {
+    const before = await viewport.getAttribute("data-oldest-sequence");
+    await viewport.evaluate(el => {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+      el.scrollTop = -el.scrollHeight;
+    });
+    await expect.poll(() => requests).toBe(index + 1);
+    await expect(viewport).not.toHaveAttribute("data-oldest-sequence", before);
+    await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
+  }
+  const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+  await writeFile(info.outputPath("scroll-diagnostics.json"), JSON.stringify(report, null, 2));
+  expect(report.displayedPages).toBe(delays.length);
+  for (const [i, p] of report.pages.entries()) {
+    expect(p.phase).toBe("displayed");
+    expect(p.readMs).toBeGreaterThanOrEqual(delays[i] - 5);
+    expect(p.edgeReachedAtMs).not.toBeNull();
+    expect(p.edgeWaitMs).toBeGreaterThan(0);
+    expect(p.readyAtMs).toBeGreaterThan(p.requestedAtMs);
+    expect(p.applyAtMs).toBeGreaterThanOrEqual(p.readyAtMs);
+    expect(p.displayedAtMs).toBeGreaterThanOrEqual(p.applyAtMs);
+    expect(p.anchorLost).toBe(false);
+    expect(p.maxIdleShiftPx).not.toBeNull();
+    expect(p.maxIdleShiftPx).toBeLessThan(2);
+  }
+  expect(report.edgeWaitP95Ms).toBe(Math.max(...report.pages.map(p => p.edgeWaitMs)));
+});
+
+test("scroll diagnostics link a cached prefetch to its display without counting a gesture as drift", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 160, longMessages: true });
+  await connect(page);
+  const viewport = page.locator("#events"), gate = Promise.withResolvers();
+  let reads = 0;
+  await page.route("**/events?before=*", async route => {
+    reads++;
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await page.evaluate(() => window.abrScrollDiagnostics.start());
+    await nearOlderEdge(page);
+    await expect.poll(() => reads).toBe(1);
+    await viewport.evaluate(el => { el.scrollTop = el.clientHeight * 4 - el.scrollHeight; });
+    const received = page.waitForResponse(response => response.url().includes("/events?before="));
+    gate.resolve();
+    await received;
+    await expect(viewport).toHaveAttribute("aria-busy", "false");
+    await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+    await expect(viewport).toHaveAttribute("data-buffered-events", "80");
+    await viewport.evaluate(el => {
+      el.dispatchEvent(new TouchEvent("touchstart", { touches: [new Touch({ identifier: 1, target: el, clientY: 100 })] }));
+      el.scrollTop = el.clientHeight * 1.5 - el.scrollHeight;
+    });
+    await expect(viewport).toHaveAttribute("data-buffered-events", "160");
+    await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
+    const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+    expect(reads).toBe(1);
+    expect(report.pages).toHaveLength(1);
+    expect(report.pages[0]).toMatchObject({ phase: "displayed", usedCache: true, edgeWaitMs: 0, maxIdleShiftPx: null });
+    expect(report.pages[0].readMs).toBeGreaterThan(0);
+  } finally { gate.resolve(); }
+});
+
+test("scroll diagnostics report a known layout shift while the reader is stationary", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 120, longMessages: true });
+  await connect(page);
+  const gate = Promise.withResolvers();
+  await page.route("**/events?before=*", async route => { await gate.promise; await route.continue(); });
+  try {
+    await page.evaluate(() => window.abrScrollDiagnostics.start());
+    const reading = page.waitForRequest(request => request.url().includes("/events?before="));
+    await nearOlderEdge(page);
+    await reading;
+    await page.waitForTimeout(200);
+    await page.locator("#events").evaluate(el => {
+      const observer = new MutationObserver(() => {
+        observer.disconnect();
+        el.querySelector(".virtual-rows").style.transform = "translateY(12px)";
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ["data-oldest-sequence"] });
+    });
+    gate.resolve();
+    await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "160");
+    await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
+    const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+    expect(report.pages[0].maxIdleShiftPx).toBeCloseTo(12, 0);
+  } finally { gate.resolve(); }
+});
+
+test("scroll diagnostics explain a missed prefetch even when no page is requested", async ({ page, request }) => {
+  await seed(request, { smoothHistory: 160, longMessages: true });
+  await connect(page);
+  await page.evaluate(() => window.abrScrollDiagnostics.start());
+  const report = await page.locator("#events").evaluate(async el => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    el.scrollTop = el.clientHeight * 9 - el.scrollHeight;
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    return window.abrScrollDiagnostics.stop();
+  });
+  expect(report.pages).toHaveLength(0);
+  expect(report.edgeWaitP95Ms).toBeNull();
+  expect(report.prefetchChecks).toBeGreaterThan(0);
+  expect(report.closestPrefetchMiss.distancePx).toBeGreaterThan(report.closestPrefetchMiss.thresholdPx);
+});
+
 test("thousands of compact events remain cached while rendered messages and frames stay bounded", async ({ page, request }, info) => {
   test.setTimeout(90000);
   await seed(request, { smoothHistory: 2500 });

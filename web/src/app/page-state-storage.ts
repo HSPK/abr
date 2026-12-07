@@ -8,7 +8,7 @@ const target = z.object({ id: z.string().min(1).max(512), generation: z.string()
 // Safari's rubber-band scrolling can report a negative scrollTop for ordinary lists.
 const position = z.number().finite().max(100_000_000).transform(value => Math.max(0, value));
 const fileWorkspace = z.object({
-  files: z.array(z.object({ path: z.string().min(1).max(4096),
+  files: z.array(z.object({ path: z.string().min(1).max(4096), preview: z.boolean().optional(),
     line: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     column: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(20).optional(),
   activeFile: z.string().max(4096).optional(),

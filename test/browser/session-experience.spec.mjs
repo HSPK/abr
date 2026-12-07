@@ -186,13 +186,14 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
   })));
 });
 
-test("Ctrl+K searches recent sessions, current messages, and native commands", async ({ page }) => {
+test("Ctrl+K searches recent sessions and opens matching messages", async ({ page }) => {
   await login(page);
   await page.keyboard.press("Control+k");
   await expect(page.locator("#global-search-dialog")).toBeVisible();
   const results = page.locator(".global-search-result");
-  await expect(results.first()).toContainText("Payments API");
-  await expect(results.first()).toContainText("payments-api");
+  await expect(results.first().locator(".global-search-result-title")).toHaveText("Payments API");
+  await expect(results.first().locator(".global-search-project")).toHaveText("payments-api");
+  await expect(results.first()).toHaveAccessibleDescription(/payments-api/);
   await expect(results.first().getByRole("img", { name: "Working" })).toHaveAttribute("data-state", "working");
 
   const input = page.locator("#global-search-input");
@@ -202,17 +203,11 @@ test("Ctrl+K searches recent sessions, current messages, and native commands", a
 
   await page.getByRole("tab", { name: "Messages" }).click();
   await input.fill("payment retry");
-  await expect(results.first()).toContainText("Review the payment retry implementation");
+  await expect(results.first().locator(".global-search-result-title")).toContainText("Review the payment retry implementation");
+  await expect(results.first().locator("svg, .session-indicator")).toHaveCount(0);
   await results.first().click();
   await expect(page.locator("#global-search-dialog")).toBeHidden();
 
-  await page.keyboard.press("Control+k");
-  await page.getByRole("tab", { name: "Commands" }).click();
-  await input.fill("status");
-  await expect(results.first()).toContainText("/status");
-  await results.first().click();
-  await expect(page.locator("#message")).toHaveValue("/status");
-  await expect(page.locator("#message")).toBeFocused();
 });
 
 test("switching restores cached messages immediately and validates rewritten history", async ({ page, request }) => {

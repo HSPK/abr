@@ -14,7 +14,6 @@ interface EventContext {
   timeline: TimelineController;
   browserConnection: BrowserConnection;
   mobile: MediaQueryList;
-  notice: (id: string, message?: string) => void;
   controls: () => void;
   renderSessions: () => void;
   renderMachines: () => void;
@@ -25,7 +24,6 @@ interface EventContext {
   setPage: (page: Page, focus?: boolean) => void;
   setSidebar: (open: boolean) => void;
   showSessions: () => void;
-  storeDraft: () => void;
   sendCommand: (kind: ComposerCommand["kind"]) => Promise<void>;
   connection: (message: string) => void;
   onPresence: (visible: boolean) => void;
@@ -35,7 +33,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, notice, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, storeDraft, sendCommand, connection, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, sendCommand, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
   let wasSuspended = document.visibilityState !== "visible";
@@ -170,7 +168,6 @@ export function bindEvents(context: EventContext) {
     event.preventDefault();
     navigate(pageFor(pageTabs[next]), true);
   });
-  ui.message.addEventListener("input", () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); });
   ui["message-form"].addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.canSend) void sendCommand("prompt");

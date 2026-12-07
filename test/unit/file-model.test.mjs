@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gitLineStatus } from "../../web/src/features/machines/git-line-status.ts";
-import { fileLanguage, fileLineCount } from "../../web/src/features/machines/file-model.ts";
+import { fileLanguage, fileLineCount, fileName, relativeFilePath } from "../../web/src/features/machines/file-model.ts";
+
+test("copyable paths use the remote folder's separators and preserve literal filenames", () => {
+  for (const [root, path, relative, name] of [
+    ["/", "/src/with\\slash.txt", "src/with\\slash.txt", "with\\slash.txt"],
+    ["/home/code/", "/home/code/assets/file name.svg", "assets/file name.svg", "file name.svg"],
+    ["C:\\", "C:\\src\\file.ts", "src\\file.ts", "file.ts"],
+    ["\\\\host\\share", "\\\\host\\share\\src\\file.ts", "src\\file.ts", "file.ts"],
+  ]) {
+    assert.equal(fileName(path), name);
+    assert.equal(relativeFilePath(root, path), relative);
+  }
+  assert.equal(relativeFilePath("/home/code", "/home/code-old/file.ts"), undefined);
+  assert.equal(relativeFilePath("", "/home/file.ts"), undefined);
+});
 
 test("file metadata counts loaded lines and identifies source languages without treating binary files as text", () => {
   assert.equal(fileLineCount(""), 0);

@@ -1,6 +1,15 @@
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 export type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 export type FileEntry = Directory["entries"][number];
+const pathSeparator = (path: string) => /^(?:[a-z]:\\|\\\\)/i.test(path) ? "\\" : "/";
+export function fileName(path: string) {
+  return path.slice(path.lastIndexOf(pathSeparator(path)) + 1);
+}
+export function relativeFilePath(root: string, path: string) {
+  const separator = pathSeparator(root);
+  const prefix = root.endsWith(separator) ? root : root + separator;
+  return root && path.length > prefix.length && path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+}
 const languages: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript", mts: "TypeScript", cts: "TypeScript",
   js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",

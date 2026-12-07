@@ -113,6 +113,10 @@ export function lowerBound(values: readonly number[], target: number) {
   return low;
 }
 
+export function updateRowOffsets(rows: readonly PackedRow[], prefix: number[], firstChanged: number) {
+  for (let i = firstChanged; i < rows.length; i++) prefix[i + 1] = prefix[i] + rows[i].height;
+}
+
 export function mountedRowRange(rows: readonly PackedRow[], prefix: readonly number[], top: number, height: number, overscan: number,
   maximum: number, previous?: { first: number; last: number }) {
   const visibleFirst = Math.max(0, Math.min(rows.length - 1, lowerBound(prefix, top + 1) - 1));

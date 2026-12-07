@@ -8,6 +8,7 @@ import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem
 import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, awaitingFirstJournal, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
 import { openTool, closeTool, observeSubagentToolEvents, refreshToolDialog, loadTool, queueDetail, drainDetails } from "./tool-details.ts";
 import { historyEpoch, timelinePage, userPage, validObject } from "./history-validation.ts";
+import { historyEdgeDistance } from "./history-viewport.ts";
 import { ReadingView } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { rebind, reloadSource } from "./source-handoff.ts";
@@ -19,6 +20,7 @@ import { UserNavigation } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
 import { TimelineScrollState } from "./scroll-state.ts";
+import { installScrollDiagnostics, type ScrollDiagnostics } from "./scroll-diagnostics.ts";
 import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
@@ -126,6 +128,7 @@ export class TimelineController {
   readonly messageRecovery = new MessageRecovery(this);
   readonly messageArrival = new MessageArrival();
   readonly scrollState: TimelineScrollState;
+  readonly scrollDiagnostics?: ScrollDiagnostics;
   updateLoading = updateLoading;
   reconnecting = false;
   setReconnecting(reconnecting: boolean) {
@@ -225,6 +228,7 @@ export class TimelineController {
     });
     this.navigation = new UserNavigation(this);
     this.scrollState = new TimelineScrollState(this);
+    if (ui.events.id === "events") this.scrollDiagnostics = installScrollDiagnostics(this, this.listeners.signal);
     const fontLayout = () => { if (!this.listeners.signal.aborted) this.list.requestLayout(); };
     document.fonts.ready.then(fontLayout);
     document.fonts.addEventListener("loadingdone", fontLayout, { signal: this.listeners.signal });
@@ -368,7 +372,7 @@ export class TimelineController {
   prefetchDistance() {
     const height = this.ui.events.clientHeight;
     const velocity = this.scrollSample && performance.now() - this.scrollSample.at < 250 ? this.scrollVelocity : 0;
-    return Math.max(240, height * .75, Math.min(height * 4, velocity * (this.historyLatency + 150)));
+    return historyEdgeDistance(height, velocity * (this.historyLatency + 150));
   }
   validatePage(page: unknown): TimelinePage {
     const validated = timelinePage(page, this.session!, this.historyEpoch);
@@ -399,6 +403,7 @@ export class TimelineController {
     this.stateChanged();
   }
   showOutgoing() {
+    this.scrollDiagnostics?.stop();
     this.list.finishInteraction(true);
     this.list.resetFollowGap();
     this.cancelHistory();
@@ -439,6 +444,7 @@ export class TimelineController {
       return;
     }
     if (!next) {
+      this.scrollDiagnostics?.stop();
       this.messageArrival.stop();
       this.savedView = this.session ? {
         version: this.version, anchor: this.list.anchor(), follow: this.mainTail && this.list.following,
@@ -586,6 +592,7 @@ export class TimelineController {
 
   async jump(sequence: number, eventId?: string) {
     if (!this.session) return;
+    this.scrollDiagnostics?.stop();
     eventId ??= this.window.entries.find(entry => entry.sequence === sequence)?.event.id ??
       this.users.entries.find(entry => entry.sequence === sequence)?.id;
     this.reading.navigate(sequence, eventId);

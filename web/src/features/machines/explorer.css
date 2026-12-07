@@ -26,6 +26,13 @@
 .file-tree-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tree-loading { flex: 0 0 10px; width: 10px; height: 10px; border: 1px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: running-orbit .9s linear infinite; }
 .file-tree-warning { color: var(--muted); }
+.context-menu.file-actions-menu { --menu-text: 12px; --menu-row-height: 26px; min-width: min(140px, calc(100vw - 16px)); padding: 3px; }
+.file-actions-menu .context-item { gap: 6px; padding: 3px 6px; }
+.file-actions-menu .context-item > .ui-icon { width: 13px; height: 13px; }
+.file-actions-menu .context-separator { margin: 2px 4px; }
+@media (pointer: coarse) {
+  .context-menu.file-actions-menu { --menu-row-height: 32px; }
+}
 .file-pane-note { margin: 0; padding: 8px 10px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .file-search-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .file-search-form { display: grid; gap: 5px; padding: 8px; border-bottom: 1px solid var(--line); }

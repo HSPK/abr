@@ -1,5 +1,7 @@
 import { Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { SelectControl } from "../../components/select-control.tsx";
+import { bindSearchTimeZone, searchTimeZone, searchTimeZones } from "./search-time-zone.ts";
 import { view } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
 import { confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
@@ -23,6 +25,7 @@ function workerSummary() {
 }
 
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
+  const setTimeZone = bindSearchTimeZone(message => props.actions().notify(message));
   const https = () => location.protocol === "https:";
   const worker = () => workerSummary();
   const notificationsEnabled = () => pwaView.permission === "granted" && pwaView.worker === "ready";
@@ -63,6 +66,13 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           <section class="settings-group" aria-labelledby="settings-sessions-heading">
             <h2 id="settings-sessions-heading" class="settings-group-title">Sessions</h2>
             <div class="settings-card">
+              <div class="settings-row">
+                <span class="settings-row-copy"><strong>Search result time zone</strong></span>
+                <div class="settings-row-control">
+                  <SelectControl id="search-time-zone" label="Search result time zone" options={searchTimeZones}
+                    value={searchTimeZone()} onChange={setTimeZone} sameWidth={false} />
+                </div>
+              </div>
               <label class="settings-row">
                 <span class="settings-row-copy"><strong>Confirm before closing a session</strong></span>
                 <input type="checkbox" checked={confirmSessionClose()}

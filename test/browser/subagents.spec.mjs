@@ -19,6 +19,72 @@ test.beforeEach(async ({ request }) => { await control(request, "reset", { subag
 
 const ELAPSED_RE = /^(?:\d+h \d+m )?(?:\d+m )?\d+s$/;
 
+test("scrolling up pages subagent history without moving the message being read", async ({ page, request }) => {
+  await control(request, "events", { count: 240, prefix: "Child message", data: { agentId: "review-worker" } });
+  const gate = Promise.withResolvers();
+  const cursors = [];
+  await page.route("**/events?before=*agentId=review-worker*", async route => {
+    cursors.push(Number(new URL(route.request().url()).searchParams.get("before")));
+    if (cursors.length === 1) await gate.promise;
+    await route.continue();
+  });
+  const stream = page.getByRole("log", { name: "Subagent conversation" });
+  const moveUp = async () => {
+    await stream.hover();
+    await page.mouse.wheel(0, -100000);
+  };
+  try {
+    await login(page);
+    await page.locator(".subagent-row-button").first().click();
+    await expect(stream).toContainText("Child message 239");
+    await expect(page.getByRole("button", { name: "Load earlier messages" })).toHaveCount(0);
+    expect(cursors).toEqual([]);
+    await moveUp();
+    await expect(stream).toHaveAttribute("aria-busy", "true");
+    await expect(stream).toContainText("Child message 140");
+    const line = stream.getByText("Child message 140", { exact: true });
+    const top = await line.evaluate(el => el.getBoundingClientRect().top);
+    const count = Number(await stream.getAttribute("data-total-items"));
+    await moveUp();
+    expect(cursors).toHaveLength(1);
+    gate.resolve();
+    await expect.poll(async () => Number(await stream.getAttribute("data-total-items"))).toBeGreaterThan(count);
+    expect(Math.abs(await line.evaluate(el => el.getBoundingClientRect().top) - top)).toBeLessThan(2);
+    await moveUp();
+    await expect.poll(() => cursors.length).toBe(2);
+    expect(cursors[1]).toBeLessThan(cursors[0]);
+    await expect(stream).toHaveAttribute("aria-busy", "false");
+    await moveUp();
+    await expect(stream).toContainText("Inspect the database adapter.");
+    expect(cursors).toHaveLength(2);
+  } finally { gate.resolve(); }
+});
+
+test("a short subagent tail fills automatically and retries the failed earlier page", async ({ page }) => {
+  const cursors = [];
+  await page.route("**/events?*agentId=review-worker*", async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("tail")) {
+      url.searchParams.set("limit", "1");
+      return route.continue({ url: url.href });
+    }
+    if (url.searchParams.has("before")) {
+      cursors.push(url.searchParams.get("before"));
+      if (cursors.length === 1) return route.fulfill({ status: 503, json: { code: "storage_unavailable" } });
+    }
+    await route.continue();
+  });
+  await login(page);
+  await page.locator(".subagent-row-button").first().click();
+  const panel = page.locator("#session-tools-panel");
+  await expect(panel.getByRole("alert")).toBeVisible();
+  expect(cursors).toHaveLength(1);
+  await panel.getByRole("button", { name: "Retry" }).click();
+  await expect(panel.getByRole("log")).toContainText("Inspect the database adapter.");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  expect(cursors).toEqual([cursors[0], cursors[0]]);
+});
+
 test("subagents render borderless single-line rows, lazy-load conversation history on open, and show details in a header popover", async ({ page, request }, info) => {
   const detailRequests = [];
   const subagentHistoryRequests = [];

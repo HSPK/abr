@@ -84,7 +84,7 @@ export class InputComposer {
     });
     ui.message.addEventListener("compositionstart", () => { this.composing = true; this.close(); });
     ui.message.addEventListener("compositionend", () => { this.composing = false; this.update(); });
-    ui.message.addEventListener("input", () => { this.update(); this.complete(); });
+    ui.message.addEventListener("input", () => { this.update(); this.complete(); onChange(); });
     ui.message.addEventListener("keydown", (event) => {
       if (this.composing || event.isComposing || event.keyCode === 229 || ui["slash-suggestions"].hidden) return;
       if (event.key === "Escape") { event.preventDefault(); this.close(); return; }
@@ -147,21 +147,25 @@ export class InputComposer {
 
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
-    this.ui["input-mode"].setAttribute("aria-pressed", String(this.mode === "enqueue"));
-    this.ui["input-mode"].disabled = !enabled ||
+    const mode = this.ui["input-mode"], reset = this.ui["input-mode-reset"];
+    const pressed = String(this.mode === "enqueue");
+    if (mode.getAttribute("aria-pressed") !== pressed) mode.setAttribute("aria-pressed", pressed);
+    const disabled = !enabled ||
       (this.mode === "enqueue" ? !this.nonQueueMode : !this.modes.some(mode => mode.value === "enqueue")) ||
       slashName(this.ui.message.value) !== null;
-    this.ui["input-mode-reset"].hidden = this.modes.some(mode => mode.value === this.mode);
-    this.ui["input-mode-reset"].disabled = !enabled;
+    if (mode.disabled !== disabled) mode.disabled = disabled;
+    const hideReset = this.modes.some(mode => mode.value === this.mode);
+    if (reset.hidden !== hideReset) reset.hidden = hideReset;
+    if (reset.disabled === enabled) reset.disabled = !enabled;
     if (!enabled) this.close();
   }
 
   update() {
-    const error = this.error;
-    this.ui["input-help"].textContent = error || this.hint;
-    this.ui["input-help"].hidden = !error && !this.hint;
-    this.ui.message.setAttribute("aria-invalid", String(Boolean(error)));
-    this.ui["input-mode"].setAttribute("aria-description", "When selected, queue the next prompt. Otherwise send immediately.");
+    const error = this.error, message = error || this.hint, help = this.ui["input-help"];
+    if (help.textContent !== message) help.textContent = message;
+    if (help.hidden !== !message) help.hidden = !message;
+    const invalid = String(Boolean(error));
+    if (this.ui.message.getAttribute("aria-invalid") !== invalid) this.ui.message.setAttribute("aria-invalid", invalid);
     this.setEnabled(this.enabled);
   }
 
@@ -208,6 +212,7 @@ export class InputComposer {
   }
 
   close() {
+    if (this.ui["slash-suggestions"].hidden) return;
     this.ui["slash-suggestions"].hidden = true;
     this.ui.message.setAttribute("aria-expanded", "false");
     this.ui.message.removeAttribute("aria-activedescendant");

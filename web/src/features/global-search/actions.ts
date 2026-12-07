@@ -1,8 +1,8 @@
 import { userWindowResponseSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import { sessionStatus } from "../../domain/model.ts";
+import { projectFolderName } from "../../domain/project-groups.ts";
 import { closeDialog } from "../../app/state.ts";
-import type { RuntimeState, NamedSession } from "../../app/runtime-state.ts";
-import type { UIElements } from "../../shared/dom.ts";
+import type { RuntimeState } from "../../app/runtime-state.ts";
 import type { Request } from "../../shared/request.ts";
 import type { TimelineController } from "../timeline/controller.ts";
 
@@ -10,10 +10,8 @@ export function createGlobalSearchActions(context: {
   state: RuntimeState;
   timeline: TimelineController;
   request: Request;
-  ui: UIElements;
-  currentSession(): NamedSession | undefined;
 }) {
-  const { state, timeline, request, ui, currentSession } = context;
+  const { state, timeline, request } = context;
   return {
     globalSessions(query: string) {
       const search = query.trim().toLowerCase();
@@ -27,7 +25,7 @@ export function createGlobalSearchActions(context: {
         Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 100).map(session => {
         const status = sessionStatus(session);
         return {
-          id: session.id, title: session.title, project: session.projectAlias || session.cwd.split(/[\\/]/).filter(Boolean).at(-1) || session.cwd,
+          id: session.id, title: session.title, project: session.projectAlias || projectFolderName(session.cwd), historyUpdatedAt: session.historyUpdatedAt,
           machine: session.machineName || state.inventory.machineById.get(session.machineId)?.hostname || session.machineId,
           status: status.label, statusTone: status.tone,
         };
@@ -38,25 +36,9 @@ export function createGlobalSearchActions(context: {
       const suffix = `user-window?offset=0&limit=48&q=${encodeURIComponent(query)}`;
       return userWindowResponseSchema.parse(await request(timeline.path(suffix), { signal })).entries;
     },
-    globalCommands(query: string) {
-      const search = query.trim().toLowerCase();
-      return (currentSession()?.capabilities.input?.slashCommands ?? []).filter(command =>
-        !search || `${command.name} ${command.description} ${command.usage}`.toLowerCase().includes(search))
-        .map(command => ({ ...command, usage: command.usage ?? `/${command.name}` }));
-    },
     openGlobalMessage(sequence: number) {
       closeDialog("global-search-dialog");
       timeline.navigation.choose(sequence);
-    },
-    useGlobalCommand(usage: string) {
-      closeDialog("global-search-dialog");
-      ui.message.value = usage;
-      ui.message.dispatchEvent(new Event("input", { bubbles: true }));
-      ui.message.setSelectionRange(usage.length, usage.length);
-      setTimeout(() => {
-        ui.message.focus({ preventScroll: true });
-        ui.message.setSelectionRange(usage.length, usage.length);
-      }, 50);
     },
   };
 }

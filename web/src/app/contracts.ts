@@ -5,9 +5,8 @@ import type { WorkspaceQuery, WorkspaceReply } from "../../../src/protocol/machi
 import type { NavigationEntry } from "../../../src/protocol/navigation-protocol.ts";
 
 export interface GlobalSessionResult {
-  id: string; title: string; project: string; machine: string; status: string; statusTone: string;
+  id: string; title: string; project: string; machine: string; status: string; statusTone: string; historyUpdatedAt?: string | undefined;
 }
-export interface GlobalCommandResult { name: string; description: string; usage: string }
 
 export interface ApplicationActions {
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
@@ -49,7 +48,5 @@ export interface ApplicationActions {
   refreshInteractions(): Promise<void>;
   globalSessions(query: string): GlobalSessionResult[];
   globalMessages(query: string, signal?: AbortSignal): Promise<NavigationEntry[]>;
-  globalCommands(query: string): GlobalCommandResult[];
   openGlobalMessage(sequence: number): void;
-  useGlobalCommand(usage: string): void;
 }

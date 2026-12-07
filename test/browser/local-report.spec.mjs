@@ -237,9 +237,14 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   await page.getByRole("link", { name: "Open report" }).click();
   const strip = page.getByRole("tablist", { name: "Open session files" });
   const row = name => page.locator(".session-change-row").filter({ hasText: name });
+  const report = strip.getByRole("tab", { name: "interactive.html" });
+  await report.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Keep tab open" }).click();
   await row(names[0]).click();
+  await expect(strip.getByRole("tab", { name: names[0] })).toHaveCSS("font-style", "italic");
   await row(names[1]).dblclick();
   await expect(strip.getByRole("tab", { name: names[0] })).toHaveCount(0);
+  await expect(strip.getByRole("tab", { name: names[1] })).toHaveCSS("font-style", "normal");
   for (const name of names.slice(2)) await row(name).dblclick();
   await expect(strip.getByRole("tab")).toHaveCount(5);
   await expect(strip).toHaveCSS("scrollbar-width", "none");
@@ -251,9 +256,92 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   await row(names.at(-1)).hover();
   await expect(page.locator(".session-change-list [title]")).toHaveCount(0);
   await last.press("Home");
-  await expect(strip.getByRole("tab", { name: "interactive.html" })).toBeFocused();
-  await expect(strip.getByRole("tab", { name: "interactive.html" })).toBeInViewport({ ratio: 1 });
+  await expect(report).toBeFocused();
+  await expect(report).toBeInViewport({ ratio: 1 });
   expect([...reads.values()]).toEqual([1, 1, 1, 1, 1]);
+});
+
+test("editor tabs reorder without switching files and close relative to the clicked tab", async ({ page, request }, info) => {
+  const { root } = await setup(page, request, "relative");
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message",
+    prefix: `[Open small](${root}/small.txt) [Open README](${root}/README.txt)`, count: 1 });
+  const strip = page.getByRole("tablist", { name: "Open session files" }), tabs = strip.getByRole("tab");
+  const tab = name => strip.getByRole("tab", { name, exact: true });
+  const names = ["interactive.html", "small.txt", "README.txt"];
+  await page.getByRole("link", { name: "Open report" }).click();
+  await tab(names[0]).dblclick();
+  await page.getByRole("link", { name: "Open small" }).click();
+  await tab(names[0]).click();
+  await page.getByRole("link", { name: "Open README" }).click();
+  await expect(tabs).toHaveText(names);
+  await expect(tab(names[1])).toHaveCSS("font-style", "italic");
+  await expect(tab(names[2])).toHaveCSS("font-style", "italic");
+  const listRect = await page.locator("#session-file-list").boundingBox(), stripRect = await strip.boundingBox();
+  expect(stripRect.x).toBeGreaterThanOrEqual(listRect.x + listRect.width - 1);
+  expect(Math.abs(stripRect.y - listRect.y)).toBeLessThan(2);
+  await page.screenshot({ path: info.outputPath("editor-tabs-desktop.png") });
+  await page.getByRole("button", { name: "Hide file sidebar" }).click();
+  await tab(names[1]).dragTo(tab(names[0]), { targetPosition: { x: 4, y: 12 } });
+  await expect(tabs).toHaveText([names[1], names[0], names[2]]);
+  await expect(tab(names[2])).toHaveAttribute("aria-selected", "true");
+  await tab(names[2]).press("Alt+Shift+ArrowLeft");
+  await expect(tabs).toHaveText([names[1], names[2], names[0]]);
+  await expect(tab(names[2])).toBeFocused();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.sessionFileStates?.[0]?.[4]?.files?.map(f => f.path.split("/").at(-1))))
+    .toEqual([names[1], names[2], names[0]]);
+  await page.reload();
+  await expect(tabs).toHaveText([names[1], names[2], names[0]]);
+  const menu = page.getByRole("menu", { name: "File tab actions" });
+  await tab(names[1]).click({ button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "Move tab left" })).toHaveAttribute("data-disabled", "");
+  await menu.getByRole("menuitem", { name: "Move tab right" }).click();
+  await expect(tabs).toHaveText([names[2], names[1], names[0]]);
+  await expect(tab(names[2])).toHaveAttribute("aria-selected", "true");
+  await tab(names[1]).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Close tabs to the right" }).click();
+  await expect(tabs).toHaveText([names[2], names[1]]);
+  await expect(tab(names[2])).toHaveAttribute("aria-selected", "true");
+  await tab(names[1]).click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Close other tabs" }).click();
+  await expect(tabs).toHaveText([names[1]]);
+  await expect(tab(names[1])).toHaveAttribute("aria-selected", "true");
+  await tab(names[1]).click({ button: "right" });
+  await expect(menu.getByRole("menuitem", { name: "Close other tabs" })).toHaveAttribute("data-disabled", "");
+  await menu.getByRole("menuitem", { name: "Close all tabs" }).click();
+  await expect(strip).toBeHidden();
+  await expect(page.locator("#session-file-list")).toBeVisible();
+  await expect(page.locator("#session-file-preview")).toContainText("Select a file");
+});
+
+test.describe("touch file tabs", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("the tab strip belongs to the document, not the file tree", async ({ page, request }, info) => {
+    await setup(page, request, "relative");
+    await page.getByRole("link", { name: "Open report" }).tap();
+    const strip = page.getByRole("tablist", { name: "Open session files" });
+    await expect(strip).toBeVisible();
+    await expect(page.locator("#session-file-list")).toBeHidden();
+    await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("editor-tabs-mobile.png") });
+    await page.getByRole("button", { name: "Show file sidebar" }).tap();
+    await expect(page.locator("#session-file-list")).toBeVisible();
+    await expect(strip).toBeHidden();
+    await page.getByRole("button", { name: "Hide file sidebar" }).tap();
+    const tab = strip.getByRole("tab", { name: "interactive.html" });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(tab).toHaveCSS("font-style", "italic");
+    await tab.tap(); await tab.tap();
+    await expect(tab).toHaveCSS("font-style", "normal");
+    const rect = await tab.boundingBox(), touch = await page.context().newCDPSession(page);
+    try {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }] });
+      await expect(page.getByRole("menu", { name: "File tab actions" })).toBeVisible();
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally { await touch.detach(); }
+    await page.getByRole("menuitem", { name: "Close all tabs" }).tap();
+    await expect(strip).toBeHidden();
+    await expect(page.locator("#session-file-list")).toBeVisible();
+  });
 });
 
 test("file links select their owning machine rather than the previous machine selection", async ({ page, request }) => {
@@ -267,14 +355,62 @@ test("file links select their owning machine rather than the previous machine se
   await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
 });
 
-test("missing files surface errors inside the built-in browser without opening another page", async ({ page, context, request }) => {
+test("missing file links show a centered preview error without moving the sidebar", async ({ page, context, request }) => {
   const { root } = await setup(page, request, "relative");
   await control(request, "events", { id: PAYMENTS, type: "assistant.message",
-    prefix: `[Missing file](${root}/reports/missing.txt)`, count: 1 });
+    prefix: `[Missing file](${root}/../missing-folder/missing.txt)`, count: 1 });
+  await page.getByRole("link", { name: "Open report", exact: true }).click();
+  await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading")).toBeVisible();
+  await page.getByRole("tab", { name: "interactive.html" }).dblclick();
+  const sidebar = page.locator("#session-file-list"), before = await sidebar.boundingBox();
   await page.getByRole("link", { name: "Missing file", exact: true }).click();
-  await expect(page.locator("#sessions-page")).toBeVisible();
-  await expect(page.locator(".session-files [role=alert]")).toHaveText("File or directory no longer exists");
+  const error = page.locator("#session-file-preview .file-document-empty").getByRole("alert");
+  await expect(error).toHaveText("File or directory no longer exists");
+  await expect(page.getByRole("tab", { name: "missing.txt" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("textbox", { name: "Working folder" })).toHaveValue(root);
+  expect(await sidebar.boundingBox()).toEqual(before);
+  const delta = await error.evaluate(el => {
+    const r = el.getBoundingClientRect(), p = el.closest("#session-file-preview").getBoundingClientRect();
+    return Math.max(Math.abs(r.x + r.width / 2 - p.x - p.width / 2), Math.abs(r.y + r.height / 2 - p.y - p.height / 2));
+  });
+  expect(delta).toBeLessThan(1);
+  await page.getByRole("tab", { name: "interactive.html" }).click();
+  await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading")).toBeVisible();
+  await expect(error).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
+});
+
+test("a removed open file stays in the mobile preview and recovers when restored", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  const { root, path } = await setup(page, request, "relative");
+  let removed = false;
+  await page.route("**/workspace", route => {
+    const q = route.request().postDataJSON();
+    if (q.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture",
+      entries: removed ? [{ path, status: "D", staged: false, unstaged: true, untracked: false, conflicted: false }] : [] } });
+    if (removed && q.path === path && ["file-stat", "file-document", "file"].includes(q.operation))
+      return route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } });
+    return route.continue();
+  });
+  await page.getByRole("link", { name: "Open report" }).click();
+  const rendered = page.frameLocator(".file-html-preview:visible").getByRole("heading");
+  await expect(rendered).toBeVisible();
+  removed = true;
+  await page.clock.fastForward(60100);
+  const error = page.locator(".file-document-empty").getByRole("alert");
+  await expect(error).toHaveText("File or directory no longer exists");
+  await expect(page.locator(".file-html-preview")).toBeHidden();
+  const tab = page.getByRole("tab", { name: "interactive.html" });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(error).toBeVisible();
+  await expect(page.locator("#session-file-list")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Back to files", exact: true })).toBeVisible();
+  removed = false;
+  await page.clock.fastForward(60100);
+  await expect(rendered).toBeVisible();
+  await expect(error).toHaveCount(0);
 });
 
 test("session file tabs, active file and sidebar preferences survive refresh and a new browser tab", async ({ page, context, request }) => {
@@ -282,7 +418,11 @@ test("session file tabs, active file and sidebar preferences survive refresh and
   await control(request, "events", { id: PAYMENTS, type: "assistant.message",
     prefix: `[Open text](${root}/README.txt)`, count: 1 });
   await page.getByRole("link", { name: "Open report", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "interactive.html", exact: true })).toHaveAttribute("aria-selected", "true");
+  const report = page.getByRole("tab", { name: "interactive.html", exact: true });
+  await expect(report).toHaveCSS("font-style", "italic");
+  await expect(report.locator("span")).toHaveCSS("font-synthesis", "style");
+  await report.dblclick();
+  await expect(report).toHaveCSS("font-style", "normal");
   await page.getByRole("button", { name: "Hide file sidebar", exact: true }).click();
   await expect(page.locator("#session-file-list")).toBeHidden();
   const toggle = page.getByRole("button", { name: "Show file sidebar", exact: true });
@@ -297,6 +437,8 @@ test("session file tabs, active file and sidebar preferences survive refresh and
     .toBe(`${root}/README.txt`);
   await page.reload();
   await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveCSS("font-style", "italic");
+  await expect(report).toHaveCSS("font-style", "normal");
   await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
   await expect(page.locator("#session-file-list")).toBeHidden();
   await expect(page.getByRole("tablist", { name: "Open session files" }).getByRole("tab")).toHaveCount(2);
@@ -528,6 +670,7 @@ test("file links retain line positions and code scrolling stays inside the file 
     prefix: `[Open source](${root}/src/search.ts#L1234)`, count: 1 });
   await page.getByRole("link", { name: "Open source", exact: true }).click();
   await expect(page.getByRole("tab", { name: "search.ts", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tablist", { name: "Open session files" }).getByRole("tab")).toHaveText(["search.ts"]);
   await expect(page.locator(".session-files .cm-activeLine")).toContainText("rg-target-needle");
   const scroller = page.locator(".session-files .cm-scroller");
   await expect(scroller).toHaveCSS("overscroll-behavior", "none");

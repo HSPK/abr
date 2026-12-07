@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import type { Session, TimelineEntry } from "../../domain/model.ts";
 import { historyEpoch as readHistoryEpoch, timelinePage, validObject, cancelled } from "../timeline/history-validation.ts";
+import { canFillHistory } from "../timeline/history-viewport.ts";
 import { OrderedWindow, estimatedBytes, pageCursor } from "../timeline/state.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 
@@ -177,21 +178,20 @@ export class SubagentHistoryController {
   retry() {
     if (!this.active || !this.activeTarget || !this.activeCacheKey) return;
     const cached = this.cache.get(this.activeCacheKey);
-    if (cached && cached.loaded && cached.entries.length > 0) {
-      cached.error = "";
-      this.publish();
-      this.scheduleLiveSync(0);
+    if (cached?.loaded) {
+      void this.loadEarlier();
       return;
     }
     this.cache.delete(this.activeCacheKey);
     this.ensureActiveLoaded();
   }
 
-  async loadEarlier() {
+  async loadEarlier(following = false) {
     if (!this.active || !this.activeTarget || !this.activeCacheKey || !this.session?.capabilities.read) return;
     const entry = this.cache.get(this.activeCacheKey);
-    if (!entry?.loaded || !entry.hasEarlier || entry.beforeCursor === null) return;
+    if (!entry?.loaded || !entry.hasEarlier || entry.beforeCursor === null || following && !canFillHistory(entry.window)) return;
     if (this.inflight?.kind === "initial" || this.inflight?.kind === "earlier") return;
+    if (this.inflight || this.liveTimer !== undefined) this.liveDirty = true;
     this.abortInflight();
     this.clearLiveTimer();
 
@@ -220,13 +220,19 @@ export class SubagentHistoryController {
         entry.beforeCursor = nextBefore;
         if (loadedAny || !entry.hasEarlier || nextBefore === null) break;
       }
-      if (!entry.beforeCursor) entry.hasEarlier = false;
+      if (entry.beforeCursor === null || entry.beforeCursor <= 1) entry.hasEarlier = false;
     } catch (error) {
       if (this.stale(version, controller.signal, cacheKey) || cancelled(error)) return;
       this.handleError(entry, error);
     } finally {
-      if (this.inflight?.controller === controller) this.inflight = null;
-      if (version === this.version) this.publish();
+      if (this.inflight?.controller === controller) {
+        this.inflight = null;
+        this.publish();
+        if (this.liveDirty || this.sessionLiveCursor > entry.liveCursor) {
+          this.liveDirty = false;
+          this.scheduleLiveSync();
+        }
+      }
     }
   }
 
@@ -302,7 +308,7 @@ export class SubagentHistoryController {
         nextBefore = candidate !== null && candidate < prevBefore ? candidate : null;
         entry.beforeCursor = nextBefore;
       }
-      if (!entry.beforeCursor) entry.hasEarlier = false;
+      if (entry.beforeCursor === null || entry.beforeCursor <= 1) entry.hasEarlier = false;
       entry.loaded = true;
       entry.error = "";
     } catch (error) {
@@ -352,7 +358,6 @@ export class SubagentHistoryController {
       if (this.stale(version, controller.signal, cacheKey)) return;
       const nextCursor = Math.max(prevCursor, pageCursor(page, page.highWatermark));
       entry.liveCursor = nextCursor;
-      entry.error = "";
       if (page.events.length) {
         this.mergeEntries(entry, page.events, "newer");
         this.publish();
@@ -369,11 +374,11 @@ export class SubagentHistoryController {
         return;
       }
     } finally {
-      if (this.inflight?.controller === controller) this.inflight = null;
-      const dirty = this.liveDirty;
-      this.liveDirty = false;
-      if ((needMore || dirty) && version === this.version && this.active && this.activeCacheKey === cacheKey) {
-        this.scheduleLiveSync(0);
+      if (this.inflight?.controller === controller) {
+        this.inflight = null;
+        const dirty = this.liveDirty;
+        this.liveDirty = false;
+        if (needMore || dirty) this.scheduleLiveSync(0);
       }
     }
   }

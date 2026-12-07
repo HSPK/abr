@@ -7,11 +7,13 @@ import type { ReadingAnchor } from "./virtual-list.ts";
 import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
+import { canFillHistory, historyEdgeDistance, needsHistoryHeadroom } from "./history-viewport.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
 import { validateBootstrap } from "./bootstrap-data.ts";
 import { applyLiveUpdate } from "./live-update.ts";
 import { getNetworkProfile } from "../../shared/network-profile.ts";
 import type { RequestOptions } from "../../shared/request.ts";
+import type { ScrollRead } from "./scroll-diagnostics.ts";
 
 function readOptions(signal: AbortSignal): RequestOptions { return { signal, retry: 1 }; }
 
@@ -137,12 +139,16 @@ export async function loadHistory(this: TimelineController, direction: Direction
   if (!follow && !recoverReply) this.mainTail = false;
   this.fillDirection = sequence === undefined ? direction : "newer";
   this.stateChanged();
+  const trace = sequence === undefined && direction === "older" && !follow ? this.scrollDiagnostics : undefined;
+  let span: ScrollRead | undefined;
   try {
     const path = this.historyPath(direction, sequence);
     let page = this.cachedHistory(path, sequence);
+    span = trace?.begin(this.historyBefore?.oldest === boundary ? this.historyBefore.cursor : boundary, Boolean(page));
     if (!page) {
       const started = performance.now();
       const response = await this.request(path, readOptions(this.signal(controller.signal)));
+      span?.ready();
       if (!this.active(version) || revision !== this.historyRevision || sequence !== undefined && intent !== this.reading.revision) return;
       if (sequence === undefined && boundary !== (direction === "older" ? this.window.oldest : this.window.newest)) {
         this.fillCursor = null;
@@ -176,6 +182,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
     // Fetch ahead of fast scrolling, but defer merging until the nearby page is needed.
     if (sequence === undefined && (!this.needsHistory(direction, keepFollowing) ||
         (this.historyPages.peek(pageKey(path)) && !this.needsHistory(direction, keepFollowing, true)))) {
+      span?.prefetched();
       this.fillCursor = null;
       return;
     }
@@ -201,7 +208,10 @@ export async function loadHistory(this: TimelineController, direction: Direction
       };
       this.reading.publish(commit, { version, revision: intent, automatic: recoverReply });
       return;
-    } else this.window.merge(page.events, keepFollowing ? "newer" : direction ?? "newer", keepFollowing ? undefined : anchorSequence);
+    } else {
+      span?.apply(page.events.at(-1)?.sequence);
+      this.window.merge(page.events, keepFollowing ? "newer" : direction ?? "newer", keepFollowing ? undefined : anchorSequence);
+    }
     if (keepFollowing && !recoverReply) {
       this.live.merge(page.events);
       this.liveEarlier ||= page.hasEarlier;
@@ -217,6 +227,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
     this.mainTail = keepFollowing || (direction !== "older" && this.list.following && this.window.newest >= this.live.newest && !page.hasMore);
     this.paint(this.mainTail);
   } catch (error) {
+    span?.finish(cancelled(error) ? "cancelled" : "failed");
     if (this.active(version) && revision === this.historyRevision && !cancelled(error)) {
       if (sequence !== undefined) {
         if (!recoverReply) this.reading.changed();
@@ -232,6 +243,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
       this.onError(error);
     }
   } finally {
+    span?.finish();
     if (this.active(version) && revision === this.historyRevision) {
       this.loading = Boolean(this.session && !this.windowReady);
       this.filling = false;
@@ -266,10 +278,11 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
 export function needsHistory(this: TimelineController, direction: Direction | null, follow: boolean, apply = false) {
   if (direction === "older" ? !this.hasEarlier : direction !== "newer" || this.window.newest >= this.live.newest) return false;
   const viewport = this.ui.events;
-  if (follow) return this.list.totalHeight < viewport.clientHeight * 3 && this.window.entries.length < this.window.limit &&
-    this.window.weight < this.window.maxWeight * .9;
+  if (follow) return needsHistoryHeadroom(this.list.totalHeight, viewport.clientHeight) && canFillHistory(this.window);
   const distance = direction === "older" ? this.list.scrollTop : this.list.distanceFromEnd;
-  return distance < (apply ? Math.max(240, viewport.clientHeight * .75) : this.prefetchDistance());
+  const threshold = apply ? historyEdgeDistance(viewport.clientHeight) : this.prefetchDistance();
+  if (!apply && direction === "older") this.scrollDiagnostics?.check(distance, threshold);
+  return distance < threshold;
 }
 
 export function fillViewport(this: TimelineController) {

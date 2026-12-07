@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type JSX, type Setter } from "solid-js";
+import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { insert, render as mount } from "solid-js/web";
 import { secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
@@ -24,7 +24,7 @@ import { copyText } from "../../shared/clipboard.ts";
 import { renderCitations } from "./citations.ts";
 import { MessageAvatar } from "./message-avatar.tsx";
 import { plainMathParts, type Formula, type FormulaFormat } from "./math-syntax.ts";
-import { MarkdownCache } from "./markdown-cache.ts";
+import { MarkdownCache, retainPreviewBlocks } from "./markdown-cache.ts";
 import { FormulaCache } from "./math-cache.ts";
 import { MathFormula, formulaFor, exportFormula } from "./math.tsx";
 import type { MessageControls } from "../messages/controller.ts";
@@ -184,8 +184,14 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     const citations = createMemo(() => props.entry.event.data.citations);
     const sessionId = createMemo(() => props.entry.event.sessionId);
     const content = createMemo(() => safe(props.entry.messageText ?? messageText(props.entry.event.data)));
-    const rendered = createMemo(() => assistant() ? markdown(content(), citations(), sessionId()) :
-      plainMessage(content()));
+    let preview: ChildNode[] | undefined;
+    const rendered = createMemo(() => {
+      if (!assistant()) return plainMessage(content());
+      const blocks = markdown(content(), citations(), sessionId());
+      if (preview) retainPreviewBlocks(preview, blocks);
+      preview = untrack(() => props.entry.event.data.contentTruncated && !props.entry.messageDetailLoaded) ? blocks : undefined;
+      return blocks;
+    });
     const automatic = createMemo(() => props.entry.isUserMessage && !props.entry.localCommandId ? automaticInput(content()) : undefined);
     const showHeader = () => !assistant() || props.entry.showAssistantHeader !== false;
     const context = () => props.entry.ownerAgent?.description ?? props.entry.event.data.agentDescription;

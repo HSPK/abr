@@ -97,7 +97,7 @@ export function startApplication(): ApplicationActions {
   const { safe } = render;
   const input = new InputComposer({
     ui, render,
-    onChange: () => { state.inputVersion++; notice("draft-notice"); storeDraft(); controls(); },
+    onChange: () => { state.inputVersion++; notice("draft-notice"); storeDraft(); draftControls(); },
     onResize: () => layout.requestComposerResize(),
   });
   const images = new ImageDrafts(
@@ -303,10 +303,11 @@ export function startApplication(): ApplicationActions {
       return;
     }
     const key = draftKey(state.selection);
-    if (ui.message.value || input.mode !== input.defaultMode) state.drafts.set(key, { text: ui.message.value, mode: input.mode });
+    const text = ui.message.value, hadText = Boolean(state.drafts.get(key)?.text);
+    if (text || input.mode !== input.defaultMode) state.drafts.set(key, { text, mode: input.mode });
     else state.drafts.delete(key);
-    renderDraftIndicator(state.selection.id);
-    if (!ui.message.value) pageState?.flush();
+    if (Boolean(text) !== hadText) renderDraftIndicator(state.selection.id);
+    if (!text) pageState?.flush();
     else pageState?.schedule();
   }
 
@@ -402,6 +403,11 @@ export function startApplication(): ApplicationActions {
     if (!active || !session?.capabilities.read) historyReader.clear();
   }
 
+  function draftControls() {
+    const text = ui.message.value, showCharacters = text.length >= 60000;
+    state.canSend = Boolean(input.enabled && (text.trim() || state.selection && images.has(state.selection)) && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
+    setView("controls", { canSend: state.canSend, showCharacters, charactersLeft: showCharacters ? (65536 - text.length).toLocaleString() : "" });
+  }
   function controls() {
     if (state.selection) renderDraftIndicator(state.selection.id);
     const session = currentSession();
@@ -415,20 +421,18 @@ export function startApplication(): ApplicationActions {
     images.configure(target, Boolean(ready && !changingModel && session?.capabilities.prompt));
     interactions.setSession(session ?? null, responseReady);
     sessionTools.setSession(session ?? null, responseReady);
-    state.canSend = Boolean(ready && !changingModel && session?.capabilities.prompt && (ui.message.value.trim() || target && images.has(target)) && images.canSend && input.valid && ui.message.value.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
     const model = safe(currentModelName(session));
     setView("usage", reconcile(session?.usage ?? null));
     updateRows("controls", "models", session?.models ?? []);
     input.setEnabled(Boolean(ready && !changingModel && session?.capabilities.prompt));
+    draftControls();
     notice("composer-target", state.pendingCommands.size >= MAX_PENDING_COMMANDS ? "Too many pending requests. Wait for confirmation." : "");
     const userNavigation = state.page === "sessions" && session?.adapter === "extension";
     setView("controls", {
-      canSend: state.canSend, sending: state.sending, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
+      sending: state.sending, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
       metadataLive: Boolean(session?.connected && state.online),
       readOnly: !target || !session?.capabilities.prompt || Boolean(session.restarting) || state.sending,
       interrupt: Boolean(session?.capabilities.interrupt),
-      showCharacters: ui.message.value.length >= 60000,
-      charactersLeft: (65536 - ui.message.value.length).toLocaleString(),
       userNavigation: Boolean(userNavigation),
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
       modelEnabled: ready && !changingModel && Boolean(session?.capabilities.prompt) && state.pendingCommands.size < MAX_PENDING_COMMANDS,
@@ -772,9 +776,9 @@ export function startApplication(): ApplicationActions {
     { defer: true },
   ));
   const { clearFilters, setSessionFilter, renderTheme } = bindEvents({
-    state, ui, input, layout, timeline, browserConnection, mobile, notice, controls,
+    state, ui, input, layout, timeline, browserConnection, mobile, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut, requestSync,
-    setPage, setSidebar, showSessions, storeDraft, sendCommand, connection, restoreSession,
+    setPage, setSidebar, showSessions, sendCommand, connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
   });
@@ -788,7 +792,7 @@ export function startApplication(): ApplicationActions {
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
-    ...createGlobalSearchActions({ state, timeline, request, ui, currentSession }),
+    ...createGlobalSearchActions({ state, timeline, request }),
     messageControls, teamsConnection, sessionCreations, sessionUserSwitch, saveAnnotations, reloadAnnotations, copy: render.copy, openModel, toggleUsage, closeComposerPanel, applyModel, copyInspectorField: inspector.copyField,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

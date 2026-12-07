@@ -514,6 +514,7 @@ test("session files repository preserves expanded folders across refresh and pag
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
   })).json();
   await control(request, "session", { id: PAYMENTS, patch: { cwd: info.root } });
+  await expect(page.getByRole("button", { name: info.root.split("/").at(-1), exact: true })).toBeVisible();
   await open(page, "Files");
   const panel = page.locator("#session-tools-panel");
   await panel.getByRole("button", { name: "Repository", exact: true }).click();
@@ -541,4 +542,90 @@ test("session files repository preserves expanded folders across refresh and pag
   await page.reload();
   await expect(panel.getByRole("treeitem", { name: "src", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(panel.getByRole("treeitem", { name: "nested", exact: true })).toHaveCount(0);
+});
+
+test("switching sessions in one folder reuses file reads but keeps tabs and expansion per session", async ({ page, request }) => {
+  await login(page, request);
+  const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
+  })).json();
+  for (const id of [PAYMENTS, DOCS]) await control(request, "session", { id, patch: { cwd: root } });
+  await expect(page.getByRole("button", { name: root.split("/").at(-1), exact: true })).toBeVisible();
+  await expandSessionProjects(page);
+  const reads = [];
+  page.on("request", req => {
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/workspace")) reads.push(req.postDataJSON().operation);
+    if (path === "/file-preview-surface") reads.push(path);
+  });
+  await open(page, "Files");
+  const panel = page.locator("#session-tools-panel"), src = panel.getByRole("treeitem", { name: "src", exact: true });
+  await panel.getByRole("button", { name: "Repository", exact: true }).click();
+  await src.click();
+  await panel.getByRole("treeitem", { name: "note.txt", exact: true }).click();
+  const source = panel.getByRole("textbox", { name: "File source" });
+  await expect(source).toContainText("Nested file preview");
+  reads.length = 0;
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await panel.getByRole("button", { name: "Repository", exact: true }).click();
+  await expect(src).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.getByRole("tab", { name: "note.txt" })).toHaveCount(0);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(src).toHaveAttribute("aria-expanded", "true");
+  await expect(source).toContainText("Nested file preview");
+  expect(reads).toEqual([]);
+});
+
+test("stale session files stay visible during revalidation without showing another folder's data", async ({ page, request }) => {
+  await page.clock.install();
+  await login(page, request);
+  const payments = "/workspace/services/payments-api", docs = "/workspace/docs";
+  let release, revalidating = false, checked = false;
+  const hold = new Promise(resolve => { release = resolve; });
+  const reads = [];
+  await page.route("**/workspace", async route => {
+    const q = route.request().postDataJSON();
+    const root = q.path?.startsWith(payments) ? payments : docs;
+    const name = root === payments ? "payments.txt" : "docs.txt", path = `${root}/${name}`;
+    if (q.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "main", entries: [
+      { path, status: "?", staged: false, unstaged: true, untracked: true, conflicted: false },
+    ] } });
+    if (q.operation === "directory") {
+      if (revalidating && root === payments) reads.push("directory");
+      return route.fulfill({ json: { operation: "directory", path: root, root, parent: "/workspace", revision: "tree", signature: "dir-v1",
+        sort: "name", order: "asc", total: 1, offset: 0, nextOffset: null, entries: [{ path, name, kind: "file", size: 12, modified: null }] } });
+    }
+    if (q.operation === "file-stat") {
+      if (revalidating && root === payments) { if (!q.directory) checked = true; await hold; }
+      return route.fulfill({ json: { operation: "file-stat", path: q.path, revision: q.directory ? "dir-v1" : "file-v2" } });
+    }
+    if (["file-document", "file"].includes(q.operation)) {
+      if (revalidating && root === payments) reads.push("file");
+      return route.fulfill({ json: { operation: q.operation, path, size: 12, truncated: false, binary: false,
+        content: revalidating ? "updated text" : "original text", ...(q.operation === "file-document" ? { revision: revalidating ? "file-v2" : "file-v1" } : {}) } });
+    }
+    return route.continue();
+  });
+  try {
+    await open(page, "Files");
+    const panel = page.locator("#session-tools-panel"), source = panel.getByRole("textbox", { name: "File source" });
+    await panel.getByRole("button", { name: "Repository", exact: true }).click();
+    await panel.getByRole("treeitem", { name: /payments\.txt/ }).click();
+    await expect(source).toContainText("original text");
+    await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+    await expect(panel.getByRole("button", { name: /docs\.txt/ })).toBeVisible();
+    await expect(panel.getByText("payments.txt", { exact: true })).toHaveCount(0);
+    await page.clock.fastForward(60100);
+    revalidating = true;
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect.poll(() => checked).toBe(true);
+    await expect(source).toContainText("original text");
+    await expect(panel.getByRole("treeitem", { name: /payments\.txt/ })).toBeVisible();
+    await expect(panel.locator(".list-loading, .file-document-progress")).toHaveCount(0);
+    const editor = await source.elementHandle();
+    release();
+    await expect(source).toContainText("updated text");
+    expect(await editor.evaluate(el => el.isConnected)).toBe(true);
+    expect(reads).toEqual(["file"]);
+  } finally { release(); }
 });

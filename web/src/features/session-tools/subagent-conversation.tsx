@@ -2,6 +2,7 @@ import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
+import { historyEdgeDistance, needsHistoryHeadroom } from "../timeline/history-viewport.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
 import "../timeline/panel.css";
 import { subagentConversationHost } from "./subagent-store.ts";
@@ -15,13 +16,27 @@ export function SubagentConversation(props: {
   hasEarlier?: boolean;
   error?: string;
   emptyText: string;
-  onLoadEarlier?: () => void;
+  onLoadEarlier: (following: boolean) => void;
   onRetry?: () => void;
 }) {
   let viewport!: HTMLDivElement;
   let emptyEl!: HTMLDivElement;
   let list: VirtualList<TimelineItem> | undefined;
   let lastAgentKey = "";
+  let fillFrame = 0;
+
+  function fillViewport() {
+    if (fillFrame || !props.active || !props.hasEarlier || props.loading || props.loadingEarlier || props.error) return;
+    fillFrame = requestAnimationFrame(() => {
+      fillFrame = 0;
+      if (!list?.canLayout() || list.hasPendingItems || !props.active || !props.hasEarlier || props.loading || props.loadingEarlier || props.error) return;
+      const height = viewport.clientHeight;
+      if (list.following ? needsHistoryHeadroom(list.totalHeight, height)
+        : list.scrollDirection === "older" && list.scrollTop < historyEdgeDistance(height)) {
+        props.onLoadEarlier(list.following);
+      }
+    });
+  }
 
   onMount(() => {
     const host = subagentConversationHost();
@@ -29,7 +44,7 @@ export function SubagentConversation(props: {
     list = new VirtualList<TimelineItem>({
       viewport,
       empty: emptyEl,
-      origin: "start",
+      origin: "end",
       render: (item, existing) => host.renderEvent(item, existing, key => {
         if (!list) return;
         if (!list.openItems.delete(key)) list.openItems.add(key);
@@ -49,6 +64,8 @@ export function SubagentConversation(props: {
       cacheCost: (item) => item.tool || item.agentTask || item.speakerHeader ? 1 : 8,
       onMount: (item) => { if (props.active) host.onMount?.(item); },
       onItemActive: (element, active) => host.setEventActive(element, active),
+      onScroll: fillViewport,
+      onLayout: fillViewport,
     });
     const controller = new AbortController();
     const fontLayout = () => { if (!controller.signal.aborted) list?.requestLayout(); };
@@ -60,6 +77,7 @@ export function SubagentConversation(props: {
     onCleanup(() => {
       controller.abort();
       list?.dispose();
+      cancelAnimationFrame(fillFrame);
       list = undefined;
     });
   });
@@ -78,17 +96,8 @@ export function SubagentConversation(props: {
 
   return (
     <div class="panel-history subagent-history">
-      <Show when={props.hasEarlier}>
-        <div class="subagent-history-banner">
-          <Button
-            class="button compact subagent-earlier-button"
-            disabled={props.loadingEarlier}
-            aria-busy={Boolean(props.loadingEarlier)}
-            onClick={() => props.onLoadEarlier?.()}
-          >
-            {props.loadingEarlier ? "Loading earlier\u2026" : "Load earlier messages"}
-          </Button>
-        </div>
+      <Show when={props.loadingEarlier}>
+        <div class="panel-history-notice" role="status">Loading earlier messages…</div>
       </Show>
       <Show when={props.error && props.items.length > 0}>
         <div class="subagent-history-banner subagent-history-error" role="alert">
@@ -107,17 +116,17 @@ export function SubagentConversation(props: {
         tabindex="0"
       >
         <div ref={emptyEl} class="empty-state empty-copy empty-state-overlay subagent-empty">
-          {props.loading || props.error ? "" : props.emptyText}
+          {props.loading || props.loadingEarlier || props.error ? "" : props.emptyText}
         </div>
-        <Show when={!props.loading && props.error && !props.items.length}>
-          <EmptyState
-            layout="overlay"
-            role="alert"
-            message={props.error}
-            actions={props.onRetry ? <Button class="button compact" onClick={() => props.onRetry?.()}>Retry</Button> : undefined}
-          />
-        </Show>
       </div>
+      <Show when={!props.loading && props.error && !props.items.length}>
+        <EmptyState
+          layout="overlay"
+          role="alert"
+          message={props.error}
+          actions={props.onRetry ? <Button class="button compact" onClick={() => props.onRetry?.()}>Retry</Button> : undefined}
+        />
+      </Show>
     </div>
   );
 }

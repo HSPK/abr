@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { expectDividerCentered, newMachineTab, openMachine } from "./panels.mjs";
 
@@ -21,6 +21,48 @@ test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
 });
+test("file and folder menus copy the clicked item's paths and name without download support", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON().operation !== "file-capabilities") return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), fileServing: false } });
+  });
+  await login(page);
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  await tree.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+  await tree.getByRole("treeitem", { name: "src", exact: true }).click();
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  for (const [row, action, expected] of [
+    ["nested", "Copy path", `${root}/src/nested`], ["note.txt", "Copy name", "note.txt"],
+    ["note.txt", "Copy relative path", "src/note.txt"],
+  ]) {
+    await tree.getByRole("treeitem", { name: row, exact: true }).click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Download", exact: true })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+    await expect(page.getByRole("menu")).toBeHidden();
+  }
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+});
+
+test("one left click dismisses the file menu and activates the same or another row", async ({ page }) => {
+  await login(page);
+  const folder = page.getByRole("treeitem", { name: "src", exact: true });
+  const file = page.getByRole("treeitem", { name: "note.txt", exact: true });
+  const menu = page.getByRole("menu", { name: "Folder actions" });
+  await folder.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await folder.click({ position: { x: 8, y: 12 } });
+  await expect(menu).toBeHidden();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await folder.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await file.click({ position: { x: 8, y: 12 } });
+  await expect(menu).toBeHidden();
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Nested file preview");
+});
+
 test("right-click downloads the original multi-chunk file without changing the open preview", async ({ page, request }) => {
   await login(page);
   await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
@@ -127,7 +169,8 @@ test("automatic file refresh keeps rendered content and display mode during a re
   let release, started = false;
   const held = new Promise(resolve => { release = resolve; });
   await page.route("**/workspace", async route => {
-    if (!["file-document", "file-stat"].includes(route.request().postDataJSON().operation)) return route.continue();
+    const query = route.request().postDataJSON();
+    if (query.directory || !["file-document", "file-stat"].includes(query.operation)) return route.continue();
     started = true;
     await held;
     await route.fulfill({ status: 503, json: { error: "Read temporarily unavailable" } });
@@ -234,6 +277,31 @@ for (const width of [1440, 390]) test(`Markdown automatically refreshes without 
   await page.screenshot({ path: info.outputPath("clean-markdown-preview.png"), animations: "disabled" });
 });
 
+test("after narrowing a Markdown preview, wheel gestures over wide code still scroll the document", async ({ page }) => {
+  await login(page);
+  const content = `# Guide\n\n\`\`\`\n${"long_code_line ".repeat(80)}\n\`\`\`\n\n${"More text.\n\n".repeat(100)}`;
+  await page.route("**/workspace", route => {
+    const q = route.request().postDataJSON();
+    return q.operation === "file-document" && q.path.endsWith("/README.md")
+      ? route.fulfill({ json: { operation: q.operation, path: q.path, content, size: content.length, binary: false, truncated: false } })
+      : route.continue();
+  });
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  const iframe = page.locator(".file-html-preview:visible"), block = iframe.contentFrame().locator("pre");
+  await expect(block).toBeVisible();
+  const before = (await iframe.boundingBox()).width;
+  const grip = await page.getByRole("separator", { name: "Resize file tree" }).boundingBox();
+  const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 80, y); await page.mouse.up();
+  await expect.poll(async () => (await iframe.boundingBox()).width).toBeLessThan(before);
+  await block.hover();
+  await page.mouse.wheel(150, 0);
+  await expect.poll(() => block.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await page.mouse.wheel(0, 250);
+  await expect.poll(() => block.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test("switching files immediately identifies the target while retaining the previous source", async ({ page }) => {
   await login(page);
   await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
@@ -289,6 +357,82 @@ for (const paths of [["/a/b", "/a", "/"], ["C:\\a\\b", "C:\\a", "C:\\"]]) {
   });
 }
 
+test("the visible repository tree removes deleted files even when Git reports no changes", async ({ page }) => {
+  await page.clock.install();
+  await login(page);
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  const folder = await mkdtemp(join(root, "untracked-tree-"));
+  const file = join(folder, "ignored.log");
+  try {
+    await writeFile(file, "fixture");
+    const checks = [], reads = [];
+    await page.route("**/workspace", route => {
+      const q = route.request().postDataJSON();
+      if (q.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture", entries: [] } });
+      if (q.operation === "file-stat" && q.directory) checks.push(q.path);
+      if (q.operation === "directory") reads.push(q.path);
+      return route.continue();
+    });
+    await page.locator("#sessions-tab").click();
+    await page.getByRole("button", { name: "Session tools", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Session files", exact: true });
+    const input = panel.getByRole("textbox", { name: "Working folder" });
+    await input.fill(root); await input.press("Enter");
+    await panel.getByRole("button", { name: "Repository", exact: true }).click();
+    const row = panel.getByRole("treeitem", { name: folder.split("/").at(-1), exact: true });
+    await row.click();
+    const deleted = panel.getByRole("treeitem", { name: "ignored.log", exact: true });
+    await expect(deleted).toBeVisible();
+    await panel.getByRole("button", { name: "Hide file sidebar" }).click();
+    await unlink(file);
+    reads.length = checks.length = 0;
+    await page.clock.fastForward(60100);
+    expect(checks).toEqual([]);
+    await panel.getByRole("button", { name: "Show file sidebar" }).click();
+    await page.clock.fastForward(8100);
+    await expect(deleted).toHaveCount(0);
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(reads).toEqual([folder]);
+  } finally {
+    await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
+    await rmdir(folder);
+  }
+});
+
+test("a missing browsing root clears stale rows but a temporary directory error does not", async ({ page }) => {
+  await page.clock.install();
+  await login(page);
+  const root = "/fixture/sidebar-root";
+  let status = 200, name = "before.txt";
+  await page.route("**/workspace", route => {
+    const q = route.request().postDataJSON();
+    if (q.path !== root || !["directory", "file-stat"].includes(q.operation)) return route.continue();
+    if (status !== 200) return route.fulfill({ status, json: { code: "machine_workspace",
+      error: status === 404 ? "File or directory no longer exists" : "Directory temporarily unavailable" } });
+    if (q.operation === "file-stat") return route.fulfill({ json: { operation: "file-stat", path: root, revision: name } });
+    return route.fulfill({ json: { operation: "directory", root, path: root, parent: "/fixture", revision: name, signature: name,
+      sort: "name", order: "asc", total: 1, offset: 0, nextOffset: null,
+      entries: [{ path: `${root}/${name}`, name, kind: "file", size: 12, modified: null }] } });
+  });
+  const folder = page.getByRole("textbox", { name: "Workspace folder" });
+  await folder.fill(root); await folder.press("Enter");
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  const before = tree.getByRole("treeitem", { name: "before.txt", exact: true });
+  await expect(before).toBeVisible();
+  status = 503;
+  await page.clock.fastForward(8100);
+  await expect(tree.getByRole("alert")).toContainText("temporarily unavailable");
+  await expect(before).toBeVisible();
+  status = 404;
+  await page.clock.fastForward(8100);
+  await expect(tree.getByRole("alert")).toContainText("no longer exists");
+  await expect(before).toHaveCount(0);
+  status = 200; name = "after.txt";
+  await page.clock.fastForward(8100);
+  await expect(tree.getByRole("treeitem", { name, exact: true })).toBeVisible();
+  await expect(tree.getByRole("alert")).toHaveCount(0);
+});
+
 test("Session Files updates Git decorations without reloading unchanged directory structure", async ({ page }) => {
   await page.clock.install();
   await login(page);
@@ -298,11 +442,14 @@ test("Session Files updates Git decorations without reloading unchanged director
   await page.route("**/workspace", async route => {
     const query = route.request().postDataJSON();
     if (query.operation === "git-status") return route.fulfill({ json: { operation: "git-status", root, branch: "fixture", entries } });
+    if (query.operation === "file-stat" && query.directory && query.path === root)
+      return route.fulfill({ json: { operation: "file-stat", path: root, revision: `git-tree-${directoryReads}` } });
     if (query.operation === "directory" && query.path === root) {
       directoryReads++;
+      const present = entries.filter(entry => entry.status !== "D");
       return route.fulfill({ json: { operation: "directory", root, path: root, parent: dirname(root),
-        revision: `git-tree-${directoryReads}`, sort: "name", order: "asc", total: entries.length, offset: 0, nextOffset: null,
-        entries: entries.map(({ path }) => ({ name: path.split("/").at(-1), path, kind: "file", size: 10, modified: null })) } });
+        revision: `git-tree-${directoryReads}`, signature: `git-tree-${directoryReads}`, sort: "name", order: "asc", total: present.length, offset: 0, nextOffset: null,
+        entries: present.map(({ path }) => ({ name: path.split("/").at(-1), path, kind: "file", size: 10, modified: null })) } });
     }
     return route.continue();
   });
@@ -336,6 +483,11 @@ test("Session Files updates Git decorations without reloading unchanged director
   await refresh();
   await expect(files.getByRole("treeitem", { name: "renamed.ts R", exact: true })).toBeVisible();
   expect(directoryReads).toBe(3);
+  entries = [entry(modified, "M"), entry(`${root}/renamed.ts`, "D")];
+  await refresh();
+  await expect(files.getByRole("treeitem", { name: /^renamed\.ts/ })).toHaveCount(0);
+  await files.getByRole("button", { name: "Changes", exact: true }).click();
+  await expect(files.getByRole("button", { name: /renamed\.ts/ })).toBeDisabled();
 });
 
 for (const width of [1440, 390]) test(`Git gutter renders compact million-line changes inside a bounded preview at ${width}px`, async ({ page }, info) => {
@@ -591,6 +743,12 @@ for (const width of [1440, 390, 320]) test(`folder context root, path entry and 
   await expect(page.getByRole("button", { name: "Back folder", exact: true })).toBeDisabled();
   await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Set as top-level folder", exact: true })).toBeVisible();
+  const menu = page.getByRole("menu", { name: "Folder actions" });
+  await expect(menu).toBeInViewport();
+  const bounds = await menu.boundingBox();
+  expect(bounds.width).toBeLessThan(180);
+  expect(bounds.height).toBeLessThan(150);
+  await page.screenshot({ path: info.outputPath("compact-file-menu.png"), animations: "disabled" });
   const tree = page.getByRole("tree", { name: "Files", exact: true });
   const treeBox = await tree.boundingBox();
   expect(treeBox).not.toBeNull();

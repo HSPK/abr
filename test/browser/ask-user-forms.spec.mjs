@@ -59,7 +59,7 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     const panel = page.getByTestId("interaction-panel");
     await expect(panel).toContainText(example.message);
-    const conversationSize = width === 1440 ? "15px" : "16px";
+    const conversationSize = width <= 820 ? "16px" : "15px";
     const formSize = "13px";
     await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "13px");
     const preview = page.locator("#events .tool-toggle .tool-name").filter({ hasText: example.message });

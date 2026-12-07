@@ -240,5 +240,22 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#session-search")).toBeFocused();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     });
+    test("circular send button appears only with sendable content without growing the composer", async ({ page, request }) => {
+      await login(page);
+      const form = page.locator("#message-form");
+      const send = page.locator("#send");
+      await expect(send).toHaveCount(0);
+      const before = await form.boundingBox();
+      await page.locator("#message").fill("Hello");
+      await expect(send).toBeVisible();
+      await expect(send).toHaveCSS("border-radius", "50%");
+      const after = await form.boundingBox();
+      expect(after.height).toBe(before.height);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await send.click();
+      await expect(page.locator("#message")).toHaveValue("");
+      await expect(send).toHaveCount(0);
+      await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("Hello");
+    });
   });
 }

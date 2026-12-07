@@ -82,7 +82,9 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
     <Show when={gitError()}><p class="file-pane-note" role="alert">{gitError()}</p></Show>
     <div ref={container} class="file-workspace-body" style={{ "--explorer-width": `${size.width()}px` }}>
       <aside id={treeId} class="file-explorer-pane" aria-label="Explorer sidebar">
-        <div class="file-tree-pane" hidden={section() !== "explorer"}><FileTree model={model} openFile={path => openFile(path)} setRoot={path => void changeRoot(path)} />
+        <div class="file-tree-pane" hidden={section() !== "explorer"}><FileTree model={model}
+          active={props.active && props.online && section() === "explorer" && (!view.compact || !showDocument())}
+          openFile={path => openFile(path)} setRoot={path => void changeRoot(path)} />
           <Show when={model.branches().get(model.activePath())?.error}><p class="file-pane-note" role="alert">{model.branches().get(model.activePath())?.error}</p></Show>
         </div>
         <div class="file-search-container" hidden={section() !== "search"}><FileSearch model={model} openFile={openFile} /></div>

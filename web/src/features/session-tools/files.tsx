@@ -6,19 +6,20 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
+import { fileName } from "../machines/file-model.ts";
 import { FilePreview } from "../machines/file-preview.tsx";
-import { watchFileResource } from "../machines/file-refresh.ts";
+import { fileRefreshInterval, watchFileResource } from "../machines/file-refresh.ts";
+import { recentFileRead } from "../machines/file-read-cache.ts";
 import { machineError } from "../machines/types.ts";
 import type { GitStatusEntry, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { sessionToolsView } from "./controller.ts";
-import { sessionFileState, updateSessionFileState, sessionFileTarget, setSessionFileTarget, type SessionFileTab } from "./file-state.ts";
-import { SessionFileTabs } from "./file-tabs.tsx";
+import { sessionFileReads, sessionFileState, updateSessionFileState, sessionFileTarget, setSessionFileTarget, type SessionFileTab } from "./file-state.ts";
+import { SessionFileTabs, type CloseFileTabs } from "./file-tabs.tsx";
 
 type GitStatus = Extract<WorkspaceReply, { operation: "git-status" }>;
-const structuralPaths = (status: GitStatus) => new Set(status.entries
-  .filter(entry => entry.untracked || ["A", "D", "R", "C"].includes(entry.status)).map(entry => entry.path));
-const basename = (path: string) => path.split(/[\\/]/).at(-1) || path;
+const structuralPaths = (status: GitStatus) => new Map(status.entries
+  .filter(entry => entry.untracked || ["A", "D", "R", "C"].includes(entry.status)).map(entry => [entry.path, entry.status === "D" ? "deleted" : "present"]));
 const parent = (root: string, path: string) => path.slice(root.length).replace(/^[/\\]/, "").split(/[\\/]/).slice(0, -1).join("/");
 const parentPath = (path: string) => {
   const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
@@ -26,7 +27,7 @@ const parentPath = (path: string) => {
 };
 
 export function SessionFiles(props: { actions: () => ApplicationActions; binding: string }) {
-  const machineId = () => sessionToolsView.machineId;
+  const machineId = sessionToolsView.machineId;
   const cwd = () => sessionToolsView.root;
   const sessionId = props.binding.split("\0", 1)[0]!;
   const saved = sessionFileState(sessionId);
@@ -38,7 +39,6 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const [sidebarHidden, setSidebarHidden] = createSignal(saved?.sidebarHidden ?? false);
   const [files, setFiles] = createSignal<SessionFileTab[]>(saved?.files ?? []);
   const [activeFile, setActiveFile] = createSignal(saved?.activeFile ?? "");
-  const [previewTab, setPreviewTab] = createSignal("");
   const initialRoot = saved?.root || cwd();
   const [folder, setFolder] = createSignal(initialRoot);
   let container!: HTMLDivElement;
@@ -46,7 +46,9 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   let findHost!: HTMLSpanElement;
   let lastError = "";
   let restored = false, disposed = false, openVersion = 0;
-  const model = createFileWorkspace(props.actions(), machineId(), initialRoot, () => true, {
+  const cache = sessionFileReads(machineId);
+  const model = createFileWorkspace(props.actions(), machineId, initialRoot, () => true, {
+    cache,
     initialExpanded: saved?.expanded,
     onExpandedChange: expanded => updateSessionFileState(sessionId, { root: model.root() || cwd(), mode: mode(), expanded }),
   });
@@ -70,6 +72,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     return values;
   });
   const compact = () => view.compact;
+  const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
   const size = paneWidth(() => container, preferredWidth, 260, 160, Infinity, 260);
   createEffect(() => { const root = model.root(); if (root) setFolder(root); });
   async function changeFolder(path: string) {
@@ -85,14 +88,20 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
     persist();
   }
-  const active = createMemo(() => view.page === "sessions" && view.sessionPanel === "files" && Boolean(machineId() && cwd() && sessionToolsView.online));
+  const active = createMemo(() => view.page === "sessions" && view.sessionPanel === "files" && Boolean(machineId && cwd() && sessionToolsView.online));
   createEffect(on(active, enabled => {
     model.activate(enabled);
     if (enabled) {
       if (!restored) {
         restored = true;
         const file = files().find(file => file.path === activeFile());
-        if (file && sessionFileTarget()?.binding !== props.binding) void open(file.path, file.line, file.column);
+        if (file && sessionFileTarget()?.binding !== props.binding) {
+          const hit = model.restoreFile(file.path, file.line, file.column);
+          if (hit) {
+            setShowDocument(true);
+            if (hit === "stale") void model.refreshFile()?.then(changed => { if (changed && !disposed) void refreshLines(); });
+          } else void open(file.path, file.line, file.column);
+        }
       }
     }
   }));
@@ -101,22 +110,30 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (!path) return;
     const controller = new AbortController();
     let fingerprint: string | undefined, outsideGit = false;
-    if (path !== statusPath) { statusPath = path; setGit("status", undefined); }
-    setLoading(!git.status);
+    const hit = cache.git.get(path);
+    if (path !== statusPath) {
+      statusPath = path;
+      setGit("status", undefined);
+      if (hit?.value) setGit("status", hit.value);
+    }
+    if (git.status) fingerprint = JSON.stringify(git.status);
+    if (hit?.value === null) { outsideGit = true; setMode("repository"); }
+    setLoading(!git.status && !outsideGit);
     const stop = watchFileResource(async () => {
       try {
-        const reply = await props.actions().machineRequest(machineId(), { operation: "git-status", path }, controller.signal);
+        const reply = await props.actions().machineRequest(machineId, { operation: "git-status", path }, controller.signal);
         if (controller.signal.aborted) return;
         if (reply.operation !== "git-status") throw new Error("Unexpected Git status response");
         outsideGit = false; lastError = "";
         const signature = JSON.stringify(reply);
+        cache.git.set(path, reply);
         if (signature === fingerprint) return false;
         fingerprint = signature;
         if (git.status?.root === reply.root) {
           const previous = structuralPaths(git.status), next = structuralPaths(reply);
           const directories = new Set<string>();
-          for (const file of new Set([...previous, ...next])) {
-            if (previous.has(file) === next.has(file)) continue;
+          for (const file of new Set([...previous.keys(), ...next.keys()])) {
+            if (previous.get(file) === next.get(file)) continue;
             let folder = parentPath(file);
             while (!model.branches().has(folder) && folder !== parentPath(folder)) folder = parentPath(folder);
             directories.add(folder);
@@ -129,19 +146,15 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         if (controller.signal.aborted) return;
         const message = machineError(failure);
         if (/not inside a Git repository|Git is unavailable/i.test(message)) {
-          const recheck = outsideGit;
           outsideGit = true; fingerprint = undefined;
+          cache.git.set(path, null);
           setGit("status", undefined); setMode("repository");
-          if (recheck && sidebarVisible()) {
-            try { return await model.checkNextDirectory(controller.signal); }
-            catch (error) { if (!controller.signal.aborted) props.actions().notify(machineError(error)); }
-          }
         } else {
           if (!git.status) setMode("repository");
           if (message !== lastError) { lastError = message; props.actions().notify(message); }
         }
       } finally { if (!controller.signal.aborted) setLoading(false); }
-    }, true);
+    }, !hit || !recentFileRead(hit.at), () => sidebarVisible() && mode() === "changes" ? 5_000 : fileRefreshInterval);
     onCleanup(() => { stop(); controller.abort(); });
   }));
   createEffect(on(() => [active(), sessionFileTarget()] as const, ([enabled, request]) => {
@@ -152,38 +165,38 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     else void changeFolder(target.folder);
   }));
   onCleanup(() => { disposed = true; openVersion++; model.dispose(); });
-  async function open(path: string, line?: number, column?: number, preview = false) {
+  function pinFile(path: string) {
+    if (!files().some(file => file.path === path && file.preview)) return;
+    setFiles(previous => previous.map(file => file.path === path ? { ...file, preview: false } : file));
+    persist();
+  }
+  async function open(path: string, line?: number, column?: number) {
     if (!active() || disposed) return;
-    const alreadyOpen = files().some(file => file.path === path);
-    const replace = preview && !alreadyOpen ? previewTab() : "";
-    if (!alreadyOpen && !replace && files().length >= 20) {
+    const alreadyOpen = files().find(file => file.path === path);
+    const previousTab = alreadyOpen ?? files().find(file => file.path === activeFile() && file.preview);
+    if (!previousTab && files().length >= 20) {
       props.actions().notify("Close an open file before opening another."); return;
     }
-    const entry = git.status?.entries.find(candidate => candidate.path === path);
-    if (entry?.status === "D") {
-      setShowDocument(false);
-      props.actions().notify("This file was deleted and is no longer available to preview.");
-      return;
-    }
-    const file = { path, ...(line ? { line, column } : {}) };
-    if (preview && !alreadyOpen) setPreviewTab(path);
-    else if (!preview && previewTab() === path) setPreviewTab("");
-    if (path === activeFile() && !line && !model.error() && (model.openingPath() === path || !model.opening() && model.document()?.path === path)) {
+    const file = { path, preview: alreadyOpen ? alreadyOpen.preview : true, ...(line ? { line, column } : {}) };
+    if (path === activeFile() && !line && !model.fileProblem() && git.status?.entries.find(entry => entry.path === path)?.status !== "D"
+      && (model.openingPath() === path || !model.opening() && model.document()?.path === path)) {
       model.setActivePath(path); setShowDocument(true); return;
     }
     const requestVersion = ++openVersion;
-    setFiles(previous => alreadyOpen || replace ? previous.map(item => item.path === (replace || path) ? file : item) : [...previous, file]);
-    setActiveFile(path);
-    const root = model.root().replace(/[\\/]+$/, "");
-    if (path !== root && !path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
-      if (!await model.changeRoot(parentPath(path))) { persist(); return; }
-      if (disposed || requestVersion !== openVersion || !active()) return;
-      setFolder(model.root());
+    if (!alreadyOpen || alreadyOpen.line !== file.line || alreadyOpen.column !== file.column) {
+      setFiles(previous => previousTab ? previous.map(item => item === previousTab ? file : item) : [...previous, file]);
     }
+    setActiveFile(path);
     setShowDocument(true);
     persist();
-    await model.open(path, line, column);
-    if (disposed || requestVersion !== openVersion) return;
+    if (!await model.open(path, line, column) || disposed || requestVersion !== openVersion || !active()) return;
+    const root = model.root().replace(/[\\/]+$/, "");
+    if (path !== root && !path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
+      if (!await model.changeRoot(parentPath(path), undefined, model.document())) return;
+      if (disposed || requestVersion !== openVersion || !active()) return;
+      setFolder(model.root());
+      persist();
+    }
     await refreshLines();
   }
   async function refreshLines() {
@@ -197,27 +210,35 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       return;
     }
     try {
-      const reply = await props.actions().machineRequest(machineId(), { operation: "git-lines", cwd: repository, path });
+      const reply = await props.actions().machineRequest(machineId, { operation: "git-lines", cwd: repository, path });
       if (!disposed && requestVersion === openVersion && reply.operation === "git-lines") model.setGitLines(reply.path, reply.lines);
     } catch (failure) {
       if (!disposed && requestVersion === openVersion) props.actions().notify(`File opened, but Git line markers are unavailable: ${machineError(failure)}`);
     }
   }
-  function closeFile(path: string) {
-    if (previewTab() === path) setPreviewTab("");
+  function closeFiles(path: string, scope: CloseFileTabs = "one") {
     const before = files(), index = before.findIndex(file => file.path === path);
-    const remaining = before.filter(file => file.path !== path);
+    if (index < 0) return;
+    const remaining = scope === "all" ? [] : scope === "others" ? [before[index]!] : scope === "right" ? before.slice(0, index + 1)
+      : before.filter(file => file.path !== path);
     setFiles(remaining);
-    if (activeFile() === path) {
+    if (!remaining.some(file => file.path === activeFile())) {
       openVersion++; model.clearFile();
-      const next = remaining[Math.min(index, remaining.length - 1)];
+      const next = remaining[Math.min(before.findIndex(file => file.path === activeFile()), remaining.length - 1)];
       setActiveFile(next?.path ?? "");
       if (next) void open(next.path, next.line, next.column);
       else { setShowDocument(false); setSidebarHidden(false); }
     }
     persist();
   }
-  const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
+  function moveFile(path: string, index: number) {
+    const before = files(), from = before.findIndex(file => file.path === path);
+    if (from < 0 || from === index || index < 0 || index >= before.length) return;
+    const next = before.filter(file => file.path !== path);
+    next.splice(index, 0, before[from]!);
+    setFiles(next);
+    persist();
+  }
   function toggleSidebar() {
     const visible = sidebarVisible();
     setSidebarHidden(visible); setShowDocument(visible);
@@ -241,24 +262,22 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
       <span ref={findHost} class="file-find-host" />
     </form>
-    <SessionFileTabs model={model} files={files()} active={activeFile()} preview={previewTab()} pin={() => setPreviewTab("")}
-      select={file => void open(file.path, file.line, file.column, true)} close={closeFile} />
     <Show when={model.error()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
     <div ref={footerHost} class="session-files-status-host" />
     <div ref={container} class="session-files-body" style={{ "--session-file-list-width": `${size.width()}px` }}>
       <aside id="session-file-list" class="session-files-list" aria-label={mode() === "changes" ? "Changed files" : "Repository files"} aria-busy={changesLoading()}>
-        <Show when={mode() === "changes"} fallback={<FileTree model={model} openFile={(path, preview) => void open(path, undefined, undefined, preview)}
-          pinFile={path => { if (previewTab() === path) setPreviewTab(""); }} setRoot={path => void changeFolder(path)}
+        <Show when={mode() === "changes"} fallback={<FileTree model={model} active={active() && sidebarVisible()} openFile={path => void open(path)}
+          pinFile={pinFile} setRoot={path => void changeFolder(path)}
           status={path => decorations().get(path)} />}>
           <FileActionsMenu model={model} surface={{ class: "session-change-list" }}>
             <For each={git.status?.entries ?? []}>{entry => <button class="session-change-row" data-git-status={entry.status}
               data-path={entry.path} data-file-action={entry.status !== "D" ? "file" : undefined}
               aria-pressed={model.activePath() === entry.path} disabled={entry.status === "D"}
               aria-description={entry.status === "D" ? `${entry.path} · Deleted file; preview unavailable` : entry.path}
-              onClick={event => { if (event.detail <= 1) void open(entry.path, undefined, undefined, event.detail === 1); }}
-              onDblClick={() => { if (previewTab() === entry.path) setPreviewTab(""); }}>
+              onClick={event => { if (event.detail <= 1) void open(entry.path); }}
+              onDblClick={() => pinFile(entry.path)}>
               <Icon name="file" />
-              <span><strong>{basename(entry.path)}</strong><small>{parent(git.status!.root, entry.path)}</small></span>
+              <span><strong>{fileName(entry.path)}</strong><small>{parent(git.status!.root, entry.path)}</small></span>
               <abbr aria-label={gitLabel(entry)}>{entry.untracked ? "U" : entry.status}</abbr>
             </button>}</For>
             <Show when={git.status && !git.status.entries.length}><EmptyState loading={changesLoading()} message="No repository changes" /></Show>
@@ -268,16 +287,20 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         <PaneResize label="Resize session file list" controls="session-file-list session-file-preview" width={size.width()}
           min={size.min} max={size.max()} preferred={preferredWidth()} change={value => { setPreferredWidth(value); persist(); }} disabled={compact() || sidebarHidden()} />
       </aside>
-      <div id="session-file-preview" class="session-files-preview"><FilePreview model={model} machineId={machineId()} actions={props.actions()}
-        active={active() && (!compact() || showDocument())} gitRoot={git.status?.root} refreshed={() => void refreshLines()}
-        back={() => { setShowDocument(false); setSidebarHidden(false); persist(); }} sessionFooterHost={footerHost} findHost={findHost} fileScope={
-          <div class="session-file-scope" role="group" aria-label="File scope">
-            <Show when={git.status}><Button class="button icon-button" aria-label="Changes" title="Changes" aria-pressed={mode() === "changes"}
-              onClick={() => { setMode("changes"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="fork" /></Button></Show>
-            <Button class="button icon-button" aria-label="Repository" title="Repository" aria-pressed={mode() === "repository"}
-              onClick={() => { setMode("repository"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="folder" /></Button>
-          </div>
-        } /></div>
+      <div class="session-files-editor">
+        <SessionFileTabs model={model} files={files()} active={activeFile()} pin={pinFile}
+          select={file => void open(file.path, file.line, file.column)} close={closeFiles} move={moveFile} />
+        <div id="session-file-preview" class="session-files-preview"><FilePreview model={model} machineId={machineId} actions={props.actions()}
+          active={active() && (!compact() || showDocument())} gitRoot={git.status?.root} refreshed={() => void refreshLines()}
+          back={() => { setShowDocument(false); setSidebarHidden(false); persist(); }} sessionFooterHost={footerHost} findHost={findHost} fileScope={
+            <div class="session-file-scope" role="group" aria-label="File scope">
+              <Show when={git.status}><Button class="button icon-button" aria-label="Changes" title="Changes" aria-pressed={mode() === "changes"}
+                onClick={() => { setMode("changes"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="fork" /></Button></Show>
+              <Button class="button icon-button" aria-label="Repository" title="Repository" aria-pressed={mode() === "repository"}
+                onClick={() => { setMode("repository"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="folder" /></Button>
+            </div>
+          } /></div>
+      </div>
     </div>
   </section>;
 }

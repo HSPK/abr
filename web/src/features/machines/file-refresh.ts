@@ -1,7 +1,8 @@
 // All visible file surfaces share one clock. A quiet resource backs off independently.
-const initialDelay = 15_000, maximumDelay = 60_000;
+export const fileRefreshInterval = 15_000;
 interface Watch {
-  due: number; delay: number; last: number; pending: boolean;
+  due: number; backoff: number; last: number; pending: boolean;
+  interval(): number;
   read(): Promise<boolean | void | undefined>;
 }
 const watches = new Set<Watch>();
@@ -20,9 +21,9 @@ function tick() {
     watch.pending = true;
     watch.last = Date.now();
     void watch.read().then(changed => {
-      watch.delay = changed ? initialDelay : Math.min(maximumDelay, watch.delay * 2);
+      watch.backoff = changed ? 1 : Math.min(4, watch.backoff * 2);
     }).finally(() => {
-      watch.pending = false; watch.due = Date.now() + watch.delay;
+      watch.pending = false; watch.due = Date.now() + watch.interval() * watch.backoff;
       schedule();
     });
   }
@@ -34,9 +35,9 @@ function wake() {
   }
   schedule();
 }
-export function watchFileResource(read: Watch["read"], immediate = false) {
+export function watchFileResource(read: Watch["read"], immediate = false, interval = () => fileRefreshInterval) {
   const now = Date.now();
-  const watch = { read, due: now + (immediate ? 0 : initialDelay), delay: initialDelay, last: now, pending: false };
+  const watch = { read, interval, due: now + (immediate ? 0 : interval()), backoff: 1, last: now, pending: false };
   if (!watches.size) {
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);

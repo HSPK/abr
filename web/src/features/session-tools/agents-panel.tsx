@@ -524,13 +524,13 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                 <SubagentConversation
                   agentKey={agent().selectionKey}
                   items={conversationItems()}
-                  active={panelVisible()}
+                  active={panelVisible() && !docHidden()}
                   loading={Boolean(activeHistory()?.loading || (activeHistory() === null && Boolean(agent().id || agent().toolCallId)))}
                   loadingEarlier={Boolean(activeHistory()?.loadingEarlier)}
                   hasEarlier={Boolean(activeHistory()?.hasEarlier)}
                   error={activeHistory()?.error ?? ""}
                   emptyText={emptyText()}
-                  onLoadEarlier={() => { void props.actions().sessionTools.subagentHistory.loadEarlier(); }}
+                  onLoadEarlier={following => { void props.actions().sessionTools.subagentHistory.loadEarlier(following); }}
                   onRetry={() => props.actions().sessionTools.subagentHistory.retry()}
                 />
               </div>

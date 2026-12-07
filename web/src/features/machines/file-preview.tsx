@@ -19,6 +19,7 @@ export function FilePreview(props: {
   let editor: ReturnType<typeof createSourceView> | undefined, disposed = false, renderVersion = 0;
   let controller: AbortController | undefined;
   const [mode, setMode] = createSignal<"source" | "preview" | "diff">("source");
+  const [needsFrame, setNeedsFrame] = createSignal(false);
   const [frameReady, setFrameReady] = createSignal(false);
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -41,7 +42,7 @@ export function FilePreview(props: {
     onCleanup(() => document.removeEventListener("visibilitychange", visibilityChanged));
   }));
   let lastWatched: string | undefined;
-  const watchedPath = createMemo(() => props.active && visible() && mode() !== "diff" && file()?.path);
+  const watchedPath = createMemo(() => props.active && visible() && (mode() !== "diff" || !file()) && (file()?.path ?? props.model.fileProblem()?.path));
   createEffect(on(watchedPath, path => {
     if (!path) return;
     const stop = watchFileResource(async () => {
@@ -58,6 +59,7 @@ export function FilePreview(props: {
     if (current?.path !== previous?.path) setNotice("");
   }));
   createEffect(on(mode, () => setNotice("")));
+  createEffect(() => { if (props.active && visible() && mode() === "preview" && file()) setNeedsFrame(true); });
   createEffect(() => {
     const selectedMode = mode(), current = selectedMode === "preview" ? previewFile() : file();
     const ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
@@ -92,10 +94,13 @@ export function FilePreview(props: {
       disabled={busy() || props.model.opening() || mode() === "source" && !editor}
       onClick={() => mode() === "diff" ? diffFind()?.() : editor?.find()}><Icon name="search" /></Button>
   </Show>;
-  const footer = () => <Show when={file() || props.sessionFooterHost}><footer class="file-document-footer">
+  const hasSelection = () => Boolean(file() || props.model.fileProblem());
+  const footer = () => <Show when={hasSelection() || props.sessionFooterHost}><footer class="file-document-footer">
     {props.fileScope}
-    <Show when={file()}>{current => <>
+    <Show when={hasSelection()}>
       <Button class="button icon-button file-explorer-back" aria-label="Back to files" onClick={props.back}><Icon name="back" /></Button>
+    </Show>
+    <Show when={file()}>{current => <>
       <Show when={!props.sessionFooterHost}><div class="file-document-info"><span class="file-document-name" role={props.model.opening() ? "status" : undefined} title={props.model.openingPath() || current().path}>
         {props.model.opening() ? `Opening ${openingName()}…` : current().path.split(/[\\/]/).at(-1)}
       </span>
@@ -113,25 +118,30 @@ export function FilePreview(props: {
           <Show when={canDiff()}><Button class="button text-button" aria-pressed={mode() === "diff"} onClick={() => setMode("diff")}>Diff</Button></Show>
         </div></Show>
       </div>
-      <Show when={!props.sessionFooterHost}><Button class="button icon-button file-preview-close" aria-label="Close file preview"
-        onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
     </>}</Show>
+    <Show when={hasSelection() && !props.sessionFooterHost}><Button class="button icon-button file-preview-close" aria-label="Close file preview"
+      onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
   </footer></Show>;
-  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={Boolean(file() || props.model.opening())} data-loading={props.model.opening()}>
+  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={hasSelection() || props.model.opening()} data-loading={props.model.opening()}>
     <Show when={props.model.opening() && file()}><div class="file-document-progress" aria-hidden="true" /></Show>
     <Show when={file()} fallback={
       <div class="file-document-empty">
-        <Show when={props.model.opening()} fallback={<span role="status">Select a file</span>}>
-          <LoadingPlaceholder variant="overlay" label={`Opening ${openingName()}`} />
+        <Show when={props.model.fileProblem()} fallback={
+          <Show when={props.model.opening()} fallback={<span role="status">Select a file</span>}>
+            <LoadingPlaceholder variant="overlay" label={`Opening ${openingName()}`} />
+          </Show>
+        }>
+          {problem => <span role="alert">{problem().message}</span>}
         </Show>
       </div>
     }>{current => <>
+      <Show when={props.model.fileProblem()}>{problem => <p class="file-pane-note" role="alert">{problem().message}</p>}</Show>
       <Show when={notice()}><p class="file-pane-note" role="status">{notice()}</p></Show>
       <Show when={current().binary && mode() === "source"}><p class="file-pane-note">Binary file. Source view is unavailable.</p></Show>
     </>}</Show>
     <div ref={sourceHost} class="file-source-view" hidden={!file() || mode() !== "source" || file()?.binary} aria-busy={busy()} />
-    <iframe ref={frame} class="file-html-preview" title="Rendered file preview" src="/file-preview-surface" sandbox="allow-same-origin"
-      hidden={!file() || mode() !== "preview"} onLoad={() => setFrameReady(true)} />
+    <Show when={needsFrame()}><iframe ref={frame} class="file-html-preview" title="Rendered file preview" src="/file-preview-surface" sandbox="allow-same-origin"
+      hidden={!file() || mode() !== "preview"} onLoad={() => setFrameReady(true)} /></Show>
     <Show when={mode() === "diff" && props.gitRoot}>{root =>
       <Show when={file()}>{current => <FileDiff path={current().path} root={root()} machineId={props.machineId}
         actions={props.actions} active={props.active && visible()} setFind={action => setDiffFind(() => action)} />}</Show>

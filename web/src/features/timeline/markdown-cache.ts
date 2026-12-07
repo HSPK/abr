@@ -11,6 +11,17 @@ interface Template {
   weight: number;
 }
 
+const staticTags = "p,br,strong,em,del,code,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,hr";
+
+export function retainPreviewBlocks(preview: ChildNode[], full: ChildNode[]) {
+  for (let i = 0; i < preview.length && i < full.length; i++) {
+    const node = preview[i];
+    if (!node.isEqualNode(full[i])) break;
+    // Interactive markup has per-render owners and handlers; only inert blocks can outlive that render.
+    if (node instanceof Text || node instanceof Element && node.matches(staticTags) && !node.querySelector(`:not(${staticTags})`)) full[i] = node;
+  }
+}
+
 export class MarkdownCache {
   readonly entries = new BoundedCache<string, Template>(512, { maxWeight: 16 * 1024 * 1024, weigh: template => template.weight });
   clear() { this.entries.clear(); }

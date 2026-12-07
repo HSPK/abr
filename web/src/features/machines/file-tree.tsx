@@ -1,13 +1,16 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 import { FileActionsMenu } from "./file-actions-menu.tsx";
 
-export function FileTree(props: { model: FileWorkspace; openFile(path: string, preview: boolean): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
+export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
   const rows = props.model.rows;
   const rootBranch = () => props.model.branches().get(props.model.root());
+  createEffect(on([() => props.active, () => props.model.capabilities().fileRevisions], ([active]) => {
+    if (active) onCleanup(props.model.watchDirectories());
+  }));
   const [selectedId, setSelectedId] = createSignal<string>();
   createEffect(() => {
     props.model.root();
@@ -23,11 +26,11 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string, p
   })));
   const current = createMemo(() => rows().find(row => row.id === selectedId() && row.path === props.model.activePath())
     ?? rows().find(row => row.path === props.model.activePath() && row.kind !== "more"));
-  function activate(row: TreeRow, preview = false) {
+  function activate(row: TreeRow) {
     setSelectedId(row.id);
     props.model.setActivePath(row.path);
     if (row.kind === "directory" || row.kind === "more") props.model.toggle(row);
-    else if (row.kind !== "other") props.openFile(row.path, preview);
+    else if (row.kind !== "other") props.openFile(row.path);
     scroll.focus({ preventScroll: true });
   }
   function move(index: number) {
@@ -76,7 +79,7 @@ export function FileTree(props: { model: FileWorkspace; openFile(path: string, p
           aria-expanded={row().kind === "directory" ? props.model.expanded().has(row().path) : undefined}
           aria-busy={branch()?.busy} aria-description={row().path}
           style={{ transform: `translateY(${visibleRows().get(key)!.start}px)`, "padding-left": `${6 + row().depth * 14}px` }}
-          onClick={event => { if (event.detail <= 1) activate(row(), true); }}
+          onClick={event => { if (event.detail <= 1) activate(row()); }}
           onDblClick={() => { const item = row(); if (item.kind === "file" || item.kind === "link") props.pinFile?.(item.path); }}>
           <span class="file-tree-chevron" data-open={props.model.expanded().has(row().path)}>
             <Show when={row().kind === "directory"}><Icon name="chevron" /></Show>

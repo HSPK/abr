@@ -20,7 +20,7 @@ async function login(page) {
 }
 async function seed(request) {
   await control(request, "reset", { manySessions: 16, projectGroups: 3 });
-  await control(request, "session", { id: PAYMENTS, patch: { title: "ABR interface polish" } });
+  await control(request, "session", { id: PAYMENTS, patch: { title: "ABR interface polish", historyUpdatedAt: "2026-03-01T22:17:00.000Z" } });
   const titles = ["Review native message delivery", "Training results and evaluation", "Refine the file browser",
     "Investigate delayed command receipts across reconnecting sessions"];
   for (const [index, title] of titles.entries()) await control(request, "session", {
@@ -41,8 +41,14 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await page.evaluate(() => document.fonts.ready);
     const dialog = page.locator("#global-search-dialog"), input = page.locator("#global-search-input");
     const results = page.locator(".global-search-result");
-    await expect(results.first()).toContainText("ABR interface polish");
-    await expect(results.first().getByRole("img", { name: "Working" })).toHaveAttribute("data-state", "working");
+    await expect(results.first().locator(".global-search-result-title")).toHaveText("ABR interface polish");
+    await expect(results.first().locator(".global-search-project")).toHaveText("payments-api");
+    await expect(results.first().locator("time")).toHaveText("2026-03-02 06:17");
+    const sidebarHeight = await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).evaluate(el => getComputedStyle(el).height);
+    await expect(results.first()).toHaveCSS("height", sidebarHeight);
+    expect(await results.first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(results.first().locator(":scope > :first-child")).toHaveAccessibleName("Working");
+    await expect(results.locator("svg")).toHaveCount(0);
     await expect(input).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(input).toHaveCSS("border-top-width", "0px");
     await expect(results.first().locator(".global-search-result-title")).toHaveCSS("font-weight", "400");
@@ -50,7 +56,9 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await expect(page.locator(".global-search-scopes .button").first()).toHaveCSS("text-decoration-line", "none");
     if (hasTouch) {
       await expect(input).toHaveCSS("font-size", "16px");
-      await expect(page.locator(".global-search-footer")).toBeHidden();
+      for (const selector of [".global-search-result-title", ".global-search-project"]) {
+        expect(await results.first().locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
     }
     await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     const box = await dialog.boundingBox();
@@ -75,22 +83,35 @@ for (const [name, viewport, colorScheme, hasTouch] of [
 
     await page.getByRole("tab", { name: "Messages", exact: true }).click();
     await input.fill("");
-    await expect(page.locator(".global-search-empty")).toContainText("Find a message");
+    await expect(page.locator(".global-search-empty")).toContainText("Search this conversation");
     expect(await dialog.boundingBox()).toEqual(box);
     await page.screenshot({ path: info.outputPath("message-search.png"), animations: "disabled" });
 
-    await page.getByRole("tab", { name: "Commands", exact: true }).click();
-    await expect(results.first()).toContainText("/help");
-    await expect(results.first()).toContainText("List supported remote commands");
-    expect(await dialog.boundingBox()).toEqual(box);
-    await page.screenshot({ path: info.outputPath("commands.png"), animations: "disabled" });
-    await input.fill("status");
-    await input.press("Enter");
+    await expect(dialog.getByRole("tab")).toHaveCount(2);
+    await expect(dialog.getByRole("tab", { name: "Commands" })).toHaveCount(0);
+    await input.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(page.locator("#message")).toHaveValue("/status");
     await expect(page.locator("#message")).toBeFocused();
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
+});
+
+test("search result time zone applies immediately and survives reload", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator("#search-time-zone").click();
+  await page.getByRole("option", { name: "UTC+5:45", exact: true }).click();
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(page.locator("#search-time-zone")).toHaveText("UTC+5:45");
+    await page.keyboard.press("Meta+k");
+    const time = page.getByRole("option", { name: /ABR interface polish/ }).locator("time");
+    await expect(time).toHaveAttribute("datetime", "2026-03-01T22:17:00.000Z");
+    await expect(time).toHaveText("2026-03-02 04:02");
+    await page.keyboard.press("Escape");
+  }
 });
 
 test("keyboard selection scrolls into view, tabs retain focus and composition does not open results", async ({ page, request }) => {
@@ -115,6 +136,8 @@ test("keyboard selection scrolls into view, tabs retain focus and composition do
   await expect(page.getByRole("tab", { name: "Sessions", exact: true })).toBeFocused();
   await input.fill("界面");
   await expect(results).toHaveCount(1);
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await expect(results.first().getByRole("img", { name: "Idle" })).toHaveAttribute("data-state", "idle");
   await input.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
   await expect(page.locator("#global-search-dialog")).toBeVisible();
   await expect(input).toHaveValue("界面");

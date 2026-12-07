@@ -125,6 +125,73 @@ test("ordinary scroll settlement coalesces updates and clearing cancels pending 
   await expect(page.locator("#scroll-fixture .virtual-item")).toHaveCount(0);
 });
 
+test("a message changing height in the same frame as a swipe does not undo the swipe", async ({ page }) => {
+  await setup(page, "end", "end");
+  const movement = await page.evaluate(async () => {
+    const { viewport, list, touch, release } = window.scrollFixture;
+    list.scrollToSequence(50);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const marker = list.cache.get("row-49").element;
+    const before = marker.getBoundingClientRect().top;
+    touch();
+    viewport.scrollTop -= 64;
+    list.cache.get("row-52").element.style.height = "160px";
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    release();
+    return marker.getBoundingClientRect().top - before;
+  });
+  expect(movement).toBeCloseTo(64, 0);
+});
+
+test("a late message resize keeps the reading line in place before the next paint", async ({ page }) => {
+  await setup(page, "end", "end");
+  const result = await page.evaluate(async () => {
+    const { list } = window.scrollFixture;
+    list.scrollToSequence(50);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const marker = list.cache.get("row-49").element, later = list.cache.get("row-52").element;
+    const before = marker.getBoundingClientRect().top;
+    let repacks = 0;
+    const rebuild = list.rebuild.bind(list);
+    list.rebuild = () => { repacks++; return rebuild(); };
+    const first = await new Promise(resolve => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect(); resolve(marker.getBoundingClientRect().top - before);
+      });
+      observer.observe(later);
+      later.style.height = "160px";
+    });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { first, settled: marker.getBoundingClientRect().top - before, repacks };
+  });
+  expect(result).toEqual({ first: 0, settled: 0, repacks: 0 });
+});
+
+for (const distance of [0, 64]) test(`resizing the message viewport preserves ${distance}px of reader movement before paint`, async ({ page }) => {
+  await setup(page, "end", "end");
+  const result = await page.evaluate(async distance => {
+    const { viewport, list, touch, release } = window.scrollFixture;
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    list.scrollToSequence(50);
+    await settle();
+    const marker = list.cache.get("row-49").element;
+    const before = marker.getBoundingClientRect().top;
+    if (distance) touch();
+    const first = await new Promise(resolve => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect(); resolve(marker.getBoundingClientRect().top - before);
+      });
+      observer.observe(viewport);
+      viewport.style.height = "320px";
+      viewport.scrollTop -= distance;
+    });
+    await settle();
+    if (distance) release();
+    return { first, settled: marker.getBoundingClientRect().top - before };
+  }, distance);
+  expect(result).toEqual({ first: distance, settled: distance });
+});
+
 test("hiding a touched view retains the newest queued data for activation", async ({ page }) => {
   await setup(page);
   await page.evaluate(() => {
@@ -137,6 +204,61 @@ test("hiding a touched view retains the newest queued data for activation", asyn
   });
   await expect(page.locator("#scroll-fixture")).toHaveAttribute("data-total-items", "80");
   await expect.poll(() => page.evaluate(() => window.scrollFixture.list.layoutRows.length)).toBe(80);
+});
+
+test("loading earlier calls into the first collapsed tool group preserves the visible reply", async ({ page }) => {
+  await setup(page, "end", "end");
+  const result = await page.evaluate(async () => {
+    const { groupToolActivities } = await import("/test-harness.js");
+    const { list, items } = window.scrollFixture;
+    const history = items.map((item, index) => index >= 15 && index < 23
+      ? { ...item, tool: { status: "Completed", toolName: "view" }, event: { sessionId: "test", generation: "g", data: {} } }
+      : item);
+    list.setItems(groupToolActivities(history.slice(20)));
+    list.scrollToStart();
+    const reply = list.cache.get("row-23").element;
+    const before = reply.getBoundingClientRect().top;
+    list.setItems(groupToolActivities(history));
+    return { connected: reply.isConnected, shift: reply.getBoundingClientRect().top - before };
+  });
+  expect(result).toEqual({ connected: true, shift: 0 });
+});
+
+test("prepending history anchors the visible reply rather than a tool row that changed height", async ({ page }) => {
+  await setup(page, "end", "end");
+  const shift = await page.evaluate(() => {
+    const { list, items } = window.scrollFixture;
+    const tool = { ...items[20], revision: "compact" };
+    list.anchorElement = (item, el) => item.key === items[21].key ? el : null;
+    list.renderItem = (item, existing) => {
+      const el = existing ?? document.createElement("div");
+      el.textContent = item.key;
+      el.style.height = item.revision === "complete" ? "200px" : "40px";
+      return el;
+    };
+    list.setItems([tool, ...items.slice(21)]);
+    list.scrollToStart();
+    const reply = list.cache.get(items[21].key).element;
+    const before = reply.getBoundingClientRect().top;
+    list.setItems([...items.slice(0, 20), { ...tool, revision: "complete" }, ...items.slice(21)]);
+    return reply.getBoundingClientRect().top - before;
+  });
+  expect(Math.abs(shift)).toBeLessThan(1);
+});
+
+test("earlier history mixed with a changed reply waits for touch settlement", async ({ page }) => {
+  await setup(page, "end", "end");
+  const result = await page.evaluate(() => {
+    const { list, items, touch, release } = window.scrollFixture;
+    list.scrollToSequence(50);
+    touch();
+    const tail = { ...items.at(-1), revision: "hydrated" };
+    list.setItems([{ key: "older", revision: "1", sequence: 0 }, ...items.slice(0, -1), tail]);
+    const held = list.items.at(-1).revision;
+    release();
+    return { held, settled: list.items.at(-1).revision, first: list.items[0].key };
+  });
+  expect(result).toEqual({ held: "1", settled: "hydrated", first: "older" });
 });
 
 test("incoming rows and automatic reveals wait for touch scrolling, but explicit jumps remain available", async ({ page }) => {

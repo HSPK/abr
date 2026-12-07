@@ -1,7 +1,8 @@
 import { createSignal } from "solid-js";
 import type { MachineFileTarget } from "../machines/file-navigation.ts";
+import { createFileReadCache } from "../machines/file-read-cache.ts";
 
-export interface SessionFileTab { path: string; line?: number; column?: number }
+export interface SessionFileTab { path: string; line?: number; column?: number; preview?: boolean }
 export interface SessionFileWorkspace {
   files?: SessionFileTab[];
   activeFile?: string;
@@ -15,6 +16,7 @@ export type SavedSessionFileState =
   | [string, string, SessionFileState["mode"], string[], SessionFileWorkspace];
 
 const states = new Map<string, SessionFileState>();
+export let sessionFileReads = createFileReadCache();
 export const [sessionFileTarget, setSessionFileTarget] = createSignal<{ binding: string; target: MachineFileTarget }>();
 
 function normalizeExpanded(expanded?: readonly string[]) {
@@ -38,6 +40,7 @@ export function updateSessionFileState(id: string, value: SessionFileState) {
 
 export function restoreSessionFileStates(entries: SavedSessionFileState[]) {
   states.clear();
+  sessionFileReads = createFileReadCache();
   setSessionFileTarget(undefined);
   for (const [id, root, mode, expanded, workspace] of entries) {
     const normalized = normalizeExpanded(expanded);

@@ -25,11 +25,28 @@ test("typing batches composer measurements per frame while updating the draft im
     await new Promise(requestAnimationFrame);
     const input = document.getElementById("message");
     const measure = document.querySelector(".composer-measure");
+    input.value = "输入";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
     let reads = 0;
     Object.defineProperty(measure, "scrollHeight", { configurable: true, get() {
       reads++;
       return Reflect.get(Element.prototype, "scrollHeight", this);
     } });
+    const observer = new MutationObserver(() => {});
+    for (const id of ["message", "input-mode", "slash-suggestions", "character-count"]) {
+      observer.observe(document.getElementById(id), { attributes: true, childList: true, characterData: true, subtree: true });
+    }
+    let unchangedControlWrites = 0;
+    for (const ch of "中文输入") {
+      input.setRangeText(ch, input.value.length, input.value.length, "end");
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, data: ch, inputType: "insertText" }));
+      unchangedControlWrites += observer.takeRecords().length;
+      await new Promise(requestAnimationFrame);
+    }
+    observer.disconnect();
+    const shortReads = reads;
     for (let i = 0; i < 20; i++) {
       input.value = `Draft ${i}\n`.repeat(4);
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -37,8 +54,10 @@ test("typing batches composer measurements per frame while updating the draft im
     const immediate = { value: input.value, canSend: document.getElementById("message-form").dataset.canSend };
     await new Promise(requestAnimationFrame);
     delete measure.scrollHeight;
-    return { reads, immediate, height: input.getBoundingClientRect().height };
+    return { reads, shortReads, unchangedControlWrites, immediate, height: input.getBoundingClientRect().height };
   });
+  expect(result.shortReads).toBe(0);
+  expect(result.unchangedControlWrites).toBe(0);
   expect(result.reads).toBe(1);
   expect(result.immediate).toEqual({ value: "Draft 19\n".repeat(4), canSend: "true" });
   expect(result.height).toBeGreaterThan(80);
@@ -156,14 +175,16 @@ test("IME confirmation, key code 229 and held Enter never submit a draft", async
   await control(request, "reset");
   await login(page);
   const input = page.locator("#message");
-  await input.fill("A composed draft");
-  await input.dispatchEvent("compositionstart");
+  await input.focus();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
   await input.dispatchEvent("keydown", { key: "Enter" });
-  await input.dispatchEvent("compositionend");
+  await cdp.send("Input.insertText", { text: "中文草稿" });
+  await cdp.detach();
   await input.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
   await input.dispatchEvent("keydown", { key: "Enter", repeat: true });
   expect((await control(request, "commands")).commands).toHaveLength(0);
-  await expect(input).toHaveValue("A composed draft");
+  await expect(input).toHaveValue("中文草稿");
   await input.press("Enter");
   await expect(input).toHaveValue("");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);

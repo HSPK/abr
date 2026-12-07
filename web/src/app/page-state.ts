@@ -58,6 +58,9 @@ export class PageState {
     options.ui.message.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && options.state.canSend) this.reading = null;
     });
+    options.ui["message-form"].addEventListener("submit", () => {
+      if (options.state.canSend) this.reading = null;
+    });
   }
   get hasSaved() { return this.saved !== null || this.progress?.selection != null; }
   activate(scope: string) {

@@ -27,6 +27,7 @@ export class WorkspaceLayout {
   declare coordinateViewport: (change: () => void) => void;
   declare changingViewport: boolean;
   private composerFrame = 0;
+  private fullComposerResize = false;
   private viewportSettleTimers: number[] = [];
 
   constructor(ui: UIElements) {
@@ -100,7 +101,7 @@ export class WorkspaceLayout {
     document.addEventListener("focusout", settleFocus);
     window.visualViewport?.addEventListener("resize", resize);
     window.visualViewport?.addEventListener("scroll", resize);
-    ui.message.addEventListener("input", () => this.requestComposerResize());
+    ui.message.addEventListener("input", () => this.requestComposerResize(true));
     const composerObserver = new ResizeObserver(() => this.requestComposerResize());
     composerObserver.observe(ui["interaction-slot"]);
     composerObserver.observe(ui["message-form"]);
@@ -151,13 +152,22 @@ export class WorkspaceLayout {
     this.setFilters(false, false);
   }
 
-  requestComposerResize() {
-    if (!this.composerFrame) this.composerFrame = requestAnimationFrame(() => this.resizeComposer());
+  requestComposerResize(textOnly = false) {
+    this.fullComposerResize ||= !textOnly;
+    if (!this.composerFrame) this.composerFrame = requestAnimationFrame(() => {
+      this.composerFrame = 0;
+      const input = this.ui.message;
+      // Text that still fits at minimum height cannot change the workspace geometry.
+      if (!this.fullComposerResize && !input.hidden && input.style.height === "44px" &&
+          input.style.overflowY === "hidden" && input.scrollHeight <= input.clientHeight) return;
+      this.resizeComposer();
+    });
   }
 
   resizeComposer() {
     cancelAnimationFrame(this.composerFrame);
     this.composerFrame = 0;
+    this.fullComposerResize = false;
     const { max: manualMax } = this.composerLimits();
     const style = getComputedStyle(this.composer.visibleInput);
     const fiveLines = Math.ceil(parseFloat(style.lineHeight) * 5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
