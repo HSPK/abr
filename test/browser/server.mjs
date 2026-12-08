@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -99,6 +99,7 @@ for (const id of [MACHINE, OTHER_MACHINE]) {
     index === 0 ? "export const visibleMessage = 'syntax-highlight';" :
       index === 1233 ? "export const message = 'rg-target-needle';" : `// source line ${index + 1}`).join("\n"));
   await mkdir(join(root, "assets"), { recursive: true });
+  await copyFile(new URL("./fixtures/preview.webm", import.meta.url), join(root, "assets", "preview.webm"));
   await writeFile(join(root, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#185aa0"/></svg>');
   await writeFile(join(root, "assets", "colors.css"), "#report-title{color:rgb(24,90,160)}");
   await writeFile(join(root, "assets", "report.css"), '@import "colors.css";body{font-family:system-ui;margin:16px}#report-title{font-size:24px}');

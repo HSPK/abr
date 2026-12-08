@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
+import { FileIcon } from "./file-icon.tsx";
 
 export function FileSearch(props: { model: FileWorkspace; openFile(path: string, line: number, column: number): void }) {
   const [query, setQuery] = createSignal("");
@@ -35,7 +36,7 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
         <p class="file-pane-note" role="status">{result().matches.length} matching lines{result().truncated ? " · limited" : ""}</p>
         <Show when={result().notice}><p class="file-pane-note">{result().notice}</p></Show>
         <For each={[...groups().keys()]}>{path => <details class="file-search-group" open>
-          <summary title={path}><Icon name="file" /><span>{path.slice(props.model.root().replace(/[\\/]$/, "").length + 1)}</span><span>{groups().get(path)!.length}</span></summary>
+          <summary title={path}><FileIcon path={path} /><span>{path.slice(props.model.root().replace(/[\\/]$/, "").length + 1)}</span><span>{groups().get(path)!.length}</span></summary>
           <For each={groups().get(path)}>{match => <Button class="file-search-hit" title={`${path}:${match.line}:${match.column}`}
             onClick={() => props.openFile(path, match.line, match.column)}>
             <span class="file-match-line">{match.line}</span><span class="file-match-copy">

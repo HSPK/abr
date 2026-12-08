@@ -67,7 +67,6 @@ export function createRuntimeState() {
     authenticated: false, authRequired: false, restoring: true, authBusy: false, signingOut: false, epoch: 0,
     authenticating: false, online: false, sessions: [] as NamedSession[], nativeSessions: [] as Session[],
     machineRegistry: [] as Machine[], annotations: {} as Record<string, SessionAnnotations>,
-    completionNotices: [] as import("../domain/completion-notifications.ts").CompletionNotice[],
     connectionMessage: "Connecting", socketStatus: { state: "disconnected", latencyMs: null } as ConnectionStatus,
     selection: null as Selection | null, revision: 0, inputVersion: 0,
     drafts: new Map<string, Draft>(),

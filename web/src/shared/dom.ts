@@ -34,7 +34,6 @@ export interface UIElements {
   connect: HTMLButtonElement;
   disconnect: HTMLButtonElement;
   interrupt: HTMLButtonElement;
-  "notifications-tab": HTMLButtonElement;
   "sessions-tab": HTMLButtonElement;
   "spaces-tab": HTMLButtonElement;
   "machines-tab": HTMLButtonElement;
@@ -44,7 +43,6 @@ export interface UIElements {
   "clear-status-filter": HTMLButtonElement;
   "clear-machine-filter": HTMLButtonElement;
   "clear-tag-filter": HTMLButtonElement;
-  "clear-filters": HTMLButtonElement;
   "reset-filters": HTMLButtonElement;
   "more-sessions": HTMLButtonElement;
   "history-source-retry": HTMLButtonElement;

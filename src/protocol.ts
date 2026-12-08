@@ -109,7 +109,6 @@ export const sessionAnnotationsSchema = z.object({
   tags: z.array(annotationText.min(1).max(32).refine(tag => !tag.includes(","), "Tags cannot contain commas")).max(8)
     .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, "Tags must be unique"),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1),
-  notifyWhenFinish: z.boolean().optional(),
 }).strict();
 export type SessionAnnotations = z.infer<typeof sessionAnnotationsSchema>;
 export const registrationSchema = sessionSchema.omit({

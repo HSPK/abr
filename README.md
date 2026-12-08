@@ -33,7 +33,7 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 | **Spaces** | Arrange notes, work items, references, and live sessions on a shared canvas. Group them into frames and hand selected context to a specific agent. |
 | **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
 | **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
-| **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine, and open standalone web terminals when you need a shell. |
+| **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local videos directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
 | **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
 | **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward sessions to Microsoft Teams. |
 
@@ -182,7 +182,7 @@ abr session inspect <session> accounts
 abr session send <session> "/user switch <account-id>"
 abr session requests <session> --json
 abr session respond <session> <request-id> --fingerprint <hash> --response '{"action":"allow_once"}'
-abr session annotations <session> --revision 0 --name Research --tags work,review --notify on
+abr session annotations <session> --revision 0 --name Research --tags work,review
 abr session receipt <command-uuid> --json
 ```
 

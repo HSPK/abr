@@ -14,7 +14,7 @@ import { display, integer, type ClientFactory, type ClientOptions } from "./reso
 
 interface Options extends ClientOptions {
   after?: number; before?: number; limit: number; tail?: boolean; historyEpoch?: string; snapshot?: number;
-  name?: string; tags?: string; revision?: number; notify?: "on" | "off"; off?: boolean;
+  name?: string; tags?: string; revision?: number; off?: boolean;
   view?: "all" | "conversation" | "activity" | "user";
 }
 
@@ -89,21 +89,19 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
       const client = await clientFor(options);
       printReceipt(await client.respond(selectSession(await client.sessions(), target), requestId, options.fingerprint, response), options.json);
     });
-  group.command("annotations").description("Read or update name, tags and finish notifications")
+  group.command("annotations").description("Read or update session name and tags")
     .argument("<session>", "Session ID or unique match").option("--json", "Output JSON")
     .option("--name <name>", "Display name (empty clears it)").option("--tags <csv>", "Comma-separated tags (empty clears them)")
     .option("--revision <number>", "Expected revision (required when updating)", integer)
-    .addOption(new Option("--notify <mode>", "Browser finish notifications").choices(["on", "off"]))
     .action(async (target: string, _options, command: Command) => {
       const options = command.optsWithGlobals<Options>(), client = await clientFor(options), inventory = await client.inventory();
       const session = selectSession(inventory.sessions, target);
       const current = inventory.annotations[session.id] ?? { name: "", tags: [], revision: 0 };
-      const updating = options.name !== undefined || options.tags !== undefined || options.notify !== undefined;
+      const updating = options.name !== undefined || options.tags !== undefined;
       if (updating !== (options.revision !== undefined)) throw new Error("Updating annotations requires --revision and at least one changed field");
       const result = updating ? await client.annotations(session.id, sessionAnnotationsSchema.parse({
         ...current, revision: options.revision, ...(options.name === undefined ? {} : { name: options.name }),
         ...(options.tags === undefined ? {} : { tags: options.tags === "" ? [] : options.tags.split(",") }),
-        ...(options.notify === undefined ? {} : { notifyWhenFinish: options.notify === "on" }),
       })) : current;
       display("Session annotations", result, options.json);
     });

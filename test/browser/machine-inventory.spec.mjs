@@ -67,8 +67,7 @@ for (const width of [1920, 900, 390, 320]) {
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", EMPTY_MACHINE);
       await expect(page.locator("#machine-scope-label")).toContainText("build-runner");
       await expect(page.locator(".session-card")).toHaveCount(0);
-      await expect(page.locator("#no-sessions-help")).toContainText("No sessions recorded on this machine.");
-      await expect(page.locator("#no-sessions-help")).toContainText("Load the abr extension");
+      await expect(page.locator("#no-sessions")).toHaveText("No sessions found");
       await expect(page.locator("#message")).toHaveValue("Keep this draft while inspecting empty machines.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");

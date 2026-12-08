@@ -3,8 +3,8 @@ import { ResizeHandle, type ResizeDirection } from "../shared/resize.ts";
 import "./pane-resize.css";
 
 export function paneWidth(container: () => HTMLElement | undefined, preferred: () => number | null,
-  initial: number, minimum: number, maximum: number, reserve: number) {
-  const [available, setAvailable] = createSignal(initial + reserve);
+  initial: number, minimum = 1, maximum = Infinity, reserve = 0) {
+  const [available, setAvailable] = createSignal(initial + Math.max(initial, reserve));
   onMount(() => {
     const element = container();
     if (!element) return;
@@ -13,7 +13,7 @@ export function paneWidth(container: () => HTMLElement | undefined, preferred: (
     onCleanup(() => observer.disconnect());
   });
   const max = createMemo(() => Math.max(minimum, Math.min(maximum, available() - reserve)));
-  const width = createMemo(() => Math.max(minimum, Math.min(max(), preferred() ?? initial)));
+  const width = createMemo(() => Math.max(minimum, Math.min(max(), preferred() ?? Math.min(initial, Math.floor(available() / 2)))));
   return { width, min: minimum, max };
 }
 

@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -78,10 +78,6 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#machines-page")).toBeVisible();
       await expect(page.locator("#machines-page")).toHaveCSS("border-top-width", "1px");
       await page.screenshot({ path: info.outputPath("canvas-machines.png"), animations: "disabled" });
-      await control(request, "session", { id: DOCS, patch: { activity: "waiting_input" } });
-      await page.locator("#notifications-tab").click();
-      await expect(page.locator(".notification-item")).toHaveCount(1);
-      await page.screenshot({ path: info.outputPath("canvas-notifications.png"), animations: "disabled" });
       await page.locator("#sessions-tab").click();
       await expect(page.locator("#session-panel")).toBeVisible();
       await page.screenshot({ path: info.outputPath("canvas-sessions.png"), animations: "disabled" });

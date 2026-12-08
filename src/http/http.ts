@@ -368,7 +368,7 @@ export function createHttpService(options: HttpOptions): Server {
       }
       throw new HttpError(405, "Method not allowed");
     }
-    const download = /^\/api\/machines\/([^/]+)\/download$/.exec(url.pathname);
+    const download = /^\/api\/machines\/([^/]+)\/(download|video)$/.exec(url.pathname);
     if (options.web && request.method === "GET" && download?.[1]) {
       webAuth?.sameOrigin(request, false);
       if (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin")
@@ -378,7 +378,8 @@ export function createHttpService(options: HttpOptions): Server {
       if (!options.workspaceCall) throw new HttpError(409, "Machine workspace is unavailable");
       if (fileDownloads >= 8) throw new HttpError(429, "Too many active file downloads");
       fileDownloads++;
-      try { await sendFileDownload(response, url.searchParams, machineId, options.workspaceCall); }
+      try { await sendFileDownload(response, url.searchParams, machineId, options.workspaceCall,
+        download[2] === "video" ? { range: request.headers.range } : undefined); }
       finally { fileDownloads--; }
       return;
     }

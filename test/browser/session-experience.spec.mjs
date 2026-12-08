@@ -74,6 +74,11 @@ test("session actions open Files and resize handles occupy the gutters", async (
   await fileResize.focus();
   await page.keyboard.press("ArrowRight");
   await expect(fileResize).toHaveAttribute("aria-valuenow", String(before + 10));
+  await fileResize.press("End");
+  await expect.poll(() => page.locator("#session-file-list").evaluate(el => el.offsetWidth === el.parentElement.clientWidth)).toBe(true);
+  await fileResize.press("Home");
+  await expect.poll(() => page.locator("#session-file-list").evaluate(el => el.offsetWidth)).toBe(1);
+  await fileResize.press("Enter");
 });
 
 test("untracked files, including hidden files, show green U badges in both views", async ({ page }) => {
@@ -82,14 +87,15 @@ test("untracked files, including hidden files, show green U badges in both views
     if (query.operation === "git-status") {
       return route.fulfill({ json: { operation: "git-status", root, branch: "main", entries: [
         { path: `${root}/.new.ts`, status: "?", staged: false, unstaged: true, untracked: true, conflicted: false },
-        { path: `${root}/edited.ts`, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false },
+        { path: `${root}/edited.py`, status: "M", staged: false, unstaged: true, untracked: false, conflicted: false },
+        { path: `${root}/src/new.ts`, status: "?", staged: false, unstaged: true, untracked: true, conflicted: false },
       ] } });
     }
     if (query.operation === "directory") {
       return route.fulfill({ json: { operation: "directory", root, path: root, parent: null, revision: "git-badges",
-        total: 2, sort: "name", order: "asc", offset: 0, nextOffset: null,
-        entries: ["edited.ts", ".new.ts"].filter(name => query.hidden || !name.startsWith("."))
-          .map(name => ({ name, path: `${root}/${name}`, kind: "file", size: 10, modified: null })),
+        total: 3, sort: "name", order: "asc", offset: 0, nextOffset: null,
+        entries: ["src", "edited.py", ".new.ts"].filter(name => query.hidden || !name.startsWith("."))
+          .map(name => ({ name, path: `${root}/${name}`, kind: name === "src" ? "directory" : "file", size: 10, modified: null })),
       } });
     }
     return route.continue();
@@ -99,14 +105,20 @@ test("untracked files, including hidden files, show green U badges in both views
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   const change = page.locator(".session-change-row").filter({ hasText: ".new.ts" });
   await expect(change.locator("abbr")).toHaveText("U");
-  await expect(change.locator("abbr")).toHaveAttribute("title", "Untracked");
+  await expect(change.locator("abbr")).toHaveAccessibleName("Untracked");
+  await expect(change.locator(".file-type-icon")).toHaveText("TS");
   await expect(change.locator("strong")).toHaveCSS("color", "rgb(37, 122, 62)");
   await page.getByRole("button", { name: "Repository", exact: true }).click();
   const file = page.getByRole("treeitem", { name: /^\.new\.ts\b/ });
   await expect(file.locator(".file-tree-status")).toHaveText("U");
   await expect(file.locator(".file-tree-status")).toHaveCSS("color", "rgb(37, 122, 62)");
   await expect(file.locator(".file-tree-name")).toHaveCSS("color", "rgb(37, 122, 62)");
-  await expect(page.getByRole("treeitem", { name: /^edited\.ts\b/ }).locator(".file-tree-status")).toHaveText("M");
+  const edited = page.getByRole("treeitem", { name: /^edited\.py\b/ });
+  await expect(edited.locator(".file-tree-status")).toHaveText("M");
+  await expect(edited.locator(".file-type-icon")).toHaveText("Py");
+  const folder = page.getByRole("treeitem", { name: "src U", exact: true });
+  await expect(folder.locator(".icon-chevron")).toBeVisible();
+  await expect(folder.locator(".file-type-icon,.icon-folder")).toHaveCount(0);
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await expect(change.locator("abbr")).toHaveText("U");
 });

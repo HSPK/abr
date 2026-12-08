@@ -163,27 +163,30 @@ test("cached session inventory follows live searchable metadata and clears on si
   await expect(page.locator("#no-sessions")).toBeVisible();
   await control(request, "session", { id: PAYMENTS, patch: { activity: "waiting_input" } });
   await expect(page.locator(".session-card")).toHaveCount(1);
-  await expect(page.locator("#filter-attention")).toHaveText("2");
+  await expect(page.locator("#filter-attention")).toHaveText("1");
   await page.screenshot({ path: info.outputPath("live-inventory-filter.png") });
   await page.keyboard.press("Escape");
   await control(request, "session", { id: PAYMENTS, patch: { title: "Replacement title", pid: 4321 } });
   await expect(page.locator("#no-sessions")).toBeVisible();
-  await page.locator("#clear-filters").click();
+  await expect(page.locator("#no-sessions")).toHaveText("No sessions found");
+  await expect(page.locator("#registry-footer")).toBeHidden();
+  await page.locator("#clear-status-filter").click();
   await page.locator("#session-search").fill("replacement updated 4321");
   await expect(page.locator(".session-card")).toHaveCount(1);
   await expect(page.locator("#message")).toHaveValue("Keep the selected Payments draft.");
   expect((await control(request, "commands")).commands).toHaveLength(0);
 
+  await openWorkspaceControls(page);
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await control(request, "reset");
   await login(page);
-  await expect(page.locator(".session-card")).toHaveCount(5);
-  await expect(page.locator("#filter-attention")).toHaveText("1");
+  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator("#filter-attention")).toHaveText("0");
   await page.locator("#session-search").fill("replacement");
   await expect(page.locator("#no-sessions")).toBeVisible();
-  await page.locator("#clear-filters").click();
-  await expect(page.locator(".session-card")).toHaveCount(5);
+  await page.locator("#session-search").fill("");
+  await expect(page.locator(".session-card")).toHaveCount(3);
 });
 
 test("workspace hierarchy identifies sources and keeps wide-screen prose readable", async ({ page, request }, info) => {

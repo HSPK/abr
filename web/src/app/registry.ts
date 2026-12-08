@@ -1,5 +1,5 @@
 import { sessionStatus, sourceLabels, readablePath, currentModelName, summarize, type Session } from "../domain/model.ts";
-import { setView, updateRows, type NotificationRow } from "./state.ts";
+import { setView, updateRows } from "./state.ts";
 import { restoreDraft, type RuntimeState } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import { reconcile } from "solid-js/store";
@@ -26,17 +26,11 @@ export class RegistryRenderer {
     if (this.inventory === state.inventory) return;
     const sessions = state.inventory.view().sessions;
     this.tags = [...new Set(state.sessions.flatMap(session => session.tags))].sort((a, b) => a.localeCompare(b));
-    const notifications: NotificationRow[] = [];
-    const spaceSessions = sessions.map(session => {
-      const row = spaceSession(session, machineLabel(session.machineId),
-        state.inventory.machineById.get(session.machineId)?.connected === true);
-      if (row.statusTone === "warn") notifications.push({ id: session.id, title: session.title, status: row.status, machine: row.machineName });
-      return row;
-    });
+    const spaceSessions = sessions.map(session => spaceSession(session, machineLabel(session.machineId),
+      state.inventory.machineById.get(session.machineId)?.connected === true));
     setView("spaces", "sessions", reconcile(spaceSessions, { key: "id" }));
     updateRows("registry", "machines", state.inventory.machines.map(id => ({ id, label: machineLabel(id) })));
     setView("registry", "tags", this.tags);
-    updateRows("notifications", "sessions", notifications);
     this.inventory = state.inventory;
     setView("inventoryRevision", revision => revision + 1);
   }
@@ -95,14 +89,9 @@ export class RegistryRenderer {
         shortMachine: shortMachineId(session.machineId), draftState: text || context.hasImages(session) ? "draft" : "",
       };
     }));
-    const scopedMachine = state.inventory.machineById.get(machine);
-    const emptyMessage = scopedMachine?.sessions === 0
-      ? scopedMachine.connected ? "No sessions recorded on this machine. Load the abr extension in a Copilot session on this machine."
-        : "No sessions recorded on this machine. Reconnect its abr daemon and load the Copilot extension."
-      : counts.total ? "No sessions match these filters." : "Start abr daemon and load the Copilot extension to register a session.";
     setView("registry", {
       counts: { ...statusCounts, all: statusCounts.total }, status: state.status, activeFilters, starredOnly: state.starredOnly, age, sort: state.sessionSort,
-      total: counts.total, matches: matches.length, emptyMessage, machineId: machine === "all" ? undefined : machine,
+      total: counts.total, matches: matches.length, machineId: machine === "all" ? undefined : machine,
       filtered: activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
       scopes: {
         status: { all: "", working: "Working", attention: "Attention", offline: "Offline" }[state.status],

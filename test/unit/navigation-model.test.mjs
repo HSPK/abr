@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal } from "../../web/src/features/timeline/navigation-model.ts";
 import { UserNavigation } from "../../web/src/features/timeline/user-navigation.ts";
+import { RecentQuestions } from "../../web/src/features/timeline/recent-questions.ts";
 import { mergeNavigationWindow, MAX_NAVIGATION_ENTRIES } from "../../web/src/features/timeline/navigation-window.ts";
 
 const entry = (ordinal, sequence = ordinal) => ({ ordinal, sequence, id: String(ordinal), sessionId: "session",
@@ -36,6 +37,36 @@ test("index retention stays bounded while preserving an anchor after a scroll di
   const prepended = mergeNavigationWindow(atBottom, window(48), "older", atBottom.entries.at(-1).id);
   assert.ok(prepended.entries.some(entry => entry.id === atBottom.entries.at(-1).id));
   assert.equal(prepended.entries.length, MAX_NAVIGATION_ENTRIES);
+});
+
+test("a cold index pages past its retention limit, reverses direction, and keeps its range when indexing finishes", async () => {
+  const recent = new RecentQuestions(), all = Array.from({ length: 420 }, (_, i) => entry(i + 1, (i + 1) * 5));
+  const timeline = { session: { id: "session" }, historyEpoch: "epoch", users: { entries: [] }, userList: { items: [] },
+    usersEarlier: true, userCursor: all.at(-1).sequence + 400,
+    signal: signal => signal, path: suffix => new URL(suffix, "https://fixture.invalid"),
+    request: async url => {
+      const before = Number(url.searchParams.get("before")), after = Number(url.searchParams.get("after"));
+      const limit = Number(url.searchParams.get("limit"));
+      if (before > all.at(-1).sequence + 1) return { messages: [], hasEarlier: true, hasMore: false, cursor: 0, scanBefore: all.at(-1).sequence + 1 };
+      const messages = before ? all.filter(row => row.sequence < before).slice(-limit) : all.filter(row => row.sequence > after).slice(0, limit);
+      return { messages, cursor: messages.at(-1).sequence, hasEarlier: messages[0] !== all[0], hasMore: !before && messages.at(-1) !== all.at(-1) };
+    } };
+  for (let i = 0; i < 10; i++) {
+    assert.ok(await recent.load(timeline, "older"));
+    assert.ok(recent.entries.length <= MAX_NAVIGATION_ENTRIES);
+  }
+  assert.equal(await recent.load(timeline, "older"), false);
+  assert.deepEqual(recent.entries.map(row => row.id), all.slice(0, MAX_NAVIGATION_ENTRIES).map(row => row.id));
+  const overview = { samples: [all[0], all.at(-1)], total: all.length, highWatermark: timeline.userCursor };
+  assert.equal(recent.indexed(overview).offset, 0);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(await recent.load(timeline, "newer"));
+    assert.ok(recent.entries.length <= MAX_NAVIGATION_ENTRIES);
+  }
+  assert.equal(await recent.load(timeline, "newer"), false);
+  assert.deepEqual(recent.entries.map(row => row.id), all.slice(-MAX_NAVIGATION_ENTRIES).map(row => row.id));
+  assert.equal(recent.indexed(overview).offset, all.length - MAX_NAVIGATION_ENTRIES);
+  assert.equal(recent.indexed(overview).hasMore, false);
 });
 
 test("search windows use matched offsets rather than original message ordinals and retain newer totals", () => {

@@ -11,24 +11,9 @@ import "./settings.css";
 declare const __ABR_WEB_BUILD__: { version: string; builtAt: string };
 const { version, builtAt } = __ABR_WEB_BUILD__;
 
-function permissionSummary() {
-  if (pwaView.permission === "unsupported") return "Unavailable — HTTPS or a supported browser is required";
-  if (pwaView.permission === "default") return "Not requested";
-  return pwaView.permission;
-}
-
-function workerSummary() {
-  if (pwaView.worker === "ready") return { label: "Active", state: "ok" };
-  if (pwaView.worker === "starting") return { label: "Starting\u2026", state: "warn" };
-  if (pwaView.worker === "error") return { label: "Needs attention", state: "error" };
-  return { label: "Unavailable", state: "muted" };
-}
-
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
   const setTimeZone = bindSearchTimeZone(message => props.actions().notify(message));
   const https = () => location.protocol === "https:";
-  const worker = () => workerSummary();
-  const notificationsEnabled = () => pwaView.permission === "granted" && pwaView.worker === "ready";
 
   return (
     <section id="settings-page" class="page-panel settings-page" role="region" aria-labelledby="settings-heading" hidden={view.page !== "settings"}>
@@ -78,42 +63,6 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                 <input type="checkbox" checked={confirmSessionClose()}
                   onChange={event => setConfirmSessionClose(event.currentTarget.checked, props.actions().notify)} />
               </label>
-            </div>
-          </section>
-
-          <section class="settings-group" aria-labelledby="settings-notifications-heading">
-            <h2 id="settings-notifications-heading" class="settings-group-title">Notifications</h2>
-            <div class="settings-card">
-              <div class="settings-row">
-                <div class="settings-row-copy">
-                  <strong>System alerts</strong>
-                  <p id="notification-permission" class="settings-desc">
-                    Permission: <span class="settings-status-value" data-state={pwaView.permission}>{permissionSummary()}</span>
-                  </p>
-                </div>
-                <div class="settings-row-control">
-                  <Button
-                    id="enable-notifications"
-                    class="button secondary settings-action"
-                    disabled={pwaView.permission === "unsupported" || notificationsEnabled()}
-                    onClick={() => void props.actions().pwa.enableNotifications()}
-                  >
-                    <Icon name="notifications" />
-                    <span>{notificationsEnabled() ? "Enabled" : "Enable"}</span>
-                  </Button>
-                </div>
-              </div>
-
-              <div class="settings-row settings-row-note">
-                <div class="settings-row-copy">
-                  <div class="settings-inline-status" role="status">
-                    <span class="settings-dot" data-state={worker().state} aria-hidden="true" />
-                    <span>Background alerts: <strong>{worker().label}</strong></span>
-                  </div>
-                  <p class="settings-desc">Keep abr open for background alerts.</p>
-                  <p class="notice danger settings-alert" role="alert" hidden={!pwaView.error}>{pwaView.error}</p>
-                </div>
-              </div>
             </div>
           </section>
 

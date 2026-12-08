@@ -2,14 +2,13 @@ import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js
 import { render } from "solid-js/web";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { SessionList } from "../features/sessions/list.tsx";
-import { InventoryRow, InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
+import { InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
 import { view } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { ContextSurface } from "./context-menu.tsx";
 import { SessionDialogs } from "../features/sessions/dialogs.tsx";
-import { NotificationsPage } from "../features/notifications/page.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionsPage } from "../features/connections/page.tsx";
 import { MachinesPage } from "../features/machines/page.tsx";
@@ -82,12 +81,11 @@ export function App() {
           <aside id="navigation-rail" class="navigation-rail" aria-label="Navigation">
             <span class="rail-brand" aria-label="abr"><BrandMark /></span>
             <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
-              <For each={["notifications", "sessions", "spaces", "machines", "connections"]}>{page =>
+              <For each={["sessions", "spaces", "machines", "connections"]}>{page =>
                 <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
                   aria-expanded={page === "sessions" ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
                   aria-selected={view.page === page} aria-controls={`${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
                   <Icon name={page === "sessions" ? "messages" : page === "connections" ? "plug" : page} />
-                  <Show when={page === "notifications" && (view.notifications.sessions.length || view.notifications.unread)}><span class="notification-dot" aria-label="Unread notifications" /></Show>
                 </Button>
               }</For>
             </div>
@@ -125,24 +123,19 @@ export function App() {
               </div>
               <div class="registry-scroll">
                 <div id="session-list" class="session-list" aria-label="Available sessions">
-                  <For each={view.creations}>{item => <InventoryRow class="session-card" data-creating-id={item.id} title="New session"
-                    tooltip={item.cwd} leadingIndicator indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === item.id}
-                    onClick={() => actions.sessionCreations.select(item.id)} />}</For>
-                  <SessionList actions={callbacks} />
+                  <SessionList actions={callbacks} selectCreation={id => actions.sessionCreations.select(id)} />
                 </div>
                 <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
-                  title="No sessions found" message={view.registry.emptyMessage} messageId="no-sessions-help"
-                  actions={<Button id="clear-filters" class="button secondary compact" hidden={!view.registry.filtered}>Clear filters</Button>} />
+                  role="status" title="No sessions found" />
                 <Button id="more-sessions" class="button secondary load-sessions" hidden={view.registry.sessions.length >= view.registry.matches}>Show more sessions</Button>
               </div>
-              <div id="registry-footer" class="registry-footer" hidden={view.registry.sessions.length === view.registry.total && view.registry.matches === view.registry.total}>
+              <div id="registry-footer" class="registry-footer" hidden={!view.registry.matches || view.registry.sessions.length === view.registry.total && view.registry.matches === view.registry.total}>
                 <span id="session-matches">{view.registry.sessions.length} of {view.registry.matches} sessions</span>
               </div>
             </div>
             <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
           <div id="workspace-pages" class="workspace-pages">
-          <NotificationsPage actions={() => actions} />
           <SettingsPage actions={() => actions} />
           <ConnectionsPage actions={() => actions} />
           <section id="sessions-page" class="session-page" role="tabpanel" aria-labelledby="sessions-tab" hidden={view.page !== "sessions"}>

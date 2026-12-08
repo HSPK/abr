@@ -96,6 +96,40 @@ test("bar clicks place first, boundary and last messages at the top even in a sh
   }
 });
 
+test("scrolling Recent messages loads older questions before the full index is ready", async ({ page, request }) => {
+  const gate = Promise.withResolvers();
+  await page.route("**/user-overview?**", async route => { await gate.promise; await route.continue(); });
+  await page.route("**/bootstrap?**", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.users.messages = data.users.messages.slice(-3);
+    data.users.oldestCursor = data.users.messages[0].sequence;
+    data.users.hasEarlier = true;
+    await route.fulfill({ response, json: data });
+  });
+  const list = page.locator("#user-message-markers");
+  try {
+    const reset = await request.post(`${CONTROL_URL}/reset`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { smoothHistory: 150 },
+    });
+    expect(reset.ok()).toBe(true);
+    await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
+    await expandSessionProjects(page);
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect(page.locator("#events")).toContainText("Response 0149");
+    await page.locator("#user-overview").press("ArrowRight");
+    await expect(list).toHaveAttribute("data-total-items", "3");
+    await edge(page, "older");
+    await expect(list).toHaveAttribute("data-total-items", "51");
+    const anchor = list.getByRole("button", { name: /^Jump to user message: User request 0147/ });
+    await expect(anchor).toBeInViewport();
+    gate.resolve();
+    await expect(page.locator(".navigation-summary")).toHaveText("100–150 / 150");
+    await expect(anchor).toBeInViewport();
+    await edge(page, "older");
+    await expect(page.locator(".navigation-summary")).toHaveText("52–150 / 150");
+  } finally { gate.resolve(); }
+});
+
 test.describe("high-density message index", () => {
   for (const width of [1440, 390]) test(`opening the index near its end stays still at ${width}px`, async ({ request, baseURL }) => {
     const browser = await chromium.launch({ args: ["--force-device-scale-factor=2"] });
@@ -199,6 +233,7 @@ test("a delayed scroll response cannot replace another session's index", async (
   await page.route("**/user-window?**", async route => {
     await new Promise(resolve => { release = resolve; }); await route.continue();
   });
+
   try {
     await edge(page, "older"); await expect.poll(() => typeof release).toBe("function");
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
@@ -207,6 +242,27 @@ test("a delayed scroll response cannot replace another session's index", async (
     await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
     await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "0");
   } finally { release?.(); }
+});
+
+test("moving across the rail cannot cancel the open Messages panel's first page", async ({ page, request }) => {
+  await setup(page, request);
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  await page.route("**/user-window?offset=144&**", async route => {
+    entered.resolve();
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await openAt(page, 150, 1500);
+    await entered.promise;
+    const rail = page.locator("#user-overview"), box = await rail.boundingBox();
+    await rail.hover({ position: { x: 2, y: box.height - 2 } });
+    await rail.evaluate(() => new Promise(requestAnimationFrame));
+    gate.resolve();
+    await expect(page.locator(".navigation-summary")).toHaveText("145–192 / 1500");
+    await edge(page, "older");
+    await expect(page.locator(".navigation-summary")).toHaveText("97–192 / 1500");
+  } finally { gate.resolve(); }
 });
 
 test.describe("touch message index", () => {

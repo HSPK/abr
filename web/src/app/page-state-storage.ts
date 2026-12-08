@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { completionNoticeSchema } from "../domain/completion-notifications.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
 export const READING_STATE_KEY = "abr.reading-state.v1";
@@ -13,7 +12,7 @@ const fileWorkspace = z.object({
     column: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(20).optional(),
   activeFile: z.string().max(4096).optional(),
   sidebarHidden: z.boolean().optional(),
-  listWidth: z.number().finite().min(160).nullable().optional(),
+  listWidth: z.number().finite().min(1).nullable().optional(),
 }).strict();
 export const pageStateSchema = z.object({
   version: z.literal(1),
@@ -30,8 +29,7 @@ export const pageStateSchema = z.object({
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().finite().min(220).nullable().optional(),
   sessionPanelSide: z.enum(["left", "right"]).optional(),
-  page: z.enum(["sessions", "spaces", "machines", "notifications", "connections", "settings"]),
-  completionNotices: z.array(completionNoticeSchema).max(100).optional(),
+  page: z.enum(["sessions", "spaces", "machines", "connections", "settings"]),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),
@@ -144,6 +142,8 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
     if (this.key === PAGE_STATE_KEY && value && typeof value === "object") {
       if ("boardPreferences" in value) delete value.boardPreferences;
       if ("boardWorkspace" in value) delete value.boardWorkspace;
+      if ("completionNotices" in value) delete value.completionNotices;
+      if ("page" in value && value.page === "notifications") value.page = "sessions";
       if ("page" in value && value.page === "boards") value.page = "spaces";
     }
     const parsed = this.schema.safeParse(value);

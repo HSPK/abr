@@ -26,6 +26,7 @@ import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { projectFolderName } from "../domain/project-groups.ts";
+import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
 import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
@@ -79,6 +80,7 @@ export function createSessionActions(context: SessionActionsContext) {
     };
   }
   const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify,
+    projectAlias: (machineId, cwd) => aliases.name({ kind: "project", machineId, cwd }),
     markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; layout.resizeComposer(); } });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
@@ -218,6 +220,7 @@ export function createSessionActions(context: SessionActionsContext) {
       const ranges = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
       base.selection = () => ranges.map(range => range.toString()).join("");
     }
+    if (target?.closest("[data-creating-id]")) return null;
     const sessionNode = target?.closest<HTMLElement>("[data-session-id]");
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
@@ -279,7 +282,7 @@ export function createSessionActions(context: SessionActionsContext) {
     }
     else if ((action === "project-move-up" || action === "project-move-down") && context.kind === "project") {
       if (view.registry.sort !== "manual") return;
-      const visible = [...groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder).keys()];
+      const visible = [...sidebarProjects().keys()];
       const id = projectKey(context.machineId, context.cwd);
       const next = moveProjectId(visible, view.projectOrder, id, action === "project-move-up" ? -1 : 1);
       animateProjectFlip(document.getElementById("session-list"), () => setView("projectOrder", next));

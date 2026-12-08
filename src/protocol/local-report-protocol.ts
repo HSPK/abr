@@ -1,4 +1,12 @@
 export const FILE_SERVE_CHUNK_BYTES = 256 * 1024;
+const videoTypes = new Map([
+  ["mp4", "video/mp4"], ["m4v", "video/mp4"], ["webm", "video/webm"],
+  ["mov", "video/quicktime"], ["ogv", "video/ogg"],
+]);
+export function videoMimeType(path: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1];
+  return extension && videoTypes.get(extension.toLowerCase());
+}
 export function localFileReference(href: string): { path: string; fragment: string; search?: string } | null {
   const value = href.trim();
   if (!value || value.length > 8192 || /[\u0000-\u001f\u007f]/u.test(value) || value.startsWith("#") || value.startsWith("//")) return null;

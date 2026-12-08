@@ -399,8 +399,8 @@ test("session tools preserve epoch/paging, revision, request fingerprints and re
     "--response", '{"action":"deny"}'), /changed/);
   assert.equal(f.commands.length, 1);
   const annotations = JSON.parse(await f.cli("session", "annotations", f.session.nativeSessionId, "--revision", "0", "--name", "Research",
-    "--tags", "work,review", "--notify", "on", "--json"));
-  assert.equal(annotations.revision, 1); assert.equal(annotations.notifyWhenFinish, true);
+    "--tags", "work,review", "--json"));
+  assert.deepEqual(annotations, { name: "Research", tags: ["work", "review"], revision: 1 });
   await assert.rejects(f.cli("session", "annotations", f.session.nativeSessionId, "--revision", "0", "--name", "Old"), /Annotations changed/);
   assert.match(await f.cli("session", "annotations", f.session.nativeSessionId), /Research/);
   await f.cli("session", "star", f.session.nativeSessionId);

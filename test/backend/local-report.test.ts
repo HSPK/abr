@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { localFileReference, FILE_SERVE_CHUNK_BYTES } from "../../dist/protocol/local-report-protocol.js";
 import { MachineFiles } from "../../dist/workspace/machine-files.js";
+import { openFileDownload } from "../../dist/workspace/file-download.js";
 import { startServer } from "../../dist/server.js";
 
 test("local links preserve query and fragment without accepting executable or network schemes", () => {
@@ -25,6 +26,16 @@ test("file serving reads bounded binary chunks with no file-size cap and rejects
   const files = new MachineFiles(root);
   const first = await files.serve({ operation: "file-serve", cwd: folder, path: "large.bin", offset: 0, length: FILE_SERVE_CHUNK_BYTES });
   assert.equal(first.size, bytes.length); assert.equal(Buffer.from(first.data, "base64").length, FILE_SERVE_CHUNK_BYTES);
+  const reads: [number, number][] = [];
+  const stream = await openFileDownload(query => {
+    reads.push([query.offset, query.length]);
+    return files.serve(query);
+  }, { operation: "file-serve", cwd: folder, root: folder, path: file, offset: 0, length: 0, revision: first.revision });
+  const offset = bytes.length - FILE_SERVE_CHUNK_BYTES - 27;
+  const chunks = [];
+  for await (const chunk of stream.chunks(offset, bytes.length - 8)) chunks.push(chunk);
+  assert.deepEqual(reads, [[0, 0], [offset, FILE_SERVE_CHUNK_BYTES], [offset + FILE_SERVE_CHUNK_BYTES, 19]]);
+  assert.deepEqual(Buffer.concat(chunks), bytes.subarray(offset, bytes.length - 8));
   const last = await files.serve({ operation: "file-serve", cwd: folder, root: folder, path: "large.bin",
     offset: bytes.length - 19, length: FILE_SERVE_CHUNK_BYTES, revision: first.revision });
   assert.equal(Buffer.from(last.data, "base64").length, 19);

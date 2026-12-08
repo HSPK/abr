@@ -3,6 +3,7 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 import { FileActionsMenu } from "./file-actions-menu.tsx";
+import { FileIcon } from "./file-icon.tsx";
 
 export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
@@ -81,12 +82,13 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
           style={{ transform: `translateY(${visibleRows().get(key)!.start}px)`, "padding-left": `${6 + row().depth * 14}px` }}
           onClick={event => { if (event.detail <= 1) activate(row()); }}
           onDblClick={() => { const item = row(); if (item.kind === "file" || item.kind === "link") props.pinFile?.(item.path); }}>
-          <span class="file-tree-chevron" data-open={props.model.expanded().has(row().path)}>
-            <Show when={row().kind === "directory"}><Icon name="chevron" /></Show>
-          </span>
-          <Icon name={row().kind === "directory" ? "folder" : row().kind === "more" ? "more" : "file"} />
+          <Show when={row().kind === "directory"} fallback={
+            <Show when={row().kind !== "more"} fallback={<Icon name="more" />}><FileIcon path={row().path} /></Show>
+          }>
+            <span class="file-tree-chevron" data-open={props.model.expanded().has(row().path)}><Icon name="chevron" /></span>
+          </Show>
           <span class="file-tree-name">{row().name}</span>
-          <Show when={props.status?.(row().path)}>{status => <span class="file-tree-status" data-git-status={status()}>{status()}</span>}</Show>
+          <Show when={row().kind !== "more" && props.status?.(row().path)}>{status => <span class="file-tree-status" data-git-status={status()}>{status()}</span>}</Show>
           <Show when={branch()?.busy && !branch()?.data}><span class="file-tree-loading" aria-label="Loading" /></Show>
           <Show when={branch()?.error}><span class="file-tree-warning" title={branch()?.error}>!</span></Show>
         </div>;

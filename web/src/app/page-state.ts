@@ -77,7 +77,6 @@ export class PageState {
     setView("sessionOrder", [...(this.progress?.sessionOrder ?? this.saved?.sessionOrder ?? [])]);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
     restoreSessionFileStates(this.progress?.sessionFileStates ?? this.saved?.sessionFileStates ?? []);
-    this.options.state.completionNotices = this.saved?.completionNotices ?? [];
     this.scroll = this.saved && { sidebarScroll: this.saved.sidebarScroll, machineScroll: this.saved.machineScroll };
     this.reading = this.saved ? this.saved.reading : this.progress?.reading ?? null;
   }
@@ -208,7 +207,6 @@ export class PageState {
       }),
       recentSessions: state.recentSessions,
       sessionFileStates: savedSessionFileStates(),
-      completionNotices: state.completionNotices,
       sessionPanel: view.sessionPanel, sessionPanelWidth: view.sessionPanelWidth, sessionPanelSide: view.sessionPanelSide,
       page: state.page, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
       machinePinned: view.machinePinned,

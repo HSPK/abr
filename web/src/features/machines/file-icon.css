@@ -1,0 +1,7 @@
+.file-type-icon { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted); }
+.file-type-icon text { font: 700 9px var(--mono); }
+.file-type-icon[data-tone="blue"] { color: light-dark(#216aac, #75bfff); }
+.file-type-icon[data-tone="gold"] { color: light-dark(#856300, #e5c565); }
+.file-type-icon[data-tone="green"] { color: light-dark(#267346, #83c99d); }
+.file-type-icon[data-tone="orange"] { color: light-dark(#a24e20, #ed996b); }
+.file-type-icon[data-tone="purple"] { color: light-dark(#794a99, #c299e4); }

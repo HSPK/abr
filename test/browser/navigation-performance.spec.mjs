@@ -48,7 +48,7 @@ test("tab and project interactions stay responsive with a populated workspace", 
   for (let cycle = 0; cycle < 6; cycle++) {
     await page.locator("#machines-tab").click();
     await expect(page.locator("#machines-page")).toBeVisible();
-    await page.locator("#notifications-tab").click();
+    await page.locator("#connections-tab").click();
     await page.locator("#sessions-tab").click();
     await expect(page.locator("#message")).toHaveValue("Preserve the draft while switching tabs");
     const project = page.locator('.project-group[data-project="/workspace/project-0"] .project-toggle');

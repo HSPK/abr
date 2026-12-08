@@ -34,7 +34,7 @@ Teams is server-only and inherits `--server`, `--token-file`.
 | Live advertised todos/schedules/tasks/quota/MCP/LSP/skills/context/models/accounts: GET `.../inspect` | missing | `session inspect <session> <kind>` |
 | Pending human requests: GET `.../interactions` | missing | `session requests` |
 | One-shot permission/question/form response: POST `/api/commands` kind `respond` | missing | `session respond --fingerprint ... --response '{...}'`; rechecks exact pending request |
-| Display name/tags/browser finish notifications: PUT `.../annotations` | missing | `session annotations`; explicit revision for updates |
+| Display name/tags: PUT `.../annotations` | missing | `session annotations`; explicit revision for updates |
 | Session/project stars: GET inventory, PUT `/api/favorites` | missing | `session stars/star`, `machine stars/star`; `--off` removes |
 | Teams state/accounts: GET `/api/teams`, `/api/teams/accounts` | check aggregation only | `conn teams status/accounts` |
 | Teams connect/disconnect: POST `/api/teams` | missing | `conn teams connect <session> [--account ID]`, `disconnect`; revision-bound, no Azure default changes |
@@ -142,4 +142,3 @@ Network/5xx/invalid mutation responses report an unconfirmed outcome with no
 automatic retries; check inventory or a command receipt before further action.
 Settings and annotations require an explicit expected revision and never retry
 conflicts. File previews and search results preserve truncation/partial metadata.
-Finish notifications are a browser setting, not a CLI notification daemon.

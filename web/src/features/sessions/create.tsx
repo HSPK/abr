@@ -6,6 +6,7 @@ import { projectChoices } from "../../domain/project-groups.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
+import { normalizeAbsolutePath } from "../../shared/absolute-path.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
@@ -118,7 +119,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       setPendingHeight(event.currentTarget.getBoundingClientRect().height);
       setCreating(true);
     } else {
-      if (!props.actions().sessionCreations.begin(pendingId, cwd)) {
+      const root = capabilities()?.root;
+      const projectPath = normalizeAbsolutePath(!cwd.startsWith("/") && root ? `${root}/${cwd}` : cwd) ?? cwd;
+      if (!props.actions().sessionCreations.begin(pendingId, machineId, projectPath)) {
         setAttempted(false); showError("Too many pending launches. Wait for a session to connect."); return;
       }
       closeDialog("new-session-dialog");
@@ -132,6 +135,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       if (!source) {
         if (reply.operation !== "session-open" || reply.id !== id || reply.nativeSessionId !== id)
           throw new RequestFailure("protocol");
+        props.actions().sessionCreations.confirmDirectory(pendingId, reply.cwd);
         return;
       }
       if (token !== version || !opened() || reply.operation !== "session-fork") return;

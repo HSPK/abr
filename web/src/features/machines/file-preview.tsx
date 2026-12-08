@@ -8,6 +8,7 @@ import { renderStaticPreview } from "./static-preview.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 import type { createSourceView } from "./source-view.ts";
 import { FileDiff } from "./file-diff.tsx";
+import { FileVideo } from "./file-video.tsx";
 import { watchFileResource } from "./file-refresh.ts";
 import { loadSourceView } from "./source-runtime.ts";
 
@@ -30,6 +31,7 @@ export function FilePreview(props: {
     Boolean(a && b && !a.binary && !b.binary && a.path === b.path && a.content === b.content) });
   const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
+  const video = () => file()?.videoUrl;
   const canDiff = () => Boolean(props.gitRoot && props.model.capabilities().gitDiff);
   const lineCount = () => fileLineCount(file()?.content ?? "");
   createEffect(() => { if (mode() === "diff" && !canDiff()) setMode("source"); });
@@ -54,18 +56,19 @@ export function FilePreview(props: {
     onCleanup(() => { stop(); props.model.cancelFileRefresh(); });
   }));
   createEffect(on(file, (current, previous) => {
-    if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
+    if (current?.videoUrl) setMode("preview");
+    else if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
     else if (current?.path !== previous?.path && mode() !== "diff") setMode(current && previewable() && !current.targetLine ? "preview" : "source");
     if (current?.path !== previous?.path) setNotice("");
   }));
   createEffect(on(mode, () => setNotice("")));
-  createEffect(() => { if (props.active && visible() && mode() === "preview" && file()) setNeedsFrame(true); });
+  createEffect(() => { if (props.active && visible() && mode() === "preview" && file() && !video()) setNeedsFrame(true); });
   createEffect(() => {
     const selectedMode = mode(), current = selectedMode === "preview" ? previewFile() : file();
     const ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
     controller?.abort(); controller = new AbortController();
     const version = ++renderVersion, signal = controller.signal;
-    if (!current || !active) { setBusy(false); return; }
+    if (!current || current.videoUrl || !active) { setBusy(false); return; }
     setBusy(true);
     void (async () => {
       try {
@@ -112,7 +115,7 @@ export function FilePreview(props: {
       </span></div></Show>
       <div class="file-preview-actions">
         {props.findHost ? <Portal mount={props.findHost}>{findButton()}</Portal> : findButton()}
-        <Show when={previewable() || canDiff()}><div class="file-preview-modes" role="group" aria-label="File display mode">
+        <Show when={!video() && (previewable() || canDiff())}><div class="file-preview-modes" role="group" aria-label="File display mode">
           <Button class="button text-button" aria-pressed={mode() === "source"} onClick={() => setMode("source")}>Source</Button>
           <Show when={previewable()}><Button class="button text-button" aria-pressed={mode() === "preview"} onClick={() => setMode("preview")}>Preview</Button></Show>
           <Show when={canDiff()}><Button class="button text-button" aria-pressed={mode() === "diff"} onClick={() => setMode("diff")}>Diff</Button></Show>
@@ -141,7 +144,10 @@ export function FilePreview(props: {
     </>}</Show>
     <div ref={sourceHost} class="file-source-view" hidden={!file() || mode() !== "source" || file()?.binary} aria-busy={busy()} />
     <Show when={needsFrame()}><iframe ref={frame} class="file-html-preview" title="Rendered file preview" src="/file-preview-surface" sandbox="allow-same-origin"
-      hidden={!file() || mode() !== "preview"} onLoad={() => setFrameReady(true)} /></Show>
+      hidden={!file() || video() !== undefined || mode() !== "preview"} onLoad={() => setFrameReady(true)} /></Show>
+    <Show when={props.active && visible() && mode() === "preview" && video()} keyed>{url =>
+      <FileVideo url={url} download={() => { const current = file(); if (current) void props.model.download(current.path); }} />
+    }</Show>
     <Show when={mode() === "diff" && props.gitRoot}>{root =>
       <Show when={file()}>{current => <FileDiff path={current().path} root={root()} machineId={props.machineId}
         actions={props.actions} active={props.active && visible()} setFind={action => setDiffFind(() => action)} />}</Show>

@@ -26,7 +26,7 @@ export function createFileReadCache() {
     512 + 2 * (listing.data.root.length + listing.data.path.length + (listing.data.parent?.length ?? 0))
     + listing.entries.reduce((bytes, entry) => bytes + 160 + 2 * (entry.path.length + entry.name.length), 0));
   const document = snapshots<OpenFile>(24, 4 * 1024 * 1024, file =>
-    512 + 2 * (file.content.length + file.path.length) + 96 * (file.gitLines?.length ?? 0));
+    512 + 2 * (file.content.length + file.path.length + (file.videoUrl?.length ?? 0)) + 96 * (file.gitLines?.length ?? 0));
   const git = snapshots<Reply<"git-status"> | null>(24, 2 * 1024 * 1024, status =>
     status ? 256 + 2 * (status.root.length + status.branch.length) + status.entries.reduce((bytes, entry) => bytes + 128 + 2 * entry.path.length, 0) : 16);
   const capabilities = snapshots<Reply<"file-capabilities">>(24, 32 * 1024);

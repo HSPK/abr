@@ -58,7 +58,6 @@
 .navigation-rail .button svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .navigation-rail .workspace-tab[aria-selected="true"] svg { stroke-width: 1.8; }
 .rail-brand .brand-mark { width: 24px; height: 24px; }
-.notification-dot { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: light-dark(#dc2626, #f87171); }
 .inventory-sidebar { display: flex; flex-direction: column; align-self: stretch; height: 100%; min-width: 0; min-height: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); }
 .sidebar-toolbar { position: relative; z-index: 2; display: flex; align-items: center; gap: 3px; height: var(--panel-header-height, 54px); min-height: var(--panel-header-height, 54px); padding: 9px 8px; border-bottom: 1px solid var(--line); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; background: var(--panel); flex: 0 0 auto; }
 .sidebar-toolbar .icon-button { width: 30px; height: 34px; min-height: 34px; padding: 0; }

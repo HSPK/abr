@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, setCompletionWatch, expandSessionProjects } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -42,10 +42,9 @@ test("desktop sidebar still highlights hover and keyboard focus without selectin
   await page.screenshot({ path: info.outputPath("sidebar-keyboard-focus.png"), animations: "disabled" });
 });
 
-for (const width of [1440, 390]) test(`context menus omit notification controls and preserve existing preferences at ${width}px`, async ({ page }, info) => {
+for (const width of [1440, 390]) test(`context menus preserve annotations and drafts at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
-  await setCompletionWatch(page, true);
   await page.locator("#message").fill("Keep this draft while using context menus.");
   let writes = 0;
   page.on("request", request => {
@@ -82,7 +81,6 @@ for (const width of [1440, 390]) test(`context menus omit notification controls 
   await expect(page.locator("#spaces-tab")).toHaveAttribute("aria-selected", "false");
   await page.screenshot({ path: info.outputPath("tabs-without-menu.png"), animations: "disabled" });
   await expect(page.locator("#message")).toHaveValue("Keep this draft while using context menus.");
-  expect((await (await page.request.get("/api/sessions")).json()).annotations[PAYMENTS].notifyWhenFinish).toBe(true);
   expect(writes).toBe(0);
   expect((await control(page.request, "commands")).commands).toHaveLength(0);
 });
@@ -275,21 +273,17 @@ for (const touch of [false, true]) {
   });
 }
 
-test("notification navigation reflects native attention and never invents task completion", async ({ page, request }) => {
+test("native attention stays visible in the session list without an inbox", async ({ page, request }) => {
   await login(page);
   await page.locator("#message").fill("Keep this draft.");
   await control(request, "session", { id: DOCS, patch: { activity: "waiting_input" } });
-  await expect(page.locator("#notifications-tab .notification-dot")).toBeVisible();
-  await page.locator("#notifications-tab").click();
-  await expect(page.locator("#notifications-page")).toBeVisible();
-  await expect(page.locator("#session-panel")).toBeHidden();
-  await expect(page.locator(".notification-item")).toHaveCount(1);
-  await page.locator(".notification-item").click();
+  await expect(page.getByRole("tab", { name: "Notifications" })).toHaveCount(0);
+  const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  await expect(docs.locator(".session-indicator")).toHaveAttribute("data-state", "attention");
+  await docs.click();
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Documentation build");
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("Keep this draft.");
-  await control(request, "session", { id: DOCS, patch: { activity: "idle" } });
-  await expect(page.locator("#notifications-tab .notification-dot")).toHaveCount(0);
 });
 
 for (const width of [390, 320]) {

@@ -11,7 +11,7 @@ export async function expectDividerCentered(handle, before, after, orientation =
 }
 
 export async function openUserIndex(page) {
-  if (await page.locator("#user-index-panel").isHidden()) {
+  if (await page.locator("#user-index-panel[hidden]").count()) {
     if (await page.locator("#sessions-page").isHidden() || await page.locator("#sessions-tab").getAttribute("aria-expanded") === "true") {
       await page.locator("#sessions-tab").click();
     }

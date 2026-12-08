@@ -21,22 +21,6 @@ export async function expandSessionProjects(page) {
   }
 }
 
-export async function setCompletionWatch(page, enabled) {
-  const inventory = await (await page.request.get("/api/sessions")).json();
-  const previous = inventory.annotations[PAYMENTS] ?? { name: "", tags: [], revision: 0 };
-  await Promise.all([
-    page.waitForResponse(async response => response.request().method() === "GET" &&
-      new URL(response.url()).pathname === "/api/sessions" && response.ok() &&
-      (await response.json()).annotations[PAYMENTS]?.notifyWhenFinish === enabled),
-    page.request.put(`/api/sessions/${encodeURIComponent(PAYMENTS)}/annotations`, {
-      headers: { origin: new URL(page.url()).origin }, data: { ...previous, notifyWhenFinish: enabled },
-    }).then(response => {
-      if (!response.ok()) throw new Error(`Completion fixture update failed: HTTP ${response.status()}`);
-    }),
-  ]);
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-}
-
 export const INPUT_CAPABILITIES = {
   images: true,
   modes: ["auto", "enqueue", "immediate"],

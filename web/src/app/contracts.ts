@@ -16,8 +16,6 @@ export interface ApplicationActions {
   notify(message: string): void;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
   closeSettings(): void;
-  openCompletion(notice: import("../domain/completion-notifications.ts").CompletionNotice): void;
-  dismissCompletion(key: string): void;
   toggleSessionPin(): void;
   setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;

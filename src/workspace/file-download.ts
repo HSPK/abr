@@ -17,14 +17,19 @@ export async function openFileDownload(read: (query: FileRead) => Promise<Worksp
     return bytes;
   }
   const { size, path, root, revision, name } = first;
-  const start = decode(first.data, size);
-  async function* chunks() {
-    yield start;
-    for (let offset = start.length; offset < size;) {
-      const next = await read({ ...initial, offset, path, root, revision });
+  const start = decode(first.data, Math.min(initial.length, size));
+  async function* chunks(offset = 0, end = size) {
+    if (offset < start.length && offset < end) {
+      const bytes = start.subarray(offset, end);
+      yield bytes;
+      offset += bytes.length;
+    }
+    while (offset < end) {
+      const length = Math.min(FILE_SERVE_CHUNK_BYTES, end - offset);
+      const next = await read({ ...initial, offset, length, path, root, revision });
       if (next.operation !== "file-serve" || next.offset !== offset || next.size !== size ||
           next.path !== path || next.root !== root || next.revision !== revision) throw new Error("File transfer binding changed");
-      const bytes = decode(next.data, size - offset);
+      const bytes = decode(next.data, length);
       offset += bytes.length;
       yield bytes;
     }

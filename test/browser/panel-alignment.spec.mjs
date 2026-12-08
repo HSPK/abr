@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
 import { chooseMachineStatus, expectDividerCentered } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
@@ -68,39 +68,27 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     expect(commands[0].response).toEqual({ action: "submit", values: { region: "", preview: false } });
   });
 
-  test("Machines and Notifications fill the same canvas bounds as Sessions", async ({ page, request }, info) => {
-    await control(request, "session", { id: DOCS, patch: { activity: "waiting_permission" } });
+  test("Machines fills the same canvas bounds as Sessions", async ({ page, request }, info) => {
     await login(page);
     await page.locator("#message").fill("Preserve the active draft.");
     const history = await page.locator(".history-panel").boundingBox();
     const sidebar = await page.locator("#session-panel").boundingBox();
     const composer = await page.locator("#message-form").boundingBox();
     const canvas = { x: width > 820 ? sidebar.x : history.x, right: history.x + history.width, top: history.y, bottom: composer.y + composer.height };
-    for (const name of ["machines", "notifications"]) {
-      await page.locator(`#${name}-tab`).click();
-      const box = await page.locator(`#${name}-page`).boundingBox();
-      expect(Math.abs(box.x - canvas.x)).toBeLessThan(1);
-      expect(Math.abs(box.x + box.width - canvas.right)).toBeLessThan(1);
-      expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
-      expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
-      if (name === "machines") {
-        await expect(page.locator(".machine-row")).toHaveCount(2);
-        await page.getByRole("button", { name: "Filter machines", exact: true }).click();
-        await page.locator("#machine-status-filter").click();
-        await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
-        await page.keyboard.press("Escape");
-      } else {
-        await expect(page.locator(".notification-item")).toHaveCount(1);
-        await expect(page.locator(".notification-item")).toContainText("Approval required");
-        await expect(page.locator(".notification-item")).toContainText("dev-workstation");
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`${name}-aligned.png`), animations: "disabled" });
-    }
-    await page.locator(".notification-item").click();
-    await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
+    await page.locator("#machines-tab").click();
+    const box = await page.locator("#machines-page").boundingBox();
+    expect(Math.abs(box.x - canvas.x)).toBeLessThan(1);
+    expect(Math.abs(box.x + box.width - canvas.right)).toBeLessThan(1);
+    expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
+    expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
+    await expect(page.locator(".machine-row")).toHaveCount(2);
+    await page.getByRole("button", { name: "Filter machines", exact: true }).click();
+    await page.locator("#machine-status-filter").click();
+    await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("machines-aligned.png"), animations: "disabled" });
     await page.locator("#sessions-tab").click();
-    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#message")).toHaveValue("Preserve the active draft.");
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
@@ -129,7 +117,6 @@ test("inventory tab dividers stay in the middle of their panel gutters", async (
   for (const width of [1440, 1000]) {
     await page.setViewportSize({ width, height: 900 });
     for (const [tab, name, before, after] of [
-      ["notifications", "Resize notification list", "#notification-list-panel", "#notification-detail"],
       ["machines", "Resize machine list", "#machine-panel", "#machine-detail"],
       ["connections", "Resize connection list", "#connection-list-panel", "#connection-detail"],
     ]) {
@@ -162,10 +149,6 @@ test("all panel headers share a consistent height across desktop panels", async 
   const machineDetailH = (await page.locator("#machine-detail .machine-detail-heading").boundingBox()).height;
   expect(Math.abs(machineSidebarH - sidebarH)).toBeLessThan(1);
   expect(Math.abs(machineDetailH - sidebarH)).toBeLessThan(1);
-
-  await page.locator("#notifications-tab").click();
-  const notifSidebarH = (await page.locator(".notifications-heading").boundingBox()).height;
-  expect(Math.abs(notifSidebarH - sidebarH)).toBeLessThan(1);
 
   await page.locator("#connections-tab").click();
   const connSidebarH = (await page.locator("#connection-list-panel .sidebar-toolbar").boundingBox()).height;

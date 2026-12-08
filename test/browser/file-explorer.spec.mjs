@@ -80,6 +80,41 @@ test("right-click downloads the original multi-chunk file without changing the o
   const stale = new URL(download.url()); stale.searchParams.set("revision", "outdated");
   expect((await page.request.get(stale.href)).status()).toBe(409);
 });
+for (const width of [1440, 390]) test(`video preview plays and seeks inside the file browser at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await page.getByRole("treeitem", { name: "assets", exact: true }).click();
+  await page.getByRole("treeitem", { name: "preview.webm", exact: true }).click();
+  const player = page.getByLabel("Video preview", { exact: true });
+  await expect(player).toBeInViewport();
+  await expect.poll(() => player.evaluate(video => video.duration)).toBe(3);
+  expect(await player.evaluate(video => [video.controls, video.playsInline, video.paused])).toEqual([true, true, true]);
+  await player.evaluate(async video => { video.muted = true; video.currentTime = 1.5; await video.play(); });
+  await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(1.6);
+  if (width === 1440) {
+    const url = await player.evaluate(video => video.currentSrc);
+    const clip = await readFile(new URL("./fixtures/preview.webm", import.meta.url));
+    const range = r => page.request.get(url, { headers: { Range: r } });
+    for (const [header, start, end] of [["bytes=7-12", 7, 13], ["bytes=-8", clip.length - 8, clip.length], ["bytes=22-", 22, clip.length]]) {
+      const result = await range(header);
+      expect(result.status()).toBe(206);
+      expect(result.headers()["content-type"]).toBe("video/webm");
+      expect(result.headers()["content-range"]).toBe(`bytes ${start}-${end - 1}/${clip.length}`);
+      expect((await result.body()).equals(clip.subarray(start, end))).toBe(true);
+    }
+    const invalid = await range(`bytes=${clip.length}-`);
+    expect(invalid.status()).toBe(416);
+    expect(invalid.headers()["content-range"]).toBe(`bytes */${clip.length}`);
+    expect((await request.get(url)).status()).toBe(401);
+    const stale = new URL(url); stale.searchParams.set("revision", "outdated");
+    expect((await page.request.get(stale.href)).status()).toBe(409);
+    const nonVideo = new URL(url); nonVideo.searchParams.set("path", "/example.html");
+    expect((await page.request.get(nonVideo.href)).status()).toBe(415);
+  } else await page.getByRole("button", { name: "Back to files", exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+  await expect(player).toHaveCount(0);
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+});
 test("file rows switch hover backgrounds immediately during a fast sweep", async ({ page }) => {
   await login(page);
   for (const name of ["src", "README.md", "README.txt", "src"]) {
@@ -630,9 +665,20 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   await login(page);
   await expect(page.locator(".file-table")).toHaveCount(0);
   const folder = page.getByRole("treeitem", { name: "src", exact: true });
+  const arrowGap = () => folder.evaluate(row => row.querySelector(".file-tree-name").getBoundingClientRect().left -
+    row.querySelector(".file-tree-chevron").getBoundingClientRect().right);
+  const closedGap = await arrowGap();
+  expect(closedGap).toBeGreaterThanOrEqual(0);
+  expect(closedGap).toBeLessThan(5);
   await folder.click();
   await expect(folder).toHaveAttribute("aria-expanded", "true");
+  expect(await arrowGap()).toBe(closedGap);
   await expect(page.getByRole("treeitem", { name: "note.txt", exact: true })).toBeVisible();
+  const iconSizes = await page.locator(".file-tree-row .file-type-icon").evaluateAll(icons => [...new Set(icons.map(icon => {
+    const box = icon.getBoundingClientRect(), ink = icon.getBBox();
+    return `${box.width}x${box.height} / ${ink.width}x${ink.height}`;
+  }))]);
+  expect(iconSizes).toEqual(["14x14 / 14x14"]);
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");
   const source = page.getByRole("textbox", { name: "File source" });
@@ -834,9 +880,17 @@ test("file tree and machine inventory resize independently with pointer and keyb
   expect((await sidebar.boundingBox()).width).toBe(machineWidth + 50);
   await tree.focus(); await page.keyboard.press("ArrowLeft");
   await expect.poll(async () => (await explorer.boundingBox()).width).toBe(treeWidth + 50);
+  const available = await page.locator(".file-workspace-body:visible").evaluate(el => el.clientWidth);
+  await tree.press("End");
+  await expect.poll(async () => (await explorer.boundingBox()).width).toBe(available);
+  await tree.press("Home");
+  await expect.poll(async () => (await explorer.boundingBox()).width).toBe(1);
+  await tree.press("Enter");
+  await expect.poll(async () => (await explorer.boundingBox()).width).toBe(treeWidth);
   await expectDividerCentered(machine, sidebar, page.locator("#machine-detail"));
   await expectDividerCentered(tree, explorer, preview);
   await page.getByRole("treeitem", { name: "src", exact: true }).click();
+  await expect(page.getByRole("treeitem", { name: "src", exact: true }).locator("svg")).toHaveCount(1);
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");
   await page.screenshot({ path: info.outputPath("resizable-workspace.png"), fullPage: true, animations: "disabled" });

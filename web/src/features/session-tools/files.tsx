@@ -6,7 +6,8 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
-import { fileName } from "../machines/file-model.ts";
+import { fileName, fileTreeStatus } from "../machines/file-model.ts";
+import { FileIcon } from "../machines/file-icon.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
 import { fileRefreshInterval, watchFileResource } from "../machines/file-refresh.ts";
 import { recentFileRead } from "../machines/file-read-cache.ts";
@@ -59,21 +60,10 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setModeValue(value);
     updateSessionFileState(sessionId, { root: model.root() || cwd(), mode: value, expanded: savedExpanded() });
   };
-  const decorations = createMemo(() => {
-    const values = new Map<string, string>();
-    const root = model.root();
-    for (const entry of git.status?.entries ?? []) {
-      values.set(entry.path, entry.untracked ? "U" : entry.status);
-      for (let folder = parentPath(entry.path); folder && folder !== parentPath(folder); folder = parentPath(folder)) {
-        if (folder === root || folder.startsWith(`${root}/`) || folder.startsWith(`${root}\\`)) values.set(folder, values.get(folder) ?? "M");
-        if (folder === root) break;
-      }
-    }
-    return values;
-  });
+  const decorations = createMemo(() => fileTreeStatus(model.root(), git.status?.entries ?? []));
   const compact = () => view.compact;
   const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
-  const size = paneWidth(() => container, preferredWidth, 260, 160, Infinity, 260);
+  const size = paneWidth(() => container, preferredWidth, 260);
   createEffect(() => { const root = model.root(); if (root) setFolder(root); });
   async function changeFolder(path: string) {
     if (!await model.changeRoot(path)) {
@@ -276,7 +266,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
               aria-description={entry.status === "D" ? `${entry.path} · Deleted file; preview unavailable` : entry.path}
               onClick={event => { if (event.detail <= 1) void open(entry.path); }}
               onDblClick={() => pinFile(entry.path)}>
-              <Icon name="file" />
+              <FileIcon path={entry.path} />
               <span><strong>{fileName(entry.path)}</strong><small>{parent(git.status!.root, entry.path)}</small></span>
               <abbr aria-label={gitLabel(entry)}>{entry.untracked ? "U" : entry.status}</abbr>
             </button>}</For>

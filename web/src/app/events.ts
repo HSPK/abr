@@ -105,7 +105,6 @@ export function bindEvents(context: EventContext) {
   function clearFilters(machine = "all") {
     ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = ""; state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; updateFilters();
   }
-  ui["clear-filters"].addEventListener("click", () => clearFilters());
   ui["reset-filters"].addEventListener("click", () => clearFilters());
   for (const [name, clear] of Object.entries({
     status: () => { state.status = "all"; },
@@ -275,6 +274,6 @@ export function bindEvents(context: EventContext) {
 
   function pageFor(element: HTMLElement): Page {
   const page = element.dataset.page;
-  if (page === "sessions" || page === "spaces" || page === "machines" || page === "notifications" || page === "connections") return page;
+  if (page === "sessions" || page === "spaces" || page === "machines" || page === "connections") return page;
   throw new Error("Invalid navigation page");
 }

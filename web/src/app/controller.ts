@@ -39,7 +39,6 @@ import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-inpu
 import { RegistryRenderer } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
-import { CompletionNotifications } from "../features/notifications/controller.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createApplicationPanels } from "./panels.ts";
 import { createInspectorController } from "./inspector.ts";
@@ -58,9 +57,7 @@ export function startApplication(): ApplicationActions {
   const request = createRequest(state);
   bindSpaceApi(request, disconnect);
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
-  const pwa: BrowserPwa = new BrowserPwa(target => completions.open(target), notify);
-  const completions: CompletionNotifications = new CompletionNotifications({ state, pwa, notify, select: selectSession,
-    persist: () => pageState?.schedule() });
+  const pwa = new BrowserPwa(notify);
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const readMarkers = createReadMarkers({ state, request, notify, disconnect, sync: () => requestSync({ sessions: true }, 0),
@@ -161,7 +158,6 @@ export function startApplication(): ApplicationActions {
       state.socketStatus = status;
       if (["disconnected", "connecting"].includes(status.state) && state.authenticated && !state.authenticating) {
         timeline.setReconnecting(true);
-        completions.tracker.clear();
         state.online = false;
         state.connectionMessage = "Reconnecting";
       } else if (status.state === "connected" || !state.authenticated) timeline.setReconnecting(false);
@@ -271,7 +267,6 @@ export function startApplication(): ApplicationActions {
     prepare: () => inventoryRequest.prepare(),
     activate: scope => {
       pageState?.activate(scope);
-      pwa.activate(scope);
       connection("Connecting"); renderAuth(); browserConnection.start();
       requestSync({ sessions: true, events: true, commands: true });
     },
@@ -529,7 +524,7 @@ export function startApplication(): ApplicationActions {
   function selectSession(id: string, restored?: Selection) {
     const session = state.sessions.find((item) => item.id === id);
     if (!session) { notify("That session is no longer available."); return; }
-    const keepTyping = view.activeCreation === id && document.activeElement === ui.message;
+    const registering = view.activeCreation === id;
     setView("activeCreation", "");
     if (!restored) {
       state.recentSessions = [id, ...state.recentSessions.filter(item => item !== id)].slice(0, 100);
@@ -537,7 +532,7 @@ export function startApplication(): ApplicationActions {
     }
     if (!restored) readMarkers.set(session, false);
     setPage("sessions", false);
-    setView("sidebarPreview", false);
+    if (!registering) setView("sidebarPreview", false);
     if (!restored && state.selection?.id === id && state.selection.generation === session.generation) {
       markCurrentResponseRead();
       setSidebar(false);
@@ -565,8 +560,10 @@ export function startApplication(): ApplicationActions {
     notice("action-error");
     renderSessions();
     renderTarget();
-    setSidebar(false);
-    if (!keepTyping) ui.events.focus({ preventScroll: true });
+    if (!registering) {
+      setSidebar(false);
+      ui.events.focus({ preventScroll: true });
+    }
     layout.resizeComposer();
     if (restored) return;
     requestSync({ events: !openingHistory, commands: true }, 0);
@@ -621,7 +618,6 @@ export function startApplication(): ApplicationActions {
           state.annotations = parsedAnnotations;
           rebuildInventory();
           teamsConnection.receive(data.teams, data.teamsConnections);
-          completions.observe();
           if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
           adoptGeneration();
           renderSessions();
@@ -634,7 +630,6 @@ export function startApplication(): ApplicationActions {
       }
       state.online = true;
       state.authenticating = false;
-      pwa.flushNavigation();
       setView("signedIn", true);
       renderAuth();
       if (refreshInventory) historyReader.request();
@@ -656,7 +651,6 @@ export function startApplication(): ApplicationActions {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
       state.online = false;
-      completions.tracker.clear();
       state.forceSessions ||= refreshInventory;
       state.syncCommands ||= refreshPending;
       connection(`Reconnecting: ${failureMessage(error)}`);
@@ -697,8 +691,6 @@ export function startApplication(): ApplicationActions {
     historyReader.clear();
     panels.clear();
     pageState?.deactivate(preservePage);
-    pwa.deactivate(preservePage); completions.clear();
-    state.completionNotices = [];
     state.epoch++;
     clearTimeout(state.timer ?? undefined);
     state.timer = null;
@@ -787,7 +779,7 @@ export function startApplication(): ApplicationActions {
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { panels, images, sessionTools, notify, pwa, closeSettings, openCompletion: notice => { completions.open(notice, notice.key); }, dismissCompletion: key => completions.dismiss(key),
+  return { panels, images, sessionTools, notify, pwa, closeSettings,
     aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),

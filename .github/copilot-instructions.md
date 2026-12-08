@@ -70,7 +70,7 @@ for workloads, sampling conventions and limitations.
   `components/`: shared Solid/Kobalte primitives, inventory rows, pane resizing
   and form styles; `index.ts` only re-exports primitives, never feature components.
   `domain/`: inventory/projections. `features/`: feature-owned pages, lists, dialogs,
-  controllers and styles, including session inventory and notifications.
+  controllers and styles, including session inventory and message navigation.
   `shared/`: non-visual transport, lifecycle, DOM contracts and utilities.
   `styles/`: global tokens, application chrome and layout; shared form rules live
   beside controls in `components/form.css` and load after global styles.

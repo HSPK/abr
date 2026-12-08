@@ -2,15 +2,17 @@ import { For, createMemo, createSignal } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
-import { view, setView, type SessionRow } from "../../app/state.ts";
+import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { groupSessionProjects, moveProjectId, moveSessionId, sessionIndicator } from "../../domain/model.ts";
+import { moveProjectId, moveSessionId, sessionIndicator } from "../../domain/model.ts";
 import { favoriteKey, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
 import { animateProjectFlip, animateSessionFlip, startProjectDrag, startSessionDrag } from "./project-reorder.ts";
+import { sidebarProjects } from "./sidebar-projects.ts";
 
 export interface SessionActionsProps { actions: Pick<ApplicationActions, "selectSession" | "toggleFavorite"> }
-export function SessionList(props: SessionActionsProps) {
-  const groups = createMemo(() => groupSessionProjects(view.registry.sessions, view.projectOrder, view.sessionOrder, view.registry.sort));
+interface SessionListProps extends SessionActionsProps { selectCreation(id: string): void }
+export function SessionList(props: SessionListProps) {
+  const groups = createMemo(sidebarProjects);
   const groupIds = createMemo(() => [...groups().keys()]);
   const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
@@ -26,7 +28,7 @@ export function SessionList(props: SessionActionsProps) {
   }
   function sessionBucketIds(projectId: string, starred: boolean) {
     const group = groups().get(projectId);
-    return group ? group.sessions.filter(item => Boolean(item.starred) === starred).map(item => item.id) : [];
+    return group ? group.sessions.filter(item => "generation" in item && item.starred === starred).map(item => item.id) : [];
   }
   function move(id: string, direction: -1 | 1) {
     const next = moveProjectId(groupIds(), view.projectOrder, id, direction);
@@ -69,7 +71,7 @@ export function SessionList(props: SessionActionsProps) {
   }
 
   return <For each={groupIds()}>{id =>
-    <ProjectGroup group={groups().get(id)!} collapsed={!view.registry.filtered && !expanded().has(id)} actions={props.actions}
+    <ProjectGroup group={groups().get(id)!} collapsed={!view.registry.filtered && !expanded().has(id)} actions={props.actions} selectCreation={props.selectCreation}
       dragging={draggingId() === id}
       draggingSessionId={draggingSessionId}
       shouldSuppressClick={() => suppressClick}
@@ -90,8 +92,8 @@ function StarButton(props: { target: FavoriteTarget; label: string; actions: Ses
   </Button>;
 }
 
-type ProjectGroupData = ReturnType<typeof groupSessionProjects<SessionRow>> extends Map<string, infer Group> ? Group : never;
-interface ProjectGroupProps extends SessionActionsProps {
+type ProjectGroupData = ReturnType<typeof sidebarProjects> extends Map<string, infer Group> ? Group : never;
+interface ProjectGroupProps extends SessionListProps {
   group: ProjectGroupData;
   collapsed: boolean;
   dragging: boolean;
@@ -125,7 +127,10 @@ function ProjectGroup(props: ProjectGroupProps) {
         <span class="project-name" ref={el => textHint(el, () => props.group.path)}>{props.group.label}</span>
       </Button>
     </div>
-    <div class="project-sessions" hidden={collapsed()}><For each={props.group.sessions}>{session =>
+    <div class="project-sessions" hidden={collapsed()}><For each={props.group.sessions}>{session => !("generation" in session) ?
+      <InventoryRow class="session-card" data-creating-id={session.id} title="New session"
+        tooltip={session.cwd} leadingIndicator indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === session.id}
+        onClick={() => props.selectCreation(session.id)} /> :
       <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
         data-draft-state={session.draftState} selected={session.selected}
         onClick={() => { if (!props.shouldSuppressClick()) props.actions.selectSession(session.id); }}

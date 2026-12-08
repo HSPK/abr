@@ -35,7 +35,7 @@ test("legacy collapse-only and current expansion snapshots remain compatible", (
     { expandedProjects: ["new"] },
     { sessionFileStates: [["s1", "/repo", "repository"], ["s2", "/repo", "repository", ["/repo/src"]]] },
     { sessionPanelSide: "left", sessionFileStates: [["s1", "/repo", "repository", [], {
-      files: [{ path: "/repo/main.ts", line: 12, column: 3 }], activeFile: "/repo/main.ts", sidebarHidden: true, listWidth: 240,
+      files: [{ path: "/repo/main.ts", line: 12, column: 3 }], activeFile: "/repo/main.ts", sidebarHidden: true, listWidth: 80,
     }]] },
     {},
   ]) {
@@ -47,6 +47,15 @@ test("legacy collapse-only and current expansion snapshots remain compatible", (
     f.state.write(value);
     assert.deepEqual(f.warnings, []);
   }
+});
+test("retiring the inbox preserves the selected session and draft in an old tab", () => {
+  const f = fixture(), value = snapshot();
+  f.entries.set(PAGE_STATE_KEY, JSON.stringify({ ...value, page: "notifications", completionNotices: [{ key: "legacy" }] }));
+  const restored = f.state.read(value.scope);
+  assert.deepEqual(restored, value);
+  f.state.write(restored);
+  assert.deepEqual(JSON.parse(f.entries.get(PAGE_STATE_KEY)), value);
+  assert.deepEqual(f.warnings, []);
 });
 test("durable reading metadata survives a new tab without retaining its private draft or conversation body", () => {
   const tab = fixture(), durable = fixture(), saved = snapshot();

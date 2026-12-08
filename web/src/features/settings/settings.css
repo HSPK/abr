@@ -54,7 +54,6 @@
   padding: 14px 16px;
 }
 .settings-row + .settings-row { border-top: 1px solid var(--line); }
-.settings-row-note { align-items: flex-start; }
 .settings-row-copy { display: flex; flex-direction: column; gap: 3px; flex: 1 1 200px; min-width: 0; }
 .settings-row-copy > strong { font-size: 13.5px; line-height: 1.35; font-weight: 500; color: var(--text); }
 .settings-desc { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
@@ -72,24 +71,9 @@
 }
 .settings-action:focus-visible { outline: none; background: var(--hover); }
 .settings-action .ui-icon { width: 14px; height: 14px; }
-.settings-status-value { font-weight: 500; color: var(--text); }
-.settings-status-value[data-state="granted"] { color: var(--connected); }
-.settings-status-value[data-state="denied"] { color: light-dark(#b42318, #f48771); }
-.settings-inline-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--muted);
-  margin-bottom: 2px;
-}
-.settings-inline-status strong { font-weight: 500; color: var(--text); }
 .settings-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; background: var(--muted); }
 .settings-dot[data-state="ok"] { background: var(--connected); }
 .settings-dot[data-state="warn"] { background: light-dark(#b8860b, #d6aa40); }
-.settings-dot[data-state="error"] { background: #d34b42; }
-.settings-alert { margin: 6px 0 0; }
 .settings-code {
   display: inline-block;
   max-width: 100%;

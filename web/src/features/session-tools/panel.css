@@ -102,7 +102,6 @@
 @media (hover: hover) and (pointer: fine) {
   .session-panel-choice:hover::before, .session-tool-row summary:hover, .session-change-row:hover:not(:disabled) { background: var(--hover); outline: none; }
 }
-.session-change-row > .ui-icon { width: 14px; height: 14px; flex: 0 0 14px; color: var(--muted); }
 .session-change-row > span { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .session-change-row strong, .session-change-row small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-change-row strong { font-size: 12px; font-weight: 400; }

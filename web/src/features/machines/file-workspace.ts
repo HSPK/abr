@@ -1,15 +1,16 @@
 import { batch, createMemo, createSignal } from "solid-js";
 import type { GitLineRange, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { videoMimeType } from "../../../../src/protocol/local-report-protocol.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError, type MachineActions } from "./types.ts";
-import { relativeFilePath, type Directory, type FileEntry } from "./file-model.ts";
+import { fileTransferUrl, relativeFilePath, type Directory, type FileEntry } from "./file-model.ts";
 import { recentFileRead, type MachineFileReadCache } from "./file-read-cache.ts";
 import { fileRefreshInterval, watchFileResource } from "./file-refresh.ts";
 
 export interface OpenFile {
   path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number;
-  targetLine?: number; column?: number; revision?: string;
+  targetLine?: number; column?: number; revision?: string; videoUrl?: string;
   gitLines?: GitLineRange[];
 }
 export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
@@ -228,13 +229,17 @@ export function createFileWorkspace(
           setFileProblem(undefined); return false;
         }
       }
-      const reply = await actions.machineRequest(machineId, line && capabilities().lineWindows
+      const reply = await actions.machineRequest(machineId, videoMimeType(path)
+        ? { operation: "file-serve", cwd: root() || path, path, offset: 0, length: 0 }
+        : line && capabilities().lineWindows
         ? { operation: "file-window", path, line, ...tracking } : capabilities().assets ? { operation: "file-document", path, ...tracking }
           : { operation: "file", path }, fileController.signal);
       if (disposed || requestVersion !== fileVersion) return;
-      if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window") throw new Error("Unexpected file response");
+      if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window" && reply.operation !== "file-serve") throw new Error("Unexpected file response");
       fileRevision = "revision" in reply ? reply.revision : undefined;
-      const next = { ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
+      const next: OpenFile = reply.operation === "file-serve" ? { path: reply.path, size: reply.size, binary: true, content: "",
+        truncated: false, startLine: 1, revision: reply.revision, videoUrl: fileTransferUrl(machineId, "video", reply) }
+        : { ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
         ...(line ? { targetLine: line, column: column ?? 1 } : {}) };
       const current = document();
       if (background && !next.binary && current?.path === next.path && current.content === next.content && current.size === next.size
@@ -312,8 +317,7 @@ export function createFileWorkspace(
         if (disposed || !enabled || root() !== cwd) return;
         if (file.operation !== "file-serve") throw new Error("Unexpected file download response");
         const link = window.document.createElement("a");
-        const query = new URLSearchParams({ path: file.path, root: file.root, revision: file.revision });
-        link.href = `/api/machines/${encodeURIComponent(machineId)}/download?${query}`;
+        link.href = fileTransferUrl(machineId, "download", file);
         link.download = file.name;
         link.click();
       } catch (failure) {

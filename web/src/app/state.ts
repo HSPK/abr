@@ -3,8 +3,9 @@ import type { Session } from "../domain/model.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 import type { SpaceSession } from "../features/spaces/session.ts";
 
-export type WorkspacePage = "notifications" | "sessions" | "spaces" | "machines" | "connections" | "settings";
+export type WorkspacePage = "sessions" | "spaces" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
+export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string }
 export interface SessionRow {
   id: string;
   generation: string;
@@ -25,7 +26,6 @@ export interface SessionRow {
   shortMachine: string;
   draftState: string;
 }
-export interface NotificationRow { id: string; title: string; status: string; machine: string }
 export interface MachineRow {
   id: string;
   alias?: string;
@@ -84,7 +84,6 @@ export interface RegistryView {
   activeFilters?: number;
   starredOnly?: boolean;
   machineId?: string;
-  emptyMessage?: string;
   filtered?: boolean;
 }
 export interface UIState {
@@ -99,7 +98,7 @@ export interface UIState {
   machinePreview: boolean;
   machineRefresh: number;
   inventoryRevision: number;
-  creations: { id: string; cwd: string }[];
+  creations: CreatingSessionRow[];
   activeCreation: string;
   expandedProjects: string[];
   projectOrder: string[];
@@ -113,7 +112,6 @@ export interface UIState {
   sessionPanelWidth: number | null;
   sessionPanelSide: "left" | "right";
   editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
-  notifications: { sessions: NotificationRow[]; completed: (import("../domain/completion-notifications.ts").CompletionNotice & { title: string })[]; unread: number };
   signedIn: boolean;
   auth: { busy: boolean; required: boolean; label: string; signout: string; signingOut?: boolean };
   connection: { connected: boolean; reconnecting: boolean; degraded: boolean; reason: string; label: string };
@@ -159,7 +157,6 @@ function initialView(): UIState { return {
   sessionPanelWidth: null,
   sessionPanelSide: "right",
   editor: { mode: "name", busy: false, title: "", conflict: false },
-  notifications: { sessions: [], completed: [], unread: 0 },
   signedIn: false,
   auth: { busy: true, required: false, label: "Connecting", signout: "Sign in" },
   connection: { connected: false, reconnecting: false, degraded: false, reason: "", label: "Connecting" },
@@ -201,13 +198,11 @@ export function resetView() {
 type RowUpdate =
   | [section: "registry", key: "sessions", rows: SessionRow[]]
   | [section: "registry", key: "machines", rows: { id: string; label: string }[]]
-  | [section: "notifications", key: "sessions", rows: NotificationRow[]]
   | [section: "machine", key: "rows", rows: MachineRow[]]
   | [section: "controls", key: "models", rows: ModelOption[]];
 export function updateRows(...args: RowUpdate) {
   if (args[0] === "registry" && args[1] === "sessions") setView("registry", "sessions", reconcile(args[2], { key: "id" }));
   else if (args[0] === "registry") setView("registry", "machines", reconcile(args[2], { key: "id" }));
-  else if (args[0] === "notifications") setView("notifications", "sessions", reconcile(args[2], { key: "id" }));
   else if (args[0] === "machine") setView("machine", "rows", reconcile(args[2], { key: "id" }));
   else setView("controls", "models", reconcile(args[2], { key: "id" }));
 }

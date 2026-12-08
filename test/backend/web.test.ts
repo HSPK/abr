@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const html = readFileSync(resolve("web/index.html"), "utf8");
 const read = (path: string) => readFileSync(resolve(`web/src/${path}`), "utf8");
-const shell = ["app/App.tsx", "features/sessions/dialogs.tsx", "features/notifications/page.tsx", "features/timeline/navigation-panel.tsx"].map(read).join("\n");
+const shell = ["app/App.tsx", "features/sessions/dialogs.tsx", "features/timeline/navigation-panel.tsx"].map(read).join("\n");
 const components = ["components/icon.tsx", "components/modal.tsx", "components/notice.tsx", "features/sessions/list.tsx"].map(read).join("\n");
 const app = ["app/controller.ts", "app/auth.ts", "app/events.ts", "app/commands.ts", "app/session-actions.ts", "shared/request.ts"].map(read).join("\n");
 const renderer = read("features/timeline/renderer.tsx");

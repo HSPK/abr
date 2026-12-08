@@ -10,6 +10,7 @@ interface Context {
   closeSidebar(): void;
   showDraft(text: string): void;
   markUnread(target: SessionTarget): void;
+  projectAlias(machineId: string, cwd: string): string | undefined;
   renderSessions(): void;
   selectSession(id: string): void;
   notify(message: string): void;
@@ -45,13 +46,28 @@ export class SessionCreations {
     if (text) this.context.state.drafts.set(key, { text });
     else this.context.state.drafts.delete(key);
   }
-  begin(id: string, cwd: string) {
+  private expandProject(machineId: string, cwd: string) {
+    const key = projectKey(machineId, cwd);
+    if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
+  }
+  begin(id: string, machineId: string, cwd: string) {
     if (this.attempts.size >= MAX_PENDING_COMMANDS || this.attempts.has(id)) return false;
     this.attempts.set(id, {});
-    setView("creations", rows => [{ id, cwd }, ...rows]);
+    this.expandProject(machineId, cwd);
+    setView("creations", rows => [{ id, machineId, cwd, projectAlias: this.context.projectAlias(machineId, cwd) }, ...rows]);
     this.select(id);
-    document.querySelector("#session-panel .registry-scroll")?.scrollTo({ top: 0 });
+    queueMicrotask(() => {
+      if (view.activeCreation === id && view.sidebarExpanded) {
+        document.querySelector(`#session-list [data-creating-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
     return true;
+  }
+  confirmDirectory(id: string, cwd: string) {
+    const row = view.creations.find(item => item.id === id);
+    if (!row || projectKey(row.machineId, row.cwd) === projectKey(row.machineId, cwd)) return;
+    if (this.current(id)) this.expandProject(row.machineId, cwd);
+    setView("creations", item => item.id === id, { cwd, projectAlias: this.context.projectAlias(row.machineId, cwd) });
   }
   private remove(id: string) {
     this.attempts.delete(id);
@@ -67,8 +83,7 @@ export class SessionCreations {
       if (!session) continue;
       const selected = this.current(id);
       if (selected) {
-        const key = projectKey(session.machineId, session.cwd);
-        if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
+        this.confirmDirectory(id, session.cwd);
         this.context.selectSession(id);
       }
       this.remove(id);

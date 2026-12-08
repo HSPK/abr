@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gitLineStatus } from "../../web/src/features/machines/git-line-status.ts";
-import { fileLanguage, fileLineCount, fileName, relativeFilePath } from "../../web/src/features/machines/file-model.ts";
+import { fileLanguage, fileLineCount, fileName, fileTreeStatus, relativeFilePath } from "../../web/src/features/machines/file-model.ts";
 
 test("copyable paths use the remote folder's separators and preserve literal filenames", () => {
   for (const [root, path, relative, name] of [
@@ -24,6 +24,25 @@ test("file metadata counts loaded lines and identifies source languages without 
   for (const [path, language] of [["src/index.tsx", "TypeScript"], ["C:\\code\\main.PY", "Python"], ["README.md", "Markdown"],
     ["Dockerfile", "Dockerfile"], ["Makefile", "Makefile"], ["notes.txt", "Plain text"]]) assert.equal(fileLanguage(path), language);
   assert.equal(fileLanguage("unknown", true), "Binary");
+});
+
+test("directories with only new files show U; other descendants win regardless of order", () => {
+  for (const [root, sep] of [["/", "/"], ["C:\\repo\\", "\\"]]) {
+    const path = name => root + name.replaceAll("/", sep);
+    const entries = [
+      { path: path("src/new/a.ts"), status: "?", untracked: true },
+      { path: path("src/new/b.ts"), status: "A", staged: true },
+      { path: path("src/old.js"), status: "D" },
+      { path: path("conflict/both-added"), status: "A", conflicted: true },
+    ];
+    for (const order of [entries, [...entries].reverse()]) {
+      const marks = fileTreeStatus(root, order);
+      assert.equal(marks.get(path("src/new")), "U");
+      assert.equal(marks.get(path("src")), "M");
+      assert.equal(marks.get(path("src/new/b.ts")), "A");
+      assert.equal(marks.get(path("conflict")), "M");
+    }
+  }
 });
 
 test("Git markers preserve range endpoints, deletion anchors, gaps and legacy per-line replies", () => {

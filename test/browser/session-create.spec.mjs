@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { openMachine } from "./panels.mjs";
 
 async function setup(page, request) {
@@ -29,6 +29,7 @@ for (const status of [400, 409, 408, 503]) test(`launch HTTP ${status} distingui
   await expect(page.locator("#new-session-dialog").getByRole("alert")).toBeVisible();
   await expect(page.locator("#new-session-directory")).toHaveValue("/chosen-launch-directory");
   await expect(page.locator(".session-card[data-creating-id]")).toHaveCount(0);
+  await expect(page.locator('.project-group[data-project="/chosen-launch-directory"]')).toHaveCount(0);
   if (status === 400) {
     await expect(submit).toBeEnabled();
     await expect(page.locator("#new-session-directory")).toBeEnabled();
@@ -245,12 +246,15 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   await setup(page, request);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft");
+  const project = page.locator(`.project-group[data-machine-id="${MACHINE}"][data-project="/workspace/services/payments-api"]`);
+  await project.locator(".project-toggle").click();
+  await expect(project.locator(".project-toggle")).toHaveAttribute("aria-expanded", "false");
   let created, submissions = 0;
   await page.route("**/api/machines/*/workspace", route => {
     const query = route.request().postDataJSON();
     if (query.operation !== "session-open") return route.continue();
     created = query; submissions++;
-    return route.fulfill({ json: { operation: query.operation, id: query.id, cwd: "/fixture",
+    return route.fulfill({ json: { operation: query.operation, id: query.id, cwd: query.cwd,
       nativeSessionId: query.id, launcher: "tmux", attach: "tmux -L test attach-session" } });
   });
   await page.getByRole("button", { name: "New session", exact: true }).click();
@@ -262,7 +266,7 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   await page.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
-  const message = page.locator("#message"), pending = page.locator(".session-card[data-creating-id]");
+  const message = page.locator("#message"), pending = project.locator(".project-sessions .session-card[data-creating-id]");
   await expect(pending).toBeInViewport();
   await expect(pending).toHaveText("New session");
   await message.fill("Draft for the delayed launch");
@@ -276,7 +280,8 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   await expect(page.locator(".session-card .card-title", { hasText: "Delayed launch" })).toBeVisible();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator(".conversation-identity h1")).toHaveText(dismiss ? "Payments API" : "Delayed launch");
-  const registered = page.locator(`.session-card[data-session-id="${MACHINE}:extension:${created.id}"]`);
+  const registered = project.locator(`.session-card[data-session-id="${MACHINE}:extension:${created.id}"]`);
+  await expect(pending).toHaveCount(0);
   await expect(registered.locator(".session-indicator")).toHaveAttribute("data-state", "unread");
   await expect(message).toHaveValue(dismiss ? "Keep this draft" : "Draft for the delayed launch");
   if (!dismiss) await expect(message).toBeFocused();
@@ -291,6 +296,48 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
   expect((await sent).postDataJSON()).toMatchObject({ sessionId: `${MACHINE}:extension:${created.id}`,
     generation: "late-launch", text: "Draft for the delayed launch" });
   expect(submissions).toBe(1);
+});
+test("a relative launch immediately appears in a new project on its chosen machine", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await setup(page, request);
+  const cwd = "/workspace/services/payments-api";
+  const original = page.locator(`.project-group[data-machine-id="${MACHINE}"][data-project="${cwd}"]`);
+  const project = page.locator(`.project-group[data-machine-id="${OTHER_MACHINE}"][data-project="${cwd}"]`);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(`**/api/machines/${OTHER_MACHINE}/workspace`, async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "session-capabilities") {
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), root: "/workspace" } });
+    }
+    if (query.operation !== "session-open") return route.continue();
+    await held;
+    return route.fulfill({ json: { operation: query.operation, id: query.id, cwd, nativeSessionId: query.id,
+      launcher: "tmux", attach: "tmux attach-session" } });
+  });
+  try {
+    await page.locator("#session-add").click();
+    await page.locator("#new-session-machine").click();
+    await page.getByRole("option", { name: "review-node", exact: true }).click();
+    const directory = page.locator("#new-session-directory");
+    await expect(directory).toHaveValue("/workspace");
+    await directory.fill("./services/payments-api/");
+    await page.getByRole("button", { name: "Create session", exact: true }).click();
+    await expect(page.locator("#new-session-dialog")).toBeHidden();
+    await page.locator("#sessions-tab").click();
+    const pending = project.locator("[data-creating-id]");
+    await expect(pending).toBeInViewport();
+    await expect(original.locator("[data-creating-id]")).toHaveCount(0);
+    const id = await pending.getAttribute("data-creating-id");
+    release();
+    const response = await request.post(`${CONTROL_URL}/session`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      data: { id: PAYMENTS, patch: { id, machineId: OTHER_MACHINE, nativeSessionId: id.split(":").at(-1), cwd, title: "Registered on review" } } });
+    expect(response.ok()).toBe(true);
+    await expect(project.locator(`[data-session-id="${id}"]`)).toBeInViewport();
+    await expect(pending).toHaveCount(0);
+    await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
+  } finally { release(); }
 });
 for (const width of [1440, 390]) test(`session Add creates on the chosen directory without consuming the old draft at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
@@ -494,7 +541,7 @@ test("navigation tabs preserve pinning and explicit sidebar controls own pin cha
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
   await page.locator("#machine-pin").click();
   await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await page.locator("#notifications-tab").click();
+  await page.locator("#connections-tab").click();
   await page.locator("#sessions-tab").click();
   await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
   await expect(page.locator("#session-panel")).toBeHidden();
