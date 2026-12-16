@@ -31,8 +31,8 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
-html { height: 100%; overflow: hidden; background: var(--canvas, var(--bg)); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; height: var(--viewport-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; color: var(--text); background: var(--bg); }
+html { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--canvas, var(--bg)); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; height: var(--viewport-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; color: var(--text); background: var(--bg); }
 :root[data-visual-viewport="true"] body { position: fixed; top: var(--viewport-top, 0px); left: 0; width: 100%; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 18px; line-height: 24px; font-weight: 500; }
@@ -380,6 +380,9 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .subagent-progress { min-width: 0; color: var(--muted); font-size: 12px; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .subagent-elapsed { flex: 0 0 auto; color: var(--muted); font-family: inherit; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .local-message-status, .local-message-error { flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: var(--message-avatar-size, 24px); white-space: nowrap; }
+.local-message-error[data-state="unconfirmed"] { color: light-dark(#9a6700, #d29922); }
+.local-message-dismiss { flex: 0 0 auto; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; line-height: var(--message-avatar-size, 24px); white-space: nowrap; }
+.local-message-dismiss:hover, .local-message-dismiss:focus-visible { color: var(--text); background: var(--hover); }
 .tool-tabs { display: contents; }
 .tool-tab-list { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--line); }
 .tool-tab-list [aria-selected="true"] { background: var(--hover); }

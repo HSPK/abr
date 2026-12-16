@@ -13,6 +13,7 @@ export function createApplicationPanels(context: {
   notify(message: string): void; disconnect(message: string): void; persist(): void;
   subscribe(ids: string[]): void; refresh(): void;
   localLink: RendererOptions["localLink"];
+  dismiss: (commandId: string) => void;
   update(record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>): void;
 }) {
   const panels = new PanelServices({

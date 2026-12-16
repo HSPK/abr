@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BridgeStore } from "./store.js";
 import { CommandConflictError, PendingInputError, isReceiptRead, type MetadataChange, type ResultWrite, type StoreCall } from "./store-protocol.js";
 import { SpaceError } from "./space-domain.js";
+import { FocusError } from "./focus-domain.js";
 import { checkSpaceFence, type SpaceFence } from "./space-store.js";
 
 const port = parentPort;
@@ -11,6 +12,7 @@ if (!port) throw new Error("Metadata worker requires a parent");
 const { path, writeGate, readOnly = false } = workerData as { path: string; writeGate?: SharedArrayBuffer; readOnly?: boolean };
 let lock: DatabaseSync | undefined, store: BridgeStore | undefined, failed = false, commandsChanged = false;
 let spacesChanged = false;
+let focusChanged = false;
 const claims = new Map<number, string>();
 class WriterBusyError extends Error {}
 function acquire() {
@@ -46,6 +48,10 @@ function execute(call: StoreCall, id: number, deadline: number): unknown {
     checkSpaceFence(fence);
   };
   switch (call.method) {
+    case "focusGet": return db.focus.get();
+    case "focusReplay": return db.focus.replay(...call.args);
+    case "focusWrite": return db.focus.write(call.args[0], check(call.args[1]));
+    case "focusAgentRead": return db.focus.agentRead(call.args[0], check(call.args[1]));
     case "spaceList": return db.space.list();
     case "spaceCreate": return db.space.create(...call.args, check());
     case "spaceGet": return db.space.get(...call.args);
@@ -55,6 +61,7 @@ function execute(call: StoreCall, id: number, deadline: number): unknown {
     case "spaceAgentRead": return db.space.agentRead(call.args[0], check(call.args[1]));
     case "spaceAgentOperations": return db.space.agentOperations(call.args[0], call.args[1], check(call.args[2]));
     case "setAlias": return db.setAlias(...call.args);
+    case "setProjectColor": return db.setProjectColor(...call.args);
     case "setReadMarker": return db.setReadMarker(...call.args);
     case "setFavorite": return db.setFavorite(...call.args);
     case "command": return db.command(...call.args);
@@ -89,6 +96,7 @@ try {
   store.onChange(change => {
     if (change.type === "commands") commandsChanged = true;
     if (change.type === "spaces") spacesChanged = true;
+    if (change.type === "focus") focusChanged = true;
   });
 } catch (error) {
   failed = true;
@@ -99,6 +107,7 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
   try {
     commandsChanged = false;
     spacesChanged = false;
+    focusChanged = false;
     if (message.type === "close") {
       for (const id of claims.keys()) cancel(id);
       try { store?.close(); } finally { release(); }
@@ -129,7 +138,7 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
         result = execute(message.call, message.id, message.deadline);
       }
       catch (cause) {
-        error = cause instanceof SpaceError ? { status: cause.status, message: cause.message }
+        error = cause instanceof SpaceError || cause instanceof FocusError ? { status: cause.status, message: cause.message }
           : cause instanceof CommandConflictError ? { status: 409, message: cause.message }
           : cause instanceof PendingInputError ? { status: 429, message: cause.message }
           : { status: 503, message: "Metadata operation failed. Check disk health and permissions; nothing was retried." };
@@ -139,7 +148,7 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
       }
       const expired = Date.now() >= message.deadline;
       if (expired) cancel(message.id);
-      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged, spacesChanged,
+      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged, spacesChanged, focusChanged,
         ...(commandsChanged ? { pendingBytes: store!.pendingPayloadBytes() } : {}) });
     } else throw new Error("Invalid metadata worker request");
   } catch {

@@ -410,8 +410,9 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
       if (!sidebar) return base;
       const parent = element.closest(".inventory-sidebar").getBoundingClientRect();
       const bounds = element.getBoundingClientRect();
+      const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-height")) || 48;
       return { ...base, x: bounds.x + bounds.width / 2 - parent.x - parent.width / 2,
-        y: bounds.y + bounds.height / 2 - parent.y - (parent.height + 54) / 2 };
+        y: bounds.y + bounds.height / 2 - parent.y - (parent.height + headerHeight) / 2 };
     }, expectSidebarCenter);
     expect(geometry).toMatchObject({ animation: "history-placeholder", height: "44px", pointerEvents: "none" });
     if (expectSidebarCenter) {

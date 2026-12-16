@@ -111,7 +111,6 @@ export class PageState {
       timeline.setIndexOpen(saved?.userIndexOpen ?? false, { focus: false });
     } else if (selection) {
       this.reading = null;
-      o.notify("The saved session is no longer listed. Its draft was not sent or moved to another session.");
       if (!saved) o.setSidebar(true);
     }
     if (saved) {

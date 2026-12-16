@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -159,6 +159,96 @@ test("new file tools are negotiated without sending unsupported operations to a 
   assert.equal((await post({ operation: "search", id: randomUUID(), query: "needle" })).status, 409);
   assert.equal((await post({ operation: "git-diff", cwd: root, path: join(root, "file.txt") })).status, 409);
   assert.equal((await post({ operation: "file-stat", path: root })).status, 409);
+  assert.equal((await post({
+    operation: "file-upload-chunk", id: randomUUID(), directory: root, relativePath: "a.txt", offset: 0, size: 1,
+    data: Buffer.from("a").toString("base64"), final: true,
+  })).status, 409);
+  assert.equal((await post({ operation: "file-upload-abort", id: randomUUID() })).status, 409);
+  assert.equal((await post({ operation: "file-mkdir", directory: root, name: "created" })).status, 409);
   assert.equal(messages.some(message => message.type === "machine-workspace-request"), false);
   assert.equal(socket.readyState, WebSocket.OPEN);
+});
+
+test("chunked file uploads commit atomically, create nested directories, handle conflicts and clean up aborts", async context => {
+  const { root, workspace } = await fixture(context);
+  const realRoot = await realpath(root);
+  const capabilities = await workspace.run({ operation: "file-capabilities" });
+  assert.ok(capabilities.operation === "file-capabilities" && capabilities.fileUploads === true);
+
+  const multiId = randomUUID();
+  const part1 = await workspace.run({
+    operation: "file-upload-chunk", id: multiId, directory: root, relativePath: "multi.bin",
+    offset: 0, size: 10, data: Buffer.from("hello").toString("base64"), final: false,
+  });
+  assert.deepEqual(part1, {
+    operation: "file-upload-chunk", id: multiId, path: join(realRoot, "multi.bin"), written: 5, completed: false, size: 10,
+  });
+  const part2 = await workspace.run({
+    operation: "file-upload-chunk", id: multiId, directory: root, relativePath: "multi.bin",
+    offset: 5, size: 10, data: Buffer.from("world").toString("base64"), final: true,
+  });
+  assert.ok(part2.operation === "file-upload-chunk" && part2.completed === true && part2.written === 10);
+  assert.equal(part2.path, join(realRoot, "multi.bin"));
+  assert.equal(await readFile(join(root, "multi.bin"), "utf8"), "helloworld");
+
+  const emptyId = randomUUID();
+  const empty = await workspace.run({
+    operation: "file-upload-chunk", id: emptyId, directory: root, relativePath: "empty.txt",
+    offset: 0, size: 0, data: "", final: true,
+  });
+  assert.ok(empty.operation === "file-upload-chunk" && empty.completed === true && empty.written === 0);
+  assert.equal(await readFile(join(root, "empty.txt"), "utf8"), "");
+
+  const nestedId = randomUUID();
+  const nested = await workspace.run({
+    operation: "file-upload-chunk", id: nestedId, directory: root, relativePath: "nested/sub/item.txt",
+    offset: 0, size: 4, data: Buffer.from("deep").toString("base64"), final: true,
+  });
+  assert.ok(nested.operation === "file-upload-chunk" && nested.completed === true);
+  assert.equal(await readFile(join(root, "nested", "sub", "item.txt"), "utf8"), "deep");
+
+  await assert.rejects(workspace.run({
+    operation: "file-upload-chunk", id: randomUUID(), directory: root, relativePath: "multi.bin",
+    offset: 0, size: 3, data: Buffer.from("new").toString("base64"), final: true,
+  }), /already exists/i);
+  assert.equal(await readFile(join(root, "multi.bin"), "utf8"), "helloworld");
+
+  const replaced = await workspace.run({
+    operation: "file-upload-chunk", id: randomUUID(), directory: root, relativePath: "multi.bin",
+    offset: 0, size: 3, data: Buffer.from("new").toString("base64"), final: true, overwrite: true,
+  });
+  assert.ok(replaced.operation === "file-upload-chunk" && replaced.completed === true);
+  assert.equal(await readFile(join(root, "multi.bin"), "utf8"), "new");
+
+  const abortId = randomUUID();
+  await workspace.run({
+    operation: "file-upload-chunk", id: abortId, directory: root, relativePath: "aborted.txt",
+    offset: 0, size: 8, data: Buffer.from("part").toString("base64"), final: false,
+  });
+  const aborted = await workspace.run({ operation: "file-upload-abort", id: abortId });
+  assert.deepEqual(aborted, { operation: "file-upload-abort", id: abortId });
+  assert.equal((await readdir(root)).some(name => name.startsWith(".abr-upload-")), false);
+
+  for (const invalid of ["../escape.txt", "nested/../../escape.txt", "bad\\name.txt", ".", ""]) {
+    await assert.rejects(workspace.run({
+      operation: "file-upload-chunk", id: randomUUID(), directory: root, relativePath: invalid,
+      offset: 0, size: 1, data: Buffer.from("x").toString("base64"), final: true,
+    }), /invalid|relative|upload path/i);
+  }
+
+  const outside = await mkdtemp(join(tmpdir(), "abr-upload-outside-"));
+  context.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(outside, join(root, "escape-link"));
+  await assert.rejects(workspace.run({
+    operation: "file-upload-chunk", id: randomUUID(), directory: root, relativePath: "escape-link/pwn.txt",
+    offset: 0, size: 1, data: Buffer.from("x").toString("base64"), final: true,
+  }), /outside|symbolic link/i);
+
+  const created = await workspace.run({ operation: "file-mkdir", directory: root, name: "brand-new" });
+  assert.deepEqual(created, { operation: "file-mkdir", path: join(realRoot, "brand-new") });
+  const nestedDir = await workspace.run({ operation: "file-mkdir", directory: root, name: "brand-new/sub/leaf" });
+  assert.deepEqual(nestedDir, { operation: "file-mkdir", path: join(realRoot, "brand-new", "sub", "leaf") });
+  await assert.rejects(workspace.run({ operation: "file-mkdir", directory: root, name: "brand-new" }), /already exists/i);
+  await assert.rejects(workspace.run({ operation: "file-mkdir", directory: root, name: "../escape-dir" }), /invalid/i);
+  await assert.rejects(workspace.run({ operation: "file-mkdir", directory: root, name: "escape-link/pwn-dir" }), /outside|symbolic link/i);
 });

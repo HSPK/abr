@@ -33,7 +33,6 @@ export function createFavorites(context: {
     } catch (error) {
       if (epoch !== state.epoch || error instanceof RequestFailure && error.kind === "cancelled") return;
       if (error instanceof RequestFailure && error.kind === "auth") context.disconnect(failureMessage(error));
-      else context.notify(`Star update could not be confirmed. ${failureMessage(error)}`);
     } finally {
       if (epoch === state.epoch) { busy.delete(key); setView("favoriteBusy", [...busy]); }
     }

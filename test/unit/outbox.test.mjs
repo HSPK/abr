@@ -226,3 +226,37 @@ test("extension reconnection preserves a submitted message without retargeting i
   outbox.reconcile([native]);
   assert.deepEqual(outbox.project(reconnected), []);
 });
+
+test("settled delivery_unknown transitions from confirming to unconfirmed and supports dismissal or late recovery", () => {
+  const outbox = new Outbox();
+  outbox.add(prompt("one"), session);
+  assert.equal(outbox.dismiss("one"), false);
+  outbox.update("one", "delivery_unknown", { error: "Machine disconnected before confirming delivery" });
+  let entry = outbox.project(session)[0];
+  assert.equal(entry.localDeliveryUnconfirmed, true);
+  assert.equal(entry.localDeliveryState, "confirming");
+  assert.equal(entry.localDeliveryError, "Machine disconnected before confirming delivery");
+
+  outbox.settleUnconfirmed("one");
+  entry = outbox.project(session)[0];
+  assert.equal(entry.localDeliveryUnconfirmed, true);
+  assert.equal(entry.localDeliveryState, "unconfirmed");
+  // Repeated delivery_unknown receipt reads keep the settled state without flickering back.
+  outbox.update("one", "delivery_unknown", { error: "Machine disconnected before confirming delivery" });
+  assert.equal(outbox.project(session)[0].localDeliveryState, "unconfirmed");
+
+  // A late accepted receipt still resolves and reconciles cleanly.
+  outbox.update("one", "accepted", { messageId: "late-native" });
+  assert.equal(outbox.project(session)[0].localDeliveryUnconfirmed, false);
+  assert.equal(outbox.project(session)[0].localDeliveryState, undefined);
+  assert.equal(outbox.dismiss("one"), false);
+  outbox.reconcile([{ sequence: 12, event: { id: "late-native", sessionId: "s", type: "user.message", data: { messageId: "late-native" } } }]);
+  assert.equal(outbox.entries.size, 0);
+
+  // Explicit dismissal removes an unconfirmed local entry without touching other entries.
+  outbox.add(prompt("two"), session);
+  outbox.update("two", "delivery_unknown", { error: "Durable command claim was not confirmed before timeout" });
+  outbox.settleUnconfirmed("two");
+  assert.equal(outbox.dismiss("two"), true);
+  assert.equal(outbox.entries.size, 0);
+});

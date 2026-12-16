@@ -29,7 +29,7 @@ export const pageStateSchema = z.object({
   sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
   sessionPanelWidth: z.number().finite().min(220).nullable().optional(),
   sessionPanelSide: z.enum(["left", "right"]).optional(),
-  page: z.enum(["sessions", "spaces", "machines", "connections", "settings"]),
+  page: z.enum(["sessions", "focus", "spaces", "machines", "connections", "settings"]),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   machinePinned: z.boolean().optional(),
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),
@@ -120,7 +120,6 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
     if (this.failure !== message) {
       this.failure = message;
       console.warn(`[abr page state] ${message}`);
-      this.notify(message);
     }
   }
   read(scope: string): T | null {

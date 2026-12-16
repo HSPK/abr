@@ -439,8 +439,10 @@ test("a missing browsing root clears stale rows but a temporary directory error 
   await login(page);
   const root = "/fixture/sidebar-root";
   let status = 200, name = "before.txt";
+  const missing = { code: "machine_workspace", error: "File or directory no longer exists" };
   await page.route("**/workspace", route => {
     const q = route.request().postDataJSON();
+    if (q.path === `${root}/absent` && q.operation === "directory") return route.fulfill({ status: 404, json: missing });
     if (q.path !== root || !["directory", "file-stat"].includes(q.operation)) return route.continue();
     if (status !== 200) return route.fulfill({ status, json: { code: "machine_workspace",
       error: status === 404 ? "File or directory no longer exists" : "Directory temporarily unavailable" } });
@@ -460,12 +462,23 @@ test("a missing browsing root clears stale rows but a temporary directory error 
   await expect(before).toBeVisible();
   status = 404;
   await page.clock.fastForward(8100);
-  await expect(tree.getByRole("alert")).toContainText("no longer exists");
+  const sidebar = page.getByRole("complementary", { name: "Explorer sidebar" });
+  async function expectCenteredError() {
+    const alert = sidebar.getByRole("alert");
+    await expect(alert).toHaveText(missing.error);
+    const r = await alert.boundingBox(), p = await sidebar.boundingBox();
+    expect(Math.abs(r.x + r.width / 2 - p.x - p.width / 2)).toBeLessThan(2);
+    expect(Math.abs(r.y + r.height / 2 - p.y - p.height / 2)).toBeLessThan(2);
+  }
+  await expectCenteredError();
   await expect(before).toHaveCount(0);
   status = 200; name = "after.txt";
   await page.clock.fastForward(8100);
   await expect(tree.getByRole("treeitem", { name, exact: true })).toBeVisible();
   await expect(tree.getByRole("alert")).toHaveCount(0);
+  await folder.fill(`${root}/absent`); await folder.press("Enter");
+  await expectCenteredError();
+  await expect(tree.getByRole("treeitem", { name, exact: true })).toBeVisible();
 });
 
 test("Session Files updates Git decorations without reloading unchanged directory structure", async ({ page }) => {
@@ -933,4 +946,104 @@ test("rapid clicks in the file explorer sidebar do not select row text", async (
   const readme = page.getByRole("treeitem", { name: "README.txt", exact: true });
   await readme.dblclick();
   expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
+});
+
+test("drag-and-drop uploads files into root, target subfolders, resolves conflicts, and works in Session Files", async ({ page, request }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await login(page);
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  const created = [
+    join(root, "dropped.txt"),
+    join(root, "src", "nested-drop.txt"),
+    join(root, "session-drop.txt"),
+  ];
+  const createdDirs = [
+    join(root, "src", "new-sub"),
+    join(root, "root-new-dir"),
+  ];
+  async function dragOver(locator, files) {
+    await locator.evaluate((element, list) => {
+      const dt = new DataTransfer();
+      for (const item of list) dt.items.add(new File([item.content], item.name, { type: item.type ?? "text/plain" }));
+      element.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, files);
+  }
+  async function drop(locator, files) {
+    await locator.evaluate((element, list) => {
+      const dt = new DataTransfer();
+      for (const item of list) dt.items.add(new File([item.content], item.name, { type: item.type ?? "text/plain" }));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, files);
+  }
+  try {
+    const body = page.locator(".file-workspace-body");
+    const tree = page.getByRole("tree", { name: "Files", exact: true });
+
+    await dragOver(body, [{ name: "dropped.txt", content: "first-version" }]);
+    await expect(body.locator(".file-drop-overlay")).toBeVisible();
+    await drop(body, [{ name: "dropped.txt", content: "first-version" }]);
+    await expect(body.locator(".file-drop-overlay")).toHaveCount(0);
+    await expect(tree.getByRole("treeitem", { name: "dropped.txt", exact: true })).toBeVisible();
+    expect(await readFile(join(root, "dropped.txt"), "utf8")).toBe("first-version");
+
+    const srcRow = tree.getByRole("treeitem", { name: "src", exact: true });
+    await dragOver(srcRow, [{ name: "nested-drop.txt", content: "inside-src" }]);
+    await expect(srcRow).toHaveAttribute("data-drop-target", "true");
+    await expect(body.locator(".file-drop-badge")).toContainText("Drop to upload into src");
+    await drop(srcRow, [{ name: "nested-drop.txt", content: "inside-src" }]);
+    await expect(srcRow).toHaveAttribute("aria-expanded", "true");
+    await expect(tree.getByRole("treeitem", { name: "nested-drop.txt", exact: true })).toBeVisible();
+    expect(await readFile(join(root, "src", "nested-drop.txt"), "utf8")).toBe("inside-src");
+
+    await drop(body, [{ name: "dropped.txt", content: "second-version" }]);
+    const conflictBar = page.locator(".file-upload-conflict");
+    await expect(conflictBar).toContainText("dropped.txt already exists");
+    await conflictBar.getByRole("button", { name: "Skip", exact: true }).click();
+    await expect(conflictBar).toHaveCount(0);
+    expect(await readFile(join(root, "dropped.txt"), "utf8")).toBe("first-version");
+
+    await drop(body, [{ name: "dropped.txt", content: "second-version" }]);
+    await expect(conflictBar).toBeVisible();
+    await conflictBar.getByRole("button", { name: "Replace", exact: true }).click();
+    await expect(conflictBar).toHaveCount(0);
+    await expect.poll(() => readFile(join(root, "dropped.txt"), "utf8")).toBe("second-version");
+
+    await srcRow.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New folder…", exact: true }).click();
+    const folderInput = page.getByRole("textbox", { name: "New folder name", exact: true });
+    await expect(folderInput).toBeFocused();
+    await folderInput.fill("new-sub");
+    await folderInput.press("Enter");
+    await expect(folderInput).toHaveCount(0);
+    await expect(tree.getByRole("treeitem", { name: "new-sub", exact: true })).toBeVisible();
+
+    await tree.click({ button: "right", position: { x: 20, y: 600 } });
+    await page.getByRole("menuitem", { name: "New folder…", exact: true }).click();
+    await expect(folderInput).toBeFocused();
+    await folderInput.fill("root-new-dir");
+    await folderInput.press("Enter");
+    await expect(tree.getByRole("treeitem", { name: "root-new-dir", exact: true })).toBeVisible();
+
+    await request.post(`${CONTROL_URL}/session`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      data: { id: PAYMENTS, patch: { cwd: root } },
+    });
+    await page.locator("#sessions-tab").click();
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await page.getByRole("button", { name: "Session tools", exact: true }).click();
+    const sessionFiles = page.getByRole("region", { name: "Session files", exact: true });
+    await expect(sessionFiles).toBeVisible();
+    const sessionBody = sessionFiles.locator(".session-files-body");
+    await dragOver(sessionBody, [{ name: "session-drop.txt", content: "from-session-panel" }]);
+    await expect(sessionBody.locator(".file-drop-overlay")).toBeVisible();
+    await drop(sessionBody, [{ name: "session-drop.txt", content: "from-session-panel" }]);
+    await expect(sessionFiles.getByRole("treeitem", { name: "session-drop.txt", exact: true })).toBeVisible();
+    expect(await readFile(join(root, "session-drop.txt"), "utf8")).toBe("from-session-panel");
+    await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(created.map(path => unlink(path).catch(() => {})));
+    await Promise.all(createdDirs.map(path => rmdir(path).catch(() => {})));
+  }
 });

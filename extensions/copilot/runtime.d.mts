@@ -2,6 +2,7 @@ import type { Config } from "../../src/shared/config.js";
 import type { Registration } from "../../src/protocol.js";
 import type { InteractionRpc } from "./interactions.mjs";
 import type { createSpaceTools } from "./space-tools.mjs";
+import type { createFocusTools } from "./focus-tools.mjs";
 
 export interface CopilotEvent {
   type: string;
@@ -71,6 +72,12 @@ export interface JoinedSession {
         recurring: boolean; selfPaced?: boolean; nextRunAt?: string }[] }>;
       stop?(options: { id: number }): Promise<{ entry?: { id: number } }>;
     };
+    mode?: {
+      get?(): Promise<unknown>;
+      set?(options: { mode: "interactive" | "plan" | "autopilot" }): Promise<{
+        status?: string; modelChanged?: boolean; modeApplied?: boolean; confirmation?: unknown; warning?: string; message?: string;
+      }>;
+    };
     model?: {
       getCurrent(): Promise<{ modelId?: string; reasoningEffort?: string; contextTier?: string }>;
       list?(): Promise<{ list: unknown[] }>;
@@ -89,6 +96,7 @@ export interface JoinedSession {
 export interface BridgeOptions {
   session: JoinedSession;
   spaceTools?: ReturnType<typeof createSpaceTools>;
+  focusTools?: ReturnType<typeof createFocusTools>;
   closeHost?: () => Promise<void>;
   home?: string;
   cwd?: string;

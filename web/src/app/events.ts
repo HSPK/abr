@@ -1,5 +1,6 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
-import { view, setView } from "./state.ts";
+import { view, setView, isConversationPage } from "./state.ts";
+import { focusNavigationTrigger } from "./sidebar-preview.ts";
 import type { RuntimeState, Page, ComposerCommand } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
@@ -139,11 +140,14 @@ export function bindEvents(context: EventContext) {
   const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
   let lastPointerType = "";
   function navigate(page: Page, focus = false, togglePreview = false) {
-    if (page === "sessions" && mobile.matches) showSessions();
-    else {
+    if (isConversationPage(page) && mobile.matches) {
+      setPage(page, false);
+      setSidebar(true);
+      ui["session-panel"].focus({ preventScroll: true });
+    } else {
       setPage(page, focus);
       if (page === "machines") setView("machinePreview", !mobile.matches && togglePreview && !view.machinePinned && !view.machinePreview);
-      if (page === "sessions") {
+      if (isConversationPage(page)) {
         setView("sidebarPreview", togglePreview && state.sidebarCollapsed && !view.sidebarPreview);
         setSidebar(false);
       }
@@ -154,8 +158,9 @@ export function bindEvents(context: EventContext) {
     }
   }
   for (const tab of pageTabs) tab.addEventListener("click", (event) => {
-    if (tab.dataset.page === "sessions" && mobile.matches && state.page === "sessions" && state.sidebarOpen) setSidebar(false);
-    else navigate(pageFor(tab), false, event.detail === 0 || lastPointerType === "touch" || lastPointerType === "pen" || !hoverFine.matches);
+    const targetPage = pageFor(tab);
+    if (isConversationPage(targetPage) && mobile.matches && state.page === targetPage && state.sidebarOpen) setSidebar(false);
+    else navigate(targetPage, false, event.detail === 0 || lastPointerType === "touch" || lastPointerType === "pen" || !hoverFine.matches);
   });
   ui["workspace-tabs"].addEventListener("keydown", (event) => {
     if (!(event.target instanceof HTMLElement)) return;
@@ -183,7 +188,11 @@ export function bindEvents(context: EventContext) {
     if (!ui.interrupt.hidden && !ui.interrupt.disabled) void sendCommand("interrupt");
   });
   ui["workspace-menu-toggle"].addEventListener("click", () => setPage("settings"));
-  ui.app.addEventListener("click", (event) => { if (mobile.matches && state.sidebarOpen && event.target instanceof Element && !event.target.closest("#session-panel,#navigation-rail")) setSidebar(false); });
+  ui.app.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".header-connection-dot")) { reconnectNow(); return; }
+    if (mobile.matches && state.sidebarOpen && !event.target.closest("#session-panel,#navigation-rail,.mobile-nav-toggle")) setSidebar(false);
+  });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
@@ -192,10 +201,12 @@ export function bindEvents(context: EventContext) {
     }
     if (event.key === "Escape" && state.sidebarOpen && mobile.matches) {
       setSidebar(false);
-      ui["sessions-tab"].focus();
+      focusNavigationTrigger(ui, state.page);
     }
     if (event.key === "Tab" && state.sidebarOpen && mobile.matches) {
-      const focusable = [...ui["session-panel"].querySelectorAll<HTMLElement>("button,input,select,summary")].filter((element) => !("disabled" in element && element.disabled) && element.getClientRects().length);
+      const containers = ui.app.classList.contains("mobile-merged-header") ? [ui["navigation-rail"], ui["session-panel"]] : [ui["session-panel"]];
+      const focusable = containers.flatMap(container => [...container.querySelectorAll<HTMLElement>("button,input,select,summary")])
+        .filter((element) => !("disabled" in element && element.disabled) && element.getClientRects().length);
       if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
       else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
     }
@@ -210,6 +221,7 @@ export function bindEvents(context: EventContext) {
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
     setView("theme", dark ? "dark" : "light");
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#171717" : "#ededed");
+    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black" : "default");
   }
   function applyTheme(theme?: "light" | "dark") {
     const root = document.documentElement;
@@ -274,6 +286,6 @@ export function bindEvents(context: EventContext) {
 
   function pageFor(element: HTMLElement): Page {
   const page = element.dataset.page;
-  if (page === "sessions" || page === "spaces" || page === "machines" || page === "connections") return page;
+  if (page === "sessions" || page === "focus" || page === "spaces" || page === "machines" || page === "connections") return page;
   throw new Error("Invalid navigation page");
 }

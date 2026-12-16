@@ -8,7 +8,8 @@ export function spaceSession(session: Session, machineName: string, machineConne
     cwd: session.cwd, projectAlias: session.projectAlias ?? "", machineId: session.machineId, machineName, machineConnected,
     model: currentModelName(session), status: status.label, statusTone: status.tone,
     connected: session.connected, spaceTools: Boolean(session.capabilities.spaceTools && session.capabilities.prompt),
-    activity: session.activity, updatedAt: session.updatedAt,
+    focusTools: Boolean(session.capabilities.focusTools && session.capabilities.prompt),
+    activity: session.activity, updatedAt: session.updatedAt, historyUpdatedAt: session.historyUpdatedAt,
     starred: Boolean(session.starred), tags: session.tags ?? [],
   };
 }

@@ -7,7 +7,7 @@ export interface ConnectionStatus {
   measuredAt?: number;
   quality?: "good" | "degraded" | "offline";
 }
-export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean; spaces?: boolean; sessionIds?: string[] }
+export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean; spaces?: boolean; focus?: boolean; sessionIds?: string[] }
 interface ConnectionOptions {
   onStatus: (status: ConnectionStatus) => void;
   onExpired: () => void;
@@ -293,6 +293,7 @@ export class BrowserConnection {
         this.activity();
         this.onChange({ sessions: message.sessions, events: message.events, commands: message.commands,
           ...(message.spaces === true ? { spaces: true } : {}),
+          ...(message.focus === true ? { focus: true } : {}),
           ...(Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string") ? { sessionIds: message.sessionIds } : {}) });
         return;
       }

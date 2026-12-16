@@ -34,6 +34,8 @@ export interface PendingCommand<T extends ComposerCommand = ComposerCommand> {
   status: Result["status"] | "sending";
   clearedVersion?: number;
   preserveDraft?: boolean;
+  unconfirmedChecks?: number;
+  unconfirmedSettled?: boolean;
 }
 
 /** Measure the immutable payload once; receipt status and draft metadata stay mutable. */

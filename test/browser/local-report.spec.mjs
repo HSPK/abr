@@ -221,9 +221,27 @@ test("background report refresh keeps the visible file and the latest scroll pos
   expect(await preview.locator("body").evaluate(() => window.scrollY)).toBe(420);
 });
 
+async function expectFullFileTab(tab) {
+  const geometry = await tab.evaluate(async button => {
+    await document.fonts.ready;
+    const label = button.querySelector("span"), wrapper = button.closest(".session-file-tab");
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const name = range.getBoundingClientRect(), close = wrapper.querySelector(".session-file-tab-close").getBoundingClientRect();
+    const indicator = getComputedStyle(wrapper, "::after");
+    return {
+      nameFits: name.left >= button.getBoundingClientRect().left && name.right + 1 <= close.left &&
+        (getComputedStyle(label).overflowX === "visible" || name.right + 1 <= label.getBoundingClientRect().right),
+      indicatorWidth: parseFloat(indicator.width), tabWidth: wrapper.getBoundingClientRect().width,
+    };
+  });
+  expect(geometry.nameFits).toBe(true);
+  expect(Math.abs(geometry.indicatorWidth - geometry.tabWidth)).toBeLessThan(1);
+}
+
 test("overflowing file tabs scroll without a visible bar or hover path and double-click pins previews", async ({ page, request }) => {
   const { root } = await setup(page, request, "relative");
-  const names = Array.from({ length: 5 }, (_, i) => `long-file-name-for-tab-overflow-${i}.txt`);
+  const names = ["q38-rl.md", ...Array.from({ length: 4 }, (_, i) => `long-file-name-for-tab-overflow-${i}.txt`)];
   const reads = new Map();
   await page.route("**/workspace", route => {
     const query = route.request().postDataJSON();
@@ -242,6 +260,7 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   await page.getByRole("menuitem", { name: "Keep tab open" }).click();
   await row(names[0]).click();
   await expect(strip.getByRole("tab", { name: names[0] })).toHaveCSS("font-style", "italic");
+  await expectFullFileTab(strip.getByRole("tab", { name: names[0] }));
   await row(names[1]).dblclick();
   await expect(strip.getByRole("tab", { name: names[0] })).toHaveCount(0);
   await expect(strip.getByRole("tab", { name: names[1] })).toHaveCSS("font-style", "normal");
@@ -250,6 +269,7 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   await expect(strip).toHaveCSS("scrollbar-width", "none");
   await expect.poll(() => strip.evaluate(el => el.scrollWidth > el.clientWidth && el.scrollLeft > 0)).toBe(true);
   const last = strip.getByRole("tab", { name: names.at(-1) });
+  await expectFullFileTab(last);
   await last.hover();
   await expect(last).toHaveAccessibleDescription(`${root}/${names.at(-1)}`);
   await expect(strip.locator("[title]")).toHaveCount(0);
@@ -330,6 +350,7 @@ test.describe("touch file tabs", () => {
     const tab = strip.getByRole("tab", { name: "interactive.html" });
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(tab).toHaveCSS("font-style", "italic");
+    await expectFullFileTab(tab);
     await tab.tap(); await tab.tap();
     await expect(tab).toHaveCSS("font-style", "normal");
     const rect = await tab.boundingBox(), touch = await page.context().newCDPSession(page);

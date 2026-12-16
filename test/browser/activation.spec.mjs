@@ -52,6 +52,38 @@ test("returning to a visible page does not reconnect a healthy socket or reflow 
   } finally { release?.(); }
 });
 
+test("returning from another app keeps the running row while the socket is checked", async ({ page, request }) => {
+  let hold = false;
+  const pending = [];
+  await page.routeWebSocket("**/bridge/browser", socket => {
+    socket.connectToServer().onMessage(message => {
+      if (hold) pending.push(() => socket.send(message));
+      else socket.send(message);
+    });
+  });
+  await openConversation(page, request, { denseTools: 0 });
+  const progress = page.locator("#events .running-row");
+  await expect(progress).toBeVisible();
+  const original = await progress.elementHandle();
+  hold = true;
+  try {
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.visibilityState;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.locator("#connection-status")).toHaveAccessibleName("Checking server connection");
+    await expect(page.locator("#interrupt")).toBeDisabled();
+    expect(await original.evaluate(el => el.isConnected && el.getClientRects().length > 0)).toBe(true);
+  } finally { hold = false; for (const deliver of pending) deliver(); }
+  await expect(page.locator("#interrupt")).toBeEnabled();
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(progress).toHaveCount(0);
+});
+
 test("remeasuring an unchanged multiline composer cannot clamp the transcript scroll position", async ({ page, request }, info) => {
   await openConversation(page, request, { denseTools: 0, history: 100 });
   await expect.poll(() => page.locator("#events").evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);

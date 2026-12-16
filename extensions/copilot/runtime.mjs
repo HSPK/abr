@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { isUserMessage } from "./message-content.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
 import { agentFields, eventData, metadata, taskCompletionMessage } from "./event-data.mjs";
-import { dispatchSlash, inputCapabilities, InputRejected, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, normalizeAgentMode, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
 import { createInteractions } from "./interactions.mjs";
 import { createInteractionReads } from "./interaction-reads.mjs";
 import { backgroundTaskState, createInspectionReads, projectInspection } from "./session-inspection.mjs";
@@ -143,6 +143,7 @@ function publicUser(status) {
 export async function startBridge({
   session,
   spaceTools,
+  focusTools,
   closeHost,
   home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr"),
   cwd,
@@ -327,6 +328,9 @@ export async function startBridge({
   if (spaceTools && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(daemonUrl(config.daemon)).hostname)) {
     registration.capabilities.spaceTools = true;
   }
+  if (focusTools && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(daemonUrl(config.daemon)).hostname)) {
+    registration.capabilities.focusTools = true;
+  }
   const receiptsRoot = join(home, "copilot-commands");
   await mkdir(receiptsRoot, { mode: 0o700, recursive: true });
   await privatePath(receiptsRoot, true);
@@ -359,6 +363,7 @@ export async function startBridge({
   let retainedImageBytes = 0;
   let controlCommands = 0;
   let modelRevision = 0;
+  let modeRevision = 0;
   let modelRead;
   let modelRefreshRequested = false;
   let requestedModel;
@@ -398,6 +403,7 @@ export async function startBridge({
     return {
       activity: registration.activity, pendingInteractions: interactions.pendingCount,
       ...(registration.user ? { user: registration.user } : {}),
+      ...(registration.agentMode ? { agentMode: registration.agentMode } : {}),
       ...modelMetadata(registration.model),
       ...(registration.reasoningEffort ? { reasoningEffort: registration.reasoningEffort } : {}),
       ...(registration.contextTier ? { contextTier: registration.contextTier } : {}),
@@ -442,6 +448,15 @@ export async function startBridge({
     turnState = undefined;
     delete registration.usage.turn;
     return true;
+  }
+
+  function setRootMode(value) {
+    const mode = normalizeAgentMode(value);
+    if (!mode || stopped) return;
+    modeRevision++;
+    if (registration.agentMode === mode) return;
+    registration.agentMode = mode;
+    publishMetadata();
   }
 
   function setRootModel(model, effort, updateEffort = false, contextTier, updateContext = false) {
@@ -707,6 +722,10 @@ export async function startBridge({
           slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal,
             () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1, closeHost, secrets).then(async outcome => {
             if (parsedSlash.name === "model" && outcome.status === "completed") void refreshRootModel();
+            if (parsedSlash.name === "mode" && outcome.status === "completed") {
+              if (outcome.mode) setRootMode(outcome.mode);
+              if (outcome.modelChanged) void refreshRootModel();
+            }
             if (parsedSlash.name === "user" && /^switch\s/i.test(parsedSlash.input) && outcome.status === "completed") {
               const switched = !/^Already signed in\b/i.test(outcome.output);
               const hadModels = switched && registration.models !== undefined;
@@ -773,6 +792,9 @@ export async function startBridge({
       if (registration.capabilities.spaceTools && frame.spaceTools === true) {
         spaceTools.bind({ nativeSessionId: session.sessionId, sessionId, generation, send });
       }
+      if (registration.capabilities.focusTools && frame.focusTools === true) {
+        focusTools.bind({ nativeSessionId: session.sessionId, sessionId, generation, send });
+      }
       retryDelay = reconnectMinMs;
       clearTimeout(handshake);
       publishMetadata();
@@ -787,6 +809,8 @@ export async function startBridge({
         sent.delete(frame.eventId);
       }
       flush();
+    } else if (frame.type === "focus-agent-result") {
+      if (ready && !stopped) focusTools?.receive(frame);
     } else if (frame.type === "space-agent-result") {
       if (ready && !stopped) spaceTools?.receive(frame);
     } else if (frame.type === "interaction-read-request") {
@@ -904,6 +928,7 @@ export async function startBridge({
       const registrationTimeout = !ready && event.code === 1008 && event.reason === "Registration required";
       ready = false;
       spaceTools?.disconnect();
+      focusTools?.disconnect();
       clearTimeout(handshake);
       clearInterval(heartbeat);
       const closure = `code ${event.code}, reason ${JSON.stringify(event.reason.slice(0, 123))}`;
@@ -980,6 +1005,10 @@ export async function startBridge({
     }
     if (rootEvent && event.type === "session.info" && event.data.infoType === "authentication") {
       void refreshUser(true);
+      return;
+    }
+    if (rootEvent && event.type === "session.mode_changed") {
+      setRootMode(event.data.newMode);
       return;
     }
     if (event.type === "assistant.idle") {
@@ -1159,6 +1188,7 @@ export async function startBridge({
     if (closing) return closing;
     stopped = true;
     spaceTools?.disconnect();
+    focusTools?.disconnect();
     for (const controller of deadlines) controller.abort(new Error("Extension stopped before input acceptance was confirmed"));
     unsubscribe();
     interactionReads.close();
@@ -1182,9 +1212,14 @@ export async function startBridge({
 
   connect();
   const initialModelRevision = modelRevision;
+  const initialModeRevision = modeRevision;
   await Promise.all([
     refreshActivity(),
     refreshUser(),
+    ...(typeof session.rpc?.mode?.get === "function" ? [readMetadata(session.rpc.mode, "get", "mode.get").then((current) => {
+      if (modeRevision !== initialModeRevision || stopped) return;
+      setRootMode(current);
+    })] : []),
     readMetadata(session.rpc?.model, "getCurrent", "model.getCurrent").then((current) => {
       if (modelRevision !== initialModelRevision || stopped) return;
       const model = publicModel(current?.modelId) ?? publicModel(snapshot?.selectedModel);

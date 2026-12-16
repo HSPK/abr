@@ -65,9 +65,21 @@ test("install action uses the browser prompt", async ({ page }) => {
 test("the installed app shows a public offline fallback without conversation content", async ({ page, context, request }) => {
   await login(page);
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  const manifest = await (await request.get("/manifest.webmanifest")).json();
+  const manifestHref = await page.locator('link[rel="manifest"]').getAttribute("href");
+  expect(manifestHref).toBe("/manifest.webmanifest");
+  const manifestResponse = await request.get(manifestHref);
+  expect(manifestResponse.status()).toBe(200);
+  expect(manifestResponse.headers()["content-type"]).toContain("application/manifest+json");
+  const manifest = await manifestResponse.json();
   expect(manifest.display).toBe("standalone");
+  expect(manifest.icons.some((icon) => icon.purpose === "maskable")).toBe(true);
   for (const icon of manifest.icons) expect((await request.get(icon.src)).ok()).toBe(true);
+  await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
+  await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
+  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "abr");
+  const touchIconHref = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
+  expect(touchIconHref).toBe("/assets/abr-app-180.png");
+  expect((await request.get(touchIconHref)).ok()).toBe(true);
   const cachedUrls = await page.evaluate(async () => {
     const names = await caches.keys();
     if (names.length === 0) return { names, urls: [] };

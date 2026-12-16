@@ -5,7 +5,7 @@ import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 import { FileActionsMenu } from "./file-actions-menu.tsx";
 import { FileIcon } from "./file-icon.tsx";
 
-export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; status?(path: string): string | undefined }) {
+export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; uploadTo?(path: string): void; createFolder?(path: string): void; dropTarget?: string | undefined; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
   const rows = props.model.rows;
   const rootBranch = () => props.model.branches().get(props.model.root());
@@ -65,17 +65,22 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
     event.preventDefault();
   }
   return <div class="file-tree-host">
-    <FileActionsMenu model={props.model} setRoot={props.setRoot} surface={{
+    <FileActionsMenu model={props.model} setRoot={props.setRoot}
+      {...(props.uploadTo ? { uploadTo: props.uploadTo } : {})}
+      {...(props.createFolder ? { createFolder: props.createFolder } : {})} surface={{
       ref: element => { scroll = element; }, class: "file-tree-scroll", role: "tree", "aria-label": "Files", tabIndex: 0,
       get "aria-activedescendant"() { return current()?.id; }, get "aria-busy"() { return rootBranch()?.busy || props.model.changingRoot(); }, onKeyDown: keyboard,
     }}>
-    <Show when={rootBranch()?.error}>{error => <div class="file-tree-error" role="alert">{error()}</div>}</Show>
+    <Show when={rootBranch()?.error}>{error =>
+      <div class="file-tree-error" classList={{ "file-sidebar-centered": !rows().length }} role="alert">{error()}</div>
+    }</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
         const row = () => visibleRows().get(key)!.row;
         const branch = () => props.model.branches().get(row().path);
         return <div id={row().id} class="file-tree-row" role="treeitem" tabIndex="-1" data-path={row().path}
           data-file-action={row().kind === "directory" ? "directory" : ["file", "link"].includes(row().kind) ? "file" : undefined}
+          data-drop-target={row().kind === "directory" && props.dropTarget === row().path ? "true" : undefined}
           aria-level={row().depth + 1} aria-selected={current()?.id === row().id}
           aria-expanded={row().kind === "directory" ? props.model.expanded().has(row().path) : undefined}
           aria-busy={branch()?.busy} aria-description={row().path}

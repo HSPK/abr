@@ -149,6 +149,7 @@ export function SessionConversation(props: {
       onToolOpen: (item, force) => timeline?.openTool(item, force),
       onToolRead: (item, force) => timeline?.openTool(item, force, true),
       onToolClose: () => timeline?.closeTool(), onMessageRetry: item => timeline?.messageRecovery.load(item),
+      onDismissUnconfirmed: id => services.context.dismiss?.(id),
     });
     timeline = new TimelineController({
       ui, request: services.queue.read, render: renderer, navigation: false, compact: true, outbox: services.context.outbox,

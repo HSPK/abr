@@ -1,5 +1,5 @@
 import { createEffect, on, onCleanup } from "solid-js";
-import { view, setView } from "../../app/state.ts";
+import { view, setView, isConversationPage } from "../../app/state.ts";
 import { draftKey, MAX_PENDING_COMMANDS, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { sessionToolsView } from "../session-tools/controller.ts";
@@ -75,7 +75,7 @@ export class SessionCreations {
     if (view.activeCreation === id) setView("activeCreation", "");
   }
   private current(id: string) {
-    return view.signedIn && view.page === "sessions" && view.activeCreation === id && !this.context.state.selection;
+    return view.signedIn && isConversationPage(view.page) && view.activeCreation === id && !this.context.state.selection;
   }
   private reconcile() {
     for (const id of this.attempts.keys()) {
@@ -97,7 +97,6 @@ export class SessionCreations {
     const selected = this.current(id) && !Object.values(view.dialogs).some(Boolean);
     this.remove(id);
     if (selected) attempt.restore?.();
-    if (!selected) this.context.notify(message);
     return selected;
   }
 }

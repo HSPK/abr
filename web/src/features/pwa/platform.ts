@@ -4,7 +4,22 @@ interface InstallEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
-const [pwaView, setPwaView] = createStore({ secure: isSecureContext, installed: false });
+
+function detectIos(): { ios: boolean; iosSafari: boolean } {
+  const ua = navigator.userAgent || "";
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const iosSafari = ios && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
+  return { ios, iosSafari };
+}
+
+const initialPlatform = detectIos();
+const [pwaView, setPwaView] = createStore({
+  secure: isSecureContext,
+  installed: false,
+  canPrompt: false,
+  ios: initialPlatform.ios,
+  iosSafari: initialPlatform.iosSafari,
+});
 export { pwaView };
 
 export class BrowserPwa {
@@ -18,10 +33,11 @@ export class BrowserPwa {
       if (!("prompt" in event) || typeof event.prompt !== "function" || !("userChoice" in event)) return;
       event.preventDefault();
       this.installEvent = event as InstallEvent;
+      setPwaView("canPrompt", true);
     });
     window.addEventListener("appinstalled", () => {
       this.installEvent = undefined;
-      setPwaView("installed", true);
+      setPwaView({ installed: true, canPrompt: false });
     });
     if (isSecureContext && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(error => {
@@ -31,8 +47,18 @@ export class BrowserPwa {
   }
   async install() {
     const event = this.installEvent;
-    if (!event) { this.notify("Use your browser menu to install abr or add it to the home screen."); return; }
+    if (!event) {
+      if (pwaView.ios) {
+        this.notify(pwaView.iosSafari
+          ? "In Safari, tap Share and choose Add to Home Screen."
+          : "Open abr in Safari, then tap Share and choose Add to Home Screen.");
+        return;
+      }
+      this.notify("Use your browser menu to install abr or add it to the home screen.");
+      return;
+    }
     this.installEvent = undefined;
+    setPwaView("canPrompt", false);
     try { await event.prompt(); await event.userChoice; }
     catch (error) {
       console.warn("[abr PWA] install prompt failed", error);

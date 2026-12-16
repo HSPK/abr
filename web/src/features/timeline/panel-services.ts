@@ -14,6 +14,7 @@ interface PanelContext {
   state: RuntimeState; request: Request; outbox: Outbox; notify(message: string): void; disconnect(message: string): void;
   subscribe(ids: string[]): void; draftChanged(target: SessionTarget, text: string): void;
   localLink?: RendererOptions["localLink"];
+  dismiss?: (commandId: string) => void;
   submit(target: SessionTarget, text: string, timeline: TimelineController): Promise<void>;
 }
 type PanelUpdate = (read: boolean, interactions?: boolean) => void;

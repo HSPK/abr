@@ -4,18 +4,66 @@ import { Button, EmptyState, Icon, LoadingPlaceholder, Notice } from "../../comp
 import { view } from "../../app/state.ts";
 import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
+import type { AgentMode } from "../../../../src/protocol.ts";
 import { formatClock, formatDuration, outputRate } from "../../shared/format.ts";
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
 
 const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(tokens);
+const agentModes: readonly { id: AgentMode; label: string; description: string }[] = [
+  { id: "interactive", label: "Default", description: "Ask before acting" },
+  { id: "plan", label: "Plan", description: "Outline plan before editing" },
+  { id: "autopilot", label: "Autopilot", description: "Run autonomously" },
+];
+const agentModeLabel = (mode: AgentMode | undefined) => agentModes.find(item => item.id === mode)?.label ?? "Default";
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
   const currentEffort = () => view.controls.reasoningEffort ??
     (currentModel()?.supportedReasoningEfforts?.length ? "—" : null);
-  return <For each={["model", "usage"] as const}>{kind =>
+  return <>
+    <Show when={view.controls.canChangeMode || view.controls.agentMode}>
+      <Popover open={view.composerPanel === "mode"} modal={false} preventScroll={false} placement="top-start" gutter={8}
+        onOpenChange={open => {
+          if (open) props.actions().openMode();
+          else if (view.composerPanel === "mode") props.actions().closeComposerPanel();
+        }}>
+        <Popover.Trigger id="agent-mode-settings"
+          class="button composer-meta-control composer-mode-button"
+          data-agent-mode={view.controls.agentMode ?? "interactive"}
+          disabled={view.composerPanel !== "mode" && (!view.controls.modelEnabled || !view.controls.canChangeMode)}
+          aria-label={`Agent mode: ${agentModeLabel(view.controls.agentMode)}`}>
+          <span class="composer-mode-dot" aria-hidden="true" />
+          <span id="composer-agent-mode" class="composer-mode-label">{agentModeLabel(view.controls.agentMode)}</span>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content id="mode-popover" class="composer-popover mode-popover" aria-label="Agent mode"
+            onCloseAutoFocus={event => {
+              const focused = document.activeElement;
+              if (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".composer-popover")) event.preventDefault();
+            }}>
+            <Popover.Arrow class="composer-popover-arrow" />
+            <div class="mode-options" role="group" aria-label="Agent modes">
+              <For each={agentModes}>{option =>
+                <Button class="button mode-option" data-agent-mode={option.id}
+                  aria-pressed={(view.controls.agentMode ?? "interactive") === option.id}
+                  disabled={!view.controls.modelEnabled || !view.controls.canChangeMode}
+                  onClick={() => props.actions().applyMode(option.id)}>
+                  <span class="composer-mode-dot" aria-hidden="true" />
+                  <span class="mode-option-copy">
+                    <span class="mode-option-label">{option.label}</span>
+                    <span class="mode-option-desc">{option.description}</span>
+                  </span>
+                  <span class="mode-option-check" aria-hidden="true">✓</span>
+                </Button>
+              }</For>
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover>
+    </Show>
+    <For each={["model", "usage"] as const}>{kind =>
     <Popover open={view.composerPanel === kind} modal={false} preventScroll={false} placement="top-start" gutter={8}
       onOpenChange={open => {
         if (open) kind === "model" ? props.actions().openModel() : props.actions().toggleUsage();
@@ -52,7 +100,8 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         </Popover.Content>
       </Popover.Portal>
     </Popover>
-  }</For>;
+  }</For>
+  </>;
 }
 
 function ModelChoices(props: { actions: () => ApplicationActions }) {

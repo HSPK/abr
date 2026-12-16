@@ -1,16 +1,22 @@
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { imageToken, splitImageText } from "../../../../extensions/copilot/message-images.mjs";
-import { imageView, type ImageDrafts } from "./images.ts";
+import { imageView, isImageFile, type ImageDrafts } from "./images.ts";
 import { ImagePreview } from "./image-preview.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import type { Draft } from "../../app/runtime-state.ts";
 import "./rich-input.css";
 
 type Image = typeof imageView.items[number];
-export function dropImageDraftMarkers(drafts: Map<string, Draft>, key: string, names: string[]) {
+export function dropImageDraftMarkers(drafts: Map<string, Draft>, key: string, names: string[],
+  selectedId?: string, input?: HTMLTextAreaElement) {
   const sessionId = key.slice(0, key.lastIndexOf("\0"));
   for (const [candidate, draft] of drafts) if (candidate.slice(0, candidate.lastIndexOf("\0")) === sessionId) {
     for (const name of names) draft.text = draft.text.split(imageToken(name)).join("");
+  }
+  if (input && selectedId === sessionId) {
+    let text = input.value;
+    for (const name of names) text = text.split(imageToken(name)).join("");
+    if (text !== input.value) input.value = text;
   }
 }
 export class RichInput {
@@ -18,6 +24,7 @@ export class RichInput {
   private binding = "";
   private writing = false;
   private composing = false;
+  private pendingRender = false;
   private editing = false;
   private readonly getValue: () => string;
   private readonly setValue: (text: string) => void;
@@ -73,12 +80,20 @@ export class RichInput {
       this.composing = true; input.dispatchEvent(new CompositionEvent("compositionstart"));
     });
     editor.addEventListener("compositionend", () => {
-      this.composing = false; this.changed(); input.dispatchEvent(new CompositionEvent("compositionend"));
+      this.composing = false;
+      if (this.pendingRender) {
+        this.pendingRender = false;
+        this.render(this.getValue());
+        this.place(this.input.selectionStart, this.input.selectionEnd);
+        this.layout.requestComposerResize();
+      } else this.changed();
+      input.dispatchEvent(new CompositionEvent("compositionend"));
     });
     editor.addEventListener("paste", event => {
       if (input.readOnly) { event.preventDefault(); return; }
       this.capture();
-      if ([...(event.clipboardData?.files ?? [])].some(file => file.type.startsWith("image/"))) { images.paste(event); return; }
+      if ([...(event.clipboardData?.files ?? [])].some(isImageFile) ||
+          [...(event.clipboardData?.items ?? [])].some(item => item.kind === "file" && item.type.startsWith("image/"))) { images.paste(event); return; }
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain");
       if (text) this.insertText(text);
@@ -87,9 +102,9 @@ export class RichInput {
       event.preventDefault();
       if (input.readOnly) return;
       this.capture();
-      const files = [...(event.dataTransfer?.files ?? [])].filter(file => file.type.startsWith("image/"));
-      if (files.length) void images.add(files, imageView.binding);
-      else { const text = event.dataTransfer?.getData("text/plain"); if (text) this.insertText(text); }
+      if (images.drop(event)) return;
+      const text = event.dataTransfer?.getData("text/plain");
+      if (text) this.insertText(text);
     });
     const selection = () => { if (document.activeElement === editor) this.capture(); };
     const focus = (event: FocusEvent) => {
@@ -121,7 +136,7 @@ export class RichInput {
       for (const image of items) if (!previous.some(old => old.id === image.id) && !value.includes(imageToken(image.name))) {
         const token = imageToken(image.name);
         if (value.length - (selectionEnd - caret) + token.length > 65536) {
-          queueMicrotask(() => { this.images.remove(image.id); this.notify("Message is too long to add an image."); });
+          queueMicrotask(() => { this.images.remove(image.id); });
           continue;
         }
         value = value.slice(0, caret) + token + value.slice(selectionEnd);
@@ -129,7 +144,7 @@ export class RichInput {
         selectionEnd = caret;
       }
     }
-    const sameMarkup = value === this.lastValue && !changedBinding && previous.length === items.length &&
+    const sameMarkup = !this.pendingRender && value === this.lastValue && !changedBinding && previous.length === items.length &&
       previous.every((image, index) => image.id === items[index]?.id);
     const focused = this.editing || document.activeElement === this.editor || document.activeElement === this.input;
     this.layout.changeViewport(() => {
@@ -144,7 +159,7 @@ export class RichInput {
       else this.nativeFocus({ preventScroll: true });
     }
     if ((!changedBinding || sameSession) && value !== original) this.input.dispatchEvent(new Event("input", { bubbles: true }));
-    this.lastValue = value;
+    if (!this.pendingRender) this.lastValue = value;
   }
   private chip(image: Image) {
     const span = document.createElement("span");
@@ -183,7 +198,8 @@ export class RichInput {
     }
   }
   private render(text: string) {
-    if (this.composing) return;
+    if (this.composing) { this.pendingRender = true; return; }
+    this.pendingRender = false;
     this.preview.hide();
     const fragment = document.createDocumentFragment();
     for (const part of splitImageText(text, this.items.map(image => image.name))) {
@@ -261,10 +277,11 @@ export class RichInput {
     }
   }
   private changed() {
+    if (this.composing && this.pendingRender) return;
     this.preview.hide();
     this.normalizeBreaks();
     const value = this.text(this.editor);
-    if (value.length > 65536) { this.render(this.lastValue); this.notify("Message is too long."); return; }
+    if (value.length > 65536) { this.render(this.lastValue); return; }
     this.writing = true;
     try { this.setValue(value); this.lastValue = value; this.capture(); }
     finally { this.writing = false; }
@@ -302,9 +319,7 @@ export class RichInput {
     return true;
   }
   private insertText(text: string) {
-    if (this.getValue().length - (this.input.selectionEnd - this.input.selectionStart) + text.length > 65536) {
-      this.notify("Message is too long."); return;
-    }
+    if (this.getValue().length - (this.input.selectionEnd - this.input.selectionStart) + text.length > 65536) return;
     this.editor.focus();
     this.place(this.input.selectionStart, this.input.selectionEnd);
     const selection = getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;

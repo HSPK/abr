@@ -1,4 +1,5 @@
 import type { ContextAction, ContextTarget } from "./context-types.ts";
+import type { AgentMode } from "../../../src/protocol.ts";
 import type { PendingInteraction, InteractionResponse } from "../../../src/protocol/interaction-protocol.ts";
 import type { UserNavigationActions } from "../features/timeline/navigation-model.ts";
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/protocol/machine-workspace-protocol.ts";
@@ -9,6 +10,11 @@ export interface GlobalSessionResult {
 }
 
 export interface ApplicationActions {
+  focusRequest: import("../features/focus/client.ts").FocusClient;
+  dispatchFocusPrompt: import("../features/focus/client.ts").FocusDispatch;
+  openFocusSession(id: string, eventId?: string, keepTask?: boolean): void;
+  selectFocusTask(id: string): void;
+  setFocusTab(tab: "overview" | "session"): void;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
   messageControls: import("../features/messages/controller.ts").MessageControls;
   panels: import("../features/timeline/panel-services.ts").PanelServices;
@@ -37,9 +43,11 @@ export interface ApplicationActions {
   saveAnnotations(event: Event): Promise<void>;
   reloadAnnotations(): Promise<void>;
   copy(value: unknown, label?: string, feedback?: (message: string) => void): Promise<unknown>;
+  openMode(): void;
   openModel(): void;
   toggleUsage(): void;
   closeComposerPanel(): void;
+  applyMode(mode: AgentMode): void;
   applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context"): void;
   copyInspectorField(field: "workspace" | "session" | "launch", attach?: string): void;
   respondToInteraction(request: PendingInteraction, response: InteractionResponse): Promise<void>;

@@ -1,6 +1,7 @@
 import { textSnapshot } from "./tool-details.mjs";
 
 const modes = ["auto", "enqueue", "immediate"];
+const agentModes = new Set(["interactive", "plan", "autopilot"]);
 const bounded = (value, maximum = 8192) => String(value).slice(0, maximum);
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nativeCommands = new Set(["compact", "every", "after", "usage", "env", "session", "list-dirs"]);
@@ -9,8 +10,13 @@ const commandSources = { includeBuiltins: true, includeSkills: false, includeCli
 
 export class InputRejected extends Error {}
 
+export function normalizeAgentMode(value) {
+  const raw = typeof value === "string" ? value : object(value) && typeof value.mode === "string" ? value.mode : undefined;
+  return raw && agentModes.has(raw) ? raw : undefined;
+}
+
 export function visibleSlashCommands(commands) {
-  return commands.filter(command => !["model", "models", "context"].includes(command.name));
+  return commands.filter(command => !["model", "models", "mode", "context"].includes(command.name));
 }
 
 function nativeCatalog(result) {
@@ -152,6 +158,13 @@ export async function inputCapabilities(session, timeoutMs = 3000, closeHost, me
     if (typeof session.rpc.model.list === "function") {
       slashCommands.push({ name: "models", description: "List available model IDs", usage: "/models" });
     }
+  }
+  if (typeof session.rpc?.mode?.get === "function") {
+    slashCommands.push({
+      name: "mode",
+      description: "Show or switch the session agent mode (interactive, plan, autopilot)",
+      usage: typeof session.rpc.mode.set === "function" ? "/mode [interactive | plan | autopilot]" : "/mode",
+    });
   }
   if (native) {
     const [catalog, localQueue] = native;
@@ -426,6 +439,37 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     };
   }
   if (nativeCommands.has(name) || nativeAliases.has(name)) return dispatchNative(session, parsed, activity, signal);
+  if (name === "mode") {
+    const modeRpc = session.rpc?.mode;
+    if (typeof modeRpc?.get !== "function") throw new InputRejected("Agent mode is unavailable; update Copilot or use /mode in the local terminal");
+    if (!input) {
+      const current = normalizeAgentMode(await modeRpc.get());
+      if (!current) throw new Error("Copilot did not report its current agent mode");
+      return { status: "completed", output: bounded(`Current mode: ${current}\nUse /mode [interactive | plan | autopilot] to switch.`), mode: current };
+    }
+    const target = normalizeAgentMode(input.trim().toLowerCase());
+    if (!target) throw new InputRejected("Use /mode [interactive | plan | autopilot]");
+    if (typeof modeRpc.set !== "function") throw new InputRejected("Mode switching is unavailable; use /mode in the local Copilot terminal");
+    signal?.throwIfAborted();
+    const result = await modeRpc.set({ mode: target });
+    if (result?.confirmation || ["confirmation_required", "cancelled"].includes(result?.status)) {
+      throw new InputRejected("Mode switch needs confirmation or was not applied; complete /mode in the local Copilot terminal. No approval was supplied by abr.");
+    }
+    if (result?.modeApplied === false) {
+      throw new InputRejected(typeof result.message === "string" && result.message.trim()
+        ? bounded(result.message.trim(), 512) : "Copilot did not apply the requested mode");
+    }
+    return {
+      status: "completed",
+      output: bounded([
+        `Current mode: ${target}`,
+        ...(result?.modelChanged ? ["Model updated for this mode."] : []),
+        ...(typeof result?.warning === "string" && result.warning.trim() ? [result.warning.trim()] : []),
+      ].join("\n")),
+      mode: target,
+      modelChanged: Boolean(result?.modelChanged),
+    };
+  }
   if (!["model", "models"].includes(name)) throw new InputRejected("Unsupported web slash command; use /help");
   if (name === "models") noArguments(input, name);
   const model = session.rpc?.model;

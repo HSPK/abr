@@ -1,8 +1,9 @@
-import type { Command, Registration } from "../../src/protocol.js";
+import type { AgentMode, Command, Registration } from "../../src/protocol.js";
 import type { JoinedSession } from "./runtime.mjs";
 
 type InputCapabilities = NonNullable<Registration["capabilities"]["input"]>;
 export class InputRejected extends Error {}
+export function normalizeAgentMode(value: unknown): AgentMode | undefined;
 export function projectAccountOption(item: unknown, clean: (value: unknown, limit: number) => string | undefined):
   import("../../src/protocol/session-inspection-protocol.js").AccountOption | undefined;
 export function readWithTimeout<T>(read: () => T | PromiseLike<T>, timeoutMs: number): Promise<T>;
@@ -19,4 +20,4 @@ export function dispatchSlash(
   reloadReady?: () => boolean,
   closeHost?: () => Promise<void>,
   secrets?: readonly string[],
-): Promise<{ status: "accepted" | "completed"; output: string }>;
+): Promise<{ status: "accepted" | "completed"; output: string; mode?: AgentMode; modelChanged?: boolean }>;

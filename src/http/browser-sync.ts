@@ -7,7 +7,7 @@ import { WebAuth, WebAuthError } from "./web-auth.js";
 const COALESCE_MS = 50;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
-const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, spaces: 8 } as const;
+const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, spaces: 8, focus: 16 } as const;
 
 interface BrowserClient {
   request: IncomingMessage;
@@ -186,6 +186,7 @@ export class BrowserSync {
       this.send(socket, { type: "changed",
         sessions: Boolean(changes & CHANGE_FLAGS.sessions), events: Boolean(changes & CHANGE_FLAGS.events),
         ...(changes & CHANGE_FLAGS.spaces ? { spaces: true } : {}),
+        ...(changes & CHANGE_FLAGS.focus ? { focus: true } : {}),
         commands: Boolean(changes & CHANGE_FLAGS.commands), ...(targeted ? { sessionIds: ids } : {}) });
       client.changedIds?.clear();
     }

@@ -152,6 +152,8 @@ export interface TurnProgress {
 export interface TimelineItem extends TimelineEntry {
   localStatus?: "Sending" | "Pending";
   localDeliveryUnconfirmed?: boolean;
+  localDeliveryState?: "confirming" | "unconfirmed";
+  localDeliveryError?: string;
   localCommandId?: string;
   key: string;
   revision: string;

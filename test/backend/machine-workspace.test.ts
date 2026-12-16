@@ -81,6 +81,51 @@ test("machine workspace reports staged and unstaged Git line ranges", async cont
   await assert.rejects(workspace.run({ operation: "git-diff", cwd: root, path: join(root, "..", "outside.txt") }), /outside.*Git repository/);
 });
 
+test("machine workspace git-diff shows untracked file content while keeping ignored files empty", async context => {
+  const root = await mkdtemp(join(tmpdir(), "abr-git-untracked-"));
+  const workspace = await MachineWorkspace.create(root);
+  context.after(async () => { workspace.close(); await rm(root, { recursive: true, force: true }); });
+  await exec("git", ["init", "-q", root]);
+  await exec("git", ["-C", root, "config", "user.email", "abr@example.invalid"]);
+  await exec("git", ["-C", root, "config", "user.name", "abr test"]);
+
+  // Unborn repository (no HEAD commit yet) still renders untracked file diff.
+  const firstPath = join(root, "unborn.txt");
+  await writeFile(firstPath, "first line\nsecond line\n");
+  const unbornDiff = await workspace.run({ operation: "git-diff", cwd: root, path: firstPath });
+  assert.ok(unbornDiff.operation === "git-diff");
+  assert.match(unbornDiff.content, /new file mode/);
+  assert.match(unbornDiff.content, /^\+first line$/m);
+  assert.match(unbornDiff.content, /^\+second line$/m);
+  assert.equal(unbornDiff.truncated, false);
+
+  await writeFile(join(root, ".gitignore"), "ignored.log\n");
+  await exec("git", ["-C", root, "add", "unborn.txt", ".gitignore"]);
+  await exec("git", ["-C", root, "commit", "-qm", "initial"]);
+
+  await mkdir(join(root, "nested"), { recursive: true });
+  const nestedPath = join(root, "nested", "new [1].ts");
+  await writeFile(nestedPath, "export const added = true;\n");
+  const nestedDiff = await workspace.run({ operation: "git-diff", cwd: root, path: nestedPath });
+  assert.ok(nestedDiff.operation === "git-diff");
+  assert.match(nestedDiff.content, /new file mode/);
+  assert.match(nestedDiff.content, /^\+export const added = true;$/m);
+  assert.equal(nestedDiff.truncated, false);
+
+  const ignoredPath = join(root, "ignored.log");
+  await writeFile(ignoredPath, "do not diff\n");
+  const ignoredDiff = await workspace.run({ operation: "git-diff", cwd: root, path: ignoredPath });
+  assert.ok(ignoredDiff.operation === "git-diff");
+  assert.equal(ignoredDiff.content, "");
+
+  const bigPath = join(root, "big-untracked.txt");
+  await writeFile(bigPath, "added line\n".repeat(20000));
+  const bigDiff = await workspace.run({ operation: "git-diff", cwd: root, path: bigPath });
+  assert.ok(bigDiff.operation === "git-diff");
+  assert.equal(bigDiff.truncated, true);
+  assert.ok(bigDiff.content.length <= 131072);
+});
+
 test("machine workspace keeps large Git changes as compact line ranges", async context => {
   const root = await mkdtemp(join(tmpdir(), "abr-git-compact-"));
   const workspace = await MachineWorkspace.create(root);

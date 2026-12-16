@@ -147,7 +147,7 @@ test("extension reload during user switch confirms after reconnect without resen
     patch: { generation: "generation-2", connected: true, user: { login: "work-user", host: "github.example" } },
   });
   await expect(dialog).toBeHidden();
-  await expect(page.locator("#toast")).toContainText("Switched user: work-user");
+  await expect(page.locator("#toast")).toBeHidden();
   await page.locator("#session-actions-toggle").click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-session-user")).toHaveText("work-user (github.example)");

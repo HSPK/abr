@@ -100,7 +100,7 @@ export class SessionUserSwitch {
   }
   open(target: SessionTarget) {
     const session = this.session(target);
-    if (!session || !this.available(session)) { this.context.notify("The session or connection changed. Reopen the session menu."); return; }
+    if (!session || !this.available(session)) return;
     const pending = [...this.attempts.values()].find(entry =>
       entry.epoch === this.context.state.epoch && entry.record.command.sessionId === target.id &&
       (entry.record.command.generation === target.generation || entry.awaitingReconnect));
@@ -175,7 +175,6 @@ export class SessionUserSwitch {
     this.attempts.delete(id);
     this.context.state.pendingCommands.delete(id);
     if (dialogOpen(dialog) && this.view.attemptId === id) closeDialog(dialog);
-    this.context.notify(`Switched user: ${attempt.login}`);
     this.context.refresh(target);
   }
   private markUnconfirmed(attempt: SwitchAttempt) {
@@ -187,7 +186,7 @@ export class SessionUserSwitch {
     if (current) {
       this.store[1]({ busy: false, attemptId: id });
       setView("notices", notice, unconfirmed);
-    } else if (!attempt.notified) this.context.notify(unconfirmed);
+    }
     attempt.notified = true;
   }
   private async verifyReconnectedAccounts(attempt: SwitchAttempt, session: NamedSession) {
@@ -244,7 +243,7 @@ export class SessionUserSwitch {
       if (current) {
         this.store[1]({ busy: false, attemptId: "" });
         setView("notices", notice, message);
-      } else this.context.notify(message);
+      }
     } else if (record.status === "delivery_unknown" || record.status === "accepted") {
       if (record.status === "delivery_unknown" && isDisconnectError(result.error)) {
         if (!attempt.awaitingReconnect && !attempt.notified) {

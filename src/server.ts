@@ -7,6 +7,9 @@ import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type 
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { spaceAgentReply } from "./sessions/space-agent-relay.js";
 import { executeSpaceTool } from "./sessions/space-agent-service.js";
+import { executeFocusTool } from "./sessions/focus-agent-service.js";
+import { focusAgentReply } from "./sessions/focus-agent-relay.js";
+import { FocusCoordinator } from "./sessions/focus-coordinator.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -45,6 +48,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const imageDaemons = new WeakSet<WebSocket>();
   const workspaceDaemons = new WeakSet<WebSocket>();
   const fileToolDaemons = new WeakSet<WebSocket>();
+  const fileUploadDaemons = new WeakSet<WebSocket>();
   const gitDiffDaemons = new WeakSet<WebSocket>();
   const fileRevisionDaemons = new WeakSet<WebSocket>();
   const backgroundSessionDaemons = new WeakSet<WebSocket>();
@@ -53,6 +57,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const terminalDaemons = new WeakSet<WebSocket>();
   const receiptDaemons = new WeakSet<WebSocket>();
   const spaceDaemons = new WeakSet<WebSocket>();
+  const focusDaemons = new WeakSet<WebSocket>();
+  const focusAvailable = (s: Session) => {
+    const daemon = daemons.get(s.machineId);
+    return s.connected && s.adapter === "extension" && s.capabilities.focusTools === true && s.capabilities.prompt &&
+      daemon?.readyState === WebSocket.OPEN && focusDaemons.has(daemon);
+  };
+  const focusCoordinator = new FocusCoordinator(store, submit, focusAvailable);
   let activeSpaceCalls = 0;
   const spaceAgentAvailable = (session: Session) => {
     const daemon = daemons.get(session.machineId);
@@ -92,10 +103,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
   const server = createHttpService({
-    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(), spaceAgentAvailable,
+    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(), spaceAgentAvailable, focusCoordinator,
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
+      if ((query.operation === "file-upload-chunk" || query.operation === "file-upload-abort" || query.operation === "file-mkdir") &&
+          daemon?.readyState === WebSocket.OPEN && !fileUploadDaemons.has(daemon)) {
+        throw new HttpError(409, "Update the owning daemon to upload files.");
+      }
       if ((query.operation === "file-stat" || ("trackRevision" in query && query.trackRevision)) &&
           daemon?.readyState === WebSocket.OPEN && !fileRevisionDaemons.has(daemon)) {
         throw new HttpError(409, "Update the owning daemon for file revision checks.");
@@ -123,7 +138,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     }), name: "abr-server", web: true,
   });
 
-  async function submit(command: Command): Promise<CommandResult> {
+  async function submit(command: Command, beforeDispatch?: () => void): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
@@ -134,6 +149,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     if (!claim.created) return claim.result;
     try {
       const current = validateTarget(store, command);
+      beforeDispatch?.();
       if (daemons.get(current.machineId) !== daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine binding changed before dispatch; nothing was sent.");
     } catch (error) {
       const rejected = commandResult(command, "rejected", errorMessage(error));
@@ -143,7 +159,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       deliveryTimers.delete(timer);
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
-          await store.setResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried"));
+          const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried");
+          if (await store.setResult(unknown)) await focusCoordinator.delivery(unknown);
         }
       })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
     }, 30000);
@@ -210,6 +227,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else workspaceDaemons.delete(socket);
           if (message.fileTools) fileToolDaemons.add(socket);
           else fileToolDaemons.delete(socket);
+          if (message.fileUploads) fileUploadDaemons.add(socket);
+          else fileUploadDaemons.delete(socket);
           if (message.gitDiff) gitDiffDaemons.add(socket);
           else gitDiffDaemons.delete(socket);
           if (message.fileRevisions) fileRevisionDaemons.add(socket);
@@ -231,6 +250,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
             spaceDaemons.add(socket);
             sendWire(socket, { type: "space-agent-ready" });
           } else spaceDaemons.delete(socket);
+          if (message.focusTools) { focusDaemons.add(socket); sendWire(socket, { type: "focus-agent-ready" }); }
+          else focusDaemons.delete(socket);
           if (message.receiptAcknowledgements) {
             receiptDaemons.add(socket);
             sendWire(socket, { type: "result-ack", commandIds: [] });
@@ -239,7 +260,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "space-agent-request") {
+        if (message.type === "focus-agent-request") {
+          const current = store.getSession(message.sessionId);
+          if (!current || current.machineId !== machineId || current.generation !== message.generation || !focusAvailable(current) || activeSpaceCalls >= 32) {
+            sendWire(socket, focusAgentReply(message, false, "Focus binding unavailable or bridge busy.")); return;
+          }
+          activeSpaceCalls++;
+          try {
+            const reply = await executeFocusTool(store, message, historyRead, focusCoordinator);
+            const latest = store.getSession(message.sessionId);
+            if (daemons.get(machineId) === socket && latest?.generation === message.generation && focusAvailable(latest)) sendWire(socket, reply);
+          } finally { activeSpaceCalls--; }
+          return;
+        } else if (message.type === "space-agent-request") {
           const current = store.getSession(message.sessionId);
           if (!current || current.machineId !== machineId || current.generation !== message.generation || !spaceAgentAvailable(current)) {
             sendWire(socket, spaceAgentReply(message, false, "Space tool binding changed. No work was submitted."));
@@ -310,7 +343,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           if (session?.machineId !== machineId ||
               saved.command.sessionId !== message.result.sessionId ||
               saved.command.generation !== message.result.generation) throw new Error("Command result target mismatch");
-          await store.setResult(message.result);
+          if (await store.setResult(message.result)) await focusCoordinator.delivery(message.result);
           if (receiptDaemons.has(socket) && daemons.get(machineId) === socket) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
         } else if (message.type === "heartbeat") {
           sendWire(socket, message);
@@ -358,8 +391,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     store.offline();
     await store.flush();
     await teams.restore();
+    await focusCoordinator.restore();
     await listen(server, options.host, options.port);
   } catch (error) {
+    focusCoordinator.close();
     teamsAccounts.close();
     await teams.close();
     clearInterval(heartbeat);
@@ -381,6 +416,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   return {
     server, store,
     async close() {
+      focusCoordinator.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

@@ -18,7 +18,7 @@ export function formatSearchTime(timestamp: string) {
   const value = zone(), date = Date.parse(timestamp);
   return value === "local" ? local.format(date) : utc.format(date + Number(value) * 60000);
 }
-export function bindSearchTimeZone(notify: (message: string) => void) {
+export function bindSearchTimeZone(_notify?: (message: string) => void) {
   const restore = (value: string | null) => {
     if (value !== null && !searchTimeZones.some(option => option.value === value)) console.warn("[abr] Invalid saved search time zone.");
     setZone(searchTimeZones.find(option => option.value === value)?.value ?? defaultZone);
@@ -41,7 +41,7 @@ export function bindSearchTimeZone(notify: (message: string) => void) {
     try { localStorage.setItem(key, value); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
-      notify("Time zone changed for this tab, but the browser could not save it.");
+      console.warn("[abr] Browser storage unavailable; search time zone applies to this tab only.");
     }
   };
 }

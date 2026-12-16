@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { ContextMenu } from "@kobalte/core/context-menu";
 import { useMenuContext } from "@kobalte/core/menu";
 import { view, setView } from "./state.ts";
@@ -8,7 +8,8 @@ import { Icon } from "../components/index.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
-import { favoriteKey } from "../../../src/protocol/favorites.ts";
+import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
+import { folderColors } from "../../../src/protocol/project-colors.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
 const tabBars = "#navigation-rail,[role=tablist]";
@@ -60,6 +61,19 @@ function MenuLifecycle(props: { onInteractOutside: () => void; opener: () => HTM
   return null;
 }
 
+function ProjectColorMenu(props: { projectId: string; run: (action: ContextAction) => void }) {
+  return <ContextMenu.RadioGroup class="folder-palette" aria-label="Folder color" value={view.projectColors[props.projectId]?.color ?? "default"}>
+    <For each={folderColors}>{color => {
+      const label = color[0]!.toUpperCase() + color.slice(1);
+      return <ContextMenu.RadioItem class="folder-swatch" value={color}
+        aria-label={`${label} folder color`} title={label} textValue={label} data-folder-color={color}
+        disabled={view.projectColorBusy.includes(props.projectId)} closeOnSelect onSelect={() => props.run({ folderColor: color })}>
+        <span class="folder-color-dot" aria-hidden="true"><ContextMenu.ItemIndicator><Icon name="check" /></ContextMenu.ItemIndicator></span>
+      </ContextMenu.RadioItem>;
+    }}</For>
+  </ContextMenu.RadioGroup>;
+}
+
 export function ContextSurface(props: ContextSurfaceProps) {
   const [disabled, setDisabled] = createSignal(false);
   const [context, setContext] = createSignal<ContextTarget | null>(null);
@@ -105,7 +119,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (["info", "restart", "close", "fork", "switch-user", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (typeof action === "string" && ["info", "add-focus", "restart", "close", "fork", "switch-user", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
@@ -174,6 +188,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={context()?.kind === "session"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("add-focus")}><Icon name="focus" />Add to Focus task…</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
           <Show when={sessionContext()}>{session =>
@@ -200,13 +215,15 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("copy-id")}><Icon name="copy" />Copy session ID</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy workspace path</ContextMenu.Item>
         </Show>
-        <Show when={context()?.kind === "project"}>
-          <ContextMenu.Item class="context-item" disabled={!projectContext()?.canMoveUp} onSelect={() => run("project-move-up")}><Icon name="arrow-up" />Move project up</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" disabled={!projectContext()?.canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
+        <Show when={projectContext()}>{project => <>
+          <ProjectColorMenu projectId={projectKey(project().machineId, project().cwd)} run={run} />
+          <ContextMenu.Separator class="context-separator" />
+          <ContextMenu.Item class="context-item" disabled={!project().canMoveUp} onSelect={() => run("project-move-up")}><Icon name="arrow-up" />Move project up</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!project().canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
           <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>
-        </Show>
+        </>}</Show>
         <Show when={context()?.kind === "machine"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="edit" />Set machine alias</ContextMenu.Item>
         </Show>

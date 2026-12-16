@@ -3,7 +3,7 @@ import { textHint } from "../../shared/text-hint.ts";
 import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { view } from "../../app/state.ts";
+import { view, isConversationPage } from "../../app/state.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import {
   AgentDirectory,
@@ -245,7 +245,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     );
   });
 
-  const panelVisible = () => view.page === "sessions" && view.sessionPanel === "agents";
+  const panelVisible = () => isConversationPage(view.page) && view.sessionPanel === "agents";
   const [docHidden, setDocHidden] = createSignal(document.hidden);
 
   onMount(() => {

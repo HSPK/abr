@@ -9,7 +9,7 @@
 .connection-detail { grid-column: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); overflow: hidden; }
 .connection-empty { padding: 24px; }
 .connection-content { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.connection-account-heading { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; height: var(--panel-header-height, 54px); min-height: var(--panel-header-height, 54px); padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.connection-account-heading { display: flex; align-items: center; gap: var(--panel-header-gap, 8px); flex: 0 0 auto; height: var(--panel-header-height, 48px); min-height: var(--panel-header-height, 48px); padding: 0 var(--panel-header-toolbar-x, 8px) 0 var(--panel-header-padding-x, 12px); border-bottom: 1px solid var(--line); }
 .connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 13px; font-weight: 500; }
 .connection-account-heading .connection-back { display: none; }
 .connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
@@ -38,7 +38,7 @@
 #connections-page[data-compact="true"][data-detail="true"] .connections-sidebar-shell,
 #connections-page[data-compact="true"][data-detail="false"] .connection-detail { display: none; }
 #connections-page[data-compact="true"] .connection-back { display: inline-flex; flex: 0 0 auto; width: 32px; height: 32px; min-height: 32px; padding: 6px; }
-#connections-page[data-compact="true"] .connection-account-heading { padding-inline: 8px; }
+#connections-page[data-compact="true"] .connection-account-heading { padding: 0 var(--panel-header-toolbar-x, 8px) 0 var(--panel-header-padding-x, 10px); }
 #connections-page[data-compact="true"] .connections-content { padding: 16px; }
 #connections-page[data-compact="true"] .connection-target { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 #connections-page[data-compact="true"] .connection-target > label { padding-top: 0; }

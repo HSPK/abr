@@ -5,7 +5,9 @@ export function BrandMark() {
 }
 
 const paths: Record<string, string> = {
+  focus: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-5 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   menu: "M4 6h16M4 12h16M4 18h16",
+  camera: "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
   sidebar: "M4 4h16v16H4zM10 4v16",
   "panel-right": "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm10 0v16",
   edit: "m14 5 5 5M4 20l5-1L20 8l-4-4L5 15l-1 5Z",
@@ -36,6 +38,7 @@ const paths: Record<string, string> = {
   forward: "m10 6 6 6-6 6",
   file: "M5 3h9l5 5v13H5V3Zm9 0v5h5",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  upload: "M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5",
   plus: "M12 5v14M5 12h14",
   "new-space": "M18 10V4H3v14h7m7-6v10m-5-5h10",
   minus: "M5 12h14",

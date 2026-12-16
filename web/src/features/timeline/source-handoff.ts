@@ -166,7 +166,6 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
       t.stateChanged();
       t.scheduleOlderUsers();
       t.fillViewport();
-      if (prepared.missing) t.notify("The previous reading position is no longer available in native history. Showing the current messages.");
       if (!t.busy) t.onHistoryReset?.();
     };
     t.reading.publish(commit, { version, revision: prepared.position.revision, superseded: () => t.onHistoryReset?.() });

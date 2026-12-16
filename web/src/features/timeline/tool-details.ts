@@ -73,7 +73,7 @@ export function refreshToolDialog(this: TimelineController) {
 
 export function loadTool(this: TimelineController, item: TimelineItem, force = false) {
   if ((!this.visible && !this.panelActive) || !this.session || !item.tool || !this.render.toolDataVisible() || this.render.selectedTool()?.key !== item.key) return;
-  if (this.sourcePending) { this.notify("Native history is refreshing. Retry details when the reading window is ready."); return; }
+  if (this.sourcePending) return;
   const key = this.callKey(item.event);
   const tool = item.tool;
   const revision = item.toolRevision ?? item.sourceRevision ?? item.revision;

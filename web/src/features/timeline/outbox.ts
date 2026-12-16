@@ -19,6 +19,8 @@ interface LocalPrompt {
   nativeEpoch: string | null;
   identityUnavailable: boolean;
   confirmationDelayed?: boolean;
+  confirmationSettled?: boolean;
+  deliveryError?: string;
   edited?: number;
 }
 function confirmedPending(item: LocalPrompt) {
@@ -52,13 +54,33 @@ export class Outbox {
     if (status === "rejected") { this.entries.delete(id); return; }
     item.status = status;
     item.confirmationDelayed = false;
+    if (status === "delivery_unknown") {
+      if (result.error) item.deliveryError = result.error;
+    } else {
+      item.confirmationSettled = false;
+      item.deliveryError = undefined;
+    }
     if (status === "accepted" && result.mode) item.deliveryMode = result.mode;
     if (result.messageId) item.messageId = result.messageId;
   }
   /** Keep the submitted message visible while its existing receipt is unreadable. */
   deferConfirmation(id: string) {
     const item = this.entries.get(id);
-    if (item) item.confirmationDelayed = true;
+    if (item) { item.confirmationDelayed = true; item.confirmationSettled = false; }
+  }
+  /** Stop portraying a settled delivery_unknown receipt as actively confirming. */
+  settleUnconfirmed(id: string, error?: string) {
+    const item = this.entries.get(id);
+    if (!item || item.status !== "delivery_unknown") return;
+    item.confirmationDelayed = false;
+    item.confirmationSettled = true;
+    if (error) item.deliveryError = error;
+  }
+  /** Explicitly clear an unconfirmed local message without resending it. */
+  dismiss(id: string) {
+    const item = this.entries.get(id);
+    if (!item || (item.status !== "delivery_unknown" && !item.confirmationDelayed)) return false;
+    return this.entries.delete(id);
   }
   changeMessage(sessionId: string, generation: string, messageId: string, text?: string) {
     for (const [id, item] of this.entries) if (item.command.sessionId === sessionId && item.command.generation === generation && item.messageId === messageId) {
@@ -126,13 +148,16 @@ export class Outbox {
     return [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
       .map((item, index) => {
         const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
+        const deliveryState: TimelineItem["localDeliveryState"] = !confirming ? undefined
+          : item.confirmationSettled && !item.confirmationDelayed ? "unconfirmed" : "confirming";
         const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : confirmedPending(item) ? "Pending" : undefined;
         const content = item.command.text;
         const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
           generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
-          revision: `${item.status}:${status ?? ""}:${confirming}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
-          localStatus: status, localDeliveryUnconfirmed: confirming, localCommandId: item.command.id };
+          revision: `${item.status}:${status ?? ""}:${deliveryState ?? ""}:${item.deliveryError ?? ""}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
+          localStatus: status, localDeliveryUnconfirmed: confirming, localDeliveryState: deliveryState,
+          localDeliveryError: deliveryState ? item.deliveryError : undefined, localCommandId: item.command.id };
         return { ...entry, speaker: messageSpeaker(entry, session), preservesTurn: preservesTurn(item) };
       });
   }

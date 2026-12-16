@@ -6,7 +6,9 @@ import type { GitLineRange, GitStatusEntry } from "../protocol/machine-workspace
 
 const exec = promisify(execFile);
 const MAX_GIT_OUTPUT = 1024 * 1024;
+const MAX_DIFF_OUTPUT = 128 * 1024;
 const GIT_TIMEOUT_MS = 10000;
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 function gitFailure(error: unknown): never {
   const failure = error as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
@@ -64,19 +66,51 @@ export async function gitStatus(cwd: string) {
   return { root, branch, entries: parseStatus(output, root) };
 }
 
-export async function gitDiff(cwd: string, file: string) {
-  const root = resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim()), absolute = resolve(file);
-  if (!inside(root, absolute)) throw new HttpError(400, "File is outside the Git repository");
-  const args = ["-C", root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "HEAD", "--", relative(root, absolute)];
+async function isUntracked(root: string, path: string, absolute: string) {
+  const output = await git(root, ["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path]);
+  return parseStatus(output, root).some(entry => entry.untracked && entry.path === absolute);
+}
+
+async function runDiff(args: string[], allowDifferenceExit = false) {
   try {
-    const result = await exec("git", args, { encoding: "utf8", maxBuffer: 128 * 1024, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+    const result = await exec("git", args, {
+      encoding: "utf8", maxBuffer: MAX_DIFF_OUTPUT, timeout: GIT_TIMEOUT_MS, windowsHide: true,
+    });
     return { content: result.stdout, truncated: false };
   } catch (error) {
     const failure = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+    if (allowDifferenceExit && Number(failure.code) === 1 && typeof failure.stdout === "string")
+      return { content: failure.stdout, truncated: false };
     if (failure.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && failure.message.includes("stdout") && typeof failure.stdout === "string")
-      return { content: failure.stdout.slice(0, 131072), truncated: true };
-    if (/bad revision.*HEAD|ambiguous argument.*HEAD/i.test(failure.stderr ?? ""))
+      return { content: failure.stdout.slice(0, MAX_DIFF_OUTPUT), truncated: true };
+    throw error;
+  }
+}
+
+export async function gitDiff(cwd: string, file: string) {
+  const root = resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim()), absolute = resolve(file);
+  if (!inside(root, absolute)) throw new HttpError(400, "File is outside the Git repository");
+  const path = relative(root, absolute);
+  const diffUntracked = async () => {
+    try {
+      return await runDiff(
+        ["-C", root, "--literal-pathspecs", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "--", NULL_DEVICE, path],
+        true,
+      );
+    } catch (error) {
+      gitFailure(error);
+    }
+  };
+  try {
+    const diff = await runDiff(["-C", root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "HEAD", "--", path]);
+    if (diff.content || !await isUntracked(root, path, absolute)) return diff;
+    return await diffUntracked();
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { stderr?: string };
+    if (/bad revision.*HEAD|ambiguous argument.*HEAD/i.test(failure.stderr ?? "")) {
+      if (await isUntracked(root, path, absolute)) return await diffUntracked();
       throw new HttpError(409, "Commit the repository before viewing Git diff.");
+    }
     gitFailure(error);
   }
 }

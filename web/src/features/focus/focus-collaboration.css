@@ -1,0 +1,213 @@
+/* Proposals, Decisions, Evidence & Activity Feed */
+.focus-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.focus-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.focus-card-header strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.focus-state-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.focus-card-reason {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.focus-diff {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.focus-diff dt {
+  color: var(--muted);
+}
+
+.focus-diff dd {
+  min-width: 0;
+  margin: 0;
+  max-height: 10em;
+  overflow: auto;
+}
+
+.focus-diff dd del {
+  display: block;
+  color: var(--muted);
+  opacity: .75;
+}
+
+.focus-evidence-list {
+  display: grid;
+  gap: 6px;
+}
+
+.focus-evidence-item {
+  display: grid;
+  gap: 4px;
+}
+
+.focus-evidence-item blockquote {
+  margin: 0 0 0 8px;
+  padding: 3px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.focus-decision-answer {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.focus-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Activity / comments — borderless feed */
+.focus-comment-list {
+  display: grid;
+  gap: 14px;
+}
+
+.focus-comment {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--line) 70%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.focus-comment header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.focus-comment-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.focus-comment-author strong {
+  font-weight: 500;
+}
+
+.focus-comment time {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.focus-comment p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+/* Single-line sleek composer */
+.focus-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.focus-composer > input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.focus-composer > input::placeholder {
+  color: var(--muted);
+  opacity: .65;
+}
+
+.focus-composer > input:focus-visible {
+  background: transparent;
+}
+
+.focus-composer-ask {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.focus-composer-ask .ui-icon {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.focus-composer-ask[data-active="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+:is(.focus-detail-panel, .focus-detail-modal) .button.focus-composer-send {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+:is(.focus-detail-panel, .focus-detail-modal) .button.focus-composer-send:disabled {
+  color: var(--muted);
+  opacity: .4;
+}

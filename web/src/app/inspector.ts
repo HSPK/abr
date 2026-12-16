@@ -65,7 +65,7 @@ export function createInspectorController(context: InspectorControllerContext) {
 
   function open(id?: string) {
     id ??= state.selection?.id;
-    if (!id || !state.sessions.some(session => session.id === id)) { notify("This session is no longer available."); return; }
+    if (!id || !state.sessions.some(session => session.id === id)) return;
     opener = ui["session-actions-toggle"];
     inspectedId = id;
     resetCopy();

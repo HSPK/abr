@@ -132,6 +132,8 @@ and credentials with the host's sandbox/account permissions.
 | `/api/sessions/:id/terminal` | Server explicitly rejects it (legacy captured terminals removed) |
 | Machine terminal WebSocket attach/input/resize/ack/detach | Interactive browser transport with flow-control/DOM lifecycle, not stable standalone HTTP actions; CLI exposes independent terminal inventory/open/close, not captured Copilot terminals |
 | Daemon registration, upstream workspace/history/inspection/interaction requests, extension reports, receipt replay/claims | Internal exact-binding RPC and durable delivery implementation; never raw CLI commands |
+| Focus workbench (`GET /api/focus`, `POST /api/focus/{operations,coordinator,sync}`) | Browser or authenticated owner HTTP. Mutations require an exact `baseRevision` and UUID `requestId`. No CLI subcommand. |
+| `abr_focus_read`, `abr_focus_evidence`, `abr_focus_propose` | Native tools for the enabled coordinator session and generation only. Evidence is bounded; proposals remain pending until the owner acts. |
 | Static UI/PWA/font/terminal-surface assets | Presentation resources, not operations |
 
 Receipts do not mean task completion. A background launch returns request UUID,

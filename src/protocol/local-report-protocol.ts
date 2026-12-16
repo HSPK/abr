@@ -1,4 +1,5 @@
 export const FILE_SERVE_CHUNK_BYTES = 256 * 1024;
+export const FILE_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 const videoTypes = new Map([
   ["mp4", "video/mp4"], ["m4v", "video/mp4"], ["webm", "video/webm"],
   ["mov", "video/quicktime"], ["ogv", "video/ogg"],

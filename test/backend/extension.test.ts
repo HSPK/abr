@@ -764,6 +764,55 @@ test("native task completion emits a lightweight assistant reply hint without co
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_SUMMARY_BODY/);
 });
 
+test("agent mode reads startup state, tracks root mode_changed events, and switches via /mode", async context => {
+  let activeMode: "interactive" | "plan" | "autopilot" = "interactive";
+  let activeModel = "gpt-default";
+  let confirmNext = false;
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      model: { getCurrent: async () => ({ modelId: activeModel }) },
+      mode: {
+        get: async () => activeMode,
+        set: async ({ mode }) => {
+          if (confirmNext) return { status: "confirmation_required", modelChanged: false, confirmation: { kind: "compact" } };
+          activeMode = mode;
+          if (mode === "plan") { activeModel = "gpt-plan"; return { status: "ok", modelChanged: true, modeApplied: true }; }
+          return { status: "ok", modelChanged: false, modeApplied: true };
+        },
+      },
+    };
+  });
+  assert.equal(f.bridge.registration.agentMode, "interactive");
+  assert.ok(f.bridge.registration.capabilities.input?.slashCommands.some(c => c.name === "mode"));
+
+  // Sub-agent mode_changed must not alter root mode.
+  f.session.emit("session.mode_changed", { newMode: "autopilot", previousMode: "interactive" }, "child-1");
+  await delay(10);
+  assert.equal(f.bridge.registration.agentMode, "interactive");
+
+  // Root mode_changed updates registration and publishes metadata.
+  f.session.emit("session.mode_changed", { newMode: "autopilot", previousMode: "interactive" });
+  await until(() => f.bridge.registration.agentMode, value => value === "autopilot");
+
+  // /mode plan switches mode and refreshes model when modelChanged is true.
+  const switchCmd = { ...f.command("/mode plan"), kind: "slash" as const };
+  f.send(switchCmd);
+  const switched = await until(() => f.results(switchCmd.id).at(-1), Boolean);
+  assert.equal(switched?.status, "completed");
+  assert.match(switched?.output ?? "", /Current mode: plan/);
+  await until(() => f.bridge.registration.agentMode, value => value === "plan");
+  await until(() => f.bridge.registration.model, value => value === "gpt-plan");
+
+  // confirmation_required rejects cleanly without supplying approval.
+  confirmNext = true;
+  const rejectCmd = { ...f.command("/mode interactive"), kind: "slash" as const };
+  f.send(rejectCmd);
+  const rejected = await until(() => f.results(rejectCmd.id).at(-1), Boolean);
+  assert.equal(rejected?.status, "rejected");
+  assert.match(rejected?.error ?? "", /confirmation/i);
+  assert.equal(f.bridge.registration.agentMode, "plan");
+});
+
 test("unsupported CLI syntax is explicit without rejecting ordinary paths, email addresses, or punctuation", () => {
   for (const input of ["!ls", "  ! echo hello", "@src/file.ts", "Inspect @src/file.ts", "@" ]) {
     assert.match(promptSyntaxError(input) ?? "", /local Copilot terminal/);
@@ -1067,8 +1116,8 @@ for (const scenario of [
     await writeFile(join(sdk, "extension.mjs"), `
     ${namespace === "@microsoft" && scenario.failure === "dependency" ? 'import "./missing-sdk-dependency.mjs";' : ""}
     export async function joinSession(options) {
-      if (!["abr_space_read", "abr_space_apply"].every(name =>
-        options?.tools?.some(tool => tool.name === name && typeof tool.handler === "function"))) throw new Error("Missing Space tool");
+      if (!["abr_space_read", "abr_space_apply", "abr_focus_read", "abr_focus_evidence", "abr_focus_propose"].every(name =>
+        options?.tools?.some(tool => tool.name === name && typeof tool.handler === "function"))) throw new Error("Missing abr tool");
       ${namespace === "@microsoft" && scenario.failure === "join" ? `
         const error = new Error("Cannot find package '@microsoft/copilot-sdk' inside joinSession");
         error.code = "ERR_MODULE_NOT_FOUND";

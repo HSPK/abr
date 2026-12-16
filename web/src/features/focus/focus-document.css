@@ -1,0 +1,713 @@
+/* Living Document Task List & Overall Focus Overview */
+.focus-overview-nav-branch {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.focus-overview-nav .focus-task .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.focus-overview-nav[data-selected="true"] .focus-task .ui-icon {
+  color: var(--text);
+}
+
+/* Icon-only semantic Status Indicator (no inline text, no nested button box) */
+.focus-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+}
+
+.focus-status-pill[data-compact="true"] {
+  width: 18px;
+  height: 20px;
+}
+
+.focus-status-pill[data-tone="planning"] {
+  color: light-dark(#7c5cdb, #a78bfa);
+}
+
+.focus-status-pill[data-tone="doing"] {
+  color: light-dark(#2563eb, #66a3ff);
+}
+
+.focus-status-pill[data-tone="done"] {
+  color: var(--connected);
+}
+
+.focus-status-pill[data-tone="blocked"] {
+  color: light-dark(#c93b3b, #f07178);
+}
+
+.focus-status-pill[data-tone="decision"] {
+  color: light-dark(#b47616, #eab308);
+}
+
+.focus-status-pill[data-tone="todo"],
+.focus-status-pill[data-tone="paused"] {
+  color: var(--muted);
+}
+
+.focus-status-glyph {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: currentColor;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-status-glyph[data-tone="todo"] {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 75%, transparent);
+  box-sizing: border-box;
+}
+
+.focus-status-glyph[data-tone="paused"] {
+  background: transparent;
+  border: 1.5px dashed color-mix(in srgb, var(--muted) 70%, transparent);
+  box-sizing: border-box;
+}
+
+.focus-status-glyph[data-tone="planning"] {
+  background: light-dark(#7c5cdb, #a78bfa);
+}
+
+.focus-status-glyph[data-tone="doing"] {
+  background: light-dark(#2563eb, #66a3ff);
+}
+
+.focus-status-glyph[data-tone="blocked"] {
+  background: light-dark(#c93b3b, #f07178);
+}
+
+.focus-status-glyph[data-tone="decision"] {
+  background: light-dark(#b47616, #eab308);
+}
+
+.focus-status-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  color: var(--connected);
+}
+
+.focus-status-check .ui-icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.3;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-status-pill:hover:not(:disabled) .focus-status-glyph,
+  .focus-status-pill:hover:not(:disabled) .focus-status-check {
+    transform: scale(1.22);
+  }
+}
+
+.focus-status-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-overview-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.focus-overview-title-row > .focus-status-pill {
+  width: 22px;
+  height: 22px;
+}
+
+.focus-overview-title-row > .focus-inline-title,
+.focus-overview-title-row > .focus-inline-title-input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Inline @session mention — flat link, no nested pill box */
+.focus-session-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 132px;
+  height: 20px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.focus-session-mention > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-session-mention .session-indicator {
+  margin-inline: 0;
+  flex-shrink: 0;
+}
+
+.focus-session-mention .session-indicator[data-state="working"] {
+  animation: session-working-breathe 2.4s ease-in-out infinite;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-session-mention:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+}
+
+/* Living Document High-Level Work Items Checklist */
+.focus-work-items {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.focus-work-items[data-compact="true"] {
+  gap: 2px;
+}
+
+.focus-work-items-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.focus-work-items-summary,
+.focus-all-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-work-item-list {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.focus-work-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.focus-work-items[data-compact="true"] .focus-work-item {
+  padding: 3px 0;
+}
+
+.focus-work-item .focus-status-pill {
+  margin-top: 1px;
+}
+
+.focus-work-item-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.focus-work-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.focus-work-item-title {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: text;
+  overflow-wrap: anywhere;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.focus-work-item-title[data-done="true"] {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+
+.focus-work-item-input,
+.focus-work-item-note-input,
+.focus-work-item-add-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.focus-work-item-note-input {
+  font-size: 12px;
+}
+
+.focus-work-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.focus-work-item-note {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+
+.focus-work-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.focus-work-item-actions .focus-subtle-icon {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-work-item-actions {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-out);
+  }
+  .focus-work-item:hover .focus-work-item-actions,
+  .focus-work-item:focus-within .focus-work-item-actions {
+    opacity: 1;
+  }
+  .focus-work-item-actions .focus-subtle-icon:hover:not(:disabled) {
+    background: transparent;
+    color: var(--text);
+  }
+}
+
+.focus-work-item-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+.focus-work-item-add-input {
+  flex: 1 1 0;
+}
+
+.focus-work-item-inline-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.focus-work-item-inline-add .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-work-item-inline-add:hover {
+    color: var(--text);
+  }
+}
+
+/* Task Overview: Calm Document Lead & Subtask Outline */
+.focus-summary-callout {
+  display: grid;
+  gap: 6px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: transparent;
+  min-width: 0;
+}
+
+.focus-summary-line {
+  min-width: 0;
+}
+
+.focus-summary-progress {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.focus-summary-callout:not([data-expanded="true"]) .focus-summary-progress {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.focus-summary-next-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.focus-summary-next-tag {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  opacity: .75;
+}
+
+.focus-summary-next {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.focus-summary-callout:not([data-expanded="true"]) .focus-summary-next {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.focus-summary-toggle {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-summary-toggle:hover {
+    color: var(--text);
+  }
+}
+
+/* Overall Focus Living Document — Left-Aligned, Vertical-Rail Hierarchy, Zero Nested Boxes */
+.focus-all-doc {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.focus-all-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 24px 0;
+  max-width: 540px;
+}
+
+.focus-all-empty h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.focus-all-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.focus-work-done-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  opacity: .75;
+  transition: color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+}
+
+.focus-work-done-toggle .focus-toggle-chevron[data-expanded="true"] .ui-icon {
+  transform: rotate(0deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-work-done-toggle:hover {
+    color: var(--text);
+    opacity: 1;
+  }
+}
+
+.focus-doc-task-list {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.focus-doc-task {
+  display: grid;
+  gap: 4px;
+  padding: 14px 0;
+  min-width: 0;
+}
+
+.focus-doc-task:first-child {
+  padding-top: 2px;
+}
+
+.focus-doc-task:not(:first-child) {
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+}
+
+.focus-doc-task[data-status="done"],
+.focus-doc-task[data-status="paused"] {
+  opacity: .72;
+}
+
+.focus-doc-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.focus-doc-task-identity {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.focus-doc-task-title {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.focus-doc-task-title[data-done="true"] {
+  color: var(--muted);
+}
+
+.focus-doc-task-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-doc-task-title:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+}
+
+.focus-doc-task-progress {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.focus-doc-task-sessions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.focus-doc-session-more {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  opacity: .72;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-doc-session-more:hover {
+    color: var(--text);
+    opacity: 1;
+  }
+}
+
+/* Vertical hierarchy guide rail anchored directly beneath the parent task's status indicator */
+.focus-doc-task-branch {
+  display: grid;
+  gap: 2px;
+  margin-inline-start: 9px;
+  padding-inline-start: 17px;
+  padding-block: 2px;
+  border-left: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  min-width: 0;
+}
+
+.focus-doc-task-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.focus-doc-completed {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+}
+
+.focus-doc-completed-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.focus-doc-completed-toggle .focus-toggle-chevron[data-expanded="true"] .ui-icon {
+  transform: rotate(0deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .focus-doc-completed-toggle:hover {
+    color: var(--text);
+  }
+}
+
+@media (max-width: 560px) {
+  .focus-detail-body {
+    padding: 16px 16px 36px;
+  }
+  .focus-task-composer {
+    padding: 10px 16px 12px;
+  }
+  .focus-all-stats {
+    display: none;
+  }
+  .focus-doc-task {
+    padding: 12px 0;
+  }
+  .focus-doc-task-branch {
+    padding-inline-start: 13px;
+  }
+  .focus-work-item-add {
+    flex-wrap: wrap;
+  }
+}

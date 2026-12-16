@@ -184,8 +184,17 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault(); props.actions().sessionTools.setSide(event.key === "ArrowLeft" ? "left" : "right");
         }}>
+        <Button id="session-tools-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!view.compact || !sessionToolsView.singlePanel}
+          aria-label={view.page === "focus" ? "Browse tasks" : "Browse sessions"} aria-expanded={view.sidebar} aria-controls="session-panel"
+          onClick={() => props.actions().showSessions()}><Icon name="menu" /></Button>
         <h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
         <div class="session-tools-actions">
+          <Show when={view.compact && sessionToolsView.singlePanel && (!view.connection.connected || view.connection.degraded)}>
+            <button type="button" class={`connection-dot header-connection-dot${view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
+              aria-description="Reconnect to the server"
+              title={view.connection.degraded ? view.connection.reason : view.connection.label}
+              aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
+          </Show>
           <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
           <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"}

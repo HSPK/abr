@@ -2,7 +2,7 @@ import { createEffect, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
 import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
-import { view, setView, type SessionPanelKind } from "../../app/state.ts";
+import { view, setView, isConversationPage, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { isRecord } from "../../shared/guards.ts";
@@ -159,7 +159,7 @@ export class SessionToolsController {
     }
   }
   private wanted(): InspectionKind[] {
-    if (!this.ready || !view.signedIn || view.page !== "sessions" || document.hidden) return [];
+    if (!this.ready || !view.signedIn || !isConversationPage(view.page) || document.hidden) return [];
     const kinds: (InspectionKind | "")[] = [inspectionForPanel(view.sessionPanel),
       view.composerPanel === "model" ? "models" : view.composerPanel === "usage" ? view.usagePage === "context" ? "context" : "quota" : ""];
     return kinds.filter(
@@ -256,7 +256,6 @@ export class SessionToolsController {
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
       const message = `${failureMessage(error)} ${kind === "models" ? "Use Refresh models to try again." : "Retrying automatically."}`;
       setTools("slots", kind, "error", message);
-      if (options.announce) this.notify(message);
     } finally {
       if (this.pending.get(kind) === controller) {
         this.pending.delete(kind);

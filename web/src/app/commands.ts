@@ -4,6 +4,7 @@ import type { InputComposer } from "../features/composer/controller.ts";
 import { slashName } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import { MAX_PENDING_COMMANDS, draftKey, modelChangePending, pendingCommand, pendingInputBytes } from "./runtime-state.ts";
+import { isConversationPage } from "./state.ts";
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand, ComposerCommand } from "./runtime-state.ts";
 import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
@@ -34,16 +35,18 @@ interface CommandContext {
   onCommand?: (record: PendingCommand, result: Partial<Result>) => void;
 }
 
+const MAX_UNCONFIRMED_POLLS = 4;
+
 export function createCommands(context: CommandContext) {
   const { timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget, controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding } = context;
   let receiptRetry: ReturnType<typeof setTimeout> | undefined;
-  let receiptRetryDelay = 2000;
+  let receiptRetryDelay = 1000;
   let receiptReadFailed = false;
   let receiptEpoch = state.epoch;
 
   function resetReceiptRetry(epoch: number) {
     clearTimeout(receiptRetry); receiptRetry = undefined;
-    receiptRetryDelay = 2000;
+    receiptRetryDelay = 1000;
     receiptReadFailed = false;
     receiptEpoch = epoch;
   }
@@ -59,7 +62,6 @@ export function createCommands(context: CommandContext) {
     context.onCommand?.(record, result);
     if (record.origin === "space" && previousStatus !== "sending" && previousStatus !== status) {
       if (status === "rejected") notify(`Space handoff was not delivered: ${safe(result.error ?? "rejected")}.`);
-      else if (["accepted", "completed"].includes(status)) notify("The target session received the Space handoff.");
     }
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
@@ -99,6 +101,7 @@ export function createCommands(context: CommandContext) {
         if (!(error instanceof RequestFailure) || error.kind === "auth" || error.kind === "cancelled" ||
             error.kind === "protocol" || error.kind === "http" && error.status < 500 && ![408, 429].includes(error.status)) throw error;
         if (epoch !== state.epoch || signal.aborted) return;
+        if (record.unconfirmedSettled) continue;
         timeline.outbox.deferConfirmation(record.command.id);
         timeline.schedulePaint();
         if (record.preserveDraft && record.command.kind === "slash" && ["/exit --all-sessions", "/restart"].includes(record.command.text)) {
@@ -109,8 +112,24 @@ export function createCommands(context: CommandContext) {
         break;
       }
       if (epoch !== state.epoch || signal.aborted) return;
-      updateCommand(record, result?.status ?? "delivery_unknown", result ?? {});
-      retry ||= result === null || result.status === "delivery_unknown";
+      if (result === null || result.status === "delivery_unknown") {
+        record.unconfirmedChecks = (record.unconfirmedChecks ?? 0) + 1;
+        updateCommand(record, "delivery_unknown", result ?? {});
+        if (record.unconfirmedChecks >= MAX_UNCONFIRMED_POLLS) {
+          record.unconfirmedSettled = true;
+          timeline.outbox.settleUnconfirmed(record.command.id, result?.error);
+          context.onCommand?.(record, result ?? {});
+          const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
+          if (selected && state.feedbackCommandId === record.command.id && record.command.kind !== "prompt" && result?.error) {
+            notice("command-feedback", safe(result.error));
+          }
+          if (state.selection?.id === record.command.sessionId) timeline.schedulePaint();
+        } else retry = true;
+      } else {
+        record.unconfirmedChecks = 0;
+        record.unconfirmedSettled = false;
+        updateCommand(record, result.status, result);
+      }
     }
     if (retry && state.pendingCommands.size) {
       if (!receiptRetry) {
@@ -123,6 +142,18 @@ export function createCommands(context: CommandContext) {
     } else resetReceiptRetry(epoch);
   }
 
+  function dismissCommand(id: string) {
+    const record = state.pendingCommands.get(id);
+    const dismissed = timeline.outbox.dismiss(id);
+    if (record && (record.status === "delivery_unknown" || record.unconfirmedSettled)) {
+      state.pendingCommands.delete(id);
+      if (state.feedbackCommandId === id) { state.feedbackCommandId = null; notice("command-feedback"); }
+      context.onCommand?.(record, {});
+    } else if (!dismissed) return;
+    controls();
+    timeline.schedulePaint();
+  }
+
   async function sendCommand(kind: ComposerCommand["kind"], expected?: SessionTarget, modelCommand?: string) {
     const session = confirmedTarget();
     const text = modelCommand ?? ui.message.value;
@@ -130,7 +161,7 @@ export function createCommands(context: CommandContext) {
     const attachments = session && !preserveDraft && kind !== "interrupt" ? images.attachments(session, text) : undefined;
     if (kind === "prompt" && slashName(text) !== null) kind = "slash";
     const capability = kind === "slash" ? "prompt" : kind;
-    if (!state.viewVisible || state.page !== "sessions" || !session?.connected || session.restarting || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
+    if (!state.viewVisible || !isConversationPage(state.page) || !session?.connected || session.restarting || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
         (kind !== "interrupt" && modelChangePending(state, session)) ||
         (expected && (expected.id !== session.id || expected.generation !== session.generation))) {
       notice("action-error", "Submission is unavailable. Check the connection, generation, capabilities and pending requests."); return;
@@ -211,6 +242,6 @@ export function createCommands(context: CommandContext) {
     }
   }
 
-  return { updateCommand, refreshCommands, sendCommand,
+  return { updateCommand, refreshCommands, dismissCommand, sendCommand,
     submitModel: (text: string, target: SessionTarget) => sendCommand("slash", target, text) };
 }

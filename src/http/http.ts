@@ -9,6 +9,7 @@ import { authorized } from "../shared/transport.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
 import { favoriteMutationSchema } from "../protocol/favorites.js";
 import { inventoryAliasSchema } from "../protocol/inventory-aliases.js";
+import { projectColorMutationSchema } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema } from "../protocol/read-markers.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
@@ -26,6 +27,9 @@ import { userOverviewResponseSchema, userWindowResponseSchema } from "../protoco
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
 import { spaceRoute } from "./space-routes.js";
+import { focusRoute } from "./focus-routes.js";
+import { FocusError } from "../storage/focus-domain.js";
+import type { FocusCoordinator } from "../sessions/focus-coordinator.js";
 import { sendFileDownload } from "./file-download.js";
 import { SpaceError } from "../storage/space-domain.js";
 
@@ -36,6 +40,7 @@ const assets: Record<string, { file: string; type: string }> = {
   "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
   "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
   "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
+  "/assets/abr-app-maskable-512.png": { file: "../web/assets/abr-app-maskable-512.png", type: "image/png" },
   "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
   "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
   "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
@@ -143,6 +148,7 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
+  focusCoordinator?: FocusCoordinator;
   spaceAgentAvailable?: (session: import("../protocol.js").Session) => boolean;
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
@@ -170,7 +176,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
       else if (error instanceof PersistenceError && error.status === 503) json(response, error.status, { error: error.message, code: "storage_unavailable" }, redact);
-      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError || error instanceof SpaceError) json(response, error.status, { error: error.message }, redact);
+      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError || error instanceof SpaceError || error instanceof FocusError) json(response, error.status, { error: error.message }, redact);
       else {
         console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
         json(response, 500, { error: "Internal bridge error; consult the service log" }, redact);
@@ -268,6 +274,10 @@ export function createHttpService(options: HttpOptions): Server {
       if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
       webAuth.authenticate(request, { requireOrigin: unsafe });
     }
+    if (options.web && (url.pathname === "/api/focus" || url.pathname.startsWith("/api/focus/"))) {
+      const result = await focusRoute(request.method, url, options.store, limit => body(request, limit), options.focusCoordinator, options.workspaceCall);
+      return json(response, 200, result, redact, request);
+    }
     if (options.web && (url.pathname === "/api/spaces" || url.pathname.startsWith("/api/spaces/"))) {
       const result = await spaceRoute(request.method, url, options.store, limit => body(request, limit), options.spaceAgentAvailable);
       return json(response, 200, result, redact, request);
@@ -279,6 +289,7 @@ export function createHttpService(options: HttpOptions): Server {
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
       const payload = { sessions, machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
+        projectColors: options.store.projectColors(),
         ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
       const serialized = JSON.stringify(payload);
       const version = createHash("sha256").update(redact ? redact(serialized) : serialized).digest("hex").slice(0, 24);
@@ -290,6 +301,12 @@ export function createHttpService(options: HttpOptions): Server {
       const marker = await options.store.setReadMarker(parsed.data);
       if (!marker) throw new HttpError(409, "The session, reply or read marker changed.");
       return json(response, 200, { marker }, redact);
+    }
+    if (url.pathname === "/api/project-colors" && request.method === "PUT") {
+      const parsed = projectColorMutationSchema.safeParse(await body(request, 128 * 1024));
+      if (!parsed.success) throw new HttpError(400, "Invalid project or folder color");
+      if (!options.store.hasProject(parsed.data.machineId, parsed.data.cwd)) throw new HttpError(404, "Project is no longer available");
+      return json(response, 200, { projectColor: await options.store.setProjectColor(parsed.data) }, redact);
     }
     if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
       const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));
@@ -388,7 +405,7 @@ export function createHttpService(options: HttpOptions): Server {
       webAuth?.sameOrigin(request, false);
       const machineId = decodeSegment(workspace[1], "machine identifier");
       if (!options.store.hasMachine(machineId)) throw new HttpError(404, "Machine not found");
-      const parsed = workspaceQuerySchema.safeParse(await body(request));
+      const parsed = workspaceQuerySchema.safeParse(await body(request, 512 * 1024));
       if (!parsed.success) throw new HttpError(400, "Invalid machine workspace request");
       try {
         if (!options.workspaceCall) throw new HttpError(409, "Machine workspace is unavailable");

@@ -3,9 +3,12 @@ import type { Session, Machine, SessionAnnotations, Command, CommandResult } fro
 import type { ConnectionDelivery } from "../protocol/connection-delivery.js";
 import type { Favorites, FavoriteTarget, FavoriteChange } from "../protocol/favorites.js";
 import type { InventoryAlias } from "../protocol/inventory-aliases.js";
+import type { ProjectColor, ProjectColorMutation } from "../protocol/project-colors.js";
 import type { ReadMarker, ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { SpaceAgentBinding, SpaceCreate, SpaceDoc, SpaceGrant, SpaceList, SpaceOpsRequest, SpaceSelection } from "../protocol/space-protocol.js";
 import type { SpaceFence, SpaceOwnerAccess } from "./space-store.js";
+import type { FocusAccess, FocusWrite, FocusResult } from "./focus-store.js";
+import type { FocusBinding, FocusDoc } from "../protocol/focus-protocol.js";
 
 export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
 export interface RealtimeSnapshot {
@@ -17,6 +20,7 @@ export interface RealtimeSnapshot {
   pendingBytes: number;
   favorites: Favorites;
   aliases: InventoryAlias[];
+  projectColors: ProjectColor[];
 }
 export type MetadataChange = { kind: "session"; value: Session } | { kind: "machine"; value: Machine };
 export interface CommandClaim { created: boolean; result: CommandResult }
@@ -29,6 +33,10 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
+  focusGet: { args: []; result: FocusDoc };
+  focusReplay: { args: Parameters<FocusAccess["replay"]>; result: FocusDoc | undefined };
+  focusWrite: { args: [action: FocusWrite, fence?: SpaceFence]; result: FocusResult };
+  focusAgentRead: { args: [binding: FocusBinding, fence: SpaceFence]; result: FocusDoc };
   setReadMarker: { args: [mutation: ReadMarkerMutation]; result: ReadMarker | undefined };
   spaceList: { args: []; result: SpaceList };
   spaceCreate: { args: [input: SpaceCreate]; result: SpaceDoc };
@@ -39,6 +47,7 @@ export interface StoreCalls {
   spaceAgentRead: { args: [binding: SpaceAgentBinding, fence: SpaceFence]; result: SpaceSelection };
   spaceAgentOperations: { args: [binding: SpaceAgentBinding, request: SpaceOpsRequest, fence: SpaceFence]; result: SpaceSelection };
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
+  setProjectColor: { args: [input: ProjectColorMutation]; result: ProjectColor };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
   command: { args: [id: string]; result: StoredCommand | undefined };
   commandReceipt: { args: [id: string]; result: ReturnType<BridgeStore["commandReceipt"]> };
@@ -65,8 +74,8 @@ export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
-  "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases"> & {
+  "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors"> & {
   [K in "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
-    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker"]:
+    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
-} & { space: SpaceOwnerAccess };
+} & { space: SpaceOwnerAccess; focus: FocusAccess };

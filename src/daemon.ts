@@ -8,6 +8,7 @@ import { InteractionProxy, InspectionProxy } from "./sessions/session-read-rpc.j
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { SpaceAgentRelay } from "./sessions/space-agent-relay.js";
+import { FocusAgentRelay } from "./sessions/focus-agent-relay.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
@@ -88,6 +89,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   let upstream: WebSocket | undefined;
   const spaceServers = new WeakSet<WebSocket>();
   const spaceRelay = new SpaceAgentRelay();
+  const focusServers = new WeakSet<WebSocket>(), focusRelay = new FocusAgentRelay();
   const receiptAcks = new WeakMap<WebSocket, Set<string>>();
   const replayJobs = new WeakMap<WebSocket, { again: boolean; promise: Promise<void> }>();
   let reconnect: NodeJS.Timeout | undefined;
@@ -379,6 +381,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             connected: true, updatedAt: new Date().toISOString(),
           };
           if (!canRelaySpaceTools) delete session.capabilities.spaceTools;
+          if (!canRelaySpaceTools) delete session.capabilities.focusTools;
           const previousSession = store.getSession(session.id);
           session.lastResponse = previousSession?.lastResponse;
           session.historyUpdatedAt = previousSession?.historyUpdatedAt;
@@ -389,11 +392,16 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (previous && previous !== socket) previous.close(1000, "Replaced");
           publishSession(session);
           clearTimeout(registrationTimeout);
-          sendWire(socket, { type: "registered", sessionId: session.id, ...(session.capabilities.spaceTools ? { spaceTools: true } : {}) });
+          sendWire(socket, { type: "registered", sessionId: session.id, ...(session.capabilities.spaceTools ? { spaceTools: true } : {}),
+            ...(session.capabilities.focusTools ? { focusTools: true } : {}) });
           return;
         }
         if (!session || extensions.get(session.id) !== socket) throw new Error("Register first");
-        if (message.type === "space-agent-request") {
+        if (message.type === "focus-agent-request") {
+          if (!session.capabilities.focusTools || message.sessionId !== session.id || message.generation !== session.generation)
+            throw new Error("Focus tool target mismatch");
+          focusRelay.forward(socket, upstream && focusServers.has(upstream) ? upstream : undefined, message);
+        } else if (message.type === "space-agent-request") {
           if (!session.capabilities.spaceTools || message.sessionId !== session.id || message.generation !== session.generation) {
             throw new Error("Space tool target mismatch");
           }
@@ -414,7 +422,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (message.sessionId !== session.id || message.generation !== session.generation) throw new Error("Metadata target mismatch");
           const current = store.getSession(session.id);
           if (!current || current.generation !== session.generation) throw new Error("Stale metadata target");
-          const { user: _user, model: _model, modelName: _modelName, reasoningEffort: _reasoningEffort, contextTier: _contextTier, models: _models, usage: _usage, pendingInteractions: _pendingInteractions, ...binding } = current;
+          const { user: _user, agentMode: _agentMode, model: _model, modelName: _modelName, reasoningEffort: _reasoningEffort, contextTier: _contextTier, models: _models, usage: _usage, pendingInteractions: _pendingInteractions, ...binding } = current;
           session = {
             ...binding, ...message.metadata,
             title: message.metadata.title ?? binding.title,
@@ -452,7 +460,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       clearTimeout(registrationTimeout);
       interactionProxy.invalidate(socket);
       inspectionProxy.invalidate(socket);
-      spaceRelay.invalidate(socket);
+      spaceRelay.invalidate(socket); focusRelay.invalidate(socket);
       const session = boundSessions.get(socket);
       boundSessions.delete(socket);
       if (session && extensions.get(session.id) === socket) {
@@ -477,16 +485,36 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     upstream = socket;
     socket.on("open", () => {
       retryDelay = 500;
-      sendWire(socket, { type: "snapshot", machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true,
-        ...(canRelaySpaceTools ? { spaceTools: true as const } : {}),
-        historyCapabilities: { userNavigation: true, images: true }, ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
-        sessions: store.sessions().filter(session => session.adapter === "extension") });
+      const allSessions = store.sessions()
+        .filter(session => session.adapter === "extension")
+        .sort((a, b) => Number(b.connected) - Number(a.connected));
+      const base = {
+        type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
+        ...(canRelaySpaceTools ? { spaceTools: true as const, focusTools: true as const } : {}),
+        historyCapabilities: { userNavigation: true as const, images: true as const },
+        ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
+        sessions: [] as Session[],
+      };
+      const budget = Math.floor(MAX_COMMAND_BYTES * 0.75);
+      let used = Buffer.byteLength(JSON.stringify(base));
+      const overflow: Session[] = [];
+      for (const session of allSessions) {
+        const size = Buffer.byteLength(JSON.stringify(session)) + 1;
+        if (base.sessions.length > 0 && used + size > budget) overflow.push(session);
+        else { base.sessions.push(session); used += size; }
+      }
+      sendWire(socket, base);
+      for (const session of overflow) sendWire(socket, { type: "session", session });
       void replayResults(socket).catch(() => console.error("[abr-daemon] restored receipts are not durably confirmed"));
     });
     socket.on("message", (data) => {
       try {
         const message = parseWire(data);
-        if (message.type === "space-agent-ready") {
+        if (message.type === "focus-agent-ready") {
+          if (upstream === socket) focusServers.add(socket);
+        } else if (message.type === "focus-agent-result") {
+          if (upstream === socket) focusRelay.receive(socket, message, extensions.get(message.sessionId));
+        } else if (message.type === "space-agent-ready") {
           if (upstream === socket) spaceServers.add(socket);
         } else if (message.type === "space-agent-result") {
           if (upstream === socket) spaceRelay.receive(socket, message, extensions.get(message.sessionId));
@@ -540,7 +568,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     });
     socket.on("error", (error) => console.error(`[abr-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
-      spaceRelay.invalidate(socket);
+      spaceRelay.invalidate(socket); focusRelay.invalidate(socket);
       if (upstream !== socket) return;
       workspace?.disconnectTerminals();
       upstream = undefined;

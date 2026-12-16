@@ -267,3 +267,127 @@ test("four photographic images compress into a bounded command larger than the o
     expect(Buffer.from(image.data, "base64").length).toBeLessThanOrEqual(256 * 1024);
   }
 });
+
+test("any browser-decodable image format converts to an icon chip, empty-box drop works, and unsupported files toast without leaving placeholders", async ({ page, request }) => {
+  await setup(page, request);
+  // 1x1 GIF (not PNG/JPEG/WebP) + SVG (uses HTMLImageElement fallback when createImageBitmap rejects SVG).
+  const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#2563eb"/></svg>');
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles([
+    { name: "anim.gif", mimeType: "image/gif", buffer: gif },
+    { name: "vector.svg", mimeType: "image/svg+xml", buffer: svg },
+  ]);
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(2);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await expect(page.locator("#action-error")).toBeHidden();
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  expect(commands[0].attachments).toHaveLength(2);
+  for (const image of commands[0].attachments) expect(["image/png", "image/jpeg"]).toContain(image.mimeType);
+
+  // Unsupported/corrupt file reports via toast (not #action-error above the composer) and leaves no abr-image token.
+  const badChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await badChooser).setFiles({ name: "broken.heic", mimeType: "image/heic", buffer: Buffer.from("not-an-image") });
+  await expect(page.locator("#toast")).toContainText("Unsupported image format.");
+  await expect(page.locator("#action-error")).toBeHidden();
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await expect(page.locator("#message")).toHaveValue("");
+
+  // Dropping an image directly onto the empty plain textarea attaches an icon chip.
+  const dropped = await png(page);
+  await page.locator("#message").evaluate((input, data) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([bytes], "dropped.png", { type: "image/png" }));
+    input.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  }, dropped.toString("base64"));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+});
+
+test("picker return while backgrounded still attaches and limit/busy failures toast clear errors instead of 'Add images'", async ({ page, request }) => {
+  await setup(page, request);
+  const buffer = await png(page);
+
+  // Simulate iOS Photos/Camera picker hiding the page before the file input change event fires.
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  const picker = await chooser;
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await picker.setFiles({ name: "ios-photo.png", mimeType: "image/png", buffer });
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await expect(page.locator("#toast")).not.toContainText("Add images");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  // Pasting a 5th image reports the limit clearly instead of toasting the button tooltip "Add images".
+  const moreChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await moreChooser).setFiles(["p2.png", "p3.png", "p4.png"].map(name => ({ name, mimeType: "image/png", buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(4);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await page.locator("#message-rich").evaluate((editor, data) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], "fifth.png", { type: "image/png" }));
+    editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, buffer.toString("base64"));
+  await expect(page.locator("#toast")).toContainText("Attach up to four images.");
+});
+
+test("mobile empty composer places a direct camera button in the send slot and swaps to send once content exists", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setup(page, request);
+  await expect(page.locator("#camera-capture")).toHaveCount(0);
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const camera = page.locator("#camera-capture");
+    await expect(camera).toBeVisible();
+    await expect(page.locator("#send")).toHaveCount(0);
+    const input = page.locator('input[type="file"][aria-label="Capture photo"]');
+    await expect(input).toHaveAttribute("accept", "image/*");
+    await expect(input).toHaveAttribute("capture", "environment");
+    expect(await page.locator("#message-form").evaluate(form => form.scrollWidth <= form.clientWidth)).toBe(true);
+
+    // Typing swaps the camera slot to Send; clearing swaps back to Camera.
+    await page.locator("#message").fill("hello");
+    await expect(page.locator("#send")).toBeVisible();
+    await expect(camera).toHaveCount(0);
+    await page.locator("#message").fill("");
+    await expect(camera).toBeVisible();
+  }
+
+  // Capturing a photo through the camera button attaches an icon chip and reveals Send.
+  const buffer = await png(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#camera-capture").click();
+  await (await chooser).setFiles({ name: "camera.png", mimeType: "image/png", buffer });
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await expect(page.locator("#send")).toBeVisible();
+  await expect(page.locator("#camera-capture")).toHaveCount(0);
+
+  // Clearing the image and switching the session to running keeps Stop and Camera side-by-side without overflow at 320px.
+  await page.locator("#message-rich").press("Backspace");
+  await expect(page.locator("#camera-capture")).toBeVisible();
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
+  await expect(page.locator("#interrupt")).toBeVisible();
+  await expect(page.locator("#camera-capture")).toBeVisible();
+  const fit = await page.locator("#message-form").evaluate(form => {
+    const stop = form.querySelector("#interrupt")?.getBoundingClientRect();
+    const cam = form.querySelector("#camera-capture")?.getBoundingClientRect();
+    return Boolean(stop && cam && form.scrollWidth <= form.clientWidth && stop.right <= cam.left);
+  });
+  expect(fit).toBe(true);
+});

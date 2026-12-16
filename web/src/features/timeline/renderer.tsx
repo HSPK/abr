@@ -43,6 +43,7 @@ export interface RendererOptions {
   onToolRead?: (entry: TimelineItem, force?: boolean) => void;
   onToolClose?: () => void;
   onMessageRetry?: (entry: TimelineItem) => void;
+  onDismissUnconfirmed?: (commandId: string) => void;
 }
 export interface UserMessageMarker extends UserMessageItem { time: { label: string; dateTime?: string } }
 export interface MarkerHandlers {
@@ -57,7 +58,7 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
-export function createRenderer(notify: (message: string) => void, { idPrefix, root, inlineDetailHost, onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, readImage, localLink, running = () => false, liveProgress }: RendererOptions = {}) {
+export function createRenderer(notify: (message: string) => void, { idPrefix, root, inlineDetailHost, onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, readImage, localLink, running = () => false, liveProgress }: RendererOptions = {}) {
   const domId = (id: string) => idPrefix ? `${idPrefix}-${id}` : id;
   const detailId = domId(inlineDetailHost ? "tool-detail" : "tool-dialog");
   const controlIcon = (name: string, fallback?: string) => inlineDetailHost ? <Icon name={name} /> : fallback;
@@ -100,7 +101,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   async function copyFormula(formula: Formula, format: FormulaFormat) {
     let value: string;
     try { value = await exportFormula(formula, format); }
-    catch { notify("Formula could not be exported. Copy LaTeX to preserve its source."); return; }
+    catch { return; }
     await copy(value, `Formula copied as ${format === "latex" ? "LaTeX" : format === "markdown" ? "Markdown" : format === "mathml" ? "MathML" : "HTML"}`);
   }
   function plainMessage(text: string) {
@@ -158,9 +159,32 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
       <time dateTime={props.entry.event.timestamp}>{time()}</time>
       <MessageLoading entry={props.entry} />
       <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
-      <Show when={props.entry.localDeliveryUnconfirmed}><span class="local-message-error" role="status" data-state="confirming" title="Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again." data-command-id={props.entry.localCommandId}>
-        Confirming delivery
-      </span></Show>
+      <Show when={props.entry.localDeliveryUnconfirmed}>
+        <span
+          class="local-message-error"
+          role="status"
+          data-state={props.entry.localDeliveryState ?? "confirming"}
+          title={props.entry.localDeliveryState === "unconfirmed"
+            ? (props.entry.localDeliveryError
+              ? `${safe(props.entry.localDeliveryError)} Check native history before retrying.`
+              : "Delivery was not confirmed. Check native history before retrying.")
+            : "Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again."}
+          data-command-id={props.entry.localCommandId}
+        >
+          {props.entry.localDeliveryState === "unconfirmed" ? "Delivery unconfirmed" : "Confirming delivery"}
+        </span>
+        <Show when={props.entry.localDeliveryState === "unconfirmed" && props.entry.localCommandId && onDismissUnconfirmed}>
+          <button
+            type="button"
+            class="local-message-dismiss"
+            data-command-id={props.entry.localCommandId}
+            aria-label="Dismiss unconfirmed message"
+            onClick={() => onDismissUnconfirmed?.(props.entry.localCommandId!)}
+          >
+            Dismiss
+          </button>
+        </Show>
+      </Show>
     </div><Show when={!props.entry.speakerHeader && props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
   }
   function Notice(props: EntryProps & { input: AutomaticInput }) {

@@ -1,11 +1,13 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
-import { view } from "../../app/state.ts";
+import { view, isConversationPage } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
+import { createFileUploader } from "../machines/file-upload.ts";
+import { FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
 import { fileName, fileTreeStatus } from "../machines/file-model.ts";
 import { FileIcon } from "../machines/file-icon.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
@@ -45,7 +47,9 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   let container!: HTMLDivElement;
   let footerHost!: HTMLDivElement;
   let findHost!: HTMLSpanElement;
-  let lastError = "";
+  let uploadInput!: HTMLInputElement;
+  let uploadDir = "";
+  let refreshGitStatus: (() => void) | undefined;
   let restored = false, disposed = false, openVersion = 0;
   const cache = sessionFileReads(machineId);
   const model = createFileWorkspace(props.actions(), machineId, initialRoot, () => true, {
@@ -63,13 +67,11 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const decorations = createMemo(() => fileTreeStatus(model.root(), git.status?.entries ?? []));
   const compact = () => view.compact;
   const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
+  const sidebarError = () => model.missingFolder() && sidebarVisible();
   const size = paneWidth(() => container, preferredWidth, 260);
   createEffect(() => { const root = model.root(); if (root) setFolder(root); });
   async function changeFolder(path: string) {
-    if (!await model.changeRoot(path)) {
-      if (model.error()) props.actions().notify(model.error());
-      return;
-    }
+    if (!await model.changeRoot(path)) return;
     setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
     persist();
   }
@@ -78,7 +80,19 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
     persist();
   }
-  const active = createMemo(() => view.page === "sessions" && view.sessionPanel === "files" && Boolean(machineId && cwd() && sessionToolsView.online));
+  const active = createMemo(() => isConversationPage(view.page) && view.sessionPanel === "files" && Boolean(machineId && cwd() && sessionToolsView.online));
+  const uploader = createFileUploader({
+    machineId,
+    model,
+    actions: props.actions(),
+    enabled: () => active() && !model.changingRoot(),
+    onUploaded: () => refreshGitStatus?.(),
+  });
+  function pickUpload(path: string) {
+    uploadDir = path;
+    uploadInput.value = "";
+    uploadInput.click();
+  }
   createEffect(on(active, enabled => {
     model.activate(enabled);
     if (enabled) {
@@ -109,12 +123,12 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (git.status) fingerprint = JSON.stringify(git.status);
     if (hit?.value === null) { outsideGit = true; setMode("repository"); }
     setLoading(!git.status && !outsideGit);
-    const stop = watchFileResource(async () => {
+    const runGit = async () => {
       try {
         const reply = await props.actions().machineRequest(machineId, { operation: "git-status", path }, controller.signal);
         if (controller.signal.aborted) return;
         if (reply.operation !== "git-status") throw new Error("Unexpected Git status response");
-        outsideGit = false; lastError = "";
+        outsideGit = false;
         const signature = JSON.stringify(reply);
         cache.git.set(path, reply);
         if (signature === fingerprint) return false;
@@ -139,13 +153,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
           outsideGit = true; fingerprint = undefined;
           cache.git.set(path, null);
           setGit("status", undefined); setMode("repository");
-        } else {
-          if (!git.status) setMode("repository");
-          if (message !== lastError) { lastError = message; props.actions().notify(message); }
+        } else if (!git.status) {
+          setMode("repository");
         }
       } finally { if (!controller.signal.aborted) setLoading(false); }
-    }, !hit || !recentFileRead(hit.at), () => sidebarVisible() && mode() === "changes" ? 5_000 : fileRefreshInterval);
-    onCleanup(() => { stop(); controller.abort(); });
+    };
+    refreshGitStatus = () => { void runGit(); };
+    const stop = watchFileResource(runGit, !hit || !recentFileRead(hit.at), () => sidebarVisible() && mode() === "changes" ? 5_000 : fileRefreshInterval);
+    onCleanup(() => { refreshGitStatus = undefined; stop(); controller.abort(); });
   }));
   createEffect(on(() => [active(), sessionFileTarget()] as const, ([enabled, request]) => {
     if (!enabled || request?.binding !== props.binding) return;
@@ -154,7 +169,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (target.path) void open(target.path, target.line, target.column);
     else void changeFolder(target.folder);
   }));
-  onCleanup(() => { disposed = true; openVersion++; model.dispose(); });
+  onCleanup(() => { disposed = true; openVersion++; uploader.dispose(); model.dispose(); });
   function pinFile(path: string) {
     if (!files().some(file => file.path === path && file.preview)) return;
     setFiles(previous => previous.map(file => file.path === path ? { ...file, preview: false } : file));
@@ -164,9 +179,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (!active() || disposed) return;
     const alreadyOpen = files().find(file => file.path === path);
     const previousTab = alreadyOpen ?? files().find(file => file.path === activeFile() && file.preview);
-    if (!previousTab && files().length >= 20) {
-      props.actions().notify("Close an open file before opening another."); return;
-    }
+    if (!previousTab && files().length >= 20) return;
     const file = { path, preview: alreadyOpen ? alreadyOpen.preview : true, ...(line ? { line, column } : {}) };
     if (path === activeFile() && !line && !model.fileProblem() && git.status?.entries.find(entry => entry.path === path)?.status !== "D"
       && (model.openingPath() === path || !model.opening() && model.document()?.path === path)) {
@@ -202,8 +215,8 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     try {
       const reply = await props.actions().machineRequest(machineId, { operation: "git-lines", cwd: repository, path });
       if (!disposed && requestVersion === openVersion && reply.operation === "git-lines") model.setGitLines(reply.path, reply.lines);
-    } catch (failure) {
-      if (!disposed && requestVersion === openVersion) props.actions().notify(`File opened, but Git line markers are unavailable: ${machineError(failure)}`);
+    } catch {
+      // File content remains readable without Git line markers.
     }
   }
   function closeFiles(path: string, scope: CloseFileTabs = "one") {
@@ -252,12 +265,22 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
       <span ref={findHost} class="file-find-host" />
     </form>
-    <Show when={model.error()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
+    <Show when={model.error() && !sidebarError()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
+    <FileUploadBar uploader={uploader} />
     <div ref={footerHost} class="session-files-status-host" />
-    <div ref={container} class="session-files-body" style={{ "--session-file-list-width": `${size.width()}px` }}>
+    <div ref={container} class="session-files-body" style={{ "--session-file-list-width": `${size.width()}px` }}
+      data-dragging={uploader.dragging() ? "true" : undefined}
+      onDragOver={uploader.onDragOver} onDragLeave={uploader.onDragLeave} onDrop={uploader.onDrop}>
+      <input ref={uploadInput} type="file" multiple class="visually-hidden" tabIndex={-1} aria-label="Upload files"
+        onChange={event => {
+          const files = event.currentTarget.files;
+          if (files?.length) uploader.uploadFiles(uploadDir || model.root(), files);
+          event.currentTarget.value = "";
+        }} />
       <aside id="session-file-list" class="session-files-list" aria-label={mode() === "changes" ? "Changed files" : "Repository files"} aria-busy={changesLoading()}>
         <Show when={mode() === "changes"} fallback={<FileTree model={model} active={active() && sidebarVisible()} openFile={path => void open(path)}
-          pinFile={pinFile} setRoot={path => void changeFolder(path)}
+          pinFile={pinFile} setRoot={path => void changeFolder(path)} uploadTo={pickUpload}
+          createFolder={path => uploader.openNewFolder(path)} dropTarget={uploader.dropTarget()}
           status={path => decorations().get(path)} />}>
           <FileActionsMenu model={model} surface={{ class: "session-change-list" }}>
             <For each={git.status?.entries ?? []}>{entry => <button class="session-change-row" data-git-status={entry.status}
@@ -274,6 +297,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
           </FileActionsMenu>
           <Show when={changesLoading()}><LoadingPlaceholder variant="overlay" label="Loading changed files" /></Show>
         </Show>
+        <Show when={sidebarError()}><div class="file-tree-error file-sidebar-centered" role="alert">{model.error()}</div></Show>
         <PaneResize label="Resize session file list" controls="session-file-list session-file-preview" width={size.width()}
           min={size.min} max={size.max()} preferred={preferredWidth()} change={value => { setPreferredWidth(value); persist(); }} disabled={compact() || sidebarHidden()} />
       </aside>
@@ -291,6 +315,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
             </div>
           } /></div>
       </div>
+      <FileUploadOverlay uploader={uploader} />
     </div>
   </section>;
 }

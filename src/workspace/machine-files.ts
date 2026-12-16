@@ -1,26 +1,44 @@
 import { constants, type BigIntStats, type Dirent } from "node:fs";
-import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
+import { link, lstat, mkdir, open, opendir, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, resolve, dirname, basename, join, sep, extname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { platform } from "node:os";
 import { HttpError } from "../shared/service.js";
 import type { WorkspaceQuery, WorkspaceReply } from "../protocol/machine-workspace-protocol.js";
-import { FILE_SERVE_CHUNK_BYTES } from "../protocol/local-report-protocol.js";
+import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "../protocol/local-report-protocol.js";
 
 type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 type Entry = Directory["entries"][number];
 type Query = Extract<WorkspaceQuery, { operation: "directory" }>;
+type UploadQuery = Extract<WorkspaceQuery, { operation: "file-upload-chunk" }>;
+type UploadReply = Extract<WorkspaceReply, { operation: "file-upload-chunk" }>;
 interface Index { revision: string; signature: string; created: number; entries: Entry[]; bytes: number; orderKey?: string }
+interface ActiveUpload {
+  id: string; directory: string; parentDir: string; relativePath: string; tempPath: string; finalPath: string;
+  size: number; written: number; overwrite: boolean; handle: FileHandle; lastActivity: number;
+}
 const MAX_INDEX_BYTES = 8 * 1024 * 1024;
 const CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_ACTIVE_UPLOADS = 8;
+const UPLOAD_IDLE_MS = 5 * 60 * 1000;
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const fileRevision = (info: BigIntStats) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 
 export class MachineFiles {
   private readonly cache = new Map<string, Index>();
   private readonly pending = new Map<string, Promise<Index>>();
+  private readonly uploads = new Map<string, ActiveUpload>();
+  private readonly uploadSweep: NodeJS.Timeout;
   private closed = false;
-  constructor(readonly root: string) {}
+  constructor(readonly root: string) {
+    this.uploadSweep = setInterval(() => {
+      const now = Date.now();
+      for (const [id, upload] of this.uploads) {
+        if (now - upload.lastActivity > UPLOAD_IDLE_MS) void this.cleanupUpload(id);
+      }
+    }, 60000);
+    this.uploadSweep.unref();
+  }
   async resolve(path = this.root): Promise<string> {
     return realpath(isAbsolute(path) ? path : resolve(this.root, path));
   }
@@ -227,7 +245,183 @@ export class MachineFiles {
     } finally { await file.close(); }
   }
 
-  close() { this.closed = true; this.cache.clear(); }
+  async uploadChunk(query: UploadQuery): Promise<UploadReply> {
+    if (this.closed) throw new HttpError(409, "Machine workspace is stopping");
+    if (query.size > FILE_UPLOAD_MAX_BYTES) throw new HttpError(400, "File exceeds the 100 MiB upload limit");
+    const segments = parseUploadSegments(query.relativePath);
+    const bytes = query.data ? Buffer.from(query.data, "base64") : Buffer.alloc(0);
+    if (bytes.length > FILE_SERVE_CHUNK_BYTES || bytes.toString("base64") !== query.data) {
+      throw new HttpError(400, "Invalid upload chunk");
+    }
+    if (query.offset + bytes.length > query.size || (query.final ? query.offset + bytes.length !== query.size : bytes.length === 0)) {
+      throw new HttpError(400, "Invalid upload chunk offset or size");
+    }
+    const overwrite = Boolean(query.overwrite);
+    let upload = this.uploads.get(query.id);
+    if (query.offset === 0) {
+      if (upload) throw new HttpError(409, "Upload ID is already active");
+      if (this.uploads.size >= MAX_ACTIVE_UPLOADS) throw new HttpError(429, "Too many active file uploads. Wait and retry.");
+      const targetDir = await this.resolve(query.directory);
+      if (!(await stat(targetDir)).isDirectory()) throw new HttpError(400, "Choose a directory");
+      const parentDir = await this.ensureUploadParent(targetDir, segments.slice(0, -1));
+      const name = segments.at(-1)!;
+      const finalPath = join(parentDir, name);
+      await checkUploadDestination(finalPath, name, overwrite);
+      const tempPath = join(parentDir, `.abr-upload-${query.id}.tmp`);
+      const handle = await open(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o666);
+      upload = { id: query.id, directory: targetDir, parentDir, relativePath: query.relativePath, tempPath, finalPath,
+        size: query.size, written: 0, overwrite, handle, lastActivity: Date.now() };
+      this.uploads.set(query.id, upload);
+    } else {
+      if (!upload) throw new HttpError(409, "Upload session expired or was cancelled");
+      const targetDir = await this.resolve(query.directory);
+      if (upload.directory !== targetDir || upload.relativePath !== query.relativePath ||
+          upload.size !== query.size || upload.written !== query.offset || upload.overwrite !== overwrite) {
+        throw new HttpError(409, "Upload chunk does not match the active transfer");
+      }
+      upload.lastActivity = Date.now();
+    }
+    try {
+      if (bytes.length) await upload.handle.write(bytes, 0, bytes.length, query.offset);
+      upload.written += bytes.length;
+      if (!query.final) {
+        return { operation: "file-upload-chunk", id: upload.id, path: upload.finalPath, written: upload.written, completed: false, size: upload.size };
+      }
+      this.uploads.delete(upload.id);
+      await upload.handle.close();
+      if (this.closed) { await unlink(upload.tempPath).catch(() => {}); throw new HttpError(409, "Machine workspace is stopping"); }
+      await commitUpload(upload.tempPath, upload.finalPath, segments.at(-1)!, upload.overwrite);
+      this.invalidateDirectoryCache(upload.directory, upload.parentDir);
+      return { operation: "file-upload-chunk", id: upload.id, path: upload.finalPath, written: upload.written, completed: true, size: upload.size };
+    } catch (error) {
+      await this.discardUpload(upload);
+      if (error instanceof HttpError) throw error;
+      const code = error instanceof Error && "code" in error ? error.code : "";
+      if (code === "ENOSPC") throw new HttpError(409, "Not enough disk space on the target machine");
+      if (code === "EROFS") throw new HttpError(403, "Target directory is read-only");
+      if (code === "EEXIST") throw new HttpError(409, `File already exists: ${segments.at(-1)!}`);
+      throw error;
+    }
+  }
+  async uploadAbort(id: string): Promise<Extract<WorkspaceReply, { operation: "file-upload-abort" }>> {
+    await this.cleanupUpload(id);
+    return { operation: "file-upload-abort", id };
+  }
+  private async ensureUploadParent(targetDir: string, nestedDirs: string[]): Promise<string> {
+    let current = targetDir;
+    const within = (value: string) => {
+      const delta = relative(targetDir, value);
+      if (delta === ".." || delta.startsWith(`..${sep}`) || isAbsolute(delta)) {
+        throw new HttpError(403, "Upload target escapes the chosen folder");
+      }
+    };
+    for (const segment of nestedDirs) {
+      const next = join(current, segment);
+      const info = await lstat(next).catch(() => undefined);
+      if (info) {
+        if (info.isSymbolicLink()) throw new HttpError(403, "Cannot upload through a symbolic link");
+        if (!info.isDirectory()) throw new HttpError(409, `Cannot create folder "${segment}": a file already exists there`);
+      } else {
+        await mkdir(next);
+      }
+      const resolved = await realpath(next);
+      within(resolved);
+      current = resolved;
+    }
+    return current;
+  }
+  private invalidateDirectoryCache(targetDir: string, parentDir: string) {
+    const affected = new Set<string>([targetDir, parentDir]);
+    let walk = parentDir;
+    while (walk !== targetDir && walk !== dirname(walk)) {
+      walk = dirname(walk);
+      affected.add(walk);
+    }
+    for (const key of [...this.cache.keys()]) {
+      const [cachedPath] = JSON.parse(key) as [string];
+      if (affected.has(cachedPath)) this.cache.delete(key);
+    }
+  }
+  private async cleanupUpload(id: string) {
+    const upload = this.uploads.get(id);
+    if (!upload) return;
+    await this.discardUpload(upload);
+  }
+  async createDirectory(query: Extract<WorkspaceQuery, { operation: "file-mkdir" }>): Promise<Extract<WorkspaceReply, { operation: "file-mkdir" }>> {
+    if (this.closed) throw new HttpError(503, "Workspace is closing");
+    const base = await this.resolve(query.directory);
+    if (!(await stat(base)).isDirectory()) throw new HttpError(400, "Choose a directory");
+    const segments = parseUploadSegments(query.name.trim());
+    const parent = await this.ensureUploadParent(base, segments.slice(0, -1));
+    const target = join(parent, segments.at(-1)!);
+    try {
+      await mkdir(target);
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : "";
+      if (code === "EEXIST") throw new HttpError(409, `Already exists: ${segments.at(-1)!}`);
+      if (code === "EACCES" || code === "EPERM") throw new HttpError(403, "Permission denied creating folder");
+      if (code === "EROFS") throw new HttpError(403, "Target directory is read-only");
+      if (code === "ENOSPC") throw new HttpError(409, "Not enough disk space on the target machine");
+      throw error;
+    }
+    this.invalidateDirectoryCache(base, parent);
+    return { operation: "file-mkdir", path: target };
+  }
+
+  private async discardUpload(upload: ActiveUpload) {
+    this.uploads.delete(upload.id);
+    await upload.handle.close().catch(() => {});
+    await unlink(upload.tempPath).catch(() => {});
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.uploadSweep);
+    this.cache.clear();
+    for (const id of [...this.uploads.keys()]) void this.cleanupUpload(id);
+  }
+}
+
+function parseUploadSegments(relativePath: string): string[] {
+  if (!relativePath || relativePath.includes("\\") || relativePath.includes("\0") || relativePath.startsWith("/") || relativePath.endsWith("/")) {
+    throw new HttpError(400, "Invalid upload filename");
+  }
+  const segments = relativePath.split("/");
+  if (segments.length > 32) throw new HttpError(400, "Folder nesting depth exceeds the limit");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === ".." || /[\u0000-\u001f\u007f]/u.test(segment) || Buffer.byteLength(segment) > 255) {
+      throw new HttpError(400, "Invalid upload filename");
+    }
+  }
+  return segments;
+}
+
+async function checkUploadDestination(finalPath: string, name: string, overwrite: boolean) {
+  const info = await lstat(finalPath).catch(() => undefined);
+  if (!info) return;
+  if (info.isSymbolicLink()) throw new HttpError(403, `Cannot overwrite symbolic link: ${name}`);
+  if (info.isDirectory()) throw new HttpError(409, `Cannot overwrite directory: ${name}`);
+  if (!overwrite) throw new HttpError(409, `File already exists: ${name}`);
+}
+
+async function commitUpload(tempPath: string, finalPath: string, name: string, overwrite: boolean) {
+  await checkUploadDestination(finalPath, name, overwrite);
+  if (overwrite) {
+    await rename(tempPath, finalPath);
+    return;
+  }
+  try {
+    await link(tempPath, finalPath);
+    await unlink(tempPath).catch(() => {});
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : "";
+    if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP") {
+      await checkUploadDestination(finalPath, name, false);
+      await rename(tempPath, finalPath);
+      return;
+    }
+    throw error;
+  }
 }
 
 function servedFileType(path: string) {

@@ -31,7 +31,7 @@ export function printSessions(sessions: readonly Session[]) {
 export function printSessionInfo(session: Session) {
   printFields("Session", [
     ["Name", session.title], ["Connection", session.connected ? "connected" : "offline"],
-    ["Activity", session.connected && session.activity === "unknown" ? "idle" : session.activity], ["Model", session.modelName ?? session.model],
+    ["Activity", session.connected && session.activity === "unknown" ? "idle" : session.activity], ["Mode", session.agentMode], ["Model", session.modelName ?? session.model],
     ...(session.pendingInteractions ? [["Pending", session.pendingInteractions] as const] : []),
     ["Reasoning", session.reasoningEffort], ["Workspace", session.cwd],
     ["User", session.user?.login], ["Extension", session.extensionVersion],

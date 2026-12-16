@@ -6,6 +6,6 @@ export type ContextTarget = ContextBase & (
   | { kind: "message"; text: string; code?: () => string | null; formula?: import("../features/timeline/math-syntax.ts").Formula; target?: import("../features/messages/controller.ts").MessageTarget }
   | { kind: "tool"; key?: string; text?: string | null; revision: number }
 );
-export type ContextAction = `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
-  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" |
+export type ContextAction = { folderColor: import("../../../src/protocol/project-colors.ts").FolderColor } | `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
+  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" | "add-focus" |
   "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "switch-user" | "teams" | "session-move-up" | "session-move-down" | "project-alias" | "project-move-up" | "project-move-down" | "machine-alias";

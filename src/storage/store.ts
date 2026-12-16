@@ -15,13 +15,15 @@ import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage, type ResultWrite, type ResultWriteOutcome } from "./store-protocol.js";
 import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type FavoriteTarget, type FavoriteChange } from "../protocol/favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
+import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { SPACE_SCHEMA, SPACE_TABLES, SpaceStore } from "./space-store.js";
+import { FOCUS_SCHEMA, FOCUS_TABLES, FocusStore } from "./focus-store.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", ...SPACE_TABLES] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", "project_colors", ...SPACE_TABLES, ...FOCUS_TABLES] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -156,6 +158,7 @@ export interface BrowserSession {
 export type StoreChange =
   | { type: "sessions" }
   | { type: "spaces" }
+  | { type: "focus" }
   | { type: "events"; sessionId: string }
   | { type: "commands" };
 interface ProjectionWriter {
@@ -167,6 +170,7 @@ type SearchRow = ReturnType<StatementSync["all"]>[number];
 export class BridgeStore {
   private readonly db: DatabaseSync;
   readonly space: SpaceStore;
+  readonly focus: FocusStore;
   private readonly projectionVersion = "9";
   private readonly changeListeners = new Set<(change: StoreChange) => void>();
   private readonly connectedMachines = new Map<string, { lastSeenAt: string; persistedAt: number }>();
@@ -180,6 +184,7 @@ export class BridgeStore {
       ["favorites", "length(body)"],
       ["session_read_markers", "length(session_id)+length(body)"],
       ["inventory_aliases", "length(body)"],
+      ["project_colors", "length(machine_id)+length(cwd)+length(color)"],
       ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
       ["browser_sessions", "length(session_hash)+length(credential_fingerprint)+length(expires_at)"],
     ]) {
@@ -195,6 +200,7 @@ export class BridgeStore {
       pendingBytes: this.pendingPayloadBytes(),
       favorites: this.favorites(),
       aliases: this.aliases(),
+      projectColors: this.projectColors(),
     };
   }
 
@@ -239,6 +245,7 @@ export class BridgeStore {
   constructor(path: string, private readonly options: { history?: boolean; readOnly?: boolean } = {}) {
     this.db = new DatabaseSync(path, { readOnly: options.readOnly ?? false });
     this.space = new SpaceStore(this.db, id => this.getSession(id), () => this.changed({ type: "spaces" }));
+    this.focus = new FocusStore(this.db, id => this.getSession(id), () => this.changed({ type: "focus" }));
     if (options.readOnly) {
       this.db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY");
       return;
@@ -259,7 +266,9 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS inventory_aliases (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS project_colors (machine_id TEXT NOT NULL, cwd TEXT NOT NULL, color TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(machine_id, cwd));
       ${SPACE_SCHEMA}
+      ${FOCUS_SCHEMA}
     `);
     if (options.history !== false) this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
@@ -424,6 +433,20 @@ export class BridgeStore {
   aliases(): InventoryAlias[] {
     return inventoryAliasesSchema.parse(this.db.prepare("SELECT body FROM inventory_aliases ORDER BY key").all()
       .map(row => JSON.parse(String(row.body))));
+  }
+
+  projectColors() {
+    return projectColorsSchema.parse(this.statement("SELECT machine_id AS machineId,cwd,color,revision FROM project_colors ORDER BY machine_id,cwd").all());
+  }
+
+  setProjectColor(input: ProjectColorMutation) {
+    const value = projectColorMutationSchema.parse(input);
+    const row = this.statement(`INSERT INTO project_colors(machine_id,cwd,color,revision) VALUES (?,?,?,1)
+      ON CONFLICT(machine_id,cwd) DO UPDATE SET color=excluded.color,revision=revision+1 RETURNING revision`)
+      .get(value.machineId, value.cwd, value.color);
+    const next = projectColorSchema.parse({ ...value, revision: row?.revision });
+    this.changed({ type: "sessions" });
+    return next;
   }
 
   readMarkers() {

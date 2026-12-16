@@ -79,15 +79,35 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Install abr</strong>
-                  <Show when={!pwaView.installed && !pwaView.secure}>
-                    <p class="settings-desc">Requires HTTPS or localhost.</p>
+                  <Show when={!pwaView.installed}>
+                    <Show
+                      when={pwaView.ios}
+                      fallback={
+                        <Show
+                          when={!pwaView.secure}
+                          fallback={
+                            <Show when={!pwaView.canPrompt}>
+                              <p class="settings-desc">Use your browser menu to add abr to your home screen.</p>
+                            </Show>
+                          }
+                        >
+                          <p class="settings-desc">Requires HTTPS or localhost.</p>
+                        </Show>
+                      }
+                    >
+                      <p class="settings-desc">
+                        {pwaView.iosSafari
+                          ? "In Safari, tap Share then Add to Home Screen."
+                          : "Open in Safari, then tap Share and Add to Home Screen."}
+                      </p>
+                    </Show>
                   </Show>
                 </div>
                 <div class="settings-row-control">
                   <Button
                     id="install-app"
                     class="button secondary settings-action"
-                    disabled={!pwaView.secure || pwaView.installed}
+                    disabled={pwaView.installed || (!pwaView.secure && !pwaView.ios)}
                     onClick={() => void props.actions().pwa.install()}
                   >
                     <Icon name={pwaView.installed ? "check" : "plus"} />

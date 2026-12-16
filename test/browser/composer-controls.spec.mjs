@@ -257,5 +257,39 @@ for (const width of [1440, 390, 320]) {
       await expect(send).toHaveCount(0);
       await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("Hello");
     });
+    test("minimalist agent mode switcher appears only when supported and preserves draft", async ({ page, request }) => {
+      await login(page);
+      const modeButton = page.locator("#agent-mode-settings");
+      await expect(modeButton).toHaveCount(0);
+      await control(request, "session", { id: PAYMENTS, patch: {
+        agentMode: "interactive",
+        capabilities: {
+          read: true, prompt: true, interrupt: true, terminal: false,
+          input: {
+            modes: ["auto", "enqueue", "immediate"], defaultMode: "immediate",
+            slashCommands: [
+              { name: "help", description: "Show commands", usage: "/help" },
+              { name: "model", description: "Change model", usage: "/model [model-id]" },
+              { name: "mode", description: "Switch agent mode", usage: "/mode [interactive | plan | autopilot]" },
+            ],
+          },
+        },
+      } });
+      await expect(modeButton).toBeVisible();
+      await expect(modeButton).toHaveAttribute("data-agent-mode", "interactive");
+      await expect(modeButton).toContainText("Default");
+      await page.locator("#message").fill("Keep this draft");
+      const composerBefore = await page.locator("#message-form").boundingBox();
+      await modeButton.click();
+      await expect(page.locator("#mode-popover")).toBeVisible();
+      await page.locator("#mode-popover").getByRole("button", { name: /Plan/ }).click();
+      await expect(page.locator("#mode-popover")).toHaveCount(0);
+      await expect(page.locator("#message")).toHaveValue("Keep this draft");
+      expect(await page.locator("#message-form").boundingBox()).toEqual(composerBefore);
+      await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("/mode plan");
+      await control(request, "session", { id: PAYMENTS, patch: { agentMode: "plan" } });
+      await expect(modeButton).toHaveAttribute("data-agent-mode", "plan");
+      await expect(modeButton).toContainText("Plan");
+    });
   });
 }

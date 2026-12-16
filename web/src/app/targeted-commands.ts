@@ -5,6 +5,7 @@ import { commandId, supportsSecureIds } from "../shared/command-id.ts";
 import { failureMessage, RequestFailure, type Request } from "../shared/request.ts";
 import { postCommand, rejectedCommand } from "./command-response.ts";
 import { MAX_PENDING_COMMANDS, modelChangePending, pendingCommand, pendingInputBytes, type PendingCommand, type RuntimeState, type SessionTarget } from "./runtime-state.ts";
+import { isConversationPage } from "./state.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 
 export function createTargetedSubmit(context: {
@@ -18,7 +19,7 @@ export function createTargetedSubmit(context: {
   function validate(target: SessionTarget, text: string, timeline: TimelineController) {
     const { state } = context;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
-    const active = context.origin === "panel" ? state.page === "spaces" : state.page === "sessions" &&
+    const active = context.origin === "panel" ? state.page === "spaces" : isConversationPage(state.page) &&
       state.selection?.id === target.id && state.selection.generation === target.generation;
     if (!state.authenticated || !state.viewVisible || !active || !state.online || state.socketStatus.state !== "connected" ||
         state.authBusy || state.sending || !session?.connected || session.restarting || !session.capabilities.prompt || modelChangePending(state, session) ||

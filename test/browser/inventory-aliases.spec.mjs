@@ -29,6 +29,43 @@ async function save(page, name) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("folder colors follow the exact project across browsers and can be reset on mobile", async ({ page, browser, request }) => {
+  const cwd = "/workspace/docs";
+  await control(request, "session", { id: `${OTHER_MACHINE}:extension:archive`, patch: { cwd } });
+  await login(page);
+  const docs = project(page, MACHINE, cwd), other = project(page, OTHER_MACHINE, cwd);
+  const toggle = docs.locator(".project-toggle"), icon = docs.locator(".project-leading svg").first();
+  const original = await icon.evaluate(el => getComputedStyle(el).color);
+  await toggle.click({ button: "right" });
+  const palette = page.getByRole("group", { name: "Folder color", exact: true });
+  await expect(palette).toHaveText("");
+  const selected = palette.getByRole("menuitemradio", { name: "Default folder color" });
+  await expect(selected).toBeChecked();
+  await expect(selected.locator(".icon-check")).toBeVisible();
+  const blue = palette.getByRole("menuitemradio", { name: "Blue folder color" });
+  const swatch = await blue.locator(".folder-color-dot").evaluate(el => getComputedStyle(el).backgroundColor);
+  expect(swatch).not.toBe(original);
+  await blue.click();
+  await expect(icon).toHaveCSS("color", swatch);
+  await expect(other.locator(".project-leading svg").first()).toHaveCSS("color", original);
+  await toggle.click();
+  await expect(icon).toHaveCSS("color", swatch);
+  await page.reload();
+  await expect(icon).toHaveCSS("color", swatch);
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" });
+  try {
+    const tab = await mobile.newPage(); await login(tab);
+    const row = project(tab, MACHINE, cwd).locator(".project-toggle");
+    await row.focus(); await row.press("Shift+F10");
+    const active = tab.getByRole("menuitemradio", { name: "Blue folder color" });
+    await expect(active).toBeChecked();
+    await expect(active.locator(".icon-check")).toBeVisible();
+    await expect(tab.getByRole("menuitemradio", { name: "Purple folder color" })).toBeInViewport({ ratio: 1 });
+    await tab.getByRole("menuitemradio", { name: "Default folder color" }).tap();
+    await expect(icon).toHaveCSS("color", original);
+  } finally { await mobile.close(); }
+});
+
 test("long project names stay on one row without machine names on desktop and mobile", async ({ page, request }, testInfo) => {
   await control(request, "session", { id: PAYMENTS, patch: { cwd: "/home/developer/very-long-workspace-folder/projects/abr" } });
   await control(request, "session", { id: DOCS, patch: { cwd: "/datadisk/another-very-long-workspace-folder/abr" } });

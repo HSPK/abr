@@ -34,6 +34,7 @@ for (const viewport of [{ width: 821, height: 600 }, { width: 844, height: 390 }
       await page.locator(".message-marker").nth(1).tap();
       await expect(page.locator(".user-anchor-active time")).toHaveAttribute("datetime", times[1]);
       await expect(page.locator("#message")).toHaveValue("Keep draft on wide touch.");
+      await page.locator("#conversation-nav-toggle").tap();
       await page.locator("#machines-tab").tap();
       await expect(track).toBeHidden();
       await page.locator("#sessions-tab").tap();

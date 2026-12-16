@@ -43,7 +43,10 @@ export function createFileWorkspace(
   const [fileProblem, setFileProblem] = createSignal<{ path: string; targetLine?: number; column?: number; message: string }>();
   const [opening, setOpening] = createSignal(false);
   const [openingPath, setOpeningPath] = createSignal("");
-  const [error, setError] = createSignal("");
+  const [problem, setProblem] = createSignal<{ message: string; missingFolder: boolean }>();
+  const error = () => problem()?.message ?? "";
+  const missingFolder = () => problem()?.missingFolder;
+  const setError = (message: string, missingFolder = false) => setProblem(message ? { message, missingFolder } : undefined);
   const [search, setSearch] = createSignal<SearchReply>();
   const [searching, setSearching] = createSignal(false);
   const [capabilities, setCapabilities] = createSignal<Extract<WorkspaceReply, { operation: "file-capabilities" }>>({
@@ -204,7 +207,7 @@ export function createFileWorkspace(
       });
       return true;
     } catch (failure) {
-      if (!disposed && requestVersion === rootVersion && !rootController.signal.aborted && (!keepFile || selectedVersion === fileVersion)) setError(machineError(failure));
+      if (!disposed && requestVersion === rootVersion && !rootController.signal.aborted && (!keepFile || selectedVersion === fileVersion)) setError(machineError(failure), missingPath(failure));
       return false;
     } finally { if (requestVersion === rootVersion) setChangingRoot(false); }
   }
@@ -306,7 +309,7 @@ export function createFileWorkspace(
     finally { if (requestVersion === searchVersion) { setSearching(false); searchId = undefined; } }
   }
   return {
-    root, branches, rows, expanded, activePath, setActivePath, document, fileProblem, opening, openingPath, error, search, searching, capabilities, changingRoot,
+    root, branches, rows, expanded, activePath, setActivePath, document, fileProblem, opening, openingPath, error, missingFolder, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, restoreFile, changeRoot, navigateRoot, load, runSearch, cancelSearch, copy: actions.copy,
     async download(path: string) {
@@ -331,6 +334,24 @@ export function createFileWorkspace(
           if (requests.has(path)) staleBranches.add(path);
           else load(path, false, true);
         } else staleBranches.add(path);
+      }
+    },
+    revealDirectories(paths: Iterable<string>, expandTarget?: string) {
+      const nextExpanded = new Set(expanded());
+      let changed = false;
+      if (expandTarget && expandTarget !== root() && relativeFilePath(root(), expandTarget) !== undefined && !nextExpanded.has(expandTarget)) {
+        nextExpanded.add(expandTarget);
+        changed = true;
+      }
+      if (changed) {
+        setExpanded(nextExpanded);
+        options.onExpandedChange?.([...nextExpanded].filter(path => path !== root()));
+      }
+      for (const path of new Set(paths)) {
+        if (path === root() || nextExpanded.has(path)) {
+          if (requests.has(path)) staleBranches.add(path);
+          else load(path, false, true);
+        } else if (branches().has(path)) staleBranches.add(path);
       }
     },
     watchDirectories() {

@@ -1,6 +1,7 @@
 import { readExtensionConfig, startBridge } from "./runtime.mjs";
 import { hostClose } from "./host-lifecycle.mjs";
 import { createSpaceTools } from "./space-tools.mjs";
+import { createFocusTools } from "./focus-tools.mjs";
 
 async function hostSdk() {
   try {
@@ -16,8 +17,9 @@ try {
   await readExtensionConfig();
   const { joinSession } = await hostSdk();
   const spaceTools = createSpaceTools();
-  const session = await joinSession({ tools: spaceTools.tools });
-  const bridge = await startBridge({ session, spaceTools, closeHost: hostClose() });
+  const focusTools = createFocusTools();
+  const session = await joinSession({ tools: [...spaceTools.tools, ...focusTools.tools] });
+  const bridge = await startBridge({ session, spaceTools, focusTools, closeHost: hostClose() });
   const shutdown = () => {
     void bridge.stop().then(() => process.exit(0)).catch((error) => {
       process.stderr.write(`[abr] Shutdown failed: ${String(error)}\n`);

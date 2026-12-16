@@ -121,8 +121,11 @@ export class MachineWorkspace {
     if (operation === "file-document") return this.files.file(query.path, undefined, 262144, query.trackRevision);
     if (operation === "file-stat") return this.files.fileStat(query.path, query.directory);
     if (operation === "file-serve") return this.files.serve(query);
+    if (operation === "file-upload-chunk") return this.files.uploadChunk(query);
+    if (operation === "file-upload-abort") return this.files.uploadAbort(query.id);
+    if (operation === "file-mkdir") return this.files.createDirectory(query);
     if (operation === "file-window") return this.files.file(query.path, query.line, 65536, query.trackRevision);
-    if (operation === "file-capabilities") return { operation, search: this.canSearch, assets: true, lineWindows: true, fileServing: true, gitDiff: true, fileRevisions: true };
+    if (operation === "file-capabilities") return { operation, search: this.canSearch, assets: true, lineWindows: true, fileServing: true, fileUploads: true, gitDiff: true, fileRevisions: true };
     if (operation === "git-status") {
       const cwd = await this.files.resolve(query.path);
       return { operation, ...await gitStatus(cwd) };

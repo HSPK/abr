@@ -8,7 +8,7 @@ import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { createRenderer } from "../features/timeline/renderer.tsx";
 import type { ContextTarget, ContextAction } from "./context-types.ts";
-import { view, setView, onDialogClose, openDialog, closeDialog } from "./state.ts";
+import { view, setView, onDialogClose, openDialog, closeDialog, isConversationPage } from "./state.ts";
 import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
@@ -29,6 +29,7 @@ import { projectFolderName } from "../domain/project-groups.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
 import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
+import type { ProjectColorMutation } from "../../../src/protocol/project-colors.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   input: InputComposer;
@@ -39,6 +40,7 @@ interface SessionActionsContext {
   state: RuntimeState;
   setRead(target: SessionTarget, manualUnread: boolean, automatic?: boolean): void;
   aliases: InventoryAliases;
+  setProjectColor(input: ProjectColorMutation): Promise<void>;
   setStarred(target: FavoriteTarget, starred: boolean): Promise<void>;
   ui: UIElements;
   layout: WorkspaceLayout;
@@ -56,6 +58,7 @@ interface SessionActionsContext {
   selectSession: (id: string) => void;
   openInspector: (id?: string) => void;
   openSessionFiles: (id: string) => void;
+  addToFocus: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
   syncLifecycle: () => void;
   restartChanged: () => void;
@@ -65,7 +68,7 @@ interface SessionActionsContext {
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, setStarred, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, addToFocus, setStarred, setProjectColor, persist } = context;
   let modelTarget: SessionTarget | null = null;
   function closeSelection(target: SessionTarget) {
     if (state.selection?.id !== target.id || state.selection.generation !== target.generation) return;
@@ -75,7 +78,7 @@ export function createSessionActions(context: SessionActionsContext) {
     ui.message.value = ""; context.timeline.clear(); setComposerPanel("");
     renderTarget(); persist();
     return () => {
-      if (!state.selection && state.revision === revision && state.page === "sessions" &&
+      if (!state.selection && state.revision === revision && isConversationPage(state.page) &&
           state.sessions.some(s => s.id === target.id && s.generation === target.generation)) selectSession(target.id);
     };
   }
@@ -94,7 +97,7 @@ export function createSessionActions(context: SessionActionsContext) {
   let annotationEdit: AnnotationEdit | null = null;
   onDialogClose("annotation-dialog", () => { annotationEdit = null; });
 
-  function setComposerPanel(panel: "" | "model" | "usage") {
+  function setComposerPanel(panel: "" | "mode" | "model" | "usage") {
     setView("composerPanel", panel);
   }
   function closeComposerPanel() {
@@ -103,6 +106,26 @@ export function createSessionActions(context: SessionActionsContext) {
   function toggleUsage() {
     layout.close();
     setComposerPanel(view.composerPanel === "usage" ? "" : "usage");
+  }
+  function openMode() {
+    if (view.composerPanel === "mode") { setComposerPanel(""); return; }
+    const session = confirmedTarget();
+    if (!session || !view.controls.modelEnabled || !view.controls.canChangeMode) return;
+    modelTarget = { id: session.id, generation: session.generation };
+    layout.close();
+    setComposerPanel("mode");
+  }
+  function applyMode(mode: "interactive" | "plan" | "autopilot") {
+    const session = confirmedTarget();
+    if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
+        view.composerPanel !== "mode" || !view.controls.canChangeMode || !view.controls.modelEnabled) {
+      setComposerPanel("");
+      return;
+    }
+    if (mode !== session.agentMode) void context.submitModel(`/mode ${mode}`, modelTarget);
+    setComposerPanel("");
+    ui.message.focus({ preventScroll: true });
+    layout.resizeComposer();
   }
   function openModel() {
     if (view.composerPanel === "model") { setComposerPanel(""); return; }
@@ -143,7 +166,7 @@ export function createSessionActions(context: SessionActionsContext) {
 
   function editSession(id: string, mode: "name" | "tags") {
     const session = state.sessions.find(item => item.id === id);
-    if (!state.authenticated || !session) { notify("This session is no longer available."); return; }
+    if (!state.authenticated || !session) return;
     annotationEdit = { id, mode, snapshot: state.annotations[id] ?? { name: "", tags: [], revision: 0 } };
     layout.close();
     setView("editor", { mode, title: session.nativeTitle, busy: false, conflict: false });
@@ -267,6 +290,10 @@ export function createSessionActions(context: SessionActionsContext) {
 
   function contextAction(action: ContextAction, context: ContextTarget) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
+    if (typeof action === "object") {
+      if (context.kind === "project") void setProjectColor({ machineId: context.machineId, cwd: context.cwd, color: action.folderColor });
+      return;
+    }
     const format = formulaFormats.find(format => action === `copy-formula-${format}`);
     if (format && context.kind === "message" && context.formula) { void render.copyFormula(context.formula, format); return; }
     if ((action === "edit-message" || action === "withdraw-message") && context.kind === "message" && context.target) {
@@ -304,6 +331,9 @@ export function createSessionActions(context: SessionActionsContext) {
       aliases.open({ kind: "machine", machineId: context.machineId }, state.inventory.machineById.get(context.machineId)?.hostname || context.machineId);
     }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
+    else if (action === "add-focus" && context.kind === "session") {
+      if (state.sessions.some(s => s.id === context.id && s.generation === context.generation)) addToFocus(context.id);
+    }
     else if (action === "open" && context.kind === "session") selectSession(context.id);
     else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
     else if (action === "info" && context.kind === "session") openInspector(context.id);
@@ -312,7 +342,7 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "close" && context.kind === "session") void sessionRestart.close(context);
     else if (action === "fork" && context.kind === "session") {
       const session = state.sessions.find(item => item.id === context.id && item.generation === context.generation);
-      if (!session?.connected || session.adapter !== "extension" || !state.online) { notify("The source session disconnected or changed."); return; }
+      if (!session?.connected || session.adapter !== "extension" || !state.online) return;
       openForkDialog({ sessionId: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd, title: session.title });
     }
     else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
@@ -324,7 +354,6 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "tool-details" && context.kind === "tool") {
       const trigger = context.key && context.revision === state.revision && document.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(context.key)}"] .tool-badge`);
       if (trigger) trigger.click();
-      else notify("This tool is no longer in the current view.");
     }
 
   }
@@ -335,5 +364,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor);
   }
 
-  return { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openModel, toggleUsage, closeComposerPanel, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
+  return { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
 }

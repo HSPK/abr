@@ -14,10 +14,19 @@ export default defineConfig({
   experimental: {
     // Already-installed workers cache the exact URL; a fresh HTML navigation must select the new bundle immediately.
     renderBuiltUrl(filename, { hostType }) {
+      if (hostType === "html" && filename === "assets/manifest.webmanifest") return "/manifest.webmanifest";
       if (hostType === "html" && /\.(js|css)$/.test(filename)) return `/${filename}?build=${buildTime.getTime()}`;
     },
   },
-  plugins: [solid({ hot: false })],
+  plugins: [
+    solid({ hot: false }),
+    {
+      name: "abr-preserve-manifest-href",
+      transformIndexHtml(html) {
+        return html.replace(/(<link\b[^>]*\brel=["']manifest["'][^>]*\bhref=["'])[^"']+(["'])/i, "$1/manifest.webmanifest$2");
+      },
+    },
+  ],
   publicDir: false,
   server: {
     proxy: {

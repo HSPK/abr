@@ -84,6 +84,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   const connectionDelivery: ConnectionDelivery = { id: randomUUID(), connector: "teams", connectionRevision: randomUUID(),
     target: target.id, createdAt: new Date().toISOString(), status: "sent" };
   const spaceRequestId = randomUUID(), cardId = randomUUID();
+  const focusEdit = { baseRevision: 0, requestId: randomUUID(), operations: [{ type: "add_task" as const, task: { id: randomUUID(), title: "Keep focus" } }] };
   const handoff = { requestId: randomUUID(), sessionId: target.id, generation: target.generation, nodeIds: [cardId] };
   const spaceEdit = { requestId: randomUUID(), baseRevision: 0, operations: [{ type: "add" as const, node: {
     id: cardId, kind: "note" as const, title: "Keep", body: "Shared work", x: 0, y: 0, width: 120, height: 80,
@@ -93,6 +94,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     const legacy = new BridgeStore(path);
     legacy.putSession({ ...target, connected: true, capabilities: { ...target.capabilities, spaceTools: true } });
     const space = legacy.space.create({ requestId: spaceRequestId, title: "Workspace" });
+    legacy.focus.write({ kind: "owner", input: focusEdit });
     legacy.space.operations(space.id, spaceEdit);
     legacy.space.grant(space.id, handoff);
     legacy.putSession(target);
@@ -100,6 +102,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     legacy.setReadMarker({ sessionId: target.id, generation: target.generation, responseId: null, manualUnread: true, revision: 0 });
     legacy.setFavorite({ kind: "project", machineId: target.machineId, cwd: target.cwd }, true);
     legacy.setAlias({ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 0 });
+    legacy.setProjectColor({ machineId: target.machineId, cwd: target.cwd, color: "green" });
     legacy.registerMachine(target.machineId, "fixture-host");
     legacy.disconnectMachine(target.machineId);
     legacy.addCommand(pending, commandResult(pending, "queued"));
@@ -122,10 +125,12 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      spaces: 1, space_receipts: 1, space_grants: 1, space_grant_items: 1 });
+      project_colors: 1, spaces: 1, space_receipts: 1, space_grants: 1, space_grant_items: 1, focus_state: 1, focus_receipts: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
+    assert.equal(current.focus.write({ kind: "owner", input: focusEdit }).applied, false);
+    assert.equal(current.focus.get().tasks[0]?.title, "Keep focus");
     assert.deepEqual(current.getSession(target.id), target);
     const space = current.space.create({ requestId: spaceRequestId, title: "Workspace" });
     assert.equal(current.space.operations(space.id, spaceEdit).revision, 1);
@@ -136,6 +141,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     assert.equal(current.machines()[0]?.hostname, "fixture-host");
     assert.deepEqual(current.favorites(), { revision: 1, items: [{ kind: "project", machineId: target.machineId, cwd: target.cwd }] });
     assert.deepEqual(current.aliases(), [{ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 1 }]);
+    assert.deepEqual(current.projectColors(), [{ machineId: target.machineId, cwd: target.cwd, color: "green", revision: 1 }]);
     assert.equal(existingCommand(current, settled)?.status, "accepted");
     assert.equal(existingCommand(current, pending)?.status, "queued");
     assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });

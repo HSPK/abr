@@ -49,16 +49,12 @@ export class MessageControls {
       : undefined;
   }
   private open(target: SessionTarget) {
-    if (this.view.busy) { this.context.notify("A message change is still pending."); return false; }
+    if (this.view.busy) return false;
     if (this.view.unknown && this.command) {
       this.store[1]({ recovery: true, inline: null });
-      this.context.notify("Check the existing message change's receipt before starting another.");
       return false;
     }
-    if (this.view.recovery || this.view.inline && !this.view.outcome) {
-      this.context.notify("Finish or dismiss the previous message action first.");
-      return false;
-    }
+    if (this.view.recovery || this.view.inline && !this.view.outcome) return false;
     this.read?.abort();
     this.target = { ...target };
     this.epoch = this.context.state.epoch;
@@ -68,10 +64,7 @@ export class MessageControls {
     return true;
   }
   openHistory(target: MessageTarget, edit: boolean) {
-    if (edit && !target.editable) {
-      this.context.notify("Load the full text before editing. Messages with attachments cannot be edited as text.");
-      return;
-    }
+    if (edit && !target.editable) return;
     if (!this.open(target)) return;
     this.original = { ...target };
     this.store[1]({ mode: edit ? "rewind-edit" : "rewind", text: target.text, inline: { ...target } });

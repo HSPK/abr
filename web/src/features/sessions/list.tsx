@@ -123,7 +123,7 @@ function ProjectGroup(props: ProjectGroupProps) {
           const trigger = event.currentTarget;
           queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); });
         }}>
-        <span class="project-leading"><Icon name={collapsed() ? "folder" : "folder-open"} /><Icon name="chevron" /></span>
+        <span class="project-leading" data-folder-color={view.projectColors[props.group.id]?.color ?? "default"}><Icon name={collapsed() ? "folder" : "folder-open"} /><Icon name="chevron" /></span>
         <span class="project-name" ref={el => textHint(el, () => props.group.path)}>{props.group.label}</span>
       </Button>
     </div>

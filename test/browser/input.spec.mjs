@@ -417,6 +417,40 @@ test("a late receipt resolves an unconfirmed command without resubmission", asyn
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
 
+test("a permanently unconfirmed delivery settles to Delivery unconfirmed, stops polling, and can be dismissed", async ({ page, request }) => {
+  await control(request, "reset", { deferCommands: true });
+  await login(page);
+  let receiptReads = 0;
+  await page.route("**/api/commands/*", async route => {
+    receiptReads++;
+    await route.continue();
+  });
+  await page.locator("#message").fill("Stuck delivery check");
+  await page.locator("#message").press("Enter");
+  await expect(page.locator("#message")).toHaveValue("");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const { commands } = await control(request, "commands");
+  await control(request, "command-result", {
+    commandId: commands[0].id,
+    status: "delivery_unknown",
+    error: "Machine disconnected before confirming delivery; no automatic retry",
+  });
+  const badge = page.locator(".local-message-error");
+  await expect(badge).toHaveText("Confirming delivery");
+  await expect(badge).toHaveAttribute("data-state", "confirming");
+  await expect(badge).toHaveText("Delivery unconfirmed", { timeout: 12000 });
+  await expect(badge).toHaveAttribute("data-state", "unconfirmed");
+  const readsWhenSettled = receiptReads;
+  expect(readsWhenSettled).toBeGreaterThanOrEqual(4);
+  await page.waitForTimeout(2500);
+  expect(receiptReads).toBe(readsWhenSettled);
+  const dismiss = page.locator(".local-message-dismiss");
+  await expect(dismiss).toBeVisible();
+  await dismiss.click();
+  await expect(page.locator(`.event.user[data-entry-key="outgoing:${commands[0].id}"]`)).toHaveCount(0);
+  expect((await control(request, "commands")).commands).toHaveLength(1);
+});
+
 test.describe("touch input", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test("slash completion and queue selection remain usable above the mobile composer", async ({ page, request }, info) => {

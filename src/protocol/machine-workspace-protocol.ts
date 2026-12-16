@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FILE_SERVE_CHUNK_BYTES } from "./local-report-protocol.js";
+import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "./local-report-protocol.js";
 
 const path = z.string().max(4096).refine(value => !value.includes("\0"));
 const id = z.string().uuid();
@@ -66,6 +66,14 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("file-stat"), path, directory: z.literal(true).optional() }).strict(),
   z.object({ operation: z.literal("file-serve"), path, cwd: path, root: path.optional(),
     offset: cursor, length: cursor.max(FILE_SERVE_CHUNK_BYTES), revision: z.string().max(256).optional() }).strict(),
+  z.object({ operation: z.literal("file-upload-chunk"), id, directory: path,
+    relativePath: z.string().min(1).max(1024).refine(value => !value.includes("\0")),
+    offset: cursor.max(FILE_UPLOAD_MAX_BYTES), size: cursor.max(FILE_UPLOAD_MAX_BYTES),
+    data: z.string().max(Math.ceil(FILE_SERVE_CHUNK_BYTES / 3) * 4), final: z.boolean(),
+    overwrite: z.boolean().optional() }).strict(),
+  z.object({ operation: z.literal("file-upload-abort"), id }).strict(),
+  z.object({ operation: z.literal("file-mkdir"), directory: path,
+    name: z.string().min(1).max(1024).refine(value => !value.includes("\0")) }).strict(),
   z.object({ operation: z.literal("file-window"), path, line: cursor.min(1).max(10000000), trackRevision: z.literal(true).optional() }).strict(),
   z.object({ operation: z.literal("file-capabilities") }).strict(),
   z.object({ operation: z.literal("git-status"), path }).strict(),
@@ -109,10 +117,13 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("file-stat"), path, revision: z.string().max(256) }).strict(),
   z.object({ operation: z.literal("file-serve"), path, root: path, name: z.string().min(1).max(1024), mime: z.string().max(128),
     size: cursor, offset: cursor, revision: z.string().max(256), data: z.string().max(Math.ceil(FILE_SERVE_CHUNK_BYTES / 3) * 4) }).strict(),
+  z.object({ operation: z.literal("file-upload-chunk"), id, path, written: cursor, completed: z.boolean(), size: cursor }).strict(),
+  z.object({ operation: z.literal("file-upload-abort"), id }).strict(),
+  z.object({ operation: z.literal("file-mkdir"), path }).strict(),
   z.object({ operation: z.literal("file-window"), path, content: z.string().max(65536), size: cursor, truncated: z.boolean(), binary: z.boolean(),
     startLine: cursor.min(1), revision: z.string().max(256).optional() }).strict(),
   z.object({ operation: z.literal("file-capabilities"), search: z.boolean(), assets: z.boolean(), lineWindows: z.boolean(), fileServing: z.boolean().optional(),
-    gitDiff: z.boolean().optional(), fileRevisions: z.literal(true).optional() }).strict(),
+    fileUploads: z.boolean().optional(), gitDiff: z.boolean().optional(), fileRevisions: z.literal(true).optional() }).strict(),
   z.object({ operation: z.literal("git-status"), root: path, branch: z.string().max(512),
     entries: z.array(z.object({
       path, status: z.string().min(1).max(2), staged: z.boolean(), unstaged: z.boolean(),

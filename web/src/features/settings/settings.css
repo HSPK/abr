@@ -8,11 +8,14 @@
 .settings-page[hidden] { display: none; }
 .system-bar [aria-pressed="true"] { background: var(--hover); color: var(--text); }
 .settings-header {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--panel-header-gap, 8px);
   flex: 0 0 auto;
-  height: var(--panel-header-height, 54px);
-  min-height: var(--panel-header-height, 54px);
-  padding: 10px 16px;
+  height: var(--panel-header-height, 48px);
+  min-height: var(--panel-header-height, 48px);
+  padding: 0 var(--panel-header-padding-x, 12px);
   border-bottom: 1px solid var(--line);
 }
 .settings-header h1 { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: -0.01em; }

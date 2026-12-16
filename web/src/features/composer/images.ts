@@ -1,12 +1,13 @@
 import { createStore, reconcile } from "solid-js/store";
 import { batch } from "solid-js";
 import type { Session } from "../../../../src/protocol.ts";
-import { binaryBytes, imageInfo, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { binaryBytes, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { draftKey, type SessionTarget } from "../../app/runtime-state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
 
 interface DraftImage { id: string; url: string; attachment: ImageAttachment }
+interface DecodedImage { source: CanvasImageSource; width: number; height: number; close(): void }
 const thumbnails = new WeakMap<ImageAttachment, Blob>();
 export const [imageView, setImageView] = createStore({
   items: [] as { id: string; url: string; name: string }[], enabled: false, busy: false, binding: "",
@@ -15,22 +16,67 @@ export const [imageView, setImageView] = createStore({
 const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Cannot encode this image.")), type, quality));
 
+export function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") ||
+    (!file.type && /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif|tiff?|svg|ico|jfif)$/i.test(file.name));
+}
+
+function transferImages(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const direct = [...data.files].filter(isImageFile);
+  if (direct.length) return direct;
+  const files: File[] = [];
+  for (const item of [...(data.items ?? [])]) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file && isImageFile(file)) files.push(file);
+  }
+  return files;
+}
+
+async function decodeImage(file: File): Promise<DecodedImage> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file);
+      if (bitmap.width > 0 && bitmap.height > 0) {
+        return { source: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
+      }
+      bitmap.close();
+    } catch { /* Fall back to HTMLImageElement when createImageBitmap cannot decode a format. */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.decoding = "async";
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("Unsupported image format."));
+      image.src = url;
+    });
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    if (!width || !height) throw new Error("Unsupported image format.");
+    return { source: image, width, height, close: () => URL.revokeObjectURL(url) };
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error("Unsupported image format.");
+  }
+}
+
 async function prepareImage(file: File): Promise<ImageAttachment> {
-  if (file.size > 20 * 1024 * 1024) throw new Error("Choose an image smaller than 20 MB.");
-  const info = imageInfo(new Uint8Array(await file.arrayBuffer()));
-  if (!info || !info.width || !info.height || info.width * info.height > 24_000_000 ||
-      info.width > 16384 || info.height > 16384) throw new Error("Choose a PNG, JPEG or WebP image up to 24 megapixels.");
-  const bitmap = await createImageBitmap(file);
+  if (!file.size) throw new Error("This image file is empty.");
+  if (file.size > 50 * 1024 * 1024) throw new Error("Choose an image smaller than 50 MB.");
+  const decoded = await decodeImage(file);
   const canvas = document.createElement("canvas");
   try {
     let result: Blob | undefined;
     for (let attempt = 0; attempt < 8 && !result; attempt++) {
-      const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height)) * .78 ** attempt;
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(decoded.width, decoded.height)) * .78 ** attempt;
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Image processing is unavailable.");
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
       const png = await canvasBlob(canvas, "image/png");
       if (png.size <= MAX_IMAGE_BYTES) { result = png; break; }
       context.globalCompositeOperation = "destination-over";
@@ -59,7 +105,7 @@ async function prepareImage(file: File): Promise<ImageAttachment> {
       thumbnails.set(attachment, await canvasBlob(thumbnail, "image/png"));
     } finally { thumbnail.width = thumbnail.height = 0; }
     return attachment;
-  } finally { bitmap.close(); canvas.width = canvas.height = 0; }
+  } finally { decoded.close(); canvas.width = canvas.height = 0; }
 }
 
 function preview(attachment: ImageAttachment): DraftImage {
@@ -103,11 +149,16 @@ export class ImageDrafts {
     this.publish();
   }
   private publish() {
+    const full = (this.drafts.get(this.key)?.length ?? 0) >= MAX_IMAGES;
     batch(() => { setImageView({
       binding: this.key,
-      enabled: Boolean(this.key && this.ready && this.supported && !this.processing && (this.drafts.get(this.key)?.length ?? 0) < MAX_IMAGES),
+      enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
       busy: this.processing,
-      hint: this.supported ? "Add images" : "Image input is unavailable for this extension or model",
+      hint: !this.supported ? "Image input is unavailable for this extension or model"
+        : full ? "Attach up to four images"
+        : this.processing ? "Processing image..."
+        : !this.ready ? "Session is not ready for images"
+        : "Add images",
     });
     setImageView("items", reconcile((this.drafts.get(this.key) ?? []).map(image => ({ id: image.id, url: image.url, name: image.attachment.name ?? "image" }))));
     });
@@ -135,21 +186,32 @@ export class ImageDrafts {
   picked(files: FileList | null) {
     const target = this.pickerTarget;
     this.pickerTarget = null;
-    if (target && files) { void this.add([...files], draftKey(target)); this.focus(draftKey(target)); }
+    if (target && files?.length) { void this.add([...files], draftKey(target)); this.focus(draftKey(target)); }
   }
   paste(event: ClipboardEvent) {
-    const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith("image/"));
+    const files = transferImages(event.clipboardData);
     if (!files.length) return;
     event.preventDefault();
     void this.add(files, this.key);
     this.focus(this.key);
   }
+  drop(event: DragEvent) {
+    const files = transferImages(event.dataTransfer);
+    if (!files.length) return false;
+    event.preventDefault();
+    void this.add(files, this.key);
+    this.focus(this.key);
+    return true;
+  }
   private focus(key: string) {
     queueMicrotask(() => { if (key === this.key) document.getElementById("message")?.focus({ preventScroll: true }); });
   }
   async add(files: File[], key: string) {
-    if (!key || key !== this.key) return;
-    if (!imageView.enabled) { this.notice(imageView.hint); return; }
+    if (!files.length || !key) return;
+    if (key !== this.key) { this.notice("Session changed. Reattach images before sending."); return; }
+    if (!this.supported) { this.notice("Image input is unavailable for this extension or model."); return; }
+    if (!this.ready) { this.notice("Session is not ready for images right now."); return; }
+    if (this.processing) { this.notice("Wait for the current image to finish processing."); return; }
     if (files.length + (this.drafts.get(key)?.length ?? 0) > MAX_IMAGES) { this.notice("Attach up to four images."); return; }
     if (!this.drafts.has(key) && this.drafts.size >= 100) { this.notice("Too many image drafts."); return; }
     const epoch = this.epoch;

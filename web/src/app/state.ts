@@ -2,8 +2,10 @@ import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 import type { SpaceSession } from "../features/spaces/session.ts";
+import type { ProjectColor } from "../../../src/protocol/project-colors.ts";
+import type { AgentMode } from "../../../src/protocol.ts";
 
-export type WorkspacePage = "sessions" | "spaces" | "machines" | "connections" | "settings";
+export type WorkspacePage = "sessions" | "focus" | "spaces" | "machines" | "connections" | "settings";
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string }
 export interface SessionRow {
@@ -56,6 +58,7 @@ export interface ControlsView {
   models: ModelOption[];
   canSend?: boolean;
   sending?: boolean;
+  agentMode?: AgentMode;
   model?: string;
   modelId?: string;
   reasoningEffort?: string;
@@ -67,6 +70,7 @@ export interface ControlsView {
   showCharacters?: boolean;
   charactersLeft?: string;
   userNavigation?: boolean;
+  canChangeMode?: boolean;
   canChangeModel?: boolean;
   modelEnabled?: boolean;
 }
@@ -89,6 +93,9 @@ export interface RegistryView {
 export interface UIState {
   compact: boolean;
   page: WorkspacePage;
+  focusAttach: string;
+  focusTaskId: string;
+  focusTab: "overview" | "session";
   sidebar: boolean;
   sidebarCollapsed: boolean;
   sidebarExpanded: boolean;
@@ -102,11 +109,13 @@ export interface UIState {
   activeCreation: string;
   expandedProjects: string[];
   projectOrder: string[];
+  projectColors: Record<string, Pick<ProjectColor, "revision" | "color">>;
+  projectColorBusy: string[];
   sessionOrder: string[];
   favoriteBusy: string[];
   contextOpen: boolean;
   filtersOpen: boolean;
-  composerPanel: "" | "model" | "usage";
+  composerPanel: "" | "mode" | "model" | "usage";
   usagePage: "summary" | "context";
   sessionPanel: SessionPanelKind;
   sessionPanelWidth: number | null;
@@ -119,6 +128,7 @@ export interface UIState {
   notices: Record<string, string>;
   theme: "light" | "dark";
   selected: boolean;
+  selectedId: string;
   target: TargetView;
   inspector: TargetView & { id?: string; extensionVersion?: string; nativeSessionId?: string; user?: string };
   controls: ControlsView;
@@ -147,6 +157,8 @@ function initialView(): UIState { return {
   activeCreation: "",
   expandedProjects: [],
   projectOrder: [],
+  projectColors: {},
+  projectColorBusy: [],
   sessionOrder: [],
   favoriteBusy: [],
   contextOpen: false,
@@ -164,12 +176,16 @@ function initialView(): UIState { return {
   notices: {},
   theme: "light",
   selected: false,
+  selectedId: "",
   target: {},
   inspector: {},
   controls: { models: [] },
   usage: null,
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all", age: "all", sort: "manual" },
   spaces: { sessions: [], scope: "" },
+  focusAttach: "",
+  focusTaskId: "",
+  focusTab: "overview",
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
   dialogs: {},
   toast: "",
@@ -217,4 +233,5 @@ export function closeDialog(id: string) {
   closeHandlers.get(id)?.();
 }
 
+export function isConversationPage(page: string) { return page === "sessions" || page === "focus"; }
 export function dialogOpen(id: string) { return view.dialogs[id] === true; }
