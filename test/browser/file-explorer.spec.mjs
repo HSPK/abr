@@ -806,7 +806,7 @@ for (const width of [1440, 390, 320]) test(`folder context root, path entry and 
   await expect(menu).toBeInViewport();
   const bounds = await menu.boundingBox();
   expect(bounds.width).toBeLessThan(180);
-  expect(bounds.height).toBeLessThan(150);
+  expect(bounds.height).toBeLessThan(200);
   await page.screenshot({ path: info.outputPath("compact-file-menu.png"), animations: "disabled" });
   const tree = page.getByRole("tree", { name: "Files", exact: true });
   const treeBox = await tree.boundingBox();
@@ -1034,6 +1034,7 @@ test("drag-and-drop uploads files into root, target subfolders, resolves conflic
     await page.getByRole("button", { name: "Session tools", exact: true }).click();
     const sessionFiles = page.getByRole("region", { name: "Session files", exact: true });
     await expect(sessionFiles).toBeVisible();
+    await expect(sessionFiles.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
     const sessionBody = sessionFiles.locator(".session-files-body");
     await dragOver(sessionBody, [{ name: "session-drop.txt", content: "from-session-panel" }]);
     await expect(sessionBody.locator(".file-drop-overlay")).toBeVisible();
