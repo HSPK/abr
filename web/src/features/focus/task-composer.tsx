@@ -151,11 +151,13 @@ export function TaskComposer(props: {
             </label>
           </Show>
         </div>
-        <button type="submit" class="button primary icon-button focus-task-send"
-          aria-label="Send" title="Send"
-          disabled={!text().trim() || busy() || props.data.writing()}>
-          <Icon name="arrow" />
-        </button>
+        <div class="composer-actions">
+          <button type="submit" class="button icon-button send-button focus-task-send"
+            aria-label="Send" title="Send"
+            disabled={!text().trim() || busy() || props.data.writing()}>
+            <Icon name="arrow-up" />
+          </button>
+        </div>
       </div>
     </div>
   </form>;

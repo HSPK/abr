@@ -10,7 +10,7 @@ interface DraftImage { id: string; url: string; attachment: ImageAttachment }
 interface DecodedImage { source: CanvasImageSource; width: number; height: number; close(): void }
 const thumbnails = new WeakMap<ImageAttachment, Blob>();
 export const [imageView, setImageView] = createStore({
-  items: [] as { id: string; url: string; name: string }[], enabled: false, busy: false, binding: "",
+  items: [] as { id: string; url: string; name: string }[], supported: false, enabled: false, busy: false, binding: "",
   hint: "Reload the abr extension to enable images",
 });
 const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
@@ -152,6 +152,7 @@ export class ImageDrafts {
     const full = (this.drafts.get(this.key)?.length ?? 0) >= MAX_IMAGES;
     batch(() => { setImageView({
       binding: this.key,
+      supported: this.supported,
       enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
       busy: this.processing,
       hint: !this.supported ? "Image input is unavailable for this extension or model"

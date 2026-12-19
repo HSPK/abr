@@ -8,7 +8,6 @@ const identity = (kind, requestId, agentId) => JSON.stringify([kind, requestId, 
 const LIMIT = 32768;
 const MEMORY = 262144;
 const SNAPSHOT_BYTES = 120 * 1024;
-const LOCAL = "Complete this request in the local Copilot terminal";
 const stale = () => new InputRejected("Interaction is stale or already resolved; refresh pending requests");
 
 // Inspect only a bounded JSON tree before copying or serializing SDK-controlled data.
@@ -60,24 +59,67 @@ function digest(value) {
   return createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex");
 }
 
-function unsupported() { throw new InputRejected(`Unsupported or oversized interaction schema. ${LOCAL}`); }
+function digestRaw(value) {
+  const hash = createHash("sha256");
+  let remaining = 512 * 1024;
+  let nodes = 0;
+  const seen = new WeakSet();
+  const feed = chunk => {
+    const text = String(chunk);
+    if (remaining <= 0) return;
+    const slice = text.length > remaining ? text.slice(0, remaining) : text;
+    remaining -= slice.length;
+    hash.update(slice);
+  };
+  function walk(item, depth) {
+    if (remaining <= 0 || ++nodes > 16384 || depth > 16) { feed("[limit]"); return; }
+    if (item === null || typeof item === "boolean" || typeof item === "number") { feed(JSON.stringify(item)); return; }
+    if (typeof item === "string") { feed("s:"); feed(item.length); feed(":"); feed(item); return; }
+    if (typeof item !== "object") { feed("?"); return; }
+    if (seen.has(item)) { feed("[cycle]"); return; }
+    seen.add(item);
+    if (Array.isArray(item)) {
+      feed("[");
+      for (let i = 0; i < item.length && remaining > 0; i++) {
+        if (i) feed(",");
+        walk(item[i], depth + 1);
+      }
+      feed("]");
+      return;
+    }
+    feed("{");
+    const keys = Object.keys(item).sort();
+    for (let i = 0; i < keys.length && remaining > 0; i++) {
+      const key = keys[i];
+      if (item[key] === undefined) continue;
+      if (i) feed(",");
+      feed(JSON.stringify(key));
+      feed(":");
+      walk(item[key], depth + 1);
+    }
+    feed("}");
+  }
+  walk(value, 0);
+  return hash.digest("hex");
+}
+
+function unsupported() { throw new InputRejected("Unsupported or oversized interaction schema."); }
 function keysOnly(value, allowed) {
   if (!object(value) || Object.keys(value).some(key => !allowed.includes(key))) unsupported();
 }
 
 function options(schema, variant) {
+  if (!object(schema)) unsupported();
   let result;
   if (Array.isArray(schema.enum)) {
-    keysOnly(schema, variant === "items" ? ["type", "enum"] : ["type", "title", "description", "enum", "enumNames", "default"]);
     if (schema.type !== "string" || schema.enumNames !== undefined &&
         (!Array.isArray(schema.enumNames) || schema.enumNames.length !== schema.enum.length)) unsupported();
     result = schema.enum.map((value, i) => ({ value, label: schema.enumNames?.[i] ?? value }));
   } else {
     const entries = variant === "items" ? schema.anyOf : schema.oneOf;
     if (!Array.isArray(entries)) unsupported();
-    keysOnly(schema, variant === "items" ? ["anyOf"] : ["type", "title", "description", "oneOf", "default"]);
     result = entries.map(entry => {
-      keysOnly(entry, ["const", "title"]);
+      if (!object(entry)) unsupported();
       return { value: entry.const, label: entry.title };
     });
   }
@@ -108,8 +150,7 @@ function validValue(field, value) {
 }
 
 function normalizeFields(schema) {
-  keysOnly(schema, ["type", "properties", "required"]);
-  if ((schema.type !== undefined && schema.type !== "object") || !object(schema.properties)) unsupported();
+  if (!object(schema) || (schema.type !== undefined && schema.type !== "object") || !object(schema.properties)) unsupported();
   const entries = Object.entries(schema.properties);
   if (entries.length > 32 || schema.required !== undefined &&
       (!Array.isArray(schema.required) || schema.required.length > 32 ||
@@ -119,17 +160,13 @@ function normalizeFields(schema) {
     const field = { name, type: property.type, title: property.title ?? name, required: schema.required?.includes(name) ?? false };
     if (!string(field.title, 256) || property.description !== undefined && !string(property.description, 1024)) unsupported();
     if (property.description !== undefined) field.description = property.description;
-    const common = ["type", "title", "description", "default"];
     if (property.type === "string" && (property.enum !== undefined || property.oneOf !== undefined)) {
       field.type = "select";
       field.options = options(property);
     } else if (property.type === "array") {
-      // minItems/maxItems cannot be represented by the bridge descriptor yet.
-      keysOnly(property, [...common, "items"]);
       field.type = "multiselect";
       field.options = options(property.items, "items");
     } else if (property.type === "string") {
-      keysOnly(property, [...common, "minLength", "maxLength"]);
       for (const key of ["minLength", "maxLength"]) {
         if (property[key] !== undefined) {
           if (!Number.isInteger(property[key]) || property[key] < 0 || property[key] > 8192) unsupported();
@@ -138,7 +175,6 @@ function normalizeFields(schema) {
       }
       if (field.minLength > field.maxLength) unsupported();
     } else if (property.type === "number" || property.type === "integer") {
-      keysOnly(property, [...common, "minimum", "maximum"]);
       for (const key of ["minimum", "maximum"]) {
         if (property[key] !== undefined) {
           if (!Number.isFinite(property[key])) unsupported();
@@ -146,8 +182,7 @@ function normalizeFields(schema) {
         }
       }
       if (field.minimum > field.maximum) unsupported();
-    } else if (property.type === "boolean") keysOnly(property, common);
-    else unsupported();
+    } else if (property.type !== "boolean") unsupported();
     if (property.default !== undefined) {
       if (!validValue(field, property.default)) unsupported();
       field.default = property.default;
@@ -184,9 +219,10 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
 
   function make(kind, requestId, agentId, raw, nonce = "") {
     const copied = boundedCopy(raw);
+    const sourceHash = copied === undefined ? digestRaw(raw) : digest(copied);
     const publicRequest = {
       requestId, kind,
-      fingerprint: digest([kind, requestId, agentId ?? null, nonce, copied ?? "unsupported:bridge-limits"]),
+      fingerprint: digest([kind, requestId, agentId ?? null, nonce, copied ?? sourceHash]),
       title: kind === "permission" ? "Permission requested" : kind === "question" ? "Question" : "Information requested",
       message: "",
       ...(agentId === undefined ? {} : { agentId }),
@@ -203,39 +239,39 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
       if (clean.redacted) publicRequest.redacted = true;
       return clean.text;
     };
-    if (!publicRequest.canRespond) reason(`This SDK does not support responding to this request. ${LOCAL}`);
-    if (copied === undefined) {
-      publicRequest.truncated = true;
-      reason(`Request exceeds safe bridge limits. ${LOCAL}`);
-    }
+    if (!publicRequest.canRespond) reason("This SDK does not support responding to this request.");
+    if (copied === undefined) publicRequest.truncated = true;
     if (kind === "permission") {
-      const detail = detailSnapshot(copied ?? { notice: "Permission details exceed bridge limits" }, secrets,
+      const detail = detailSnapshot(copied ?? raw, secrets,
         { limit: 32768, maxDepth: 12, maxItems: 128 });
-      if (copied !== undefined) publicRequest.details = text(detail.text, 32768);
+      publicRequest.details = text(detail.text, 32768);
       publicRequest.message = "Allow this operation once, or deny it.";
       if (detail.truncated) publicRequest.truncated = true;
       if (detail.redacted) publicRequest.redacted = true;
-      if (!object(copied) || !string(copied.kind, 128)) reason(`Invalid permission request. ${LOCAL}`);
+      if (!object(raw) || !string(raw.kind, 128)) reason("Invalid permission request.");
     } else if (kind === "question") {
-      publicRequest.message = text(raw.question, 8192);
-      if (!string(raw.question, 8192) || !raw.question.trim() ||
-          raw.allowFreeform !== undefined && typeof raw.allowFreeform !== "boolean") reason(`Invalid question. ${LOCAL}`);
-      if (copied !== undefined) {
-        if (copied.choices !== undefined && (!Array.isArray(copied.choices) || copied.choices.length > 64 ||
-            copied.choices.some(choice => !string(choice, 512)))) reason(`Unsupported question choices. ${LOCAL}`);
+      publicRequest.message = text(raw?.question, 8192);
+      if (typeof raw?.question !== "string" || !raw.question.trim() ||
+          raw.allowFreeform !== undefined && typeof raw.allowFreeform !== "boolean") reason("Invalid question.");
+      const source = copied ?? raw;
+      if (object(source)) {
+        if (source.choices !== undefined && (!Array.isArray(source.choices) || source.choices.length > 64 ||
+            source.choices.some(choice => !string(choice, 512)))) reason("Unsupported question choices.");
         else {
-          if (copied.choices) publicRequest.choices = copied.choices.map(choice => text(choice, 512));
-          publicRequest.allowFreeform = copied.allowFreeform ?? !copied.choices?.length;
-          if (publicRequest.allowFreeform === false && !publicRequest.choices?.length) reason(`Question has no answer options. ${LOCAL}`);
+          if (source.choices) publicRequest.choices = source.choices.map(choice => text(choice, 512));
+          publicRequest.allowFreeform = source.allowFreeform ?? !source.choices?.length;
+          if (publicRequest.allowFreeform === false && !publicRequest.choices?.length) reason("Question has no answer options.");
         }
       }
     } else {
-      publicRequest.message = text(raw.message, 8192);
-      if (!string(raw.message, 8192)) reason(`Invalid form message. ${LOCAL}`);
-      if (copied !== undefined) {
+      publicRequest.message = text(raw?.message, 8192);
+      if (typeof raw?.message !== "string") reason("Invalid form message.");
+      const source = copied ?? raw;
+      const schema = copied ? copied.requestedSchema : boundedCopy(raw?.requestedSchema);
+      if (object(source)) {
         try {
-          if (copied.mode !== undefined && copied.mode !== "form" || copied.url !== undefined) unsupported();
-          const fields = normalizeFields(copied.requestedSchema);
+          if (source.mode !== undefined && source.mode !== "form" || source.url !== undefined) unsupported();
+          const fields = normalizeFields(schema);
           publicRequest.allowFreeform = true;
           publicRequest.fields = fields.map(field => ({
             ...field, name: text(field.name, 128), title: text(field.title, 256),
@@ -244,14 +280,13 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
             ...(field.default === undefined ? {} : { default: typeof field.default === "string" ? text(field.default, 8192) :
               Array.isArray(field.default) ? field.default.map(value => text(value, 512)) : field.default }),
           }));
-        } catch { reason(`Unsupported or oversized form schema. ${LOCAL}`); }
+        } catch { reason("Unsupported or oversized form schema."); }
       }
     }
-    if (publicRequest.truncated || publicRequest.redacted) reason(`Request details are truncated or redacted. ${LOCAL}`);
     return {
       publicRequest,
       root: agentId === undefined && raw?.parentToolCallId === undefined,
-      sourceHash: copied === undefined ? undefined : digest(copied),
+      sourceHash,
     };
   }
 
@@ -271,7 +306,7 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
       entry.hookBlocked = true;
       request.fingerprint = digest([request.fingerprint, "resolved-by-hook"]);
       request.canRespond = false;
-      request.localReason = `This permission was resolved by a hook, or cannot be safely distinguished from a hook-resolved request. ${LOCAL}`;
+      request.localReason = "This permission was resolved by a hook, or cannot be safely distinguished from a hook-resolved request.";
     }
   }
 
@@ -364,7 +399,7 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
         if (settledOverflow) {
           entry.publicRequest.fingerprint = digest([entry.publicRequest.fingerprint, "settled-limit"]);
           entry.publicRequest.canRespond = false;
-          entry.publicRequest.localReason = `Settled permission tracking reached its safety limit. ${LOCAL}`;
+          entry.publicRequest.localReason = "Settled permission tracking reached its safety limit.";
         }
         total += JSON.stringify(entry.publicRequest).length + 256;
         if (total > MEMORY) { permissionOverflow = true; break; }
@@ -392,7 +427,7 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
       if (requests.length === 16) { omitted = true; break; }
       const request = entry.publicRequest;
       const ambiguous = entries.some(other => other !== entry && other.publicRequest.kind === request.kind && other.publicRequest.requestId === request.requestId);
-      const projected = ambiguous ? { ...request, canRespond: false, localReason: `Request identity is ambiguous. ${LOCAL}` } : request;
+      const projected = ambiguous ? { ...request, canRespond: false, localReason: "Request identity is ambiguous." } : request;
       const size = Buffer.byteLength(JSON.stringify(projected), "utf8") + 1;
       if (byteLength + size > SNAPSHOT_BYTES) { omitted = true; continue; }
       byteLength += size;
@@ -417,7 +452,7 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
       // An existing read may predate the user's decision. Await it, then request a fresh check.
       if (permissionFlight) await permissionFlight;
       await hydratePermissions();
-      if (settledOverflow) throw new InputRejected(`Settled permission tracking reached its safety limit. ${LOCAL}`);
+      if (settledOverflow) throw new InputRejected("Settled permission tracking reached its safety limit.");
     }
     if (closed) throw stale();
     const matches = currentEntries().filter(entry => entry.publicRequest.kind === kind && entry.publicRequest.requestId === command.requestId);
@@ -425,7 +460,7 @@ export function createInteractions({ session, secrets = [], log = () => {}, onCh
     const entry = matches[0];
     const request = entry.publicRequest;
     if (request.fingerprint !== command.requestFingerprint) throw stale();
-    if (!request.canRespond) throw new InputRejected(request.localReason ?? LOCAL);
+    if (!request.canRespond) throw new InputRejected(request.localReason ?? "This request cannot be answered.");
     let operation;
     if (kind === "permission") {
       keysOnly(copied, ["action"]);

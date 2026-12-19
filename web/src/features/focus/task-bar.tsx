@@ -47,7 +47,7 @@ export function TaskBar(props: {
     return [s.title, s.cwd || s.machineName].filter(Boolean).join(" · ");
   }
 
-  return <header id="focus-task-bar" class="focus-task-bar focus-detail-heading" aria-label={props.task.title}>
+  return <header id="focus-task-bar" class="panel-header focus-task-bar focus-detail-heading" aria-label={props.task.title}>
     <div class="focus-task-tabs" role="tablist" aria-label="Task views">
       <button type="button" id="focus-tab-overview" class="focus-task-tab" role="tab"
         aria-selected={view.focusTab === "overview"}

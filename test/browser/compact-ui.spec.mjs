@@ -47,19 +47,22 @@ for (const width of [1440, 390, 320]) {
           const message = row.querySelector(".event.assistant");
           if (!message) continue;
           const body = message.querySelector(".markdown");
-          const before = row.previousElementSibling?.querySelector(".tool-badge");
-          const after = row.nextElementSibling?.querySelector(".tool-badge");
+          const before = row.previousElementSibling?.querySelector(".tool-caption");
+          const after = row.nextElementSibling?.querySelector(".tool-caption");
           if (before) result.push(body.getBoundingClientRect().top - before.getBoundingClientRect().bottom);
           if (after) result.push(after.getBoundingClientRect().top - body.getBoundingClientRect().bottom);
         }
         return result;
       });
       expect(gaps.length).toBeGreaterThanOrEqual(4);
-      expect(gaps.every(gap => gap >= 6 && gap <= 12)).toBe(true);
+      for (const gap of gaps) {
+        expect(gap).toBeGreaterThanOrEqual(6);
+        expect(gap).toBeLessThanOrEqual(12);
+      }
       await expect(page.locator("#send-message")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Queue next prompt" })).toBeVisible();
       await expect(page.locator("#model-settings")).toBeInViewport({ ratio: 1 });
-      await expect(page.locator("#usage-toggle")).toHaveText("32%");
+      await expect(page.locator(".composer-footer")).not.toContainText("32%");
       const layout = await page.locator("#message-form").evaluate(form => ({
         height: form.clientHeight,
         overflow: form.scrollWidth > form.clientWidth,
@@ -72,11 +75,9 @@ for (const width of [1440, 390, 320]) {
       expect(layout.overflow).toBe(false);
       expect(layout.controls.every(Boolean)).toBe(true);
       await page.screenshot({ path: info.outputPath("redesign-light.png") });
-      await page.locator("#workspace-menu-toggle").click();
-      await page.locator("#theme-toggle").click();
-      await page.keyboard.press("Escape");
+      await page.emulateMedia({ colorScheme: "dark" });
       await page.screenshot({ path: info.outputPath("redesign-dark.png") });
-      if (width < 820) await page.locator("#sessions-tab").click();
+      if (width < 820) await page.locator("#conversation-nav-toggle").click();
       const project = page.locator(".project-toggle").first();
       await project.hover();
       if (width >= 820) await expect(project).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -93,11 +94,11 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     const text = "Use the same available width for user and assistant messages, without wrapping halfway across the conversation. Keep messages airy and paragraphs compact.";
     await control(request, "events", { type: "user.message", data: { content: text } });
-    await control(request, "events", { type: "assistant.message", data: { content: `${text}\n\nRelated paragraphs stay close together.\n\nThe input area uses a flat surface, without a rounded box.` } });
+    await control(request, "events", { type: "assistant.message", data: { content: `${text}\n\nRelated paragraphs stay close together.\n\nThe composer stays separate from the conversation.` } });
     await login(page);
     const user = page.locator(".event.user").last();
     const assistant = page.locator(".event.assistant").last();
-    await expect(assistant).toContainText("without a rounded box");
+    await expect(assistant).toContainText("separate from the conversation");
     await page.evaluate(async () => { await document.fonts.ready; });
     const userBody = await user.locator(".event-content").boundingBox();
     const paragraph = await assistant.locator(".markdown > p").first().boundingBox();
@@ -115,15 +116,13 @@ for (const width of [1440, 390]) {
     expect(rhythm.paragraphGap).toBeLessThanOrEqual(8);
     expect(rhythm.messageGap).toBeGreaterThanOrEqual(28);
     const form = page.locator("#message-form");
-    await expect(form).toHaveCSS("border-radius", "8px");
+    await expect(form).toHaveCSS("border-radius", "18px");
     await expect(form).toHaveCSS("border-left-width", "1px");
     const input = page.locator("#message");
     await input.fill("Refine the conversation layout");
     await expect(page.locator("#send-message")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("conversation-light.png") });
-    await page.locator("#workspace-menu-toggle").click();
-    await page.locator("#theme-toggle").click();
-    await page.keyboard.press("Escape");
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.screenshot({ path: info.outputPath("conversation-dark.png") });
     await input.fill("First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line");
     await expect.poll(async () => (await input.boundingBox()).height).toBeGreaterThan(70);
@@ -149,10 +148,10 @@ for (const width of [1440, 390, 320]) {
     await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
     await page.locator("#token").fill(TEST_TOKEN);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expandSessionProjects(page);
     await expect(page.locator("#session-list .session-card")).toHaveCount(3);
     const heights = await page.locator(".session-card").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
-    expect(Math.max(...heights)).toBeLessThanOrEqual(56);
-    expect(Math.min(...heights)).toBeGreaterThanOrEqual(width === 1440 ? 36 : 44);
+    expect([...new Set(heights)]).toEqual([width === 1440 ? 34 : 38]);
     await expect(page.locator(".sidebar-heading, .auth-heading, .machines-heading")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });

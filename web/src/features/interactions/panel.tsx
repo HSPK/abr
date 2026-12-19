@@ -42,9 +42,7 @@ function unsupported(request: PendingInteraction) {
         (!field.options?.length || new Set(field.options.map(option => option.value)).size !== field.options.length)));
 }
 function requestNotice(request: PendingInteraction) {
-  if (request.truncated) return "Incomplete request. Review in Copilot.";
-  if (request.redacted) return "Redacted request. Review in Copilot.";
-  if (!request.canRespond || unsupported(request)) return "Continue in Copilot.";
+  if (!request.canRespond || unsupported(request)) return request.localReason || "";
   return "";
 }
 
@@ -132,12 +130,12 @@ export function InteractionPanel(props: InteractionPanelProps) {
     catch {
       if (reset !== interactionView.resetKey || !interactionView.requests.some(item => interactionKey(item) === key)) return;
       setDrafts(previous => ({
-        ...previous, [key]: { ...(previous[key] ?? defaultDraft(request)), errors: { _request: "The response could not be confirmed. Refresh or continue in the local terminal." } },
+        ...previous, [key]: { ...(previous[key] ?? defaultDraft(request)), errors: { _request: "The response could not be confirmed. Refresh and try again." } },
       }));
     }
   };
   const submit = (request: PendingInteraction) => {
-    if (disabled(request) || request.truncated) return;
+    if (disabled(request)) return;
     const current = draft();
     if (request.kind === "question") {
       const freeform = request.allowFreeform && (!request.choices?.length || current.choice === "other");
@@ -158,7 +156,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
     }
     if (Object.keys(errors).length) { patch({ errors }); return; }
     if (JSON.stringify(values).length > 32000) {
-      patch({ errors: { _request: "These answers are too large to send together. Shorten them or continue in the local terminal." } }); return;
+      patch({ errors: { _request: "These answers are too large to send together. Shorten them and try again." } }); return;
     }
     void send(request, { action: "submit", values });
   };
@@ -166,13 +164,36 @@ export function InteractionPanel(props: InteractionPanelProps) {
     const reset = interactionView.resetKey;
     setRefreshError("");
     try { await props.refresh(); }
-    catch { if (reset === interactionView.resetKey) setRefreshError("Requests could not be refreshed. Use the local terminal if needed."); }
+    catch { if (reset === interactionView.resetKey) setRefreshError("Requests could not be refreshed. Try again."); }
   };
+  const hasForm = (request: PendingInteraction) => request.kind !== "permission" && request.canRespond && !unsupported(request);
+  const ResponseActions = () => <Show when={selected()}>{request =>
+    <Show when={request().kind === "permission" || hasForm(request())}>
+      <div class="interaction-actions">
+        <Show when={request().kind === "permission"} fallback={<>
+          <Button type="submit" form={`${id}-form`} class="button secondary compact" aria-label={submitting() ? undefined : "Send response"}
+            disabled={disabled(request())}>{actionIcon("arrow")}{submitting() ? "Submitting…" : "Send"}</Button>
+          <Button type="button" class="button compact" disabled={disabled(request())}
+            onClick={() => void send(request(), { action: request().kind === "question" ? "decline" : "cancel" })}>
+            {actionIcon("close")}{request().kind === "question" ? "Decline" : "Cancel request"}
+          </Button>
+        </>}>
+          <Button type="button" class="button primary" disabled={disabled(request())}
+            onClick={() => void send(request(), { action: "allow_once" })}>{actionIcon("check")}Allow once</Button>
+          <Button type="button" class="button secondary" disabled={disabled(request())}
+            onClick={() => void send(request(), { action: "deny" })}>{actionIcon("close")}Deny</Button>
+        </Show>
+      </div>
+    </Show>
+  }</Show>;
 
   return <Show when={visible()}>
     <section class="interaction-panel" aria-labelledby={`${id}-heading`} data-testid="interaction-panel"
       aria-busy={submitting()}>
       <header class="interaction-heading">
+        <Show when={!props.compact}>
+          <Icon name={selected()?.kind === "permission" ? "info" : selected()?.kind === "form" ? "edit" : "messages"} />
+        </Show>
         <h2 id={`${id}-heading`}>{selected()?.title || "Information requested"}</h2>
         {props.headingActions}
         <Show when={interactionView.error || refreshError()}>
@@ -193,13 +214,13 @@ export function InteractionPanel(props: InteractionPanelProps) {
           <p class="interaction-note interaction-warning" role="alert">{interactionView.error || refreshError()} Responses are paused until a successful refresh.</p>
         </Show>
         <Show when={interactionView.requests.length && !interactionView.enabled}>
-          <p class="interaction-note">Responses are paused. Confirm this session is connected and ready, or continue in the local Copilot terminal.</p>
+          <p class="interaction-note">Responses are paused until this session is connected and ready.</p>
         </Show>
         <Show when={selected()} fallback={<p class="interaction-note" role="status">
-          {!interactionView.supported ? "This session needs input in the local Copilot terminal. Web responses are not supported." :
-            !interactionView.enabled ? "Pending requests are unavailable until this session is connected and confirmed. Continue in the local Copilot terminal if needed." :
-              interactionView.error ? "Pending requests are unavailable. Refresh or continue in the local Copilot terminal." :
-                  "No Web request is available. If Copilot is waiting, continue in the local terminal or refresh."}
+          {!interactionView.supported ? "Web responses are not supported by this session." :
+            !interactionView.enabled ? "Pending requests are unavailable until this session is connected and confirmed." :
+              interactionView.error ? "Pending requests are unavailable. Refresh and try again." :
+                  "No pending Web request is available. Refresh to check again."}
         </p>}>{request => <article data-request-id={request().requestId} data-request-kind={request().kind}
           aria-busy={submitting()}>
           <Show when={request().agentId}><p class="interaction-note">Agent: {request().agentId}</p></Show>
@@ -208,20 +229,19 @@ export function InteractionPanel(props: InteractionPanelProps) {
           <Show when={requestNotice(request())}>
             <p class="interaction-note interaction-warning" title={request().localReason}>{requestNotice(request())}</p>
           </Show>
-          <Show when={request().kind === "permission" || request().canRespond && !unsupported(request())}>
-            <Show when={request().kind === "permission"} fallback={
-              <form noValidate onSubmit={event => { event.preventDefault(); submit(request()); }}>
-                <Show when={request().kind === "question"} fallback={
-                  <div class="interaction-fields"><For each={request().fields}>{(field, index) =>
-                    <InteractionFieldInput field={field} id={`${id}-field-${index()}`} requestKey={active()} value={own(draft().values, field.name)}
-                      error={own(draft().errors, field.name)} disabled={disabled(request()) || Boolean(request().truncated)}
-                      allowFreeform={Boolean(request().allowFreeform)} compact={props.compact}
-                      onChange={value => patch({ values: { ...draft().values, [field.name]: value }, errors: {} })} />
-                  }</For></div>
-                }>
-                  <fieldset class="interaction-field" disabled={disabled(request()) || Boolean(request().truncated)}>
-                    <legend>Your answer</legend>
-                    <div classList={{ "interaction-options-inline": shortOptions(request().choices ?? []) }}>
+          <Show when={hasForm(request())}>
+            <form id={`${id}-form`} noValidate onSubmit={event => { event.preventDefault(); submit(request()); }}>
+              <Show when={request().kind === "question"} fallback={
+                <div class="interaction-fields"><For each={request().fields}>{(field, index) =>
+                  <InteractionFieldInput field={field} id={`${id}-field-${index()}`} requestKey={active()} value={own(draft().values, field.name)}
+                    error={own(draft().errors, field.name)} disabled={disabled(request())}
+                    allowFreeform={Boolean(request().allowFreeform)} compact={props.compact}
+                    onChange={value => patch({ values: { ...draft().values, [field.name]: value }, errors: {} })} />
+                }</For></div>
+              }>
+                <fieldset class="interaction-field" disabled={disabled(request())}>
+                  <legend>Your answer</legend>
+                  <div classList={{ "interaction-options-inline": shortOptions(request().choices ?? []) }}>
                     <For each={request().choices}>{(choice, index) =>
                       <label class="interaction-choice"><input type="radio" name={`${id}-answer`} value={`choice:${index()}`}
                         checked={draft().choice === `choice:${index()}`} aria-describedby={draft().errors._answer ? `${id}-answer-error` : undefined}
@@ -231,34 +251,19 @@ export function InteractionPanel(props: InteractionPanelProps) {
                       <label class="interaction-choice"><input type="radio" name={`${id}-answer`} value="other"
                         checked={draft().choice === "other"} onChange={() => patch({ choice: "other", errors: {} })} /><span>Other — write your own answer</span></label>
                     </Show>
-                    </div>
-                    <Show when={request().allowFreeform && (!request().choices?.length || draft().choice === "other")}>
-                      <label for={`${id}-answer-text`}>Your response</label>
-                      <textarea id={`${id}-answer-text`} value={draft().text} maxLength={8192}
-                        aria-invalid={Boolean(draft().errors._answer)} aria-describedby={draft().errors._answer ? `${id}-answer-error` : undefined}
-                        onInput={event => patch({ text: event.currentTarget.value, errors: {} })} />
-                    </Show>
-                    <Show when={draft().errors._answer}><p id={`${id}-answer-error`} class="interaction-feedback interaction-warning" role="alert">{draft().errors._answer}</p></Show>
-                  </fieldset>
-                </Show>
-                <div class="interaction-actions">
-                  <Button type="submit" class="button secondary compact" aria-label={submitting() ? undefined : "Send response"}
-                    disabled={disabled(request()) || Boolean(request().truncated)}>{actionIcon("arrow")}{submitting() ? "Submitting…" : "Send"}</Button>
-                  <Button type="button" class="button compact" disabled={disabled(request()) || Boolean(request().truncated)}
-                    onClick={() => void send(request(), { action: request().kind === "question" ? "decline" : "cancel" })}>
-                    {actionIcon("close")}{request().kind === "question" ? "Decline" : "Cancel request"}
-                  </Button>
-                </div>
-              </form>
-            }>
-              <div class="interaction-actions">
-                <Button type="button" class="button primary" disabled={disabled(request()) || Boolean(request().truncated)}
-                  onClick={() => void send(request(), { action: "allow_once" })}>{actionIcon("check")}Allow once</Button>
-                <Button type="button" class="button secondary" disabled={disabled(request())}
-                  onClick={() => void send(request(), { action: "deny" })}>{actionIcon("close")}Deny</Button>
-              </div>
-            </Show>
+                  </div>
+                  <Show when={request().allowFreeform && (!request().choices?.length || draft().choice === "other")}>
+                    <label for={`${id}-answer-text`}>Your response</label>
+                    <textarea id={`${id}-answer-text`} value={draft().text} maxLength={8192}
+                      aria-invalid={Boolean(draft().errors._answer)} aria-describedby={draft().errors._answer ? `${id}-answer-error` : undefined}
+                      onInput={event => patch({ text: event.currentTarget.value, errors: {} })} />
+                  </Show>
+                  <Show when={draft().errors._answer}><p id={`${id}-answer-error`} class="interaction-feedback interaction-warning" role="alert">{draft().errors._answer}</p></Show>
+                </fieldset>
+              </Show>
+            </form>
           </Show>
+          <Show when={props.compact}><ResponseActions /></Show>
           <Show when={Object.keys(draft().errors).length}>
             <p class="interaction-feedback interaction-warning" role="alert">{draft().errors._request || "Check the highlighted fields before sending."}</p>
           </Show>
@@ -270,6 +275,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
           </Show>
         </article>}</Show>
       </div>
+      <Show when={!props.compact}><ResponseActions /></Show>
     </section>
   </Show>;
 }

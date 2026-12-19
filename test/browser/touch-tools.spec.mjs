@@ -40,23 +40,24 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 844, height: 390
     test.use({ viewport, hasTouch: true, isMobile: true });
     test("short and long capsules keep desktop sizing with exact wrapping and reachable tail", async ({ page }, info) => {
       await login(page);
+      const tailGap = viewport.width <= 1024 ? 16 : 28;
       await expect.poll(async () => (await geometry(page)).height).toBe(28);
       await expect.poll(async () => {
         const current = await geometry(page);
-        return current.scrollable ? Math.abs(current.tail - 28) < 1 : current.oldest === 1 && current.tail >= 27;
+        return current.scrollable ? Math.abs(current.tail - tailGap) < 1 : current.oldest === 1 && current.tail >= tailGap - 1;
       }).toBe(true);
       const before = await geometry(page);
       expect(before.width).toBeGreaterThan(44);
       expect(before.error).toBeLessThan(1);
-      if (before.scrollable) expect(Math.abs(before.tail - 28)).toBeLessThan(1);
-      else expect(before.tail).toBeGreaterThanOrEqual(27);
+      if (before.scrollable) expect(Math.abs(before.tail - tailGap)).toBeLessThan(1);
+      else expect(before.tail).toBeGreaterThanOrEqual(tailGap - 1);
       expect(before.bottom).toBeLessThanOrEqual(1);
       await page.locator("#events .tool-badge").last().tap();
       await expect(page.locator("#tool-dialog")).toBeVisible();
       await page.locator("#tool-dialog-close").click();
       await expect.poll(async () => {
         const current = await geometry(page);
-        return current.scrollable ? Math.abs(current.tail - 28) < 1 : current.tail >= 27;
+        return current.scrollable ? Math.abs(current.tail - tailGap) < 1 : current.tail >= tailGap - 1;
       }).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("touch-capsules.png"), fullPage: true });

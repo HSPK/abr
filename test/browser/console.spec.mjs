@@ -759,9 +759,9 @@ test("the workspace has focused navigation and an inset composer without page ov
   await login(page);
   await select(page);
   await expect(page.locator("#load-more, #jump-latest")).toHaveCount(0);
-  await expect(page.locator(".topbar")).toHaveCount(1);
+  await expect(page.locator("#navigation-rail")).toBeVisible();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
-  await expect(page.locator("#workspace-tabs [role=tab]")).toHaveText(["Sessions", "Machines"]);
+  await expect(page.getByRole("tab", { name: "Sessions", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#target-title, #event-search, #search-toggle, .side-rail")).toHaveCount(0);
   const composer = await page.locator(".composer").evaluate((element) => ({
     border: getComputedStyle(element).borderTopWidth,
@@ -772,10 +772,11 @@ test("the workspace has focused navigation and an inset composer without page ov
     outline: getComputedStyle(element.querySelector("textarea")).outlineWidth,
     rowBackground: getComputedStyle(element.querySelector(".compose-row")).backgroundColor,
   }));
-  expect(composer).toEqual({ border: "1px", bottom: "1px", left: "1px", right: "1px", radius: "10px", outline: "0px", rowBackground: "rgba(0, 0, 0, 0)" });
+  expect(composer).toEqual({ border: "1px", bottom: "1px", left: "1px", right: "1px", radius: "18px", outline: "0px", rowBackground: "rgba(0, 0, 0, 0)" });
   const bounds = await page.evaluate(() => ({ left: document.querySelector("#session-panel").getBoundingClientRect().right, right: document.querySelector("#workspace").getBoundingClientRect().left }));
   expect(bounds.left).toBe(bounds.right);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.locator("#conversation-nav-toggle").click();
   await expect(page.locator("#workspace-tabs")).toBeVisible();
 });

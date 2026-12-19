@@ -18,7 +18,7 @@ async function login(page, expected = "Retry strategy") {
 async function select(page, id) {
   const card = page.locator(`.session-card[data-session-id="${id}"]`);
   const panel = page.locator("#session-panel");
-  if (!await panel.isVisible() || await panel.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+  if (!await panel.isVisible() || await panel.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#conversation-nav-toggle").click();
   await expandSessionProjects(page);
   await card.click();
 }
@@ -38,7 +38,7 @@ for (const width of [1440, 390]) test(`projects start collapsed, filters reveal 
   await expect(page.locator(".project-toggle")).toHaveAttribute("aria-expanded", "true");
   await docs.click();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
-  if (width === 390) await page.locator("#sessions-tab").click();
+  if (width === 390) await page.locator("#conversation-nav-toggle").click();
   await page.locator("#session-search").fill("");
   await expect(page.locator(".session-card:visible")).toHaveCount(0);
   const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
@@ -69,7 +69,7 @@ for (const width of [1440, 390]) test(`projects start collapsed, filters reveal 
   const reopened = await page.context().newPage();
   await reopened.setViewportSize({ width, height: 900 });
   await reopened.goto("/");
-  if (width === 390) await reopened.locator("#sessions-tab").click();
+  if (width === 390) await reopened.locator("#conversation-nav-toggle").click();
   await expect(reopened.locator('.project-group[data-project="/workspace/new-project"] .project-toggle')).toHaveAttribute("aria-expanded", "true");
   await expect(reopened.locator('.project-group[data-project="/workspace/docs"] .project-toggle')).toHaveAttribute("aria-expanded", "false");
   await reopened.close();
@@ -150,7 +150,7 @@ for (const width of [1440, 390]) test(`refresh restores selection, per-session d
   await select(page, DOCS);
   await page.locator("#message").fill("Docs draft");
   await select(page, PAYMENTS);
-  if (width === 390) await page.locator("#sessions-tab").click();
+  if (width === 390) await page.locator("#conversation-nav-toggle").click();
   await page.locator('.project-group[data-project="/workspace/docs"] .project-toggle').click();
   if (width === 390) await page.locator("#sessions-tab").click();
   await page.locator("#message").fill("Newest input before immediate refresh");
@@ -158,7 +158,7 @@ for (const width of [1440, 390]) test(`refresh restores selection, per-session d
   await expect(page.locator("#message")).toHaveValue("Newest input before immediate refresh");
   await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
-  if (width === 390) await page.locator("#sessions-tab").click();
+  if (width === 390) await page.locator("#conversation-nav-toggle").click();
   const project = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
   await expect(project).toHaveAttribute("aria-expanded", "false");
   await project.click();
@@ -245,6 +245,24 @@ test("sign-out removes saved private state and another login cannot restore it",
   expect(await page.evaluate(key => sessionStorage.getItem(key) ?? "", key)).not.toContain("Private saved draft");
 });
 
+test("retyping the same prompt during delivery saves it as a new draft", async ({ page }) => {
+  await login(page);
+  const message = page.locator("#message");
+  const text = "Repeat this";
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/commands", async route => { await held; await route.continue(); });
+  try {
+    await message.fill(text);
+    await message.press("Enter");
+    await expect(message).toHaveValue("");
+    await message.fill(text);
+    await expect.poll(() => page.evaluate(key => JSON.parse(sessionStorage.getItem(key))?.drafts?.[0]?.text, key)).toBe(text);
+  } finally { release(); }
+  await expect(page.locator("#message-form")).toHaveAttribute("aria-busy", "false");
+  await expect(message).toHaveValue(text);
+});
+
 test("a submitted prompt is not restored or replayed as a draft on refresh", async ({ page, request }) => {
   await control(request, "reset", { deferCommands: true });
   await login(page);
@@ -258,14 +276,50 @@ test("a submitted prompt is not restored or replayed as a draft on refresh", asy
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
 
-test("the stop ring shrinks without shrinking its pointer target", async ({ page }, info) => {
+test("composer actions have transparent idle surfaces and retain their pointer targets", async ({ page, request }, info) => {
+  await control(request, "session", { id: PAYMENTS, patch: {
+    modelName: "GPT-6.3 Astra", reasoningEffort: "high",
+    usage: { context: { currentTokens: 272000, tokenLimit: 272000, reportedAt: new Date().toISOString() } },
+  } });
   await login(page);
-  const shape = await page.locator("#interrupt").evaluate(element => ({
-    hit: element.getBoundingClientRect().width, circle: parseFloat(getComputedStyle(element, "::before").width),
-    border: getComputedStyle(element, "::before").borderTopWidth,
-  }));
-  expect(shape).toEqual({ hit: 34, circle: 28, border: "1px" });
-  await page.screenshot({ path: info.outputPath("smaller-stop-ring.png"), animations: "disabled" });
+  const shape = element => {
+    const circle = getComputedStyle(element, "::before");
+    return { width: circle.width, height: circle.height, radius: circle.borderRadius, border: circle.borderTopWidth,
+      fill: circle.backgroundColor, hit: element.offsetWidth };
+  };
+  const add = page.locator(".image-add");
+  for (const width of [1440, 402]) {
+    await page.setViewportSize({ width, height: 900 });
+    const secondary = await add.evaluate(shape);
+    const stop = await page.locator("#interrupt").evaluate(shape);
+    const other = await page.locator(width === 402 ? "#camera-capture" : "#send").evaluate(shape);
+    await expect(page.locator("#model-settings")).toHaveText("GPT-6.3 Astra");
+    await page.locator("#model-settings").click();
+    await expect(page.locator("#usage-toggle .usage-label")).toHaveText("100%");
+    await expect(page.locator("#composer-details .composer-context-size")).toHaveText("272K");
+    await page.keyboard.press("Escape");
+    const queue = page.locator("#input-mode");
+    const idle = await queue.evaluate(shape);
+    expect(idle).toMatchObject({ width: secondary.width, height: secondary.height, fill: secondary.fill });
+    await queue.click();
+    await page.mouse.move(0, 0);
+    await expect.poll(async () => (await queue.evaluate(shape)).fill).not.toBe(idle.fill);
+    await queue.click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => queue.evaluate(shape)).toEqual(idle);
+    expect(await page.locator("#composer-model").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    for (const action of [secondary, idle, stop, other]) expect(action.hit).toBeGreaterThan(30);
+    for (const action of [secondary, idle, other]) expect(action.fill).toBe("rgba(0, 0, 0, 0)");
+    expect(stop).toMatchObject({ width: "30px", height: "30px", radius: "50%", border: "0px" });
+    expect(stop.fill).not.toBe(secondary.fill);
+    await page.screenshot({ path: info.outputPath(`composer-actions-${width}.png`), animations: "disabled" });
+    const before = await add.boundingBox();
+    await add.hover();
+    await expect.poll(async () => (await add.evaluate(shape)).fill).not.toBe(secondary.fill);
+    expect(await add.boundingBox()).toEqual(before);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => add.evaluate(shape)).toEqual(secondary);
+  }
 });
 
 for (const width of [1440, 390]) for (const reopen of ["refresh", "cold"]) test(`${reopen} restores an older reading anchor without saving conversation bodies at ${width}px`, async ({ page, context, request }, info) => {
@@ -346,7 +400,7 @@ test("old table state is ignored while drafts and the mobile drawer still restor
   await expect(page.locator("#session-table,#session-layout-toggle")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("Draft from the previous layout");
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.locator("#sessions-tab").click();
+  await page.locator("#conversation-nav-toggle").click();
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.reload();
   await expect(page.locator("#session-panel")).toBeVisible();

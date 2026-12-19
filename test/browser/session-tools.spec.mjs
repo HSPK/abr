@@ -255,6 +255,7 @@ for (const width of [390, 320]) test(`tools share the message panel and keep the
   await expect(page.locator("#message-panel-choice")).toBeFocused();
   expect(await page.locator(".history-panel").boundingBox()).toEqual(history);
   await expect(page.locator("#message")).toHaveValue("Keep my shared-panel draft");
+  await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   await expect(page.getByRole("region", { name: "Quota usage", exact: true })).toContainText("25 / 100");
   await expect(page.locator(".quota-usage")).not.toContainText("Monthly");

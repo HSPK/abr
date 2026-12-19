@@ -6,6 +6,8 @@ const source = await readFile(new URL("abr.svg", assets), "utf8");
 const monochrome = source.replace(/\s*<style>[\s\S]*?<\/style>/, "").replace("<path ", '<path stroke="#000" ');
 const raster = monochrome.replace('fill="none">', 'fill="none"><rect width="32" height="32" rx="6" fill="#ededed"/>')
   .replace('stroke="#000"', 'stroke="#171717"');
+const darkTouchIcon = monochrome.replace('fill="none">', 'fill="none"><rect width="32" height="32" fill="#171717"/>')
+  .replace('stroke="#000"', 'stroke="#fff"');
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 64, height: 64 }, deviceScaleFactor: 1 });
@@ -32,8 +34,9 @@ try {
   await writeFile(new URL("abr-pinned.svg", assets), monochrome);
   for (const size of [180, 192, 512]) {
     await page.setViewportSize({ width: size, height: size });
-    await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${raster}`);
-    await writeFile(new URL(`abr-app-${size}.png`, assets), await page.locator("svg").screenshot({ omitBackground: true }));
+    const touch = size === 180;
+    await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${touch ? darkTouchIcon : raster}`);
+    await writeFile(new URL(`abr-app-${size}.png`, assets), await page.locator("svg").screenshot({ omitBackground: !touch }));
   }
 } finally {
   await browser.close();

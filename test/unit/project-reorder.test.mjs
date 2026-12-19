@@ -12,7 +12,7 @@ function fixture(context, { pointerType = "touch", project = false, vibrateThrow
     offsetHeight = 36;
     constructor(id) { super(); this.id = id; this.dataset = { sessionKey: id, projectKey: id }; }
     get offsetTop() { return order.indexOf(this.id) * 38; }
-    closest() { return null; }
+    closest(selector) { return selector === (project ? "[data-project-key]" : "[data-session-key]") ? this : null; }
     querySelector() { return { offsetHeight: 36 }; }
     getBoundingClientRect() {
       const dy = Number(this.style.transform.match(/translate3d\(0, ([\d.-]+)px/)?.[1] ?? 0);
@@ -24,9 +24,9 @@ function fixture(context, { pointerType = "touch", project = false, vibrateThrow
     isConnected: true,
     closest: () => null,
     getBoundingClientRect: () => ({ top: 100 }),
-    querySelector: selector => elements.get(selector.match(/="([^"]+)"/)?.[1]),
     querySelectorAll: () => order.map(id => elements.get(id)),
   };
+  for (const element of elements.values()) element.parentElement = container;
   const window = {
     setTimeout: (...args) => setTimeout(...args), clearTimeout: id => clearTimeout(id),
     addEventListener(type, callback, options) {
@@ -60,7 +60,8 @@ function fixture(context, { pointerType = "touch", project = false, vibrateThrow
     }
   });
   const options = {
-    event: { pointerType, pointerId: 1, button: 0, isPrimary: true, clientX: 20, clientY: 118, target: elements.get("a") },
+    event: { pointerType, pointerId: 1, button: 0, isPrimary: true, clientX: 20, clientY: 118,
+      target: elements.get("a"), currentTarget: elements.get("a") },
     id: "a", list: container, container,
     getVisibleIds: () => order, getBucketIds: () => order.filter(id => id !== "c"),
     getSavedOrder: () => savedOrder,

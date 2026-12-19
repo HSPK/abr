@@ -40,7 +40,7 @@ export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement> & { load
 }
 
 export function InventoryToolbar(props: { searchId: string; label: string; icon: JSX.Element; children?: JSX.Element; value?: string; hidden?: boolean; onInput?: JSX.EventHandler<HTMLInputElement, InputEvent> }) {
-  return <div class="sidebar-toolbar" hidden={props.hidden}>
+  return <div class="panel-header sidebar-toolbar" hidden={props.hidden}>
     <label class="visually-hidden" for={props.searchId}>{props.label}</label>
     <div class="search-field">{props.icon}<input id={props.searchId} type="search" placeholder="Search"
       autocomplete="off" spellcheck={false} value={props.value ?? ""} onInput={props.onInput} /></div>

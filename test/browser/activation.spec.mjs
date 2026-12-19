@@ -208,7 +208,7 @@ test("backgrounding retains an open task dialog and refreshes its result on acti
 
 test("the sidebar scrollbar is pointer-only and has no end buttons", async ({ page, request }) => {
   await openConversation(page, request, { manySessions: 60 });
-  const rail = page.locator(".registry-scroll");
+  const rail = page.locator("#session-browser .registry-scroll");
   await page.locator("#events").hover();
   await page.locator(".session-card").first().focus();
   const appearance = () => rail.evaluate((element) => {

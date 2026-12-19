@@ -7,11 +7,8 @@
   width: 100%;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
-  box-shadow: var(--panel-shadow);
 }
 .interaction-heading {
   flex: 0 0 auto;
@@ -19,11 +16,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  padding-block: 10px 6px;
 }
-.interaction-heading h2 { min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.interaction-heading h2 { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.interaction-heading > .ui-icon { width: 16px; height: 16px; color: var(--muted); }
 .interaction-picker { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 12px; overflow-x: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
 .interaction-picker .button { flex: 0 0 auto; max-width: 240px; }
 .interaction-picker .button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -55,6 +51,22 @@
 .interaction-panel [aria-invalid="true"] { border-color: light-dark(#856319, #d2b369); }
 .interaction-body:focus-visible { background: var(--surface); }
 .interaction-slot, .interaction-select-menu { --interaction-text: 13px; }
+.interaction-slot { background: var(--panel); }
+.interaction-slot .interaction-panel { border-top: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; }
+.interaction-slot .interaction-picker { border: 0; padding-block: 0 6px; }
+.interaction-slot .interaction-body { min-height: 40px; padding-block: 0 8px; }
+.interaction-slot .interaction-body:focus-visible { background: var(--panel); outline: 2px solid var(--control-focus); outline-offset: -2px; }
+.interaction-slot .interaction-field :is(input[type="text"], textarea):focus-visible { outline: 2px solid var(--control-focus); outline-offset: -2px; }
+.interaction-slot .interaction-actions {
+  position: sticky;
+  bottom: 0;
+  flex: 0 0 auto;
+  padding-block: 4px 8px;
+  background: var(--panel);
+}
+.interaction-slot :is(.interaction-heading, .interaction-picker, .interaction-body, .interaction-actions) {
+  padding-inline: var(--message-edge) var(--message-inset-end);
+}
 .interaction-slot .interaction-panel :is(h2, .interaction-message, .interaction-details, .interaction-note, .interaction-feedback, label, legend, input, textarea, button) {
   font-size: var(--interaction-text);
 }

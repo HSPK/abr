@@ -147,10 +147,13 @@ test("a lost HTTP response recovers the existing receipt without resending or wa
   expect(submissions).toBe(1);
 });
 
-test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send button", async ({ page, request }, info) => {
+test("Enter sends, Shift+Enter adds a newline, and Send stays visible but disabled without a draft", async ({ page, request }, info) => {
   await control(request, "reset");
   await login(page);
-  await expect(page.locator("#send, #slash-toggle")).toHaveCount(0);
+  const send = page.locator("#send");
+  await expect(send).toBeVisible();
+  await expect(send).toHaveJSProperty("disabled", true);
+  await expect(page.locator("#slash-toggle")).toHaveCount(0);
   await expect(page.locator("#message-form")).not.toContainText("/ Commands");
   const input = page.locator("#message");
   await expect(input).toHaveAttribute("placeholder", "Message Copilot...");
@@ -158,6 +161,7 @@ test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send bu
   await expect(page.locator("#send-message")).toHaveCount(0);
   await input.fill("First line");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+  await expect(send).toBeEnabled();
   await input.press("Shift+Enter");
   await input.press("l");
   await expect(input).toHaveValue("First line\nl");
@@ -165,6 +169,8 @@ test("Enter sends, Shift+Enter adds a newline, and there is no redundant Send bu
   await page.screenshot({ path: info.outputPath("keyboard-send-composer.png"), animations: "disabled" });
   await input.press("Enter");
   await expect(input).toHaveValue("");
+  await expect(send).toBeVisible();
+  await expect(send).toBeDisabled();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
   expect(commands).toHaveLength(1);
@@ -200,7 +206,9 @@ test("visible model selection and usage use reported metadata without replacing 
   } });
   await login(page);
   await expect(page.locator("#composer-model")).toBeVisible();
-  await expect(page.locator("#usage-toggle")).toHaveText("32%");
+  await page.locator("#model-settings").click();
+  await expect(page.locator("#usage-toggle .usage-label")).toHaveText("32%");
+  await expect(page.locator("#composer-details .composer-context-size")).toHaveText("100K");
   await page.locator("#usage-toggle").click();
   await expect(page.locator("#composer-details")).toContainText("32,000 / 100,000");
   await expect(page.locator("#composer-details .usage-counts dd")).toHaveText(["— · —", "800 in / 0 out"]);
@@ -217,12 +225,14 @@ test("visible model selection and usage use reported metadata without replacing 
   await page.locator("#message").fill("Preserve my draft.");
   await expect(page.locator("#model-settings")).toBeEnabled();
   await control(request, "session", { id: PAYMENTS, patch: { usage: {} } });
+  await page.locator("#model-settings").click();
   await expect(page.locator("#usage-toggle")).toHaveText("Usage");
   await page.locator("#usage-toggle").click();
   await expect(page.locator("#composer-details")).not.toContainText("32,000");
   await expect(page.locator("#composer-details")).toContainText("has not been reported");
   await page.keyboard.press("Escape");
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   await expect(page.locator("#composer-details")).toContainText("Token usage has not been reported.");
   await expect(page.locator("#composer-details")).not.toContainText("800");
@@ -280,7 +290,8 @@ test("normal sends stay immediate while Working and only explicit Queue enqueues
   for (const mode of ["immediate", "enqueue", "immediate"]) {
     if (await page.locator("#input-mode").getAttribute("aria-pressed") !== String(mode === "enqueue")) await page.locator("#input-mode").click();
     await page.locator("#message").fill(`Input in ${mode} mode.`);
-    await page.locator("#message").press("Enter");
+    if (mode === "enqueue") await page.locator("#send").click();
+    else await page.locator("#message").press("Enter");
     await expect(page.locator("#message")).toHaveValue("");
   }
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(3);
@@ -357,6 +368,7 @@ test("unsupported slash commands are never sent as prompts and IME Enter does no
   await login(page);
   await page.locator("#message").fill("/allow-all");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+  await expect(page.locator("#send")).toBeDisabled();
   await expect(page.locator("#input-help")).toContainText("not available remotely");
   await page.locator("#message").press("Control+Enter");
   await page.locator("#message").fill("!echo native shell");

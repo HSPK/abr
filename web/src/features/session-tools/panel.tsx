@@ -30,7 +30,7 @@ function hasObservedAgents() {
   return !sessionId || snapshot.sessionId === sessionId;
 }
 export function SessionToolsToggle(props: { actions: () => ApplicationActions }) {
-  return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools"
+  return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools" title="Session tools"
     hidden={sessionToolsView.singlePanel} disabled={!view.selected} data-active={Boolean(view.sessionPanel)} aria-expanded={Boolean(view.sessionPanel)}
     aria-controls="session-tools-panel" onClick={() => {
       props.actions().closeComposerPanel();
@@ -81,6 +81,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   const slot = () => { const selected = kind(); return selected ? sessionToolsView.slots[selected] : undefined; };
   const available = () => { const selected = kind(); return selected !== "" && sessionToolsView.available.includes(selected); };
   const agentDetailOpen = () => view.sessionPanel === "agents" && Boolean(sessionToolsView.selectedAgent);
+  const refreshing = () => Boolean(slot()?.loading || (agentDetailOpen() && props.actions().sessionTools.subagentHistory.state().loading));
   const panelLoading = () => {
     if (agentDetailOpen()) return props.actions().sessionTools.subagentHistory.state().loading;
     if (view.sessionPanel === "memory" || view.sessionPanel === "files" || !sessionToolsView.online || !available()) return false;
@@ -167,7 +168,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
           });
         }
       } }}>
-      <header class="session-tools-heading" role="group" aria-label="Session panel header" tabIndex={sessionToolsView.singlePanel ? undefined : 0}
+      <header class="panel-header session-tools-heading" role="group" aria-label="Session panel header" tabIndex={sessionToolsView.singlePanel ? undefined : 0}
         aria-description="Drag the header left or right, or focus it and use the arrow keys to position this panel."
         onPointerDown={event => {
           if (sessionToolsView.singlePanel || !(event.target instanceof Element)
@@ -198,11 +199,11 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
           <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
           <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"}
-            disabled={agentDetailOpen() ? props.actions().sessionTools.subagentHistory.state().loading : (!available() || !sessionToolsView.online || slot()?.loading)}
-            aria-busy={Boolean(agentDetailOpen() ? props.actions().sessionTools.subagentHistory.state().loading : slot()?.loading)}
+            disabled={refreshing() || (!agentDetailOpen() && (!available() || !sessionToolsView.online))}
+            aria-busy={refreshing()}
             onClick={() => {
               if (agentDetailOpen()) props.actions().sessionTools.subagentHistory.retry();
-              else props.actions().sessionTools.refresh();
+              if (available() && sessionToolsView.online) props.actions().sessionTools.refresh();
             }}><Icon name="refresh" /></Button>
           <Button class="button icon-button" aria-label="Close session tools" hidden={sessionToolsView.singlePanel} onClick={() => props.actions().sessionTools.setPanel("")}><Icon name="close" /></Button>
         </div>

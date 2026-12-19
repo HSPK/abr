@@ -12,6 +12,48 @@ function fixture() {
   return { state, requests, refresh, revalidations, inventory, signal: new AbortController().signal };
 }
 
+test("scrolling coalesces inventory notifications until idle with a deadline for continuous scrolling", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.mock.method(performance, "now", () => Date.now());
+  const { inventory, state, revalidations } = fixture();
+  state.online = state.authenticated = true;
+  assert.equal(inventory.deferNotification(), false);
+  for (let i = 0; i < 6; i++) {
+    inventory.scrolled();
+    assert.equal(inventory.deferNotification(), true);
+    t.mock.timers.tick(50);
+  }
+  assert.equal(revalidations.length, 0);
+  t.mock.timers.tick(50);
+  assert.equal(revalidations.length, 1);
+  inventory.scrolled();
+  assert.equal(inventory.deferNotification(), true);
+  for (let i = 0; i < 15; i++) {
+    inventory.scrolled();
+    t.mock.timers.tick(50);
+  }
+  assert.equal(revalidations.length, 2);
+});
+
+test("manual refresh and sign-out supersede queued scroll notifications", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { inventory, state, requests, signal, revalidations } = fixture();
+  state.online = state.authenticated = true;
+  inventory.scrolled();
+  assert.equal(inventory.deferNotification(), true);
+  state.manualRefresh = "queued";
+  const pending = inventory.read(0, signal);
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ sessions: [], machines: [] });
+  await pending;
+  t.mock.timers.tick(1000);
+  inventory.scrolled();
+  assert.equal(inventory.deferNotification(), true);
+  inventory.clear();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(revalidations, []);
+});
+
 test("cookie-authenticated inventory preparation is consumed once after authentication", async () => {
   const f = fixture();
   f.inventory.prepare();

@@ -184,7 +184,7 @@ export function createCommands(context: CommandContext) {
     if (pendingInputBytes(state.pendingCommands, prepared) > MAX_PENDING_INPUT_BYTES) { notice("action-error", "Too much input is awaiting delivery. Wait before sending more."); return; }
     const epoch = state.epoch;
     const revision = state.revision;
-    state.sending = true;
+    state.sending = prepared;
     clearTimeout(state.timer ?? undefined);
     state.timer = null;
     state.syncController?.abort();
@@ -202,9 +202,11 @@ export function createCommands(context: CommandContext) {
       notice("command-feedback");
       if (command.kind === "prompt") {
         timeline.outbox.add(command, session, timeline.liveCursor, timeline.historyEpoch, timeline.live.newest);
-        images.take(session);
         ui.message.value = "";
         record.clearedVersion = ++state.inputVersion;
+        // Unlock the next draft before removing the last image hands focus back to the textarea.
+        controls();
+        images.take(session);
         input.update(); storeDraft(); layout.resizeComposer();
         timeline.showOutgoing();
       }
@@ -233,7 +235,7 @@ export function createCommands(context: CommandContext) {
             notice("draft-notice");
           }
         }
-        state.sending = false;
+        state.sending = null;
         renderDraftIndicator(session.id);
         layout.resizeComposer();
         controls();

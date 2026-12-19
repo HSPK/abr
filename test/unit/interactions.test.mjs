@@ -77,7 +77,7 @@ test("permission fingerprints cover raw changed data, not its redacted represent
   assert.equal(f.calls.length, 0);
 });
 
-test("complete permission details beyond the old preview limit remain reviewable and approve once", async () => {
+test("complete and oversized permission details remain reviewable and approve once", async () => {
   const f = fixture();
   const text = "reviewed command ".repeat(1200);
   f.items = [permission("large-complete", text)];
@@ -92,8 +92,10 @@ test("complete permission details beyond the old preview limit remain reviewable
   await assert.rejects(f.adapter.respond(command(request, { action: "allow_once" })), InputRejected);
   f.items = [permission("still-oversized", "x".repeat(40000))];
   const oversized = await first(f.adapter);
-  assert.equal(oversized.canRespond, false);
-  await assert.rejects(f.adapter.respond(command(oversized, { action: "allow_once" })), InputRejected);
+  assert.equal(oversized.truncated, true);
+  assert.equal(oversized.canRespond, true);
+  await f.adapter.respond(command(oversized, { action: "allow_once" }));
+  assert.deepEqual(f.calls[1].value, { requestId: "still-oversized", result: { kind: "approve-once" } });
 });
 
 test("stale, removed and SDK-resolved requests are rejected without fabricated success", async () => {
@@ -236,14 +238,24 @@ test("omitted object type does not permit explicit non-object types or missing p
   assert.equal(f.calls.length, 0);
 });
 
-test("unsupported schemas and URL forms remain visible but non-actionable", async () => {
+test("extra JSON Schema metadata stays actionable while structurally unsupported schemas and URL forms remain non-actionable", async () => {
   const f = fixture();
   for (const property of [
-    { type: "object", properties: {} }, { type: "string", format: "email" },
-    { type: "string", pattern: "^x" }, { type: "number", exclusiveMinimum: 0 },
+    { type: "string", format: "email" },
+    { type: "string", pattern: "^x" },
+    { type: "number", exclusiveMinimum: 0 },
     { type: "array", minItems: 1, items: { type: "string", enum: ["A"] } },
-    { type: "string", enum: ["A"], enumNames: ["a", "b"] },
     { type: "string", oneOf: [{ const: "A", title: "a", extra: true }] },
+  ]) {
+    f.adapter.observe(form({ field: property }));
+    const request = await first(f.adapter);
+    assert.equal(request.canRespond, true);
+    assert.equal(request.localReason, undefined);
+    f.adapter.observe({ type: "elicitation.completed", data: { requestId: "form" } });
+  }
+  for (const property of [
+    { type: "object", properties: {} },
+    { type: "string", enum: ["A"], enumNames: ["a", "b"] },
     { type: "string", enum: Array.from({ length: 65 }, (_, i) => String(i)) },
   ]) {
     f.adapter.observe(form({ field: property }));
@@ -294,25 +306,29 @@ test("a reused question ID cannot accept a response to an earlier incarnation", 
   await assert.rejects(f.adapter.respond(command(before, { action: "answer", answer: "A", wasFreeform: false })), /stale/);
 });
 
-test("bounded redacted public details never expose hidden fields or enable incomplete approval", async () => {
+test("bounded redacted public details never expose hidden fields while remaining actionable", async () => {
   const f = fixture({ secrets: ["credential-value"] });
   f.items = [{
     requestId: "permission", request: { kind: "commands", commands: ["credential-value"], reasoningText: "PRIVATE", encryptedContent: "CIPHER" },
   }];
   const request = await first(f.adapter);
   assert.equal(request.redacted, true);
-  assert.equal(request.canRespond, false);
+  assert.equal(request.canRespond, true);
   assert.doesNotMatch(JSON.stringify(request), /credential-value|PRIVATE|CIPHER/);
+  await f.adapter.respond(command(request, { action: "allow_once" }));
   f.items = [permission("permission", "x".repeat(40000))];
   const long = await first(f.adapter);
   assert.equal(long.truncated, true);
-  assert.equal(long.canRespond, false);
+  assert.equal(long.canRespond, true);
   assert.ok((long.details?.length ?? 0) <= 32768);
+  await f.adapter.respond(command(long, { action: "allow_once" }));
   f.adapter.observe(question("huge", { question: "x".repeat(1_000_000) }));
   f.items = [];
   const huge = await first(f.adapter);
-  assert.equal(huge.canRespond, false);
+  assert.equal(huge.truncated, true);
+  assert.equal(huge.canRespond, true);
   assert.ok(huge.message.length <= 8192);
+  await f.adapter.respond(command(huge, { action: "answer", answer: "A", wasFreeform: false }));
 });
 
 test("pending maps, list pages and aggregate payloads are bounded with explicit incompleteness", async () => {
@@ -386,11 +402,11 @@ test("field and choice limits reject oversized schemas instead of silently dropp
   assert.equal((await first(f.adapter)).canRespond, true);
 });
 
-test("redacted form defaults and choices are non-actionable and completed payloads never leak", async () => {
+test("redacted form defaults and choices remain actionable while never leaking secrets", async () => {
   const f = fixture({ secrets: ["private-value"] });
   f.adapter.observe(form({ field: { type: "string", enum: ["private-value"], default: "private-value" } }));
   const request = await first(f.adapter);
-  assert.equal(request.canRespond, false);
+  assert.equal(request.canRespond, true);
   assert.equal(request.redacted, true);
   assert.doesNotMatch(JSON.stringify(request), /private-value/);
   f.adapter.observe({ type: "elicitation.completed", data: { requestId: "form", content: { field: "another-private-value" } } });

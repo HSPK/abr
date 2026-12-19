@@ -181,7 +181,7 @@ export class PageState {
       else drafts.delete(key);
     }
     for (const record of state.pendingCommands.values()) {
-      if (record.status !== "sending" || record.preserveDraft || record.command.kind === "interrupt") continue;
+      if (record.status !== "sending" || record.clearedVersion !== undefined || record.preserveDraft || record.command.kind === "interrupt") continue;
       const key = draftKey({ id: record.command.sessionId, generation: record.command.generation });
       const draft = drafts.get(key);
       if (draft?.text === record.command.text) drafts.set(key, { text: "", mode: draft.mode });

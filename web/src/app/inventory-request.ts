@@ -14,6 +14,8 @@ export class InventoryRequest {
   private lastVersion: string | null = null;
   private versionEpoch = -1;
   private revision = 0;
+  private scrollUntil = 0;
+  private deferred?: ReturnType<typeof setTimeout>;
 
   constructor(state: RuntimeState, request: Request, renderRefresh: () => void, revalidate: () => void) {
     this.state = state; this.request = request; this.renderRefresh = renderRefresh; this.revalidate = revalidate;
@@ -33,7 +35,31 @@ export class InventoryRequest {
     };
   }
   connected() { if (this.prepared) this.prepared.revalidate = true; }
-  clear() { this.prepared?.controller.abort(); this.prepared = undefined; this.lastVersion = null; this.revision++; }
+  scrolled() { this.scrollUntil = performance.now() + 100; }
+  deferNotification() {
+    if (!this.state.online || this.state.authenticating || this.state.manualRefresh) return false;
+    if (this.deferred) return true;
+    const now = performance.now();
+    if (now >= this.scrollUntil) return false;
+    // Coalesce whole-inventory reads during a fling, but keep live status fresh on long scrolls.
+    const deadline = now + 750;
+    const resume = () => {
+      const remaining = Math.min(deadline, this.scrollUntil) - performance.now();
+      if (remaining > 0) this.deferred = setTimeout(resume, Math.ceil(remaining));
+      else { this.deferred = undefined; this.revalidate(); }
+    };
+    resume();
+    return true;
+  }
+  private cancelDeferred() {
+    clearTimeout(this.deferred);
+    this.deferred = undefined;
+  }
+  clear() {
+    this.cancelDeferred();
+    this.scrollUntil = 0;
+    this.prepared?.controller.abort(); this.prepared = undefined; this.lastVersion = null; this.revision++;
+  }
   async read(epoch: number, signal: AbortSignal) {
     const manual = this.state.manualRefresh === "queued";
     if (manual) { this.lastVersion = null; this.state.manualRefresh = "active"; this.renderRefresh(); }
@@ -42,6 +68,7 @@ export class InventoryRequest {
     const cancel = () => prepared?.controller.abort();
     try {
       if (!this.state.authenticated || signal.aborted || epoch !== this.state.epoch) { cancel(); throw new RequestFailure("cancelled"); }
+      this.cancelDeferred();
       if (this.versionEpoch !== epoch) { this.lastVersion = null; this.versionEpoch = epoch; }
       const revision = this.revision;
       let data: unknown;

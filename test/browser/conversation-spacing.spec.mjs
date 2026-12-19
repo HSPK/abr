@@ -35,7 +35,7 @@ for (const width of [1440, 390, 320]) {
             viewportPadding: getComputedStyle(element).padding,
           };
         });
-        const expectedGap = tail === "tools" ? 28 : 32;
+        const expectedGap = (width <= 820 ? 12 : 24) + (tail === "tools" ? 4 : 8);
         await expect.poll(async () => Math.abs((await geometry()).endGap - expectedGap)).toBeLessThan(1);
         for (const gap of (await geometry()).rowGaps) expect(Math.abs(gap - 2)).toBeLessThan(1);
         await page.locator("#message").fill("Keep this draft.\nSecond line.\nThird line.");

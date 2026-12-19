@@ -88,7 +88,7 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
           onClick={event => { if (event.detail <= 1) activate(row()); }}
           onDblClick={() => { const item = row(); if (item.kind === "file" || item.kind === "link") props.pinFile?.(item.path); }}>
           <Show when={row().kind === "directory"} fallback={
-            <Show when={row().kind !== "more"} fallback={<Icon name="more" />}><FileIcon path={row().path} /></Show>
+            <Show when={row().kind !== "more"} fallback={<Icon name="ellipsis" />}><FileIcon path={row().path} /></Show>
           }>
             <span class="file-tree-chevron" data-open={props.model.expanded().has(row().path)}><Icon name="chevron" /></span>
           </Show>

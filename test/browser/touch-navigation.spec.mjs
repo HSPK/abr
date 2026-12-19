@@ -321,7 +321,7 @@ test("mobile drawer slides both ways with a fading backdrop and space around sea
       const rect = panel.getBoundingClientRect();
       window.__drawerSamples.push({
         partlyOnscreen: rect.left < -16 && rect.right > 16,
-        backdrop: Number(getComputedStyle(document.getElementById("app"), "::after").opacity),
+        backdrop: Number(getComputedStyle(document.getElementById("sidebar-backdrop")).opacity),
       });
       if (window.__sampleDrawer) requestAnimationFrame(sample);
     };
@@ -333,10 +333,10 @@ test("mobile drawer slides both ways with a fading backdrop and space around sea
   expect(await page.evaluate(() => window.__drawerSamples.some(value => value.partlyOnscreen))).toBe(true);
   expect(await page.evaluate(() => window.__drawerSamples.some(value => value.backdrop > 0 && value.backdrop < 1))).toBe(true);
   const field = await page.locator("#session-search").boundingBox(), toolbar = await drawer.locator(".sidebar-toolbar").boundingBox();
-  const convHeader = await page.locator(".conversation-heading").boundingBox();
-  expect(Math.abs(toolbar.height - convHeader.height)).toBeLessThan(1);
-  expect(field.y - toolbar.y).toBeGreaterThanOrEqual(5);
-  expect(toolbar.y + toolbar.height - field.y - field.height).toBeGreaterThanOrEqual(5);
+  expect(toolbar.height).toBe(48);
+  expect(Math.abs(field.y + field.height / 2 - toolbar.y - toolbar.height / 2)).toBeLessThan(1);
+  const surface = await drawer.locator(".sidebar-toolbar .search-field").evaluate(el => getComputedStyle(el, "::before").height);
+  expect(surface).toBe("36px");
   expect(field.height).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: info.outputPath("touch-drawer.png"), animations: "disabled" });
   await page.evaluate(() => { window.__drawerSamples = []; });
@@ -350,4 +350,111 @@ test("mobile drawer slides both ways with a fading backdrop and space around sea
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator("#conversation-nav-toggle").tap();
   await expect(page.locator("#session-panel")).toHaveCSS("transition-duration", "0s");
+});
+
+test("edge drag tracks the finger, cancels and closes from a session without selecting it", async ({ page }, info) => {
+  await login(page);
+  await page.locator("#message").fill("Preserve this draft");
+  await page.locator("#message").blur();
+  const panel = page.locator("#session-panel"), rail = page.locator("#navigation-rail");
+  await expect(panel).toBeHidden();
+  const history = await page.locator(".history-panel").boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  const send = (type, x, y = 340) => touch.send("Input.dispatchTouchEvent", {
+    type, touchPoints: x === undefined ? [] : [{ x, y }],
+  });
+  await send("touchStart", 14);
+  await send("touchMove", 110);
+  await expect.poll(async () => (await panel.boundingBox())?.x).toBeCloseTo(-224, 0);
+  expect((await rail.boundingBox()).x).toBeCloseTo(-224, 0);
+  await expect(page.locator("#sidebar-backdrop")).toHaveCSS("opacity", "0.3");
+  await page.screenshot({ path: info.outputPath("partial-drawer.png") });
+  await send("touchCancel");
+  await expect(panel).toBeHidden();
+  await send("touchStart", 14);
+  await send("touchMove", 110);
+  await expect(panel).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 110, y: 340 }, { x: 280, y: 380 }] });
+  await expect(panel).toBeHidden();
+  await send("touchEnd");
+  await send("touchStart", 14);
+  await send("touchMove", 125);
+  await send("touchMove", 230);
+  await send("touchEnd");
+  await expect(panel).toHaveCSS("transform", "none");
+  await expect(page.locator("#workspace-pages")).toHaveAttribute("inert");
+  const docs = await page.locator(`.session-card[data-session-id="${DOCS}"]`).boundingBox();
+  await send("touchStart", 250, docs.y + 16);
+  await send("touchMove", 155, docs.y + 16);
+  await expect.poll(async () => (await panel.boundingBox()).x).toBeCloseTo(-95, 0);
+  await send("touchMove", 34, docs.y + 16);
+  await send("touchEnd");
+  await expect(panel).toBeHidden();
+  await expect(rail).toBeHidden();
+  await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert");
+  await expect(page.locator("#conversation-nav-toggle")).toBeFocused();
+  await expect(page.locator("#message")).toHaveValue("Preserve this draft");
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  expect(await page.locator(".history-panel").boundingBox()).toEqual(history);
+  await touch.detach();
+});
+
+test("grabbing a moving drawer keeps the first drag frame aligned with the finger", async ({ page }) => {
+  await login(page);
+  const panel = page.locator("#session-panel");
+  await expect(panel).toBeHidden();
+  const edge = await page.evaluate(() => {
+    document.getElementById("conversation-nav-toggle").click();
+    const panel = document.getElementById("session-panel");
+    const rail = document.getElementById("navigation-rail");
+    for (const element of [panel, rail, document.getElementById("sidebar-backdrop")]) {
+      for (const animation of element.getAnimations()) {
+        animation.pause();
+        animation.currentTime = 50;
+      }
+    }
+    window.firstDrag = new Promise(resolve => {
+      const track = event => {
+        if (event.pointerType !== "touch") return;
+        window.removeEventListener("pointermove", track);
+        resolve([panel, rail].map(el => el.getBoundingClientRect().right));
+      };
+      window.addEventListener("pointermove", track);
+    });
+    return panel.getBoundingClientRect().right;
+  });
+  expect(edge).toBeGreaterThan(80);
+  expect(edge).toBeLessThan(300);
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: edge - 20, y: 430 }] });
+  await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: edge - 65, y: 430 }] });
+  const first = await page.evaluate(() => window.firstDrag);
+  for (const right of first) expect(right).toBeCloseTo(edge - 45, 0);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect(panel).toHaveCSS("transform", "none");
+  await touch.detach();
+});
+
+test("a short edge pull settles back but a flick opens the drawer even with reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login(page);
+  const touch = await page.context().newCDPSession(page);
+  const panel = page.locator("#session-panel");
+  const base = Date.now() / 1000 - .4;
+  const pull = async (t, releaseMs) => {
+    for (const [ms, x] of [[0, 12], [20, 46], [40, 90]]) {
+      await touch.send("Input.dispatchTouchEvent", {
+        type: ms ? "touchMove" : "touchStart", touchPoints: [{ x, y: 340 }], timestamp: t + ms / 1000,
+      });
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: t + releaseMs / 1000 });
+  };
+  await pull(base, 200);
+  await expect(panel).toBeHidden();
+  await pull(base + .3, 50);
+  await expect(panel).toHaveCSS("transform", "none");
+  await expect(panel).toHaveCSS("transition-duration", "0s");
+  await page.locator("#sidebar-backdrop").tap({ position: { x: 355, y: 340 } });
+  await expect(panel).toBeHidden();
+  await touch.detach();
 });

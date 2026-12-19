@@ -126,16 +126,13 @@ function startSortableDrag(
 ) {
   const { event, id } = options;
   if (event.button !== 0 || event.isPrimary === false) return;
-  if (options.getVisibleIds().length < 2) return;
   const touch = event.pointerType === "touch";
-  const item = container.querySelector<HTMLElement>(`:scope > [${spec.attr}="${CSS.escape(id)}"]`);
-  if (!item) return;
+  const item = (event.currentTarget as HTMLElement).closest<HTMLElement>(`[${spec.attr}]`);
+  if (!item || item.parentElement !== container || spec.keyOf(item) !== id) return;
   activeSettle.get(item)?.();
   const scrollContainer = container.closest<HTMLElement>(".registry-scroll");
   const startX = event.clientX, startY = event.clientY;
-  const initialOrder = [...options.getSavedOrder()];
-  const anchorHalf = spec.anchorHalf(item);
-  const grabOffset = startY - item.getBoundingClientRect().top;
+  let initialOrder: string[], anchorHalf: number, grabOffset: number;
   let active = false, changed = false, lastY = startY, scrollFrame = 0, holdTimer = 0;
 
   function clampedOffset(elements: Map<string, HTMLElement>, visible: readonly string[]) {
@@ -209,6 +206,10 @@ function startSortableDrag(
   }
 
   function beginDrag() {
+    if (!item!.isConnected || options.getVisibleIds().length < 2) { finish(true); return false; }
+    initialOrder = [...options.getSavedOrder()];
+    anchorHalf = spec.anchorHalf(item!);
+    grabOffset = startY - item!.getBoundingClientRect().top;
     active = true;
     options.onDraggingChange(id);
     document.body.classList.add("is-reordering-projects");
@@ -218,6 +219,7 @@ function startSortableDrag(
       window.addEventListener("contextmenu", onContextMenu, true);
       try { navigator.vibrate?.(10); } catch { /* Haptics are optional. */ }
     }
+    return true;
   }
 
   function finish(cancelled: boolean) {
@@ -279,7 +281,7 @@ function startSortableDrag(
         return;
       }
       if (distance < DRAG_THRESHOLD) return;
-      beginDrag();
+      if (!beginDrag()) return;
     }
     move.preventDefault();
     updateOrder(direction);
@@ -302,9 +304,7 @@ function startSortableDrag(
   window.addEventListener("blur", onBlur);
   if (touch) holdTimer = window.setTimeout(() => {
     holdTimer = 0;
-    if (!item.isConnected || !container.isConnected) { finish(true); return; }
-    beginDrag();
-    applyTransform();
+    if (beginDrag()) applyTransform();
   }, TOUCH_HOLD_MS);
 }
 
@@ -317,7 +317,6 @@ export function startProjectDrag(options: ProjectDragOptions) {
 /** Pointer-driven live sortable drag for sessions, strictly bounded within starred or unstarred siblings. */
 export function startSessionDrag(options: SessionDragOptions) {
   if (options.event.target instanceof Element && options.event.target.closest(".favorite-toggle")) return;
-  if (options.getBucketIds().length < 2) return;
   const { container, getBucketIds, ...rest } = options;
   startSortableDrag(container, sessionSpec, { ...rest, getVisibleIds: getBucketIds });
 }

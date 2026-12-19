@@ -73,12 +73,6 @@
   color: var(--muted);
 }
 
-.focus-strip-icon .ui-icon {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.8;
-}
-
 .focus-strip-icon[aria-busy="true"] .ui-icon {
   animation: focus-spin 1s linear infinite;
 }
@@ -200,7 +194,8 @@
 }
 
 .focus-row {
-  --focus-row-bg: var(--panel);
+  --focus-row-bg: var(--sidebar-bg);
+  background: var(--focus-row-bg);
   position: relative;
   display: flex;
   align-items: center;
@@ -212,17 +207,18 @@
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 
-.focus-row[data-selected="true"],
 .focus-row:focus-within {
   --focus-row-bg: var(--hover);
-  background: var(--hover);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .focus-row:hover {
     --focus-row-bg: var(--hover);
-    background: var(--hover);
   }
+}
+
+.focus-row[data-selected="true"] {
+  --focus-row-bg: var(--selected);
 }
 
 .focus-dot-toggle,
@@ -324,7 +320,7 @@
   padding: 0 6px 0 22px;
   border: 0;
   border-radius: 0 var(--radius) var(--radius) 0;
-  background: linear-gradient(90deg, transparent, var(--focus-item-bg, var(--hover)) 42%);
+  background: linear-gradient(90deg, transparent, var(--focus-item-bg) 42%);
   color: var(--muted);
   cursor: pointer;
   transition: opacity var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
@@ -416,10 +412,6 @@
   width: 100%;
 }
 
-.focus-session-tree[data-selected="true"] {
-  background: var(--hover);
-}
-
 .focus-session .session-indicator {
   margin-inline: 0;
 }
@@ -459,6 +451,7 @@
 }
 
 .focus-unassigned-item {
+  --focus-item-bg: var(--sidebar-bg);
   position: relative;
   display: flex;
   align-items: center;
@@ -470,18 +463,23 @@
 .focus-unassigned-item > .focus-session {
   flex: 1;
   min-width: 0;
+  background: var(--focus-item-bg);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .focus-unassigned-item:hover > .focus-session,
-  .focus-unassigned-item:focus-within > .focus-session {
-    background: var(--hover);
+  .focus-unassigned-item:hover,
+  .focus-unassigned-item:focus-within {
+    --focus-item-bg: var(--hover);
   }
   .focus-unassigned-item:hover .focus-task-assign,
   .focus-unassigned-item:focus-within .focus-task-assign {
     opacity: 1;
     pointer-events: auto;
   }
+}
+
+.focus-unassigned-item:has(> .focus-session-tree[data-selected="true"]) {
+  --focus-item-bg: var(--selected);
 }
 
 /* Task detail & decisions modal body */

@@ -179,11 +179,12 @@ export class WorkspaceLayout {
 
   composerLimits() {
     const height = this.ui.workspace.clientHeight;
-    const chrome = this.ui["message-form"].getBoundingClientRect().height - this.composer.visibleInput.getBoundingClientRect().height;
-    const gap = parseFloat(getComputedStyle(this.ui.app).rowGap);
-    const attention = this.ui["interaction-slot"].getBoundingClientRect().height;
-    const available = height - attention - (attention ? gap : 0);
-    return { min: 44, max: Math.max(44, Math.floor(Math.min(420, available * .55, available - chrome - gap - 120))) };
+    const form = this.ui["message-form"];
+    const style = getComputedStyle(form);
+    const chrome = form.getBoundingClientRect().height - this.composer.visibleInput.getBoundingClientRect().height
+      + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+    const available = height - this.ui["interaction-slot"].getBoundingClientRect().height;
+    return { min: 44, max: Math.max(44, Math.floor(Math.min(420, available * .55, available - chrome - 120))) };
   }
   setViewportCoordinator(coordinate: (change: () => void) => void) { this.coordinateViewport = coordinate; }
   changeViewport(change: () => void) {

@@ -170,18 +170,12 @@ export class RichInput {
     span.tabIndex = 0;
     span.setAttribute("role", "img");
     span.setAttribute("aria-label", `Image: ${image.name}`);
-    span.toggleAttribute("data-preparing", !image.url);
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.classList.add("ui-icon");
-    path.setAttribute("d", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14 6-6 4 4 3-3 5 5M8 7h.01");
-    svg.append(path);
-    const frame = document.createElement("span");
-    frame.className = "rich-image-frame";
-    frame.append(svg);
-    span.append(frame);
+    const thumbnail = document.createElement("img");
+    thumbnail.className = "rich-image-frame";
+    thumbnail.alt = "";
+    thumbnail.draggable = false;
+    span.append(thumbnail);
+    this.updatePicture(span, image);
     const show = () => this.preview.show(image.id, span, image.name);
     span.addEventListener("pointerenter", event => { if (event.pointerType !== "touch") show(); });
     span.addEventListener("pointerleave", () => this.preview.hide());
@@ -190,11 +184,18 @@ export class RichInput {
     span.addEventListener("click", show);
     return span;
   }
+  private updatePicture(node: HTMLElement, image: Image) {
+    node.toggleAttribute("data-preparing", !image.url);
+    const thumbnail = node.querySelector("img");
+    if (!thumbnail) return;
+    if (!image.url) thumbnail.removeAttribute("src");
+    else if (thumbnail.src !== image.url) thumbnail.src = image.url;
+  }
   private updatePictures() {
     for (const node of this.editor.querySelectorAll<HTMLElement>("[data-draft-image]")) {
       const item = this.items.find(image => image.id === node.dataset.draftImage);
       if (!item) continue;
-      node.toggleAttribute("data-preparing", !item.url);
+      this.updatePicture(node, item);
     }
   }
   private render(text: string) {

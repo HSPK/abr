@@ -19,6 +19,8 @@ export function applySidebarState(ui: UIElements, state: { page: WorkspacePage; 
   if (drawer) { setView("composerPanel", ""); closeOverlay(); }
   const expanded = mobile.matches ? open : !state.sidebarCollapsed || view.sidebarPreview;
   const railInsideDrawer = mobile.matches && ui.app.classList.contains("mobile-merged-header");
+  ui.workspace.inert = drawer;
+  ui["workspace-pages"].inert = drawer;
   if (!expanded && (ui["session-panel"].contains(document.activeElement) || (railInsideDrawer && ui["navigation-rail"].contains(document.activeElement)))) {
     focusNavigationTrigger(ui, state.page);
   }
@@ -26,8 +28,6 @@ export function applySidebarState(ui: UIElements, state: { page: WorkspacePage; 
   setView("sidebarExpanded", expanded);
   ui["session-panel"].inert = !expanded;
   ui["session-browser"].inert = !expanded || state.page !== "sessions";
-  ui.workspace.inert = drawer;
-  ui["workspace-pages"].inert = drawer;
 }
 
 export function bindSidebarPreview(ui: UIElements, update: () => void) {

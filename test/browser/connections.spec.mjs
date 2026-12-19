@@ -39,6 +39,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await page.setViewportSize({ width, height: width === 320 ? 568 : 900 });
   await login(page, request);
   await page.locator("#message").fill("Preserve the original draft");
+  if (width <= 820) await page.locator("#conversation-nav-toggle").click();
   await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const first = card(page, "active@example.com"), second = card(page, "other@example.com");
   await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
@@ -52,7 +53,9 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
       const detail = element.querySelector("#connection-detail").getBoundingClientRect();
       return { gap: detail.left - list.right, top: detail.top - list.top, height: detail.height - list.height };
     });
-    expect(panels.gap).toBeGreaterThan(0);
+    expect(panels.gap).toBe(0);
+    await expect(page.locator("#connection-list-panel")).toHaveCSS("border-right-width", "1px");
+    await expect(page.locator("#connection-detail")).toHaveCSS("border-width", "0px");
     expect(Math.abs(panels.top)).toBeLessThan(1);
     expect(Math.abs(panels.height)).toBeLessThan(1);
   }
@@ -280,6 +283,7 @@ for (const width of [1440, 390, 320]) test(`connection settings use the shared s
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await login(page, request);
+  if (width <= 820) await page.locator("#conversation-nav-toggle").click();
   await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const row = await open(page, "active@example.com"), trigger = sessionControl(row);
   await expect(row.locator("select")).toHaveCount(0);

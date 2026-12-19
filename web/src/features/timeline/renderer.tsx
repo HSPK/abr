@@ -285,13 +285,13 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     const permission = () => /permission|user_input/.test(data().type);
     const info = () => lifecycleEvent(data());
     const failed = () => info()?.quiet === false || /error|failure/.test(data().type) || data().data.success === false;
-    const description = () => permission() ? "Respond in the local Copilot terminal. Remote permission approval is not enabled." :
+    const description = () =>
       ["toolName", "toolCallId", "success", "status", "message", "errorType", "kind", "requestId", "permissionRequest", "aborted", "shutdownType", "errorReason", "title"]
         .filter(key => data().data[key] !== undefined).map(key => `${key}: ${safe(data().data[key])}`).join("\n") || "No additional event metadata.";
     return <article class={`event activity-entry compact-notification${permission() ? " permission" : failed() ? " error" : ""}`}
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}>
       <Notice entry={props.entry} input={{ kind: "notification", label: "Notification",
-        preview: permission() ? "Needs local handling" : info()?.label ?? data().type, body: description() }} />
+        preview: info()?.label ?? data().type, body: description() }} />
     </article>;
   }
   function event(entry: TimelineItem, existing?: HTMLElement | null, toggleGroup?: (key: string) => void): HTMLElement {

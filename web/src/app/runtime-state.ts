@@ -75,7 +75,7 @@ export function createRuntimeState() {
     recentSessions: [] as string[], forceSessions: true, syncCommands: false,
     timer: null as ReturnType<typeof setTimeout> | null,
     syncPromise: null as Promise<void> | null, syncController: null as AbortController | null,
-    manualRefresh: "" as "" | "queued" | "active", syncQueued: false, sending: false,
+    manualRefresh: "" as "" | "queued" | "active", syncQueued: false, sending: null as PendingCommand | null,
     controllers: new Set<AbortController>(), pendingCommands: new Map<string, PendingCommand>(),
     feedbackCommandId: null as string | null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all" as SessionFilter,
     starredOnly: false, machineFilter: "all", tagFilter: "", sessionAge: "all" as SessionAge, sessionSort: "manual" as SessionSort,

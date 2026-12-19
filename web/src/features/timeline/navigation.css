@@ -14,9 +14,20 @@
 }
 .user-overview { position: relative; flex: 1; min-height: 0; width: 30px; touch-action: none; user-select: none; cursor: pointer; border-radius: var(--radius); outline: none; }
 .user-overview:focus-visible { background: var(--hover); }
-.overview-marker { position: absolute; left: 15px; right: 6px; height: 2px; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .55; pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out); }
+.overview-marker { position: absolute; left: 15px; right: 6px; height: 2px; transform: translateY(-50%); border-radius: 2px; background: var(--muted); opacity: .55; pointer-events: none; transition: opacity var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out); }
 .overview-marker[data-current="true"] { left: 8px; right: 4px; height: 3px; background: var(--text); opacity: 1; }
 .overview-marker[data-preview="true"] { left: 5px; opacity: 1; }
+:root[data-compact="false"] .user-overview {
+  & .overview-marker { left: 2px; right: 8px; height: 2px; transform-origin: right; scale: .35 1; opacity: .32; }
+  & .overview-marker:has(+ [data-preview="true"]),
+  & [data-preview="true"] + .overview-marker { scale: .5 1; opacity: .55; }
+  & .overview-marker[data-current="true"] { scale: .7 1; opacity: .85; }
+  & .overview-marker[data-preview="true"] { scale: 1; background: var(--text); opacity: 1; }
+}
+:root[data-compact="true"] .user-message-rail:not(.is-open, [data-dragging="true"]) .user-overview:not(:focus-visible) {
+  & .overview-marker:not([data-preview="true"]) { left: 18px; height: 1.5px; opacity: .35; }
+  & .overview-marker[data-current="true"]:not([data-preview="true"]) { left: 13px; height: 2px; opacity: .85; }
+}
 .overview-placeholder { top: 50%; }
 .overview-loading { position: absolute; top: 50%; right: 5px; width: 8px; height: 8px; border: 1px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: running-orbit .9s linear infinite; }
 .user-index-panel { position: fixed; z-index: 45; display: flex; flex-direction: column; width: min(360px, calc(100vw - 16px)); height: var(--user-index-height, 400px); max-height: calc(var(--viewport-height, 100dvh) - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--panel-shadow); overflow: hidden; }

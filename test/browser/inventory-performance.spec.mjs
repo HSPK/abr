@@ -63,6 +63,81 @@ test("local search and selection reuse inventory projections while fresh snapsho
   expect(result.pinsAfterReset).toBe(150);
 });
 
+test("session pulses pause during scrolling and resume only on visible rows", async ({ page, request }) => {
+  const reset = await request.post(`${CONTROL_URL}/reset`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 100 },
+  });
+  expect(reset.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator("#session-search").fill("Build worker");
+  const viewport = page.locator("#session-browser .registry-scroll");
+  const running = viewport.locator('.session-indicator[data-state="working"]');
+  await expect(running).toHaveCount(100);
+  const animating = row => row.evaluate(el => el.getAnimations({ subtree: true }).some(a => a.effect.getTiming().iterations === Infinity));
+  await expect.poll(() => animating(running.first())).toBe(true);
+  expect(await animating(running.last())).toBe(false);
+  const moving = await viewport.evaluate(async el => {
+    const samples = [];
+    const first = el.querySelector('.session-indicator[data-state="working"]');
+    const color = getComputedStyle(first).backgroundColor;
+    for (let i = 1; i <= 8; i++) {
+      el.scrollTop = i * 48;
+      await new Promise(requestAnimationFrame);
+      samples.push(el.getAnimations({ subtree: true }).some(a => a.effect.getTiming().iterations === Infinity));
+    }
+    return { pulsing: samples.some(Boolean), colorPreserved: getComputedStyle(first).backgroundColor === color };
+  });
+  expect(moving).toEqual({ pulsing: false, colorPreserved: true });
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => animating(running.last())).toBe(true);
+  await expect.poll(() => animating(running.first())).toBe(false);
+  const last = viewport.locator(".session-card").last();
+  const id = await last.getAttribute("data-session-id");
+  for (const activity of ["idle", "running"]) {
+    const response = await request.post(`${CONTROL_URL}/session`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { id, patch: { activity } },
+    });
+    expect(response.ok()).toBe(true);
+    await expect(last).toHaveAttribute("data-state", activity === "running" ? "active" : "idle");
+    await expect.poll(() => animating(last)).toBe(activity === "running");
+    await expect(last).toBeInViewport();
+  }
+});
+
+test("distant projects keep their scroll positions when the drawer closes and reopens", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reset = await request.post(`${CONTROL_URL}/reset`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 150, projectGroups: 20 },
+  });
+  expect(reset.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  const search = page.locator("#session-search");
+  await search.fill("payments");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#conversation-nav-toggle").click();
+  await search.fill("Build worker");
+  const viewport = page.locator("#session-browser .registry-scroll");
+  await page.locator("#more-sessions").click();
+  await expect(viewport.locator(".session-card")).toHaveCount(150);
+  const last = viewport.locator(".session-card").last();
+  await expect(viewport.locator(".project-group")).toHaveCount(20);
+  const extent = await viewport.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollHeight;
+  });
+  await expect(last).toBeInViewport();
+  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#conversation-nav-toggle").click();
+  await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
+  await expect(last).toBeInViewport();
+  expect(await viewport.evaluate(el => el.scrollHeight)).toBe(extent);
+});
+
 test("large inventories keep filtering and composer input responsive", async ({ page, request }, info) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 1000, projectGroups: 100 },

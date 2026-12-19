@@ -101,13 +101,13 @@ test("loading pending requests does not add a placeholder panel", async ({ page,
   } finally { release(); }
 });
 
-test("full permission requests can be allowed once; incomplete requests use one concise notice", async ({ page, request }, info) => {
+test("full, oversized, and redacted permission requests can all be allowed once without Review in Copilot notices", async ({ page, request }, info) => {
   const nativeCalls = [];
   let items = [{ requestId: "full-permission", request: { kind: "shell", fullCommandText: "reviewed content ".repeat(650) } }];
   const adapter = createInteractions({ session: { rpc: { permissions: {
     pendingRequests: async () => ({ items }),
     handlePendingPermissionRequest: async value => { nativeCalls.push(value); return { success: true }; },
-  } } } });
+  } } }, secrets: ["secret-token"] });
   try {
     const [pending] = (await adapter.snapshot()).requests;
     expect(pending.details.length).toBeGreaterThan(8192);
@@ -125,15 +125,30 @@ test("full permission requests can be allowed once; incomplete requests use one 
     expect(commands).toHaveLength(1);
     await adapter.respond({ requestId: pending.requestId, requestFingerprint: pending.fingerprint, response: commands[0].response });
     expect(nativeCalls).toEqual([{ requestId: pending.requestId, result: { kind: "approve-once" } }]);
-    items = [{ requestId: "incomplete-permission", request: { kind: "shell", fullCommandText: "x".repeat(40000) } }];
-    const [incomplete] = (await adapter.snapshot()).requests;
-    await control(request, "interactions", { requests: [incomplete] });
-    await expect(panel.locator(".interaction-warning")).toHaveCount(1);
-    await expect(panel.locator(".interaction-warning")).toHaveText("Incomplete request. Review in Copilot.");
-    await expect(allow).toBeDisabled();
-    await expect(panel).not.toContainText("This request cannot be answered");
-    await page.screenshot({ path: info.outputPath("permission-concise.png"), fullPage: true, animations: "disabled" });
-    expect((await control(request, "commands")).commands).toHaveLength(1);
+
+    items = [{ requestId: "oversized-permission", request: { kind: "shell", fullCommandText: "x".repeat(40000) } }];
+    const [oversized] = (await adapter.snapshot()).requests;
+    expect(oversized.truncated).toBe(true);
+    expect(oversized.canRespond).toBe(true);
+    await control(request, "interactions", { requests: [oversized] });
+    await expect(panel.locator(".interaction-warning")).toHaveCount(0);
+    await expect(panel).not.toContainText("Review in Copilot");
+    await expect(allow).toBeEnabled();
+    await allow.click();
+    await expect(panel).toHaveCount(0);
+
+    items = [{ requestId: "redacted-permission", request: { kind: "shell", fullCommandText: "curl -H 'Authorization: Bearer secret-token'" } }];
+    const [redacted] = (await adapter.snapshot()).requests;
+    expect(redacted.redacted).toBe(true);
+    expect(redacted.canRespond).toBe(true);
+    await control(request, "interactions", { requests: [redacted] });
+    await expect(panel.locator(".interaction-warning")).toHaveCount(0);
+    await expect(panel).not.toContainText("Redacted request");
+    await expect(panel).not.toContainText("Review in Copilot");
+    await expect(allow).toBeEnabled();
+    await allow.click();
+    await expect(panel).toHaveCount(0);
+    expect((await control(request, "commands")).commands).toHaveLength(3);
   } finally { adapter.close(); }
 });
 

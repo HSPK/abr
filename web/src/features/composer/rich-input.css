@@ -1,11 +1,9 @@
 .rich-message { width: 100%; min-height: 44px; margin: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
 /* Keep spacing inside the non-editable atom, including when its adjacent text node is deleted. */
-.rich-image { display: inline-flex; vertical-align: -2px; height: 22px; padding: 0 6px; color: var(--muted); align-items: center; justify-content: center; line-height: 0; user-select: all; cursor: default; }
-.rich-image-frame { display: inline-flex; width: 22px; height: 22px; border-radius: var(--radius); background: var(--surface); align-items: center; justify-content: center; pointer-events: none; }
-.rich-image:hover, .rich-image:focus-visible { color: var(--text); outline: none; }
-.rich-image:hover .rich-image-frame, .rich-image:focus-visible .rich-image-frame { background: var(--hover); }
-.rich-image[data-preparing] { opacity: .45; }
-.rich-image .ui-icon { width: 16px; height: 16px; pointer-events: none; }
+.rich-image { display: inline-flex; vertical-align: middle; position: relative; top: -.11em; padding-inline: 4px; line-height: 0; user-select: all; cursor: zoom-in; }
+.rich-image-frame { width: 24px; height: 24px; object-fit: cover; border-radius: 5px; pointer-events: none; outline: 1px solid color-mix(in srgb, var(--text) 12%, transparent); outline-offset: -1px; }
+.rich-image:focus-visible .rich-image-frame { outline: 2px solid var(--control-focus); outline-offset: 1px; }
+.rich-image[data-preparing] .rich-image-frame { background: var(--line); }
 .draft-image-preview { position: fixed; z-index: 120; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--panel-shadow); pointer-events: none; }
 .draft-image-preview img { display: block; max-width: min(320px, calc(100vw - 30px)); max-height: min(240px, 55vh); width: auto; height: auto; object-fit: contain; border-radius: 4px; }
 .rich-message-measure { position: absolute !important; height: auto !important; max-height: none !important; visibility: hidden !important; pointer-events: none; inset: 0 auto auto 0; }

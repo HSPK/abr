@@ -22,6 +22,7 @@ test("unknown effort is not inferred from catalogue defaults and zero duration h
     usage: { lastCall: { outputTokens: 0, durationMs: 0, reportedAt: new Date().toISOString() } },
   } });
   await login(page);
+  await page.locator("#model-settings").click();
   await expect(page.locator(".composer-effort")).toHaveAttribute("aria-label", "Reasoning effort not reported");
   await page.locator("#usage-toggle").click();
   await expect(page.locator('[aria-label="Request duration"]')).toHaveText("0 ms");
@@ -37,8 +38,9 @@ for (const width of [1440, 390, 320]) {
         lastCall: { model: "gpt-fixture", inputTokens: 5000, outputTokens: 1000, cacheReadTokens: 4000, durationMs: 20000, reportedAt } },
     } });
     await login(page);
+    await expect(page.locator("#model-settings .icon-chevron")).toBeVisible();
+    await page.locator("#model-settings").click();
     await expect(page.locator(".composer-effort")).toHaveText("high");
-    await expect(page.locator("#model-settings .ui-icon")).toHaveCount(0);
     await expect(page.locator("#interrupt .ui-icon")).toHaveCSS("width", "15px");
     await page.locator("#usage-toggle").click();
     const tip = page.locator(".composer-popover");
@@ -85,6 +87,7 @@ for (const width of [1440, 390, 320]) {
     await expect(page.locator("#message")).toHaveValue("");
     await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("/model gpt-fixture --reasoning medium");
     await expect(page.locator("#command-feedback")).toBeHidden();
+    await page.locator("#model-settings").click();
     await expect(page.locator(".composer-effort")).toHaveText("high");
   });
 }
@@ -98,6 +101,7 @@ test("quota refresh only shows Copilot premium interactions and never substitute
       observation: "account_snapshot", unit: "requests", used: 0, limit: 100, remainingPercentage: 100 },
   ] } });
   await login(page);
+  await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   const quota = page.getByRole("region", { name: "Quota usage", exact: true });
   await expect(quota).toContainText("0 / 100 requests");
@@ -117,7 +121,9 @@ test("premium quota retains unlimited and unavailable states without inventing a
   const setQuota = row => control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "quota", total: 1, truncated: false,
     rows: [{ id: "premium", label: "GitHub Copilot · premium_interactions", ...row }] } });
   await setQuota({ quantityKind: "authoritative_budget", unlimited: true, used: 15, remainingPercentage: 100 });
-  await login(page); await page.locator("#usage-toggle").click();
+  await login(page);
+  await page.locator("#model-settings").click();
+  await page.locator("#usage-toggle").click();
   const quota = page.getByRole("region", { name: "Quota usage", exact: true });
   await expect(quota).toContainText("15 used · Unlimited");
   await expect(quota.getByRole("meter")).toHaveCount(0);

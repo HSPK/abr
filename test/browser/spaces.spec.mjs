@@ -153,7 +153,9 @@ for (const width of [1440, 390]) test(`Spaces opens straight onto the canvas at 
   await expect(button(page, "New space")).toBeEnabled();
   await unobstructed();
   const header = space.locator(".space-top");
-  expect((await header.boundingBox()).height).toBeLessThanOrEqual(45);
+  const headerHeight = (await header.boundingBox()).height;
+  if (width === 1440) expect(headerHeight).toBe(48);
+  else expect(headerHeight).toBeLessThanOrEqual(45);
   await expect(button(page, "New space")).toHaveText("");
   await expect(button(page, "Refresh space")).toHaveCount(0);
   const id = await create(page);

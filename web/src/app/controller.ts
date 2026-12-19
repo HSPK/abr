@@ -48,7 +48,7 @@ import { focusActions, isFocusOverviewOpen, transitionFocusForSession } from "..
 import { bindSpaceHandoffs } from "../features/spaces/handoff.ts";
 import { createLocalFileLinks } from "./local-file-links.ts";
 export type { ApplicationActions } from "./contracts.ts";
-export function startApplication(): ApplicationActions {
+export function startApplication(sessionViewport: HTMLElement): ApplicationActions {
   const RETRY_MS = 2000;
   const machineContactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
@@ -59,6 +59,7 @@ export function startApplication(): ApplicationActions {
   const request = createRequest(state);
   bindSpaceApi(request, disconnect);
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
+  sessionViewport.addEventListener("scroll", () => inventoryRequest.scrolled(), { passive: true });
   const pwa = new BrowserPwa(notify);
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
@@ -174,6 +175,7 @@ export function startApplication(): ApplicationActions {
       if (change.spaces && state.page === "spaces") document.dispatchEvent(new Event("abr:spaces-changed"));
       if (change.focus && state.page === "focus") document.dispatchEvent(new Event("abr:focus-changed"));
       if (change.events && (!change.sessionIds || change.sessionIds.includes(state.selection?.id ?? ""))) sessionTools.notifyLiveActivity();
+      if (change.sessions && inventoryRequest.deferNotification()) change = { ...change, sessions: false };
       if (panels.receive(change)) requestSync(change);
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
@@ -426,9 +428,9 @@ export function startApplication(): ApplicationActions {
     notice("composer-target", state.pendingCommands.size >= MAX_PENDING_COMMANDS ? "Too many pending requests. Wait for confirmation." : "");
     const userNavigation = isConversationPage(state.page) && session?.adapter === "extension";
     setView("controls", {
-      sending: state.sending, agentMode: session?.agentMode, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
+      sending: Boolean(state.sending), agentMode: session?.agentMode, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
       metadataLive: Boolean(session?.connected && state.online),
-      readOnly: !target || !session?.capabilities.prompt || Boolean(session.restarting) || state.sending,
+      readOnly: !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
       interrupt: Boolean(session?.capabilities.interrupt),
       userNavigation: Boolean(userNavigation),
       canChangeMode: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "mode")),
@@ -718,7 +720,7 @@ export function startApplication(): ApplicationActions {
     state.revision++;
     state.online = false;
     state.authenticating = false;
-    state.sending = false;
+    state.sending = null;
     state.syncQueued = false;
     state.manualRefresh = "";
     state.drafts.clear();

@@ -122,7 +122,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; br
   const error = () => row()?.error || (changed() ? "Connection changed. Reload connections before continuing." : status()?.error);
   const label = () => accountLabel(props.controller, props.id);
   return <article class="connection-content" aria-label={`Teams ${label()}`} data-account-id={props.id}>
-    <header class="connection-account-heading">
+    <header class="panel-header connection-account-heading">
       <Button class="button icon-button connection-back" aria-label="Browse connections" onClick={props.browse}><Icon name="back" /></Button>
       <h2 id="connection-detail-heading" tabIndex={-1} ref={textHint}>{label()}</h2>
       <span class="connection-state" data-state={status()?.status ?? "disconnected"} role="status">

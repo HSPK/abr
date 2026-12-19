@@ -176,6 +176,7 @@ export class TimelineController {
     this.agents = new AgentDirectory(this.window.limit + this.live.limit);
     this.detailEvents = new OrderedWindow<TimelineEntry>(4);
     ui.events.classList.toggle("compact-timeline", compact);
+    const tailInset = () => compact ? 8 : this.mobile.matches ? 12 : 24;
     this.list = new VirtualList<TimelineItem>({
       viewport: ui.events, empty: ui["history-empty"],
       origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
@@ -187,13 +188,13 @@ export class TimelineController {
       estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
       rowGap: (item, previous) => conversationGap(item, previous, compact),
       rowAfter: (item, next) => conversationAfter(item, next, compact),
-      endPadding: compact ? 8 : 24,
+      endPadding: tailInset(),
       canAnchor: (item) => !item.speakerHeader && !item.toolGroup?.expanded,
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask || item.speakerHeader ? 1 : 8,
       onMount: (item) => { if (this.visible) this.messageRecovery.visible(item); },
       onItemActive: (element, active) => render.setEventActive?.(element, active),
-      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateCurrentUser(); this.messageRecovery.refresh(); this.fillViewport(); },
+      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateViewportState(); this.messageRecovery.refresh(); this.fillViewport(); },
       onScrollIntent: () => {
         this.reading.changed();
         this.sampleScroll(this.list.scrollTop, this.list.scrollDirection);
@@ -206,7 +207,7 @@ export class TimelineController {
         if (this.historySequence !== undefined) this.cancelHistory();
         if (!following) this.messageArrival.stop();
         this.sampleScroll(top, direction);
-        this.updateCurrentUser();
+        this.updateViewportState();
         this.messageRecovery.refresh();
         if (!this.session) return;
         if (!following) this.mainTail = false;
@@ -260,6 +261,8 @@ export class TimelineController {
       }
     });
     this.mobile.addEventListener("change", () => {
+      this.list.endPadding = tailInset();
+      this.list.requestLayout();
       this.setIndexOpen(false);
       this.userList.heights.clear();
       this.paintUsers();
@@ -353,7 +356,7 @@ export class TimelineController {
     this.ui["history-status-retry"].disabled = Boolean(this.busy);
     this.ui["history-status-retry"].hidden = !this.sourceUnavailable || !this.list.items.length || awaitingFirstJournal(this);
     this.updateLoading();
-    this.updateCurrentUser();
+    this.updateViewportState();
     this.ui["history-progress"].hidden = true;
     this.ui["history-progress"].textContent = "";
     this.ui["history-footer"].hidden = true;
@@ -662,8 +665,9 @@ export class TimelineController {
     this.userList.dispose();
   }
   paintUsers() { if (this.navigationEnabled) this.navigation.refresh(); }
-  updateCurrentUser() {
+  private updateViewportState() {
     if (!this.visible || !this.list.canLayout()) return;
+    if (this.navigationEnabled) this.scrollState.updateFade();
     const anchor = this.list.anchor();
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const sequence = (this.historyNavigation ? this.historySequence : undefined) ??

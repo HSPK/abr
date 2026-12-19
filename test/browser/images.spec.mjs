@@ -345,7 +345,41 @@ test("picker return while backgrounded still attaches and limit/busy failures to
   await expect(page.locator("#toast")).toContainText("Attach up to four images.");
 });
 
-test("mobile empty composer places a direct camera button in the send slot and swaps to send once content exists", async ({ page, request }) => {
+test.describe("mobile image input", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test("the first tap can start a new draft while the image request is still in flight", async ({ page, request }) => {
+    await setup(page, request);
+    await choose(page, await png(page));
+    const input = page.locator("#message");
+    const form = page.locator("#message-form");
+    const camera = page.locator("#camera-capture");
+    const cameraBox = await camera.boundingBox();
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/commands", async route => { await held; await route.continue(); });
+    try {
+      await page.locator("#send").tap();
+      await expect(form).toHaveAttribute("aria-busy", "true");
+      await expect(camera).toBeDisabled();
+      expect(await camera.boundingBox()).toEqual(cameraBox);
+      await expect(input).toBeVisible();
+      await input.tap();
+      await expect(input).toBeFocused();
+      await expect(input).toBeEditable();
+      await page.keyboard.insertText("下一条");
+      await expect(input).toHaveValue("下一条");
+      await expect(form).toHaveAttribute("data-can-send", "false");
+    } finally { release(); }
+    await expect(form).toHaveAttribute("aria-busy", "false");
+    await expect(camera).toBeEnabled();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("下一条");
+    await expect(page.locator("#send")).toBeEnabled();
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+  });
+});
+
+test("mobile camera stays aligned beside Add while drafting and sending", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await setup(page, request);
   await expect(page.locator("#camera-capture")).toHaveCount(0);
@@ -360,15 +394,22 @@ test("mobile empty composer places a direct camera button in the send slot and s
     await expect(input).toHaveAttribute("capture", "environment");
     expect(await page.locator("#message-form").evaluate(form => form.scrollWidth <= form.clientWidth)).toBe(true);
 
-    // Typing swaps the camera slot to Send; clearing swaps back to Camera.
+    const [plus, photo, queue] = await page.locator(".composer-controls :is(.icon-plus, .icon-camera, .icon-queue)")
+      .evaluateAll(icons => icons.map(icon => icon.getBoundingClientRect()));
+    expect(plus.right).toBeLessThan(photo.left);
+    expect(photo.right).toBeLessThan(queue.left);
+    expect(plus.y + plus.height / 2).toBe(photo.y + photo.height / 2);
+    expect(photo.y + photo.height / 2).toBe(queue.y + queue.height / 2);
+    expect(photo.x + photo.width / 2 - plus.x - plus.width / 2).toBe(queue.x - photo.x);
+    const cameraBox = await camera.boundingBox();
     await page.locator("#message").fill("hello");
     await expect(page.locator("#send")).toBeVisible();
-    await expect(camera).toHaveCount(0);
+    expect(await camera.boundingBox()).toEqual(cameraBox);
     await page.locator("#message").fill("");
     await expect(camera).toBeVisible();
   }
 
-  // Capturing a photo through the camera button attaches an icon chip and reveals Send.
+  // Capturing a photo attaches a thumbnail and reveals Send.
   const buffer = await png(page);
   const chooser = page.waitForEvent("filechooser");
   await page.locator("#camera-capture").click();
@@ -376,9 +417,9 @@ test("mobile empty composer places a direct camera button in the send slot and s
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
   await expect(page.locator("#send")).toBeVisible();
-  await expect(page.locator("#camera-capture")).toHaveCount(0);
+  await expect(page.locator("#camera-capture")).toBeVisible();
 
-  // Clearing the image and switching the session to running keeps Stop and Camera side-by-side without overflow at 320px.
+  // Stop stays on the right without overflow at 320px.
   await page.locator("#message-rich").press("Backspace");
   await expect(page.locator("#camera-capture")).toBeVisible();
   await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
@@ -387,7 +428,7 @@ test("mobile empty composer places a direct camera button in the send slot and s
   const fit = await page.locator("#message-form").evaluate(form => {
     const stop = form.querySelector("#interrupt")?.getBoundingClientRect();
     const cam = form.querySelector("#camera-capture")?.getBoundingClientRect();
-    return Boolean(stop && cam && form.scrollWidth <= form.clientWidth && stop.right <= cam.left);
+    return Boolean(stop && cam && form.scrollWidth <= form.clientWidth && cam.right <= stop.left);
   });
   expect(fit).toBe(true);
 });

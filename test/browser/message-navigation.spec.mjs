@@ -42,6 +42,41 @@ async function expectFixedMarkers(page) {
   })).toBe(true);
 }
 
+test("desktop overview expands only the preview and its neighbors without moving the current tick", async ({ page, request }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login(page, request, 100);
+  const track = page.locator("#user-overview");
+  const markers = track.locator(".overview-marker");
+  await expect(markers.first()).toBeVisible();
+  await expect(track.locator('[data-current="true"]')).toHaveCount(1);
+  const ticks = () => markers.evaluateAll(elements => elements.map(element => {
+    const { right, width, top, height } = element.getBoundingClientRect();
+    return { right, width, middle: top + height / 2, current: element.dataset.current === "true" };
+  }));
+  const idle = await ticks();
+  const index = Math.floor(idle.length / 2);
+  const current = idle.find(tick => tick.current);
+  expect(current.width).toBeGreaterThan(idle[index].width);
+  await page.screenshot({ path: info.outputPath("desktop-overview.png") });
+  const bounds = await track.boundingBox();
+  await page.mouse.move(bounds.x + 2, idle[index].middle);
+  await expect(markers.nth(index)).toHaveAttribute("data-preview", "true");
+  const preview = await ticks();
+  for (const [i, tick] of preview.entries()) {
+    const distance = Math.abs(i - index);
+    if (distance > 1) expect(tick).toEqual(idle[i]);
+    else {
+      expect(tick.right).toBeCloseTo(idle[i].right);
+      expect(tick.middle).toBe(idle[i].middle);
+      expect(tick.width).toBeGreaterThan(distance ? idle[i].width : current.width);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: info.outputPath("desktop-overview-preview.png") });
+  await page.mouse.move(bounds.x - 40, idle[index].middle);
+  await expect.poll(ticks).toEqual(idle);
+});
+
 test("the overview contains only ticks and retains exact keyboard jumps", async ({ page, request }) => {
   await login(page, request, 10);
   await expect(page.locator(".overview-marker")).toHaveCount(10);
@@ -73,11 +108,25 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   await page.setViewportSize({ width, height: 900 });
   await login(page, request, 300);
   const latest = page.getByRole("button", { name: "Jump to latest messages", exact: true });
+  const fade = page.locator("#conversation-view .timeline-fade");
+  const startFade = page.locator("#conversation-view .timeline-fade-start");
+  const fadeHeight = () => fade.evaluate(element => element.getBoundingClientRect().height);
   await expect(latest).toHaveCount(0);
+  await expect.poll(fadeHeight).toBe(0);
+  const startEdge = await startFade.boundingBox();
+  const history = await page.locator("#events").boundingBox();
+  expect(startEdge.y).toBeLessThan(history.y);
+  expect(startEdge.y + startEdge.height - history.y).toBeGreaterThan(0);
   const track = page.getByRole("slider", { name: "Conversation overview", exact: true });
   await track.press("Home"); await track.press("Enter");
   await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0000");
+  await expect.poll(() => startFade.evaluate(el => el.getBoundingClientRect().height)).toBe(0);
   await expect(latest).toBeVisible();
+  await expect(fade).toHaveCSS("background-image", /linear-gradient/);
+  await expect.poll(fadeHeight).toBeGreaterThan(0);
+  const fullHeight = await fadeHeight();
+  const lineHeight = await page.locator("#events .markdown").first().evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+  expect(fullHeight).toBeLessThan(lineHeight);
   await expect(latest).not.toContainText("New messages");
   await control(request, "events", { type: "assistant.message", prefix: "New while reading" });
   await expect(latest).toContainText("New messages");
@@ -88,19 +137,28 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0000");
   const [button, conversation, rail] = await Promise.all([latest.boundingBox(),
     page.locator("#conversation-view").boundingBox(), page.locator("#user-message-rail").boundingBox()]);
+  const edge = await fade.boundingBox();
+  expect(edge.y + edge.height).toBeGreaterThan(conversation.y + conversation.height);
   expect(Math.abs(button.x + button.width / 2 - conversation.x - conversation.width / 2)).toBeLessThan(1);
   expect(button.x + button.width).toBeLessThan(rail.x);
   await page.screenshot({ path: info.outputPath("latest-cue.png"), animations: "disabled" });
   await latest.click();
   await expect(latest).toHaveCount(0);
+  await expect.poll(fadeHeight).toBe(0);
   await expect(page.locator("#events")).toContainText("New while reading");
   await expect(page.locator("#events")).toBeFocused();
-  await page.locator("#events").evaluate(element => {
-    element.dispatchEvent(new WheelEvent("wheel", { deltaY: -24, bubbles: true, cancelable: true }));
-    element.scrollTop -= 24;
-    element.dispatchEvent(new Event("scroll"));
-  });
-  await expect(latest).toHaveCount(0);
+  for (const distance of [2, 24]) {
+    await page.locator("#events").evaluate((element, distance) => {
+      element.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true, cancelable: true }));
+      element.scrollTop = -distance;
+    }, distance);
+    await expect(latest).toHaveCount(0);
+    if (distance === 2) {
+      await expect.poll(fadeHeight).toBeGreaterThan(0);
+      expect(await fadeHeight()).toBeLessThan(fullHeight / 2);
+    } else await expect.poll(fadeHeight).toBe(fullHeight);
+  }
+  await page.screenshot({ path: info.outputPath("near-bottom.png"), animations: "disabled" });
   await page.locator("#events").evaluate(element => {
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: -450, bubbles: true, cancelable: true }));
     element.scrollTop -= 450;
@@ -125,11 +183,12 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
     }, { top, touch: width === 390 });
     expect(await viewport.evaluate(element => element.scrollTop)).toBe(top);
     await expect(latest).toHaveCount(0);
+    await expect.poll(fadeHeight).toBe(top === 0 ? 0 : fullHeight);
     await control(request, "events", { type: "assistant.message", prefix: `Following again ${top}` });
     await expect(viewport.getByText(`Following again ${top} 0`, { exact: true })).toBeInViewport();
     await expect.poll(() => viewport.evaluate(el => Math.abs(el.scrollTop))).toBeLessThanOrEqual(1);
   }
-  if (width === 390) await page.locator("#sessions-tab").click();
+  if (width === 390) await page.locator("#conversation-nav-toggle").click();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(latest).toHaveCount(0);
 });

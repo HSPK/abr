@@ -81,7 +81,7 @@ test("sidebar drag resizing keeps the pane divider aligned and preserves the sel
   await page.mouse.up();
   await expect.poll(() => sidebarWidth(page)).toBe(initial + 120);
   await expect(grip).toHaveAttribute("aria-valuenow", String(initial + 120));
-  expect(await page.evaluate(() => document.querySelector("#workspace").getBoundingClientRect().left - document.querySelector("#session-panel").getBoundingClientRect().right)).toBe(12);
+  expect(await page.evaluate(() => document.querySelector("#workspace").getBoundingClientRect().left - document.querySelector("#session-panel").getBoundingClientRect().right)).toBe(0);
   await expect(page.locator("#message")).toHaveValue("Keep this exact draft");
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toHaveText("Payments API");
   await page.screenshot({ path: info.outputPath("resized-sidebar.png") });
@@ -115,16 +115,16 @@ test("sidebar keyboard bounds, drag cancellation and narrow screens never overfl
   await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
   await grip.press("End");
   await page.setViewportSize({ width: 900, height: 800 });
-  await expect.poll(() => sidebarWidth(page)).toBe(320);
+  await expect.poll(() => sidebarWidth(page)).toBe(900 - 52 - 480);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect.poll(() => sidebarWidth(page)).toBe(480);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#sessions-tab").click();
+  await page.locator("#conversation-nav-toggle").click();
   await grip.focus();
   await grip.press("Home");
   await expect.poll(() => sidebarWidth(page)).toBe(200);
   await grip.press("End");
-  await expect.poll(() => sidebarWidth(page)).toBe(378);
+  await expect.poll(() => sidebarWidth(page)).toBe(390);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

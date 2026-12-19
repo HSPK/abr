@@ -40,7 +40,7 @@ test("model changes submit a native control command without replacing a draft or
   await expect(page.locator("#command-feedback")).toBeHidden();
 });
 
-test("inline model selection blocks a stale generation and unsupported capability disables the action", async ({ page, request }) => {
+test("inline model selection blocks a stale generation and keeps usage available without model controls", async ({ page, request }) => {
   await login(page);
   await page.locator("#model-settings").click();
   await page.getByRole("button", { name: "Next fixture model", exact: true }).click();
@@ -54,7 +54,11 @@ test("inline model selection blocks a stale generation and unsupported capabilit
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false,
       input: { ...INPUT_CAPABILITIES, slashCommands: INPUT_CAPABILITIES.slashCommands.filter(command => command.name !== "model") } },
   } });
-  await expect(page.locator("#model-settings")).toBeDisabled();
+  await expect(page.locator("#model-settings")).toHaveAccessibleName("Context and token usage");
+  await page.locator("#model-settings").click();
+  await expect(page.locator(".usage-details")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use model" })).toHaveCount(0);
+  expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
 test("sign-out removes reactive session metadata and drafts from the DOM", async ({ page }) => {

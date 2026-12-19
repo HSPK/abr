@@ -4,6 +4,8 @@ import type { TimelineController } from "./controller.ts";
 
 export const [timelineScroll, setTimelineScroll] = createStore({
   awayFromBottom: false,
+  startFade: 0,
+  fade: 0,
   hasNewActivity: false,
   hasItems: false,
 });
@@ -39,6 +41,15 @@ export class TimelineScrollState {
     });
   }
 
+  updateFade() {
+    // Grow with the last line as it moves through the tail inset, before the jump button appears.
+    const list = this.timeline.list;
+    const startFade = list.items.length ? Math.min(1, Math.max(0, list.scrollTop) / 12) : 0;
+    if (startFade !== timelineScroll.startFade) setTimelineScroll("startFade", startFade);
+    const fade = list.items.length ? Math.min(1, Math.max(0, list.distanceFromEnd) / Math.max(1, list.endPadding)) : 0;
+    if (fade !== timelineScroll.fade) setTimelineScroll("fade", fade);
+  }
+
   scroll(following: boolean) {
     const t = this.timeline;
     const behindLive = Boolean(t.booted && t.windowReady && t.window.newest < t.live.newest);
@@ -68,7 +79,7 @@ export class TimelineScrollState {
     this.epoch = null;
     this.newest = 0;
     this.ready = false;
-    if (this.timeline.navigationEnabled) setTimelineScroll({ awayFromBottom: false, hasNewActivity: false, hasItems: false });
+    if (this.timeline.navigationEnabled) setTimelineScroll({ awayFromBottom: false, startFade: 0, fade: 0, hasNewActivity: false, hasItems: false });
   }
 
   dispose() {

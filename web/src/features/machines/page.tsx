@@ -156,7 +156,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
     <div class="machine-sidebar-shell"><InventorySidebar id="machine-panel" ref={sidebar} class="machine-sidebar" aria-label="Machine browser"
       loading={view.page === "machines" && Boolean(view.refreshing)}>
       <InventoryToolbar searchId="machine-search" label="Search machines by name or ID" icon={<Icon name="search" />}>
-        <Button class="button icon-button" aria-label="Filter machines" aria-expanded={filters()} onClick={() => setFilters(!filters())}><Icon name="filter" /></Button>
+        <Button class="button icon-button" aria-label="Filter machines" aria-expanded={filters()} data-active={view.machine.status !== "all"} onClick={() => setFilters(!filters())}><Icon name="filter-lines" /></Button>
         <Button id="machine-pin" class="button icon-button pin-button" hidden={view.compact}
           aria-label={view.machinePinned ? "Unpin machines" : "Pin machines"}
           aria-pressed={view.machinePinned} onClick={() => { setView("machinePinned", !view.machinePinned); setView("machinePreview", false); }}><Icon name="pin" /></Button>
@@ -181,7 +181,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
     <section id="machine-detail" class="machine-detail" aria-label="Machine details" data-active-kind={tabs().find(tab => tab.id === currentTab())?.kind ?? currentTab()}>
       <Show when={machine()} fallback={<div class="machine-empty"><span class="field-help">Select a machine</span>
         <Show when={selected() || !view.machinePinned}><Button class="button text-button" onClick={browseMachines}>Browse machines</Button></Show></div>}>
-        <header class="machine-detail-heading machine-tabbar">
+        <header class="panel-header machine-detail-heading machine-tabbar">
           <Button class="button icon-button machine-back" aria-label="Browse machines" onClick={browseMachines}><Icon name="back" /></Button>
           <div class="machine-tabs" role="tablist" aria-label="Machine tabs" onKeyDown={keyboardTabs}>
             <For each={["overview", "settings"]}>{id => <Button id={`machine-${id}-tab`} class="machine-tab" role="tab" aria-selected={currentTab() === id}

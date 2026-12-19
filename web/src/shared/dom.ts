@@ -50,7 +50,6 @@ export interface UIElements {
   "connection-status": HTMLButtonElement;
   "user-index-close": HTMLButtonElement;
   "model-settings": HTMLButtonElement;
-  "usage-toggle": HTMLButtonElement;
   "input-mode-reset": HTMLButtonElement;
   "clear-machine-search": HTMLButtonElement;
   "more-machines": HTMLButtonElement;

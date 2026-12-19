@@ -177,10 +177,11 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert", "");
 });
 
-test("iPad landscape tracks visualViewport keyboard shrink and pan without bottom blank space", async ({ page, request }) => {
-  await page.addInitScript(() => {
+async function mockVisualViewport(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.addInitScript(({ width, height }) => {
     const viewport = new EventTarget();
-    const state = { width: 1180, height: 820, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
+    const state = { width, height, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
     Object.defineProperties(viewport, {
       width: { get: () => state.width },
       height: { get: () => state.height },
@@ -196,8 +197,37 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
       viewport.dispatchEvent(new Event("resize"));
       viewport.dispatchEvent(new Event("scroll"));
     };
-  });
-  await page.setViewportSize({ width: 1180, height: 820 });
+  }, { width, height });
+}
+
+test("phone keyboard keeps the composer and live tail together without resizing the action row", async ({ page, request }) => {
+  await mockVisualViewport(page, 402, 874);
+  await control(request, "reset", { smoothHistory: 75 });
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await login(page, "Response 0074");
+  const form = page.locator("#message-form");
+  const idle = await form.boundingBox();
+  const background = await form.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.locator("#message").fill("怎么优化？");
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 415 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+  const active = await form.boundingBox();
+  expect(active.height).toBe(idle.height);
+  expect(415 - active.y - active.height).toBe(4);
+  await expect(form).toHaveCSS("background-color", background);
+  await expect.poll(async () => (await page.locator("#send").boundingBox()).height).toBeGreaterThanOrEqual(44);
+  const tail = page.locator("#events .markdown").last();
+  await expect.poll(async () => {
+    const box = await tail.boundingBox();
+    return Math.abs(active.y - box.y - box.height - 28);
+  }).toBeLessThan(1);
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 874 }));
+  await expect.poll(() => form.boundingBox()).toEqual(idle);
+  await expect(page.locator("#message")).toHaveValue("怎么优化？");
+});
+
+test("iPad landscape tracks visualViewport keyboard shrink and pan without bottom blank space", async ({ page, request }) => {
+  await mockVisualViewport(page, 1180, 820);
   await control(request, "reset", { smoothHistory: 30 });
   await login(page, "Response 0029");
   await expect(page.locator("html")).toHaveAttribute("data-compact", "false");
@@ -260,7 +290,7 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
   // The keyboard can leave less room than the five tabs plus a live status and Settings.
   await page.evaluate(() => window.__setMockVisualViewport({ height: 230, offsetTop: 590, pageTop: 590 }));
   const rail = page.locator("#navigation-rail"), tabs = page.locator("#workspace-tabs"), settings = page.getByRole("button", { name: "Settings", exact: true });
-  await expect.poll(async () => (await rail.boundingBox()).height).toBeLessThan(230);
+  await expect.poll(async () => (await rail.boundingBox()).height).toBe(230);
   const bounds = await rail.boundingBox(), tabBox = await tabs.boundingBox(), settingsBox = await settings.boundingBox();
   expect(tabBox.y + tabBox.height).toBeLessThanOrEqual(settingsBox.y);
   expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(bounds.y + bounds.height);

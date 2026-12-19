@@ -20,7 +20,7 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
-  test("requests align with the composer and styled selects preserve false and empty values", async ({ page, request }, info) => {
+  test("requests join the timeline above the inset composer and styled selects preserve false and empty values", async ({ page, request }, info) => {
     const note = "Questions and forms are available only when observed by this extension; requests predating extension startup cannot be recovered.";
     await control(request, "interactions", { requests: [{ requestId: "typed-form", kind: "form", fingerprint: "a".repeat(64),
       title: "Rollout settings", message: "Choose the reviewed settings.", canRespond: true, fields: [
@@ -40,9 +40,24 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     await expect(panel).not.toContainText(note);
     await expect(panel).not.toContainText("This list is incomplete.");
     const bounds = await panel.boundingBox(), composer = await page.locator("#message-form").boundingBox();
-    expect(Math.abs(bounds.x - composer.x)).toBeLessThan(1);
-    expect(Math.abs(bounds.width - composer.width)).toBeLessThan(1);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(composer.y);
+    const history = await page.locator(".history-panel").boundingBox();
+    expect(bounds.x).toBe(history.x);
+    expect(bounds.width).toBe(history.width);
+    expect(bounds.y).toBe(history.y + history.height);
+    const inset = composer.x - history.x;
+    expect(composer.width + inset * 2).toBe(history.width);
+    const gutter = composer.y - bounds.y - bounds.height;
+    expect(gutter).toBe(width >= 1440 ? 12 : 8);
+    if (width >= 1440) {
+      const rows = await page.locator("#events > .virtual-rows").boundingBox();
+      expect(rows.x).toBe(composer.x);
+      expect(rows.width).toBe(composer.width);
+      expect(composer.width).toBe(1040);
+      const input = await page.locator("#message").boundingBox();
+      expect((await panel.locator(".interaction-message").boundingBox()).x).toBe(input.x);
+    } else expect(inset).toBe(gutter);
+    await expect(panel).toHaveCSS("border-width", "1px 0px 0px");
+    await expect(panel).toHaveCSS("box-shadow", "none");
     await panel.getByRole("button", { name: "Send response", exact: true }).click();
     const region = panel.getByRole("button", { name: /^Region\b/ });
     await expect(region).toHaveAttribute("aria-invalid", "true");
@@ -73,8 +88,8 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     await page.locator("#message").fill("Preserve the active draft.");
     const history = await page.locator(".history-panel").boundingBox();
     const sidebar = await page.locator("#session-panel").boundingBox();
-    const composer = await page.locator("#message-form").boundingBox();
-    const canvas = { x: width > 820 ? sidebar.x : history.x, right: history.x + history.width, top: history.y, bottom: composer.y + composer.height };
+    const workspace = await page.locator("#workspace").boundingBox();
+    const canvas = { x: width > 820 ? sidebar.x : history.x, right: history.x + history.width, top: history.y, bottom: workspace.y + workspace.height };
     if (width <= 820) await page.locator("#conversation-nav-toggle").click();
     await page.locator("#machines-tab").click();
     const box = await page.locator("#machines-page").boundingBox();
@@ -83,7 +98,7 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     if (width > 820) expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
     else {
       const rail = await page.locator("#navigation-rail").boundingBox();
-      expect(Math.abs(box.y - (rail.y + rail.height + 6))).toBeLessThan(1);
+      expect(box.y).toBe(rail.y + rail.height);
     }
     expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
     await expect(page.locator(".machine-row")).toHaveCount(2);
@@ -137,6 +152,87 @@ test("inventory tab dividers stay in the middle of their panel gutters", async (
   }
 });
 
+test("navigation and toolbar icons stay aligned and overflow actions use visible filled dots", async ({ page }, info) => {
+  await login(page);
+  const reference = page.locator("#sessions-tab svg");
+  const iconStyle = icon => icon.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.width, style.height, style.strokeWidth, style.strokeLinecap, style.strokeLinejoin];
+  });
+  const standard = await iconStyle(reference);
+  const dots = async button => {
+    const icon = button.locator("svg");
+    expect(await iconStyle(icon)).toEqual(standard);
+    await expect(icon).toHaveCSS("stroke", "none");
+    await expect(icon).toHaveCSS("fill", await button.evaluate(el => getComputedStyle(el).color));
+    const bounds = await icon.evaluate(el => {
+      const { x, y, width, height } = el.getBBox();
+      return { x, y, width, height };
+    });
+    expect(bounds.height).toBeGreaterThanOrEqual(4);
+    expect(bounds.x + bounds.width / 2).toBe(12);
+    expect(bounds.y + bounds.height / 2).toBe(12);
+  };
+  for (const selector of ["#workspace-menu-toggle", "#session-add", "#filter-toggle", ".image-add"]) {
+    expect(await iconStyle(page.locator(`${selector} svg`))).toEqual(standard);
+  }
+  const actions = page.locator("#session-actions-toggle");
+  await dots(actions);
+  await dots(page.locator("#session-tools-toggle"));
+  await actions.hover();
+  const highlight = el => getComputedStyle(el, "::before").backgroundColor;
+  const hover = await actions.evaluate(highlight);
+  expect(hover).not.toBe("rgba(0, 0, 0, 0)");
+  await actions.press("Enter");
+  await expect(actions).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("menuitem", { name: "Info", exact: true }).hover();
+  expect(await actions.evaluate(highlight)).toBe(hover);
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+  await expect(actions).toHaveAttribute("aria-expanded", "false");
+  await page.locator("#session-pin").click();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("collapsed-icons.png"), animations: "disabled" });
+  await page.locator("#spaces-tab").click();
+  await dots(page.getByRole("button", { name: "Space options" }));
+});
+
+for (const width of [780, 1440]) test(`toolbar hover stays centered without resizing targets at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 800 });
+  await page.emulateMedia({ colorScheme: width === 780 ? "light" : "dark" });
+  await login(page);
+  const compact = width === 780;
+  if (compact) await expect(page.locator("#navigation-rail")).toBeHidden();
+  const controls = compact ? ["#conversation-nav-toggle", "#message-panel-choice"] : ["#session-add", "#filter-toggle", "#session-tools-toggle"];
+  const sample = el => {
+    const surface = getComputedStyle(el, "::before");
+    return { background: getComputedStyle(el).backgroundColor, fill: surface.backgroundColor,
+      height: surface.height, width: surface.width, radius: surface.borderRadius,
+      top: surface.top, bottom: surface.bottom, square: el.matches(".icon-button, .session-tools-button") };
+  };
+  const clear = "rgba(0, 0, 0, 0)";
+  let paint;
+  for (const selector of [...controls, "#session-actions-toggle", ".image-add", "#input-mode", "#model-settings"]) {
+    const button = page.locator(selector);
+    const before = await button.boundingBox();
+    await button.hover();
+    const style = await button.evaluate(sample);
+    paint ??= style.fill;
+    expect(style.fill, selector).not.toBe(clear);
+    expect(style, selector).toMatchObject({ background: clear, fill: paint, height: "32px", radius: "8px" });
+    expect(style.top).toBe(style.bottom);
+    if (style.square) expect(style.width).toBe("32px");
+    expect(await button.boundingBox()).toEqual(before);
+    if (compact) expect(before.height).toBeGreaterThanOrEqual(44);
+    if (["#conversation-nav-toggle", "#message-panel-choice", "#model-settings"].includes(selector)) {
+      const region = selector === "#model-settings" ? "#message-form" : ".conversation-heading";
+      await page.locator(region).screenshot({ path: info.outputPath(`${selector.slice(1)}-hover.png`), animations: "disabled" });
+    }
+    await page.mouse.move(width / 2, 200);
+    expect((await button.evaluate(sample)).fill).toBe(clear);
+  }
+});
+
 test("all panel headers share consistent height and spacing across desktop panels", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
@@ -157,6 +253,15 @@ test("all panel headers share consistent height and spacing across desktop panel
   const sidebar = await headerMetrics("#session-panel .sidebar-toolbar");
   const conversation = await headerMetrics(".conversation-heading");
   const tools = await headerMetrics(".session-tools-heading");
+  const rail = page.locator("#navigation-rail");
+  const sidebarColor = await rail.evaluate(el => getComputedStyle(el).backgroundColor);
+  for (const pane of [rail, page.locator("#session-panel"), page.locator(".history-panel"), page.locator("#session-tools-panel")]) {
+    await expect(pane).toHaveCSS("border-radius", "0px");
+    await expect(pane).toHaveCSS("box-shadow", "none");
+  }
+  await expect(page.locator("#session-panel")).toHaveCSS("background-color", sidebarColor);
+  await expect(page.locator("#session-panel")).toHaveCSS("border-right-width", "1px");
+  await expect(page.locator("#session-tools-panel")).toHaveCSS("border-left-width", "1px");
   expect(Math.abs(conversation.height - sidebar.height)).toBeLessThan(1);
   expect(Math.abs(tools.height - sidebar.height)).toBeLessThan(1);
   for (const metrics of [sidebar, conversation, tools]) {
@@ -176,6 +281,7 @@ test("all panel headers share consistent height and spacing across desktop panel
 
   await page.locator("#machines-tab").click();
   await page.locator(".machine-row").first().click();
+  await expect(page.locator("#machine-panel")).toHaveCSS("background-color", sidebarColor);
   const machineSidebar = await headerMetrics("#machine-panel .sidebar-toolbar");
   const machineDetail = await headerMetrics("#machine-detail .machine-detail-heading");
   expect(Math.abs(machineSidebar.height - sidebar.height)).toBeLessThan(1);
@@ -185,6 +291,7 @@ test("all panel headers share consistent height and spacing across desktop panel
   expect(machineDetail.paddingRight).toBe(sidebar.paddingRight);
 
   await page.locator("#connections-tab").click();
+  await expect(page.locator("#connection-list-panel")).toHaveCSS("background-color", sidebarColor);
   const connSidebar = await headerMetrics("#connection-list-panel .sidebar-toolbar");
   expect(Math.abs(connSidebar.height - sidebar.height)).toBeLessThan(1);
   expect(connSidebar.paddingLeft).toBe(sidebar.paddingLeft);

@@ -1,6 +1,7 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { view, setView, isConversationPage } from "./state.ts";
 import { focusNavigationTrigger } from "./sidebar-preview.ts";
+import { bindSidebarGesture } from "./sidebar-gesture.ts";
 import type { RuntimeState, Page, ComposerCommand } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
@@ -194,6 +195,7 @@ export function bindEvents(context: EventContext) {
     if (mobile.matches && state.sidebarOpen && !event.target.closest("#session-panel,#navigation-rail,.mobile-nav-toggle")) setSidebar(false);
   });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
+  bindSidebarGesture(ui, setSidebar);
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
     if (event.key === "Escape" && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {
@@ -222,6 +224,11 @@ export function bindEvents(context: EventContext) {
     setView("theme", dark ? "dark" : "light");
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#171717" : "#ededed");
     document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black" : "default");
+    const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (touchIcon) {
+      touchIcon.sizes.value = dark ? "180x180" : "512x512";
+      touchIcon.href = dark ? "/assets/abr-app-180.png?dark" : "/assets/abr-app-512.png";
+    }
   }
   function applyTheme(theme?: "light" | "dark") {
     const root = document.documentElement;

@@ -216,7 +216,7 @@ function Workspace(props: { actions: () => ApplicationActions }) {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !locked() && items.canUndo() &&
         (e.target as Element).matches(".space-viewport,.space-node-pick")) { e.preventDefault(); void items.undo(); }
   }}>
-    <header class="space-top">
+    <header class="panel-header space-top">
       <span class="space-brand"><Icon name="spaces" /><span>Spaces</span></span>
       <Show when={data.list().length}><span class="space-top-divider" aria-hidden="true">/</span>
         <SelectControl id="space-switcher" label="Space" value={data.doc()?.id} disabled={locked()}

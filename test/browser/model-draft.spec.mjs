@@ -117,8 +117,8 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   await page.setViewportSize({ width, height: 900 });
   await setup(page, request, true, true);
   await page.locator("#message").fill("Keep my unsent draft");
-  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toHaveText("256K");
   await choose(page);
+  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toHaveText("256K");
   const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
   await expect(page.locator(".model-context-options")).not.toContainText("Apply to change context.");
   await expect(page.locator(".model-context-options")).not.toContainText("Pricing may vary");
@@ -143,6 +143,7 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   expect(commands[0]).toMatchObject({
     kind: "slash", text: "/model other-model --reasoning high --context long_context", sessionId: PAYMENTS, generation: "generation-1",
   });
+  await page.locator("#model-settings").click();
   await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
   await control(request, "command-result", { commandId: commands[0].id, status: "completed", output: "Current model: other-model\nContext tier: long_context" });
   await control(request, "session", { id: PAYMENTS, patch: { model: "other-model", modelName: "Other model", contextTier: "long_context",
@@ -168,6 +169,7 @@ test("context confirmation rejection retains the old capacity and never resends 
   await control(request, "command-result", { commandId: commands[0].id, status: "rejected",
     error: "Model switch needs confirmation in the local Copilot terminal. No approval was supplied by abr." });
   await expect(page.locator("#command-feedback")).toContainText("No approval was supplied by abr.");
+  await page.locator("#model-settings").click();
   await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
   await page.reload();
   expect((await control(request, "commands")).commands).toHaveLength(1);
@@ -236,6 +238,15 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]])
     const options = page.locator(".model-options"), efforts = page.getByRole("radiogroup", { name: "Reasoning effort", exact: true });
     await expect(efforts.getByRole("radio")).toHaveCount(6);
     const before = await efforts.boundingBox();
+    const rows = await options.evaluate(element => {
+      const list = element.getBoundingClientRect();
+      return [...element.querySelectorAll(".model-option")].map(item => item.getBoundingClientRect())
+        .filter(row => row.bottom > list.top && row.top < list.bottom);
+    });
+    const firstEffort = await efforts.locator(".effort-option").first().boundingBox();
+    expect(rows).toHaveLength(6);
+    expect(rows[0].top).toBeCloseTo(firstEffort.y, 0);
+    expect(rows.at(-1).bottom).toBeCloseTo(before.y + before.height, 0);
     const geometry = await page.locator(".reasoning-choices").evaluate(element => ({
       height: element.clientHeight, content: element.scrollHeight, overflow: getComputedStyle(element).overflowY,
     }));

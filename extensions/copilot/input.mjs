@@ -426,7 +426,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
         ...visibleSlashCommands(capabilities.slashCommands).map((entry) => `${entry.usage} — ${entry.description}`),
         "Ordinary input starts or steers like the local CLI without cancelling work. Only Queue requests queueing; auto is a compatibility alias for immediate.",
         "Shell escapes (!), @ file expansion, and attachment payloads require the local terminal; ordinary paths may be written as text.",
-        "Accepted means SDK admission, not task completion. Approvals and interactive/local-only commands remain in the local terminal.",
+        "Accepted means SDK admission, not task completion.",
       ].join("\n")),
     };
   }
@@ -435,7 +435,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     const state = typeof session.rpc?.metadata?.isProcessing === "function" ? await session.rpc.metadata.isProcessing() : undefined;
     return {
       status: "completed",
-      output: bounded(`Activity: ${activity}\nProcessing: ${typeof state?.processing === "boolean" ? state.processing : "unknown"}\nQueued receipts mean bridge delivery is pending; accepted receipts do not mean task completion.\nPermission approvals remain in the local Copilot terminal.`),
+      output: bounded(`Activity: ${activity}\nProcessing: ${typeof state?.processing === "boolean" ? state.processing : "unknown"}\nQueued receipts mean bridge delivery is pending; accepted receipts do not mean task completion.`),
     };
   }
   if (nativeCommands.has(name) || nativeAliases.has(name)) return dispatchNative(session, parsed, activity, signal);

@@ -17,7 +17,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
 
   return (
     <section id="settings-page" class="page-panel settings-page" role="region" aria-labelledby="settings-heading" hidden={view.page !== "settings"}>
-      <header class="inventory-heading settings-header">
+      <header class="panel-header inventory-heading settings-header">
         <h1 id="settings-heading">Settings</h1>
         <Button class="button icon-button" aria-label="Close settings" onClick={() => props.actions().closeSettings()}>
           <Icon name="close" />
@@ -28,7 +28,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
         <div class="settings-sections">
           <section class="settings-group" aria-labelledby="settings-appearance-heading">
             <h2 id="settings-appearance-heading" class="settings-group-title">Appearance</h2>
-            <div class="settings-card">
+            <div class="settings-rows">
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Theme</strong>
@@ -50,7 +50,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
 
           <section class="settings-group" aria-labelledby="settings-sessions-heading">
             <h2 id="settings-sessions-heading" class="settings-group-title">Sessions</h2>
-            <div class="settings-card">
+            <div class="settings-rows">
               <div class="settings-row">
                 <span class="settings-row-copy"><strong>Search result time zone</strong></span>
                 <div class="settings-row-control">
@@ -68,7 +68,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
 
           <section class="settings-group" aria-labelledby="settings-app-heading">
             <h2 id="settings-app-heading" class="settings-group-title">Application</h2>
-            <div class="settings-card">
+            <div class="settings-rows">
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Web version</strong>
@@ -120,7 +120,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
 
           <section class="settings-group" aria-labelledby="settings-connection-heading">
             <h2 id="settings-connection-heading" class="settings-group-title">Connection</h2>
-            <div class="settings-card">
+            <div class="settings-rows">
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Server</strong>

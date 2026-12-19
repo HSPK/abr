@@ -174,7 +174,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
   test.use({ viewport: { width, height: 900 }, hasTouch: width < 820, isMobile: width < 820 });
   test("folder and leading status share a rail while stars stay at the trailing edge", async ({ page }, info) => {
     await login(page);
-    if (width < 820) await page.locator("#sessions-tab").click();
+    if (width < 820) await page.locator("#conversation-nav-toggle").tap();
     const session = card(page, PAYMENTS), row = session.locator("..");
     const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
     const project = group.locator(".project-toggle");
@@ -215,7 +215,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         rightInset: session.right - star.right,
         starCenter: star.y + star.height / 2 - session.y - session.height / 2 };
     });
-    expect(geometry.height).toBeCloseTo(width === 1440 ? 36 : 44, 1);
+    expect(geometry.height).toBeCloseTo(width === 1440 ? 34 : 38, 1);
     expect(geometry.projectHeight).toBeCloseTo(geometry.height, 1);
     expect(geometry.folderFill).toBe("none");
     expect(geometry.folderStroke).toBe(geometry.railStroke);
@@ -233,11 +233,13 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     expect(Math.abs(geometry.starCenter)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath("session-inventory.png"), animations: "disabled" });
     if (width === 1440) {
-      const hoverBg = await session.evaluate(element => getComputedStyle(element).backgroundColor);
-      expect(hoverBg).not.toBe("rgba(0, 0, 0, 0)");
+      const selectedBg = await session.evaluate(element => getComputedStyle(element).backgroundColor);
+      expect(selectedBg).not.toBe("rgba(0, 0, 0, 0)");
       const inactive = card(page, DOCS);
       await inactive.hover();
-      await expect(inactive).toHaveCSS("background-color", hoverBg);
+      const hoverBg = await inactive.evaluate(element => getComputedStyle(element).backgroundColor);
+      expect(hoverBg).not.toBe("rgba(0, 0, 0, 0)");
+      expect(hoverBg).not.toBe(selectedBg);
       await project.hover();
       await expect(folderOpen).toHaveCSS("opacity", "0");
       await expect(chevron).toHaveCSS("opacity", "1");
@@ -252,8 +254,8 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       await session.focus();
       await expect(star).toHaveCSS("opacity", "1");
       await page.setViewportSize({ width: 900, height: 900 });
-      await expect(session).toHaveCSS("height", "44px");
-      await expect(project).toHaveCSS("height", "44px");
+      await expect(session).toHaveCSS("height", "34px");
+      await expect(project).toHaveCSS("height", "34px");
       await expect.poll(async () => {
         const button = await star.boundingBox(), card = await session.boundingBox();
         return Math.abs(button.y + button.height / 2 - card.y - card.height / 2);
@@ -310,7 +312,8 @@ test("session indicators stay distinct in both themes and retain draft and permi
   const idleIndicator = card(page, DOCS).locator(".session-indicator");
   await expect(indicator).toHaveAttribute("data-state", "working");
   await expect(indicator).toHaveCSS("opacity", "1");
-  await expect(indicator).not.toHaveCSS("animation-name", "none");
+  const pulse = () => indicator.evaluate(element => getComputedStyle(element, "::before").animationName);
+  await expect.poll(pulse).not.toBe("none");
   await expect(idleIndicator).toHaveAttribute("data-state", "idle");
   for (const [colorScheme, gray] of [["light", "rgb(212, 212, 216)"], ["dark", "rgb(82, 82, 91)"]]) {
     await page.emulateMedia({ colorScheme });
@@ -319,7 +322,7 @@ test("session indicators stay distinct in both themes and retain draft and permi
     await expect(idleIndicator).toHaveCSS("border-color", gray);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(indicator).toHaveCSS("animation-name", "none");
+  await expect.poll(pulse).toBe("none");
   await page.locator("#message").fill("Unsent draft");
   await expect(indicator).toHaveAttribute("data-state", "draft");
   await expect(indicator).toHaveCSS("opacity", "1");

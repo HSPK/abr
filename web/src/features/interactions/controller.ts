@@ -70,8 +70,8 @@ const deliveryMessages: Record<DeliveryStatus, string> = {
   sending: "Sending response…",
   queued: "Response queued. Waiting for Copilot to resolve this request.",
   completed: "Response completed by Copilot. Waiting for this request to leave the pending list; it cannot be submitted again.",
-  rejected: "Copilot rejected this response. Refresh the request before trying again, or continue in the local terminal.",
-  delivery_unknown: "Confirming response delivery. Your response is preserved and cannot be sent again. Check the local terminal if confirmation remains delayed.",
+  rejected: "Copilot rejected this response. Refresh the request before trying again.",
+  delivery_unknown: "Confirming response delivery. Your response is preserved and cannot be sent again. Refresh if confirmation remains delayed.",
 };
 
 export class InteractionController {
@@ -250,21 +250,20 @@ export class InteractionController {
     const matching = known.kind === "permission" ? ["allow_once", "deny"] :
       known.kind === "question" ? ["answer", "decline"] : ["submit", "cancel"];
     if (!valid.success || !matching.includes(response.action) ||
-        (known.truncated && response.action !== "deny") ||
         (response.action === "answer" && (response.wasFreeform
           ? !known.allowFreeform : !known.choices?.includes(response.answer))) ||
         JSON.stringify(response).length > 32768) {
-      this.delivery(key, "rejected", "This response is not supported by the current request. Check the fields or use the local terminal.");
+      this.delivery(key, "rejected", "This response is not supported by the current request. Check the fields and try again.");
       return;
     }
     if (this.receipts.size >= MAX_RECEIPTS || !receiptScopes.has(this.scope()) && receiptScopes.size >= MAX_RECEIPT_SCOPES) {
-      this.delivery(key, "rejected", "Too many responses are awaiting confirmation. Refresh or continue in the local terminal.");
+      this.delivery(key, "rejected", "Too many responses are awaiting confirmation. Refresh and try again.");
       return;
     }
     let id: string;
     try { id = commandId(); }
     catch {
-      this.delivery(key, "rejected", "Secure response IDs are unavailable. Use a secure browser connection or the local terminal.");
+      this.delivery(key, "rejected", "Secure response IDs are unavailable. Use a secure browser connection.");
       return;
     }
     const epoch = this.epoch;
@@ -287,7 +286,7 @@ export class InteractionController {
       if (rejected) this.receipts.delete(key);
       this.update("authoritative", false);
       this.delivery(key, receipt.status, rejected ? failureMessage(error) :
-        "Delivery is uncertain. This request is locked to prevent duplicate responses. Refresh or check the local terminal.");
+        "Delivery is uncertain. This request is locked to prevent duplicate responses. Refresh to check status.");
       this.forwardAuth(error);
     }
     if (epoch === this.epoch) await this.refresh();

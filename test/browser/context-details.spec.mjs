@@ -17,7 +17,9 @@ async function login(page, request) {
   await page.locator("#message").fill("Keep this draft");
 }
 async function open(page) {
-  if (!await page.locator(".composer-popover").isVisible()) await page.locator("#usage-toggle").click();
+  await expect(page.locator("#composer-details")).toHaveCount(0);
+  await page.locator("#model-settings").click();
+  await page.locator("#usage-toggle").click();
   await page.getByRole("button", { name: "View context composition", exact: true }).click();
   await expect(page.getByRole("region", { name: "Context composition", exact: true })).toBeVisible();
 }
@@ -25,6 +27,7 @@ async function open(page) {
 for (const width of [1440, 390, 320]) test(`Usage replaces its contents with context composition in place at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
+  await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   await expect(page.getByRole("region", { name: "Quota usage", exact: true })).toContainText("25 / 100");
   expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "context")).toHaveLength(0);
@@ -59,6 +62,7 @@ for (const width of [1440, 390, 320]) test(`Usage replaces its contents with con
   await expect(details.getByRole("searchbox", { name: "Search context sources" })).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(page.locator(".composer-popover")).toHaveCount(0);
+  await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   await expect(arrow).toBeVisible();
   await expect(details).toHaveCount(0);

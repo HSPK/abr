@@ -11,17 +11,20 @@ import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
 
 const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(tokens);
-const agentModes: readonly { id: AgentMode; label: string; description: string }[] = [
-  { id: "interactive", label: "Default", description: "Ask before acting" },
-  { id: "plan", label: "Plan", description: "Outline plan before editing" },
-  { id: "autopilot", label: "Autopilot", description: "Run autonomously" },
+const agentModes: readonly { id: AgentMode; icon: string; label: string; description: string }[] = [
+  { id: "interactive", icon: "agents", label: "Default", description: "Ask before acting" },
+  { id: "plan", icon: "plan", label: "Plan", description: "Outline plan before editing" },
+  { id: "autopilot", icon: "autopilot", label: "Autopilot", description: "Run autonomously" },
 ];
-const agentModeLabel = (mode: AgentMode | undefined) => agentModes.find(item => item.id === mode)?.label ?? "Default";
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
+  const mode = () => agentModes.find(item => item.id === view.controls.agentMode) ?? agentModes[0]!;
   const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
   const currentEffort = () => view.controls.reasoningEffort ??
     (currentModel()?.supportedReasoningEfforts?.length ? "—" : null);
+  const canPick = () => view.controls.modelEnabled && view.controls.canChangeModel;
+  const usage = () => view.composerPanel === "usage";
+  const pickerOpen = () => view.composerPanel === "model" || usage();
   return <>
     <Show when={view.controls.canChangeMode || view.controls.agentMode}>
       <Popover open={view.composerPanel === "mode"} modal={false} preventScroll={false} placement="top-start" gutter={8}
@@ -30,12 +33,11 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
           else if (view.composerPanel === "mode") props.actions().closeComposerPanel();
         }}>
         <Popover.Trigger id="agent-mode-settings"
-          class="button composer-meta-control composer-mode-button"
-          data-agent-mode={view.controls.agentMode ?? "interactive"}
+          class="button icon-button composer-mode-button"
+          data-agent-mode={mode().id}
           disabled={view.composerPanel !== "mode" && (!view.controls.modelEnabled || !view.controls.canChangeMode)}
-          aria-label={`Agent mode: ${agentModeLabel(view.controls.agentMode)}`}>
-          <span class="composer-mode-dot" aria-hidden="true" />
-          <span id="composer-agent-mode" class="composer-mode-label">{agentModeLabel(view.controls.agentMode)}</span>
+          aria-label={`Agent mode: ${mode().label}`} title={`Agent mode: ${mode().label}`}>
+          <Icon id="composer-agent-mode" name={mode().icon} />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content id="mode-popover" class="composer-popover mode-popover" aria-label="Agent mode"
@@ -50,12 +52,12 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
                   aria-pressed={(view.controls.agentMode ?? "interactive") === option.id}
                   disabled={!view.controls.modelEnabled || !view.controls.canChangeMode}
                   onClick={() => props.actions().applyMode(option.id)}>
-                  <span class="composer-mode-dot" aria-hidden="true" />
+                  <Icon name={option.icon} />
                   <span class="mode-option-copy">
                     <span class="mode-option-label">{option.label}</span>
                     <span class="mode-option-desc">{option.description}</span>
                   </span>
-                  <span class="mode-option-check" aria-hidden="true">✓</span>
+                  <Icon name="check" />
                 </Button>
               }</For>
             </div>
@@ -63,44 +65,53 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         </Popover.Portal>
       </Popover>
     </Show>
-    <For each={["model", "usage"] as const}>{kind =>
-    <Popover open={view.composerPanel === kind} modal={false} preventScroll={false} placement="top-start" gutter={8}
+    <Popover open={pickerOpen()} modal={false} preventScroll={false} placement="top-start" gutter={8}
       onOpenChange={open => {
-        if (open) kind === "model" ? props.actions().openModel() : props.actions().toggleUsage();
-        else if (view.composerPanel === kind) props.actions().closeComposerPanel();
+        if (open) canPick() ? props.actions().openModel() : props.actions().toggleUsage();
+        else if (pickerOpen()) props.actions().closeComposerPanel();
       }}>
-      <Popover.Trigger id={kind === "model" ? "model-settings" : "usage-toggle"}
-        class={`button ${kind === "model" ? "composer-model-button" : "usage-toggle composer-meta-control"}`}
-        disabled={kind === "model" && view.composerPanel !== "model" && (!view.controls.modelEnabled || !view.controls.canChangeModel)}
-        aria-label={kind === "model" ? "Change model" : "Context and token usage"}>
-        <Show when={kind === "model"} fallback={<>
-          <span class="context-meter" aria-hidden="true" data-known={contextPercent() !== null}
-            style={{ "--context-fill": `${Math.min(100, contextPercent() ?? 0)}%` }} />
-          <span class="usage-label">{contextPercent() === null ? "Usage" : `${contextPercent()}%`}</span>
-        </>}>
-          <span id="composer-model" class="composer-model" aria-label="Current model">{view.controls.model || "Model"}</span>
-          <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
-          <Show when={view.usage?.context?.tokenLimit}>{limit => <span class="composer-effort" aria-label={`Current context length: ${tokenCount(limit())} tokens`}>{contextSize(limit())}</span>}</Show>
-        </Show>
+      <Popover.Trigger id="model-settings" class="button composer-model-button" disabled={!view.selected}
+        aria-label={canPick() ? "Change model" : "Context and token usage"}>
+        <span id="composer-model" class="composer-model" aria-label="Current model">{view.controls.model || "Model"}</span>
+        <Icon name="chevron" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content id="composer-details" class={`composer-popover ${kind === "model" ? "model-popover" : ""}`} aria-label={kind === "model" ? "Model selection" : "Context and usage"}
+        <Popover.Content id="composer-details" class={`composer-popover ${usage() ? "" : "model-popover"}`} aria-label={usage() ? "Context and usage" : "Model selection"}
           onCloseAutoFocus={event => {
             const focused = document.activeElement;
             if (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".composer-popover")) event.preventDefault();
           }}>
           <Popover.Arrow class="composer-popover-arrow" />
-          <div class="composer-popover-scroll">
-            <Show when={kind === "model"} fallback={
+          <Show when={view.controls.canChangeModel}>
+            <div hidden={usage()} class="model-picker"><ModelChoices actions={props.actions} /></div>
+          </Show>
+          <div class="model-summary" hidden={view.usagePage === "context"}>
+            <Show when={currentEffort() || view.usage?.context?.tokenLimit}><span>Current</span></Show>
+            <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
+            <Show when={view.usage?.context?.tokenLimit}>{limit => <span class="composer-context-size" aria-label={`Current context length: ${tokenCount(limit())} tokens`}>{contextSize(limit())}</span>}</Show>
+            <Button id="usage-toggle" class="button usage-toggle" hidden={usage() && !canPick()}
+              aria-label={usage() ? "Back to model selection" : "Context and token usage"}
+              onClick={() => usage() ? props.actions().openModel() : props.actions().toggleUsage()}>
+              <Show when={!usage()} fallback={<><Icon name="back" />Model</>}>
+                Usage
+                <Show when={contextPercent() !== null}>
+                  <span class="context-meter" aria-hidden="true" style={{ "--context-fill": `${Math.min(100, contextPercent() ?? 0)}%` }} />
+                  <span class="usage-label">{contextPercent()}%</span>
+                </Show>
+                <Icon name="forward" />
+              </Show>
+            </Button>
+          </div>
+          <Show when={usage()}>
+            <div class="composer-popover-scroll">
               <Show when={view.usagePage === "context"} fallback={<UsageDetails actions={props.actions} />}>
                 <ContextComposition actions={props.actions} />
               </Show>
-            }><ModelChoices actions={props.actions} /></Show>
-          </div>
+            </div>
+          </Show>
         </Popover.Content>
       </Popover.Portal>
     </Popover>
-  }</For>
   </>;
 }
 
@@ -138,8 +149,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
     setContextTier(id === view.controls.modelId ? view.controls.contextTier : undefined);
   }
   return <>
-        <div class="model-picker-grid">
-        <section class="model-picker-list"><div class="model-list-heading">
+        <div class="model-list-heading">
           <div class="model-search"><Icon name="search" />
             <input type="search" aria-label="Search models" aria-controls={modelsId} placeholder="Search models" value={query()}
               maxLength={256} autocomplete="off" spellcheck={false} onInput={event => setQuery(event.currentTarget.value)}
@@ -159,6 +169,9 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             disabled={!catalog.supported || !catalog.online || catalog.loading} aria-busy={catalog.loading}
             onClick={() => props.actions().sessionTools.refresh("models")}><Icon name="refresh" /></Button>
         </div>
+        <div class="model-picker-grid">
+        <section class="model-picker-list">
+        <Show when={efforts().length}><h3>Model</h3></Show>
         <Show when={catalog.rows.length} fallback={
           <Show when={catalog.loading} fallback={<p class="field-help model-catalog-empty" role="status">
             {catalog.error || (!catalog.supported
@@ -172,7 +185,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             <div ref={options} id={modelsId} class="model-options" role="group" aria-label="Available models">
               <For each={matches()}>{model => <Button class="button model-option"
                 aria-pressed={model.id === selected()} disabled={!view.controls.modelEnabled}
-                onClick={() => chooseModel(model.id)}>{model.name}</Button>}</For>
+                onClick={() => chooseModel(model.id)}><span>{model.name}</span><Icon name="check" /></Button>}</For>
               <Show when={!matches().length}><EmptyState layout="inline" class="model-catalog-empty" role="status" message="No matching models." /></Show>
             </div>
             <Show when={catalog.loading}><LoadingPlaceholder variant="overlay" label="Refreshing models" /></Show>
@@ -188,21 +201,18 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             <div class="reasoning-choices">
               <label class="effort-option" data-selected={effort() === null}>
                 <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === null} aria-label="Model default" onChange={() => setEffort(null)} />
-                <span class="effort-default" aria-hidden="true">–</span><span>Default</span><span class="effort-check" aria-hidden="true">✓</span>
+                <span>Default</span><Icon name="check" />
               </label>
-              <For each={efforts()}>{(level, index) => <label class="effort-option" data-effort-rank={Math.min(index(), 4)} data-selected={effort() === level}>
+              <For each={efforts()}>{level => <label class="effort-option" data-selected={effort() === level}>
                 <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === level} aria-label={level} onChange={() => setEffort(level)} />
-                <span class="effort-scale" aria-hidden="true"><For each={[1, 2, 3, 4, 5]}>{bar =>
-                  <span style={{ height: `${3 + bar * 2}px` }} data-active={level !== "none" && bar <= Math.ceil((index() + 1) / efforts().length * 5)} />
-                }</For></span>
-                <span class="effort-label">{level}</span><span class="effort-check" aria-hidden="true">✓</span>
+                <span class="effort-label">{level === "xhigh" ? "X-High" : level}</span><Icon name="check" />
               </label>}</For>
             </div>
           </div>
         </Show>
         </div>
         <section class="model-context-options">
-          <h3>Context length</h3>
+          <Show when={model()?.contextTiers?.length || model()?.contextWindowTokens}><h3>Context length</h3></Show>
           <div class="model-context-row">
           <Show when={model()}>{selectedModel =>
           <Show when={selectedModel().contextTiers?.length} fallback={<>
@@ -246,7 +256,7 @@ function UsageDetails(props: { actions: () => ApplicationActions }) {
         <div class="context-bar" role="meter" aria-label="Context window used" aria-valuenow={context().currentTokens} aria-valuemin={0} aria-valuemax={Math.max(context().tokenLimit, context().currentTokens)}>
           <span style={{ width: `${Math.min(100, contextPercent() ?? 0)}%` }} />
         </div>
-        <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens</p>
+        <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens · {contextPercent()}%</p>
       </>}</Show>
       <Show when={view.controls.contextTier}><p class="field-help">Context tier: {view.controls.contextTier === "long_context" ? "Long context" : "Default"}</p></Show>
     </section>

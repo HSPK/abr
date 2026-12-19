@@ -163,7 +163,7 @@ export function AllOverview(props: {
   const filterLabel = () => filterOptions.find(o => o.value === filter())?.label ?? "All tasks";
 
   return <section id="focus-all-overview" class="focus-detail-panel" aria-label="Focus overview">
-    <header class="focus-detail-heading">
+    <header class="panel-header focus-detail-heading">
       <div class="focus-detail-identity">
         <h1>Overview</h1>
         <Show when={summary().total > 0}>

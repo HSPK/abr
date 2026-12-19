@@ -18,6 +18,7 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 for (const width of [1440, 390, 320]) test(`settings is an independent panel and preserves the conversation at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page); await page.locator("#message").fill("Preserve my draft");
+  if (width <= 820) await page.locator("#conversation-nav-toggle").click();
   await page.locator("#workspace-menu-toggle").click();
   await expect(page.locator("#settings-page")).toBeVisible();
   await expect(page.locator("#sessions-page")).toBeHidden();
@@ -62,6 +63,33 @@ test("install action uses the browser prompt", async ({ page }) => {
   await expect(page.locator("#install-app")).toBeDisabled();
 });
 
+test("dark mode uses a white home-screen mark on an opaque dark tile and white composer icons", async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page);
+  const icon = page.locator('link[rel="apple-touch-icon"]');
+  const dark = await icon.getAttribute("href");
+  const pixels = await icon.evaluate(async link => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = image.naturalWidth;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const pixel = coordinate => [...ctx.getImageData(coordinate, coordinate, 1, 1).data];
+    return { corner: pixel(0), mark: pixel(canvas.width / 2) };
+  });
+  expect(pixels.corner).toEqual([23, 23, 23, 255]);
+  expect(pixels.mark).toEqual([255, 255, 255, 255]);
+  for (const selector of [".icon-plus", ".icon-camera", ".icon-queue"]) {
+    await expect(page.locator(`.composer-controls ${selector}`)).toHaveCSS("stroke", "rgb(255, 255, 255)");
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(icon).not.toHaveAttribute("href", dark);
+  await expect(page.locator(".image-add .icon-plus")).toHaveCSS("stroke", "rgb(23, 23, 23)");
+});
+
 test("the installed app shows a public offline fallback without conversation content", async ({ page, context, request }) => {
   await login(page);
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
@@ -78,7 +106,7 @@ test("the installed app shows a public offline fallback without conversation con
   await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
   await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "abr");
   const touchIconHref = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
-  expect(touchIconHref).toBe("/assets/abr-app-180.png");
+  expect(touchIconHref).toBe("/assets/abr-app-512.png");
   expect((await request.get(touchIconHref)).ok()).toBe(true);
   const cachedUrls = await page.evaluate(async () => {
     const names = await caches.keys();

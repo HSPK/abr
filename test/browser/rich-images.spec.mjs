@@ -48,7 +48,7 @@ async function paintedCaret(page) {
         left = Math.min(left, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
       }
     }
-    const icon = editor.querySelector(".rich-image:last-of-type .ui-icon").getBoundingClientRect();
+    const icon = editor.querySelector(".rich-image:last-of-type img").getBoundingClientRect();
     return { gap: left - (icon.right - editor.getBoundingClientRect().left), top, height: bottom - top + 1 };
   }, png.toString("base64"));
 }
@@ -74,7 +74,7 @@ for (const width of [1440, 390, 320]) test(`native caret keeps its image boundar
     const after = await paintedCaret(page);
     expect(after.height).toBeGreaterThan(0);
     expect(Number.isFinite(after.gap)).toBe(true);
-    expect(after.gap).toBeGreaterThanOrEqual(6);
+    expect(Math.abs(after.gap - 4)).toBeLessThanOrEqual(1);
     expect(Math.abs(after.gap - before.gap)).toBeLessThanOrEqual(1);
     await expect(page.locator("#message")).toHaveValue(imageToken(name));
     await expect(editor.locator(".rich-image")).toHaveCount(1);
@@ -149,8 +149,12 @@ for (const width of [1440, 390]) test(`text and images retain their order throug
     return Math.abs(icon.top + icon.height / 2 - textBox.top - textBox.height / 2);
   });
   expect(alignment).toBeLessThanOrEqual(2);
-  await expect(page.locator("#message-rich .rich-image img, #message-rich .rich-image button")).toHaveCount(0);
-  await expect(page.locator("#message-rich .rich-image svg")).toHaveCSS("fill", "none");
+  const thumbnail = page.locator("#message-rich .rich-image img");
+  await expect(thumbnail).toHaveJSProperty("naturalWidth", 128);
+  await expect(thumbnail).toHaveJSProperty("naturalHeight", 64);
+  await expect(thumbnail).toHaveCSS("object-fit", "cover");
+  await expect(thumbnail).toHaveCSS("width", "24px");
+  await expect(thumbnail).toHaveCSS("height", "24px");
   const caret = await page.locator("#message").evaluate(input => [input.selectionStart, input.selectionEnd]);
   const height = (await page.locator("#message-rich").boundingBox()).height;
   if (width > 500) await page.locator(".rich-image").hover();
@@ -233,7 +237,7 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
       height: caret.height, textHeight: box.height, caret: caret.left, end: box.right, gap: box.left - chip.right };
   });
   expect(geometry.center).toBeLessThanOrEqual(1);
-  expect(geometry.gap).toBeGreaterThanOrEqual(6);
+  expect(geometry.gap).toBeCloseTo(4, 0);
   expect(Math.abs(geometry.height - geometry.textHeight)).toBeLessThanOrEqual(1);
   expect(Math.abs(geometry.caret - geometry.end)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath("chinese-image-caret.png"), animations: "disabled" });

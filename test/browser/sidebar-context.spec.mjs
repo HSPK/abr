@@ -305,7 +305,7 @@ for (const width of [390, 320]) {
     expect(await page.locator(".session-card[aria-pressed=true]").evaluate(element => getComputedStyle(element).color)).toBe("rgb(237, 237, 237)");
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator("#navigation-rail").evaluate(element => element.getBoundingClientRect().height)).toBe(52);
+    expect(await page.locator("#navigation-rail").evaluate(element => element.getBoundingClientRect().height)).toBe(48);
     await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
     await page.locator("#sessions-tab").click();
     await expect(page.locator(".project-group")).toHaveCount(3);

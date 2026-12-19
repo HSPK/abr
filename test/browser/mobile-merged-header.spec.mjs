@@ -27,7 +27,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
 
-  // Single header sits at the very top of the canvas (no 52px navigation-rail row above it).
+  // Single header sits at the very top of the canvas without a navigation row above it.
   const heading = await page.locator(".conversation-heading").boundingBox();
   expect(heading.y).toBeLessThanOrEqual(12);
   expect(heading.height).toBeLessThanOrEqual(58);
@@ -47,9 +47,12 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   })).toBe(true);
   const railBox = await page.locator("#navigation-rail").boundingBox();
   const panelBox = await page.locator("#session-panel").boundingBox();
+  expect(railBox.height).toBe(48);
+  await expect(page.locator("#session-panel .project-toggle").first()).toHaveCSS("height", "38px");
   expect(Math.abs(railBox.x - panelBox.x)).toBeLessThan(1);
   expect(Math.abs(railBox.width - panelBox.width)).toBeLessThan(1);
-  expect(panelBox.y).toBeGreaterThanOrEqual(railBox.y + railBox.height);
+  expect(panelBox.y).toBe(railBox.y + railBox.height);
+  expect(panelBox.y + panelBox.height).toBe(844);
   expect(await page.locator(".history-panel").boundingBox()).toEqual(historyBefore);
   await page.screenshot({ path: info.outputPath(`merged-drawer-${width}.png`), animations: "disabled" });
 

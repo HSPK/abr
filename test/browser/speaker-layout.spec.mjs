@@ -48,7 +48,8 @@ for (const width of [1440, 390]) {
       const inset = await row.evaluate(element => {
         const events = element.closest(".events");
         const marker = element.querySelector(".activity-marker").getBoundingClientRect();
-        const bounds = events.getBoundingClientRect(), scale = bounds.width / events.offsetWidth;
+        const rows = events.querySelector(".virtual-rows");
+        const bounds = rows.getBoundingClientRect(), scale = bounds.width / rows.offsetWidth;
         return { base: Math.round((events.querySelector(".event-content, .markdown").getBoundingClientRect().left - bounds.left) / scale),
           markerStart: Math.round((marker.left - bounds.left) / scale),
           labelGap: Math.round((element.querySelector(".running-elapsed").getBoundingClientRect().left - marker.right) / scale) };
@@ -57,7 +58,8 @@ for (const width of [1440, 390]) {
       expect(inset.markerStart - inset.base).toBe(3);
       expect(inset.labelGap).toBe(6);
     }
-    await checkInset(page.locator("#events"), width === 390 ? 16 : 24);
+    await checkInset(page.locator("#events"), width === 390 ? 16 : 19);
+    if (width === 390) await page.locator("#conversation-nav-toggle").click();
     await openSessionSpace(page, [PAYMENTS]);
     await checkInset(pin(page), 12);
   });
@@ -150,7 +152,8 @@ for (const width of [1440, 390]) {
         avatars: [...viewport.querySelectorAll(".message-avatar")].map((avatar) => [rect(avatar).width, rect(avatar).height]),
         upperGap: rect(tools[0]).top - rect(header).bottom,
         lowerGap: rect(reply).top - Math.max(...tools.map((tool) => rect(tool).bottom)),
-        fullBackground: rect(user).left === rect(viewport).left && rect(user).right === rect(viewport).right,
+        fullBackground: rect(user).left === rect(header).left && rect(user).right === rect(header).right,
+        inputOffset: rect(content).left - rect(document.querySelector("#message")).left,
       };
     });
     expect(geometry.firstKind[0]).toContain("user");
@@ -166,6 +169,7 @@ for (const width of [1440, 390]) {
     expect(geometry.upperGap).toBeCloseTo(8, 0);
     expect(geometry.lowerGap).toBeCloseTo(4, 0);
     expect(geometry.fullBackground).toBe(true);
+    if (width === 1440) expect(geometry.inputOffset).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.mouse.move(0, 0);
     await expect(page.locator("#tool-preview")).toBeHidden();

@@ -36,6 +36,7 @@ import "../features/sessions/favorites.css";
 
 export function App() {
   let actions: ApplicationActions;
+  let sessionViewport!: HTMLDivElement;
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
   const statusState = () => view.activeCreation ? "creating" : view.target.statusState;
   const statusText = () => view.activeCreation ? "Creating" : view.target.status;
@@ -46,7 +47,7 @@ export function App() {
   const showingFocusOverview = () => showingFocusTaskOverview() || showingFocusAllOverview();
   const mobileMergedHeader = () => view.compact && isConversationPage(view.page) && (view.selected || Boolean(view.activeCreation)) && !showingFocusOverview();
   const owner = getOwner();
-  onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(); })));
+  onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport); })));
   const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
     setSessionFilter: (kind, value) => actions.setSessionFilter(kind, value),
     toggleFavorite: target => actions.toggleFavorite(target),
@@ -104,6 +105,7 @@ export function App() {
               <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
             </div>
           </aside>
+          <div id="sidebar-backdrop" aria-hidden="true" />
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label={view.page === "focus" ? "Task browser" : "Session browser"} tabIndex="-1"
             hidden={!isConversationPage(view.page)} loading={view.page === "sessions" && Boolean(view.refreshing)}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />} hidden={view.page !== "sessions"}>
@@ -128,9 +130,9 @@ export function App() {
                   </div>
                 }</For>
               </div>
-              <div class="registry-scroll">
+              <div class="registry-scroll" ref={sessionViewport}>
                 <div id="session-list" class="session-list" aria-label="Available sessions">
-                  <SessionList actions={callbacks} selectCreation={id => actions.sessionCreations.select(id)} />
+                  <SessionList viewport={sessionViewport} actions={callbacks} selectCreation={id => actions.sessionCreations.select(id)} />
                 </div>
                 <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
                   role="status" title="No sessions found" />
@@ -141,7 +143,7 @@ export function App() {
               </div>
             </div>
             <FocusSidebar actions={() => actions} hidden={view.page !== "focus"} />
-            <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
+            <div id="sidebar-resize" class="sidebar-resize pane-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
           <div id="workspace-pages" class="workspace-pages">
           <SettingsPage actions={() => actions} />
@@ -161,7 +163,7 @@ export function App() {
               <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column"
                 data-narrow={sessionToolsView.narrowConversation || undefined} inert={sessionToolsView.collapsedConversation}>
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
-                  <div class="conversation-heading">
+                  <div class="panel-header conversation-heading">
                     <Button id="conversation-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!mobileMergedHeader()}
                       aria-label={view.page === "focus" ? "Browse tasks" : "Browse sessions"} aria-expanded={view.sidebar} aria-controls="session-panel"
                       onClick={() => actions.showSessions()}><Icon name="menu" /></Button>
@@ -187,7 +189,7 @@ export function App() {
                         aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
                     </Show>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" hidden><Icon name="refresh" /></Button>
-                    <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="more" /></Button>
+                    <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" title="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <section id="history-state" class="history-state" aria-label="Conversation status">
@@ -238,16 +240,19 @@ export function App() {
                   <div class="composer-footer">
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
-                    <Button id="input-mode" class="button queue-control queue-button" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
-                      aria-description="When selected, queue the next prompt. Otherwise send immediately.">Queue</Button>
+                    <CameraCapture actions={() => actions.images} visible={view.compact && !view.activeCreation} />
+                    <Button id="input-mode" class="button icon-button queue-control" aria-label="Queue next prompt" title="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
+                      aria-description="When selected, queue the next prompt. Otherwise send immediately.">
+                      <Icon name="queue" />
+                    </Button>
                     <Button id="input-mode-reset" class="button text-button compact" hidden>Reset mode</Button>
                     <ComposerMetadata actions={() => actions} />
                     <SessionToolsToggle actions={() => actions} />
                     </div>
                     <div class="composer-actions">
                       <Button id="interrupt" class="button icon-button stop-button" aria-label="Interrupt session" hidden={!view.controls.interrupt || !view.controls.running} disabled={!view.controls.ready}><Icon name="stop" /></Button>
-                      <Show when={view.controls.canSend} fallback={<CameraCapture actions={() => actions.images} visible={view.compact && !view.activeCreation} />}>
-                        <Button id="send" class="button icon-button send-button" type="submit" aria-label="Send message"><Icon name="arrow-up" /></Button>
+                      <Show when={!view.compact || view.controls.canSend}>
+                        <Button id="send" class="button icon-button send-button" type="submit" aria-label="Send message" disabled={!view.controls.canSend}><Icon name="arrow-up" /></Button>
                       </Show>
                     </div>
                   </div>

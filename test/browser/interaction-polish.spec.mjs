@@ -29,13 +29,11 @@ for (const width of [1440, 844, 390, 320]) {
       } });
       await login(page);
       if (compact) {
-        const rail = await page.locator("#navigation-rail").boundingBox();
+        await expect(page.locator("#navigation-rail")).toBeHidden();
         const workspace = await page.locator("#workspace").boundingBox();
-        expect(rail.width).toBe(width - 12);
-        const selected = await page.locator("#sessions-tab[aria-selected=true]").boundingBox();
-        expect(selected.y - rail.y).toBe(8);
-        expect(rail.y + rail.height - selected.y - selected.height).toBe(8);
-        expect(workspace.y).toBeGreaterThan(rail.y + rail.height);
+        expect(workspace.width).toBe(width);
+        expect(workspace.y).toBe(0);
+        await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
         await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
       }
       const queue = page.getByRole("button", { name: "Queue next prompt", exact: true });
@@ -48,7 +46,7 @@ for (const width of [1440, 844, 390, 320]) {
       await expect(queue).toHaveCSS("text-decoration-line", "none");
       expect(await queue.boundingBox()).toEqual(queueBox);
       await expect(page.locator("#interrupt")).toHaveCSS("border-radius", "50%");
-      expect((await page.locator("#interrupt").boundingBox()).height).toBe(34);
+      expect((await page.locator("#interrupt").boundingBox()).height).toBe(compact ? 44 : 34);
       const before = await page.locator("#message-form").boundingBox();
       await page.locator("#model-settings").click();
       await expect(page.locator(".composer-popover")).toBeVisible();
@@ -58,13 +56,15 @@ for (const width of [1440, 844, 390, 320]) {
       expect(await page.locator("#message-form").boundingBox()).toEqual(before);
       const tip = await page.locator(".composer-popover").boundingBox();
       const trigger = await page.locator("#model-settings").boundingBox();
+      expect(tip.y).toBeGreaterThanOrEqual(0);
+      await expect(page.getByRole("searchbox", { name: "Search models" })).toBeInViewport({ ratio: 1 });
       expect(tip.y + tip.height).toBeLessThanOrEqual(trigger.y);
       expect(trigger.y - tip.y - tip.height).toBeLessThanOrEqual(32);
       await page.screenshot({ path: info.outputPath("model-tip.png"), animations: "disabled" });
-      await page.locator(".conversation-heading h1").click();
-      await expect(page.locator(".composer-popover")).toHaveCount(0);
       await page.locator("#message").click();
+      await expect(page.locator(".composer-popover")).toHaveCount(0);
       await expect(page.locator("#message")).toBeFocused();
+      await page.locator("#model-settings").click();
       await page.locator("#usage-toggle").click();
       await expect(page.locator(".composer-popover")).toBeVisible();
       expect(await page.locator("#message-form").boundingBox()).toEqual(before);

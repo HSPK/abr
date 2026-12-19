@@ -1,27 +1,16 @@
-/* Focus Task Detail Panel — right-side workspace card matching .history-panel */
+/* Focus Task Detail Panel */
 .focus-detail-panel {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
   background: var(--panel);
-  box-shadow: var(--panel-shadow);
   overflow: hidden;
 }
 
 .focus-detail-heading {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--panel-header-gap, 8px);
-  flex: 0 0 auto;
-  height: var(--panel-header-height, 48px);
-  min-height: var(--panel-header-height, 48px);
-  padding: 0 var(--panel-header-toolbar-x, 8px) 0 var(--panel-header-padding-x, 12px);
-  border-bottom: 1px solid var(--line);
 }
 
 .focus-detail-identity {
@@ -82,21 +71,6 @@
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-}
-
-.focus-detail-heading .icon-button {
-  width: var(--panel-header-action-size, 32px);
-  min-width: var(--panel-header-action-size, 32px);
-  height: var(--panel-header-action-size, 32px);
-  min-height: var(--panel-header-action-size, 32px);
-  padding: 0;
-  color: var(--muted);
-}
-
-.focus-detail-heading .icon-button .ui-icon {
-  width: 16px;
-  height: 16px;
-  stroke-width: 1.8;
 }
 
 .focus-detail-heading .focus-ghost-btn {
@@ -169,7 +143,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.focus-detail-panel, .focus-detail-modal) .button.focus-ghost-btn:hover:not(:disabled) {
+  :is(.focus-detail-panel, .focus-detail-modal) .button.focus-ghost-btn:not(.panel-header *):hover:not(:disabled) {
     background: var(--hover);
     color: var(--text);
   }

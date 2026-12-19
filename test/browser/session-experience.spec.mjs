@@ -63,6 +63,13 @@ test("session actions open Files and resize handles occupy the gutters", async (
   const toolResize = page.getByRole("separator", { name: "Resize session tools" });
   expect(Number(await toolResize.getAttribute("aria-valuemax"))).toBeGreaterThan(480);
   await expectDividerCentered(toolResize, page.locator("#conversation-column"), page.locator("#session-tools-panel"));
+  const viewport = await page.locator("#events").boundingBox();
+  const rows = await page.locator("#events > .virtual-rows").boundingBox();
+  const composer = await page.locator("#message-form").boundingBox();
+  expect(viewport.width).toBeLessThan(1040);
+  expect(rows.x).toBe(composer.x);
+  expect(rows.width).toBe(composer.width);
+  expect(rows.width).toBe(viewport.width - 24);
   await toolResize.press("End");
   await expect(toolResize).toHaveAttribute("aria-valuenow", await toolResize.getAttribute("aria-valuemax"));
   const fileResize = page.getByRole("separator", { name: "Resize session file list" });
@@ -451,7 +458,8 @@ for (const width of [1440, 390]) test(`tabs, hover bounds and model effort layou
   await page.locator("#model-settings").hover();
   expect(await page.locator("#model-settings").evaluate(element => {
     const box = element.getBoundingClientRect(), text = element.querySelector("#composer-model").getBoundingClientRect();
-    return box.left + 6 <= text.left && box.right >= text.right + 6 && parseFloat(getComputedStyle(element).transitionDuration) > 0;
+    const highlight = getComputedStyle(element, "::before");
+    return box.left + 6 <= text.left && box.right >= text.right + 6 && highlight.backgroundColor !== "rgba(0, 0, 0, 0)";
   })).toBe(true);
   await page.locator("#model-settings").click();
   await expect(page.locator(".composer-popover")).toHaveCSS("opacity", "1");
@@ -466,7 +474,6 @@ for (const width of [1440, 390]) test(`tabs, hover bounds and model effort layou
     return box.bottom <= panel.bottom;
   })).toBe(true);
   await page.screenshot({ path: info.outputPath("model-effort.png"), animations: "disabled" });
-  await page.keyboard.press("Escape");
   await page.locator("#usage-toggle").click();
   await expect(page.locator(".composer-popover")).not.toContainText("Latest reported values");
   await page.screenshot({ path: info.outputPath("context.png"), animations: "disabled" });
