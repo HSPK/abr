@@ -117,7 +117,7 @@ registerServiceCommands(program, "server", async options => {
     const { startServer } = await import("./server.js");
     const config = await loadConfig();
     const loginTokenFile = options.loginTokenFile ?? config.server.loginTokenFile;
-    const service = await startServer({ token: config.server.token, host: options.host ?? config.server.host,
+    const service = await startServer({ checkUpdates: true, token: config.server.token, host: options.host ?? config.server.host,
       ...(loginTokenFile === undefined ? {} : { loginTokenFile }),
       port: options.port ?? config.server.port, home: configHome(),
       storageHome: await storageHome(), allowRemote: options.allowRemote ?? false });

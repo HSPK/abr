@@ -4,7 +4,7 @@ import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
-import { view, isConversationPage } from "./state.ts";
+import { view, isConversationPage, notice } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
@@ -30,6 +30,7 @@ import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
 import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
 import "../styles/style.css";
 import "../styles/console.css";
+import "../styles/auth.css";
 import "../components/control-surfaces.css";
 import "../components/form.css";
 import "../features/machines/machines.css";
@@ -78,16 +79,20 @@ export function App() {
         <form id="auth-form" class="auth-card" method="post">
           <div class="auth-brand"><BrandMark /><span>abr</span></div>
           <h1 id="auth-title" class="visually-hidden">Sign in to abr</h1>
-          <code id="server-origin" class="auth-origin">{location.host}</code>
+          <span id="server-origin" class="auth-origin">{location.host}</span>
           <label for="token" class="visually-hidden">Server access token</label>
           <div class="auth-entry">
-            <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck={false} placeholder="Access token" disabled={view.auth.busy} />
-            <Button id="connect" class="button primary icon-button" type="submit" disabled={view.auth.busy} aria-label={view.auth.label}>
+            <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck={false}
+              placeholder="Access token" disabled={view.auth.busy} aria-describedby={view.notices["auth-error"] ? "auth-error" : undefined}
+              onInput={() => notice("auth-error")} />
+            <Button id="connect" class="button icon-button" type="submit" disabled={view.auth.busy} aria-label={view.auth.label}>
               <span class="visually-hidden" data-label>{view.auth.label}</span><Icon name="arrow" />
             </Button>
           </div>
-          <Show when={view.auth.busy}><p class="auth-status" role="status">{view.auth.label}</p></Show>
-          <Notice id="auth-error" class="notice danger" alert />
+          <div class="auth-feedback">
+            <Show when={view.auth.busy}><p role="status">{view.auth.label}</p></Show>
+            <Notice id="auth-error" class="auth-error" alert />
+          </div>
         </form>
       </section>
       <ContextSurface actions={callbacks} class={`app-shell app-layout${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>

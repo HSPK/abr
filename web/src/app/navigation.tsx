@@ -1,9 +1,10 @@
-import { createEffect, on, Show, type JSX } from "solid-js";
+import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { BrandMark, Button, Icon } from "../components/index.ts";
 import { inventoryScrollEdges } from "../components/inventory.tsx";
 import { openNewSessionDialog } from "../features/sessions/create.tsx";
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
+import { updateAvailable } from "../features/settings/updates.ts";
 
 export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element }) {
   const expanded = () => view.sidebarGroups[props.name];
@@ -36,6 +37,15 @@ export function SidebarPin(props: { actions: () => ApplicationActions }) {
 }
 
 export function Navigation(props: { actions: () => ApplicationActions; children: JSX.Element }) {
+  let navigation!: HTMLElement;
+  onMount(() => {
+    // A list at its boundary must still let the user reveal its clipped group heading.
+    const visibility = new IntersectionObserver(entries => {
+      for (const entry of entries) entry.target.toggleAttribute("data-clipped", entry.intersectionRatio < 1);
+    }, { root: navigation, threshold: 1 });
+    for (const group of navigation.children) visibility.observe(group);
+    onCleanup(() => visibility.disconnect());
+  });
   return <>
     <div id="navigation-rail" class="panel-header sidebar-brand">
       <Show when={view.compact || view.sidebarCollapsed} fallback={<BrandMark />}>
@@ -49,12 +59,13 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
       <Button class="button icon-button" aria-label="Global search" title="Global search" aria-keyshortcuts="Meta+k Control+k"
         onClick={() => openDialog("global-search-dialog")}><Icon name="search" /></Button>
     </div>
-    <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={inventoryScrollEdges}>
+    <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={el => { navigation = el; inventoryScrollEdges(el); }}>
       {props.children}
     </nav>
     <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" aria-pressed={view.page === "settings"}
       aria-controls="settings-page" onClick={() => props.actions().openWorkspace("settings")}>
       <Icon name="settings" />Settings
+      <Show when={updateAvailable()}><span class="settings-update-badge">Update</span></Show>
     </Button>
   </>;
 }

@@ -72,6 +72,7 @@ export class TeamsConnector implements TeamsService {
     });
   }
   status(): TeamsStatus { return { ...this.snapshot }; }
+  get delivering() { return this.snapshot.busy || this.sending.size > 0; }
   restore(saved?: TeamsState): Promise<void> {
     return this.restoring ??= this.restoreSaved(saved);
   }

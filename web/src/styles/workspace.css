@@ -123,6 +123,7 @@
 }
 .group-body .session-browser, .group-body .registry-scroll { flex: 1 1 auto; }
 .group-body .registry-scroll { padding-block: 0; }
+.navigation-group[data-clipped] .registry-scroll { overscroll-behavior-y: auto; }
 .group-body :is(.machine-list, .connection-list) { gap: var(--row-gap); }
 .group-body .registry-scroll > .empty-state { min-height: 76px; padding: 8px; }
 .group-body :is(.registry-footer, #more-sessions) {

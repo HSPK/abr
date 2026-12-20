@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, MACHINE, OTHER_MACHINE, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { openMachine, newMachineTab } from "./panels.mjs";
 
 async function login(page) {
@@ -40,7 +40,7 @@ for (const width of [1440, 390]) test(`machine inventory shares session rows and
   await expect(page.getByRole("tab", { name: "Overview", exact: true }).locator(".icon-machines")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Settings", exact: true }).locator(".icon-settings")).toHaveCount(1);
   await expect(page.locator("#machine-overview")).toContainText("Browse root");
-  await page.screenshot({ path: info.outputPath("machine-overview.png"), fullPage: true });
+  await page.screenshot({ path: info.outputPath("machine-overview.png"), fullPage: true, animations: "disabled" });
   await page.getByRole("button", { name: "New tab", exact: true }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Files", "Terminal"]);
   await page.evaluate(() => document.fonts.ready);
@@ -65,13 +65,18 @@ for (const width of [1440, 390, 320]) test(`machine settings share overview alig
   await login(page);
   await page.locator("#machines-tab").click();
   await openMachine(page, MACHINE);
-  const geometry = panel => panel.evaluate(element => {
-    const row = element.querySelector(".machine-summary > div"), css = getComputedStyle(row);
-    return { padding: getComputedStyle(element).padding, columns: css.gridTemplateColumns, gap: css.columnGap };
-  });
-  const overview = await geometry(page.locator("#machine-overview"));
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  expect(await geometry(page.locator("#machine-settings"))).toEqual(overview);
+  const heading = page.getByRole("heading", { name: MACHINE_HOSTNAME, exact: true });
+  await expect(heading).toBeVisible();
+  const overview = await heading.boundingBox();
+  const copy = page.locator("#machine-overview .overview-copy");
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  expect(await copy.evaluate(button => button.previousElementSibling.getBoundingClientRect().right <= button.getBoundingClientRect().left)).toBe(true);
+  await page.locator("#machine-overview-tab").press("ArrowRight");
+  await expect(page.locator("#machine-settings-tab")).toBeFocused();
+  expect(await heading.boundingBox()).toEqual(overview);
+  const target = page.locator("#machine-settings .tmux-target-fields .select-control-trigger");
+  await expect(target).toHaveText("New isolated session");
+  expect(await target.locator("span").first().evaluate(value => value.scrollWidth <= value.clientWidth)).toBe(true);
   await page.getByLabel("Default directory", { exact: true }).fill("/workspace/custom");
   await expect(page.getByLabel("Show hidden files")).toBeChecked();
   await page.getByLabel("Show hidden files").uncheck();
@@ -82,8 +87,29 @@ for (const width of [1440, 390, 320]) test(`machine settings share overview alig
   await expect(page.getByLabel("Default directory", { exact: true })).toHaveValue("/workspace/custom");
   await expect(page.getByLabel("Show hidden files")).not.toBeChecked();
   await expect(page.locator("#terminal-font-size")).toHaveText("16 px");
+  await target.click();
+  await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
+  await page.getByLabel("Target session", { exact: true }).fill("workspace");
+  await expect(page.getByRole("button", { name: "Save launch settings" })).toBeEnabled();
   expect(await page.locator("#machine-settings").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("machine-settings.png"), fullPage: true, animations: "disabled" });
+});
+
+test("offline machines never display launch settings from the previous machine", async ({ page, request }) => {
+  await login(page);
+  await openMachine(page, OTHER_MACHINE);
+  await page.locator("#machine-settings-tab").click();
+  await expect(page.locator(".session-launch-settings .tmux-target-fields")).toBeVisible();
+  await openMachine(page, MACHINE);
+  await page.locator("#machine-settings-tab").click();
+  await expect(page.locator(".session-launch-settings .tmux-target-fields")).toBeVisible();
+  const response = await request.post(`${CONTROL_URL}/machine`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    data: { id: OTHER_MACHINE, connected: false } });
+  expect(response.ok()).toBe(true);
+  await expect(page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"]`)).toHaveAttribute("data-connected", "false");
+  await openMachine(page, OTHER_MACHINE);
+  await expect(page.locator("#machine-settings .machine-target-status")).toHaveText("Offline");
+  await expect(page.locator(".session-launch-settings")).toHaveText("Machine is offline.");
 });
 
 test("machine selection survives a shared sidebar preview and reload without changing drafts", async ({ page }, info) => {
@@ -106,7 +132,7 @@ test("machine selection survives a shared sidebar preview and reload without cha
   await page.screenshot({ path: info.outputPath("machine-hover.png"), fullPage: true });
   await page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-select`).click();
   await expect(page.locator("#machine-panel")).toBeHidden();
-  await expect(page.locator(".machine-target-footer")).toContainText("review-node");
+  await expect(page.locator("#machine-overview h2")).toHaveText("review-node");
   await expect(page.locator("#message")).toHaveValue("Preserved through machine pinning");
   await page.reload();
   await expect(page.locator("#machines-page")).toBeVisible();

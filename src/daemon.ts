@@ -1,6 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { hostname } from "node:os";
+import { version } from "./shared/version.js";
+import { RuntimeUpdate } from "./updates/runtime.js";
 import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
@@ -69,6 +71,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     })) : undefined;
   } catch (error) { await store.closeAsync(); throw error; }
   const boundSessions = new Map<WebSocket, Session>();
+  const update = new RuntimeUpdate("daemon", options);
+  let preparedFor: WebSocket | undefined;
   const deliveryTimers = new Set<NodeJS.Timeout>();
   const nativeHistory = new NativeHistoryReader({
     secrets: [options.token, options.upstream?.token, process.env.ABR_SERVER_TOKEN],
@@ -469,6 +473,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         .sort((a, b) => Number(b.connected) - Number(a.connected));
       const base = {
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
+        abrVersion: version,
         historyCapabilities: { userNavigation: true as const, images: true as const },
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
@@ -500,6 +505,27 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
               const result = commandResult(message.command, error instanceof PersistenceError ? "delivery_unknown" : "rejected", errorMessage(error));
               sendWire(socket, { type: "result", result });
             });
+        } else if (message.type === "update-request") {
+          if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Update target mismatch");
+          const reply = { type: "update-reply" as const, id: message.id };
+          void (async () => {
+            workspace?.guardUpdate();
+            if (message.action === "prepare") {
+              await update.prepare(message.version);
+              workspace?.guardUpdate();
+              preparedFor = socket;
+            } else {
+              if (socket !== preparedFor) throw new Error("Update connection changed.");
+              preparedFor = undefined;
+              await update.activate(message.version, () => {
+                if (socket !== upstream || socket.readyState !== WebSocket.OPEN || stopping) throw new Error("Update connection changed.");
+                workspace?.guardUpdate();
+                workspace?.setUpdating(true);
+              }).catch(error => { workspace?.setUpdating(false); throw error; });
+              setTimeout(() => workspace?.setUpdating(false), 120000).unref();
+            }
+            sendWire(socket, reply);
+          })().catch(error => sendWire(socket, { ...reply, error: errorMessage(error).slice(0, 512) }));
         } else if (message.type === "machine-terminal-control") {
           if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Terminal stream target mismatch");
           const send = (event: import("./protocol/machine-terminal-protocol.js").TerminalEvent) =>

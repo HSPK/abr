@@ -4,7 +4,7 @@
 .machine-list { display: grid; gap: 2px; }
 .machine-row { min-width: 0; border-radius: var(--radius); }
 .machine-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
-.machine-tabbar { gap: 4px; min-width: 0; padding-inline: var(--panel-header-toolbar-x); }
+.machine-tabbar { --action-highlight-size: 28px; gap: 4px; min-width: 0; padding-inline: var(--panel-header-toolbar-x); }
 .machine-tabs {
   display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0;
   overflow-x: auto; overscroll-behavior-x: none; scrollbar-width: thin;
@@ -12,7 +12,7 @@
 }
 .machine-tab {
   display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: var(--panel-header-action-size);
-  padding: 0 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--nav-label);
+  padding: 0 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--nav-label);
   font-size: 13px; font-weight: var(--panel-title-weight); line-height: var(--panel-title-line); white-space: nowrap;
 }
 .machine-tab-item { --close-width: 28px; display: flex; align-items: center; flex: 0 0 auto; }
@@ -21,37 +21,77 @@
 .machine-tab-close { position: relative; display: grid; place-items: center; width: var(--close-width); height: 30px; border: 0; border-radius: var(--radius); color: var(--muted); background: transparent; }
 .machine-tab-close:focus-visible { background: var(--hover); color: var(--text); }
 .machine-tab-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.machine-overview, .machine-settings { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 16px 20px; }
-.machine-overview { display: block; }
-.machine-overview-grid { max-width: 760px; margin: 0; }
-.machine-summary.machine-overview-grid > div { min-height: 36px; padding: 4px 0; }
-.machine-overview-grid .machine-browse { margin-left: 12px; min-width: 0; min-height: 28px; padding: 3px 6px; border: 0; background: transparent; font-size: 11px; }
+.machine-overview, .machine-settings {
+  container: machine / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+}
+.machine-body {
+  width: min(100%, 744px);
+  margin-inline: auto;
+  padding: clamp(36px, 6cqw, 72px) 40px 56px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.machine-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 24px; }
+.machine-heading h2 { font-size: 26px; line-height: 1.28; font-weight: 600; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.machine-hostname { flex-basis: 100%; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.machine-heading .machine-target-status { font-size: 13px; color: var(--muted); gap: 6px; }
+.machine-heading .machine-target-status > span { width: 7px; height: 7px; }
+.machine-body h3 { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -.02em; margin-bottom: 14px; }
+.machine-body .machine-browse {
+  display: flex;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 6px 8px;
+  min-height: var(--field-height);
+  font-size: inherit;
+  text-align: start;
+  white-space: normal;
+}
+.machine-browse span:first-child { margin-right: auto; font-weight: 500; }
+.machine-browse span + span { color: var(--muted); font-size: 13px; text-align: end; }
+.machine-browse .ui-icon, .machine-summary .ui-icon { width: 15px; height: 15px; color: var(--muted); }
 .machine-target-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; min-height: 25px; padding: 4px 12px; border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); }
 .machine-target-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .machine-target-status { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .machine-target-status > span { width: 5px; height: 5px; border: 1px solid var(--muted); border-radius: 50%; }
 .machine-target-status[data-online="true"] > span { border-color: var(--connected); background: var(--connected); }
-.machine-overview-section { max-width: 800px; }
-.machine-section-heading { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 5px; }
-.machine-section-heading h3 { font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: .02em; }
-.machine-section-heading .icon-button, .machine-summary .overview-copy { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
-.machine-summary { display: grid; gap: 0; max-width: 800px; font-size: 12px; }
-.machine-summary > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; padding: 7px 0; }
-.machine-summary dt { color: var(--muted); font-size: 12px; }
-.machine-summary dd { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.machine-summary code { font-size: 11px; overflow-wrap: anywhere; }
-.machine-summary .overview-copy { margin-left: 4px; flex: 0 0 auto; }
+.machine-summary { display: grid; gap: 8px; margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--chrome-line); }
+.machine-summary > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; }
+.machine-summary dt { color: var(--muted); font-size: 13px; padding-block: 5px; }
+.machine-summary dd { position: relative; min-width: 0; margin: 0; padding-block: 5px; overflow-wrap: anywhere; }
+.machine-summary code { display: block; font-size: 12.5px; }
+.machine-summary dd:has(.overview-copy) { justify-self: start; padding-right: 36px; }
+.machine-summary .overview-copy { position: absolute; right: -6px; top: 0; width: 30px; height: 30px; min-height: 30px; }
+.machine-open-terminals, .machine-launch-settings { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--chrome-line); }
 .machine-terminal-entry { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; }
 .machine-terminal-entry .text-button { padding-left: 0; color: var(--text); }
 .terminal-entry-path { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); color: var(--muted); }
-.machine-settings { display: block; }
-.machine-settings-grid > div { align-items: baseline; }
-.machine-settings-grid .machine-setting-value { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-.machine-setting-value > input { width: 100%; min-width: 0; min-height: 32px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: var(--surface); font-size: 12px; }
-.machine-setting-value .field-help { margin: 0; font-size: 11px; }
-.machine-settings .select-control { width: 100%; max-width: 160px; }
-.machine-settings .machine-checkbox { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
-.machine-checkbox input { width: 16px; height: 16px; min-height: 16px; margin: 0; flex: 0 0 16px; accent-color: var(--text); }
+.machine-settings label { font-size: 14px; }
+.machine-directory { display: grid; gap: 6px; margin-bottom: 10px; }
+.machine-settings .field-help { font-size: 12px; overflow-wrap: anywhere; }
+.machine-preferences > .field-help { margin-top: 10px; }
+.machine-preference { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.machine-preference:has(input) { cursor: pointer; }
+.machine-preference input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.machine-preference input:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
+.machine-preference .select-control { width: 92px; }
+.machine-settings :is(input:not([type="checkbox"]), .select-control-trigger) {
+  min-height: var(--field-height);
+  padding: 6px var(--field-padding);
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+  font-size: 14px;
+}
+.machine-settings :is(input:not([type="checkbox"]), .select-control-trigger):is(:focus-visible, [data-expanded]) {
+  background: var(--selected);
+}
+.machine-settings .select-control-trigger .ui-icon { color: var(--muted); }
 .machine-tab-panel { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .machine-error { margin: 10px 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .machine-error .button { margin-left: 8px; }
@@ -60,6 +100,7 @@
 .machine-terminal .button { color: #a7afbd; }
 .machine-terminal .button:focus-visible { background: #2a303b; color: #fff; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) {
+  .machine-settings :is(input:not([type="checkbox"]), .select-control-trigger):hover:not(:focus-visible, :disabled, [data-expanded]) { background: var(--hover); }
   .machine-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
   .machine-terminal .button:hover:not(:disabled) { background: #2a303b; color: #fff; text-decoration: none; }
 }
@@ -76,9 +117,17 @@
 .terminal-find-next .ui-icon { transform: rotate(180deg); }
 .terminal-find-count { color: #a7afbd; font-size: 10px; white-space: nowrap; }
 #machines-page[data-compact="true"] .machine-detail-heading { padding: 0 var(--panel-header-toolbar-x, 8px) 0 var(--panel-header-padding-x, 10px); }
-#machines-page[data-compact="true"] .machine-overview, #machines-page[data-compact="true"] .machine-settings { padding: 16px; }
-#machines-page[data-compact="true"] .machine-summary > div { grid-template-columns: 94px minmax(0, 1fr); gap: 12px; }
-#machines-page[data-compact="true"] .machine-summary .overview-copy { width: 44px; height: 44px; min-height: 44px; }
-#machines-page[data-compact="true"] .machine-browse { min-height: 44px; margin-left: 0; }
+@container machine (max-width: 600px) {
+  .machine-body { padding: 22px 20px 36px; }
+  .machine-heading { margin-bottom: 18px; }
+  .machine-heading h2 { font-size: 21px; letter-spacing: -.025em; }
+  .machine-summary > div { grid-template-columns: 88px minmax(0, 1fr); gap: 8px; }
+  .machine-summary > div:has(code) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .machine-summary dd:has(code) { padding-top: 0; }
+  .machine-summary .overview-copy { width: 44px; height: 44px; top: -10px; right: -12px; }
+}
+@media (pointer: coarse) {
+  .machine-settings input:not([type="checkbox"]) { font-size: 16px; }
+}
 #machines-page[data-compact="true"] .machine-tab { padding-inline: 6px; }
 #machines-page[data-compact="true"] .terminal-screen { padding: 10px 8px; }

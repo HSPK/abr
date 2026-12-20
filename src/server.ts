@@ -20,8 +20,11 @@ import type { TeamsTransport } from "./teams/teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams/teams-accounts.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { readLoginTokenFile, requirePrivate } from "./shared/config.js";
+import { UpdateCoordinator } from "./updates/coordinator.js";
+import { RuntimeUpdate } from "./updates/runtime.js";
 
 export interface ServerOptions extends ServiceOptions {
+  checkUpdates?: boolean;
   loginTokenFile?: string;
   teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
   teamsIntervalMs?: number;
@@ -83,7 +86,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
+  const updates = new UpdateCoordinator(new RuntimeUpdate("server", options), () => {
+    if (teams.delivering) throw new Error("Wait for Teams delivery to finish.");
+  });
   const server = createHttpService({
+    updates, checkUpdates: Boolean(options.checkUpdates),
     token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
@@ -199,6 +206,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
             machineTerminals.invalidate(previous);
           }
           daemons.set(machineId, socket);
+          updates.register(machineId, socket, message.hostname ?? machineId, message.abrVersion);
           if (message.historyCapabilities?.userNavigation) navigationDaemons.add(socket);
           else navigationDaemons.delete(socket);
           if (message.historyCapabilities?.images) imageDaemons.add(socket);
@@ -234,7 +242,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "machine-terminal-output") {
+        if (message.type === "update-reply") {
+          updates.receive(socket, message);
+        } else if (message.type === "machine-terminal-output") {
           machineTerminals.receive(socket, message);
           return;
         } else if (message.type === "machine-workspace-result") {
@@ -318,6 +328,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       sessionsBySocket.delete(socket);
       if (machineId && daemons.get(machineId) === socket) {
         daemons.delete(machineId);
+        updates.disconnect(machineId, socket);
         try {
           store.disconnectMachine(machineId);
           const offline = store.offline(machineId);
@@ -335,6 +346,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     await store.flush();
     await teams.restore();
     await listen(server, options.host, options.port);
+    if (options.checkUpdates) void updates.check();
   } catch (error) {
     teamsAccounts.close();
     await teams.close();
@@ -357,6 +369,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   return {
     server, store,
     async close() {
+      updates.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

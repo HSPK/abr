@@ -7,6 +7,7 @@ import { pwaView } from "../pwa/platform.ts";
 import { confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
+import { UpdateRow } from "./update-row.tsx";
 
 declare const __ABR_WEB_BUILD__: { version: string; builtAt: string };
 const { version, builtAt } = __ABR_WEB_BUILD__;
@@ -76,6 +77,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                 </div>
                 <code class="settings-code">v{version}</code>
               </div>
+              <UpdateRow request={action => props.actions().updateRequest(action)} webVersion={version} />
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Install abr</strong>

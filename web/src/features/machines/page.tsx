@@ -10,7 +10,7 @@ import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { MachineList } from "./list.tsx";
-import { MachineOverview } from "./overview.tsx";
+import { MachineHeading, MachineOverview } from "./overview.tsx";
 import { MachineFiles } from "./files.tsx";
 import { MachineTerminal } from "./terminal.tsx";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
@@ -203,25 +203,32 @@ export function MachinesPage(props: { actions: MachineActions }) {
             restore={restoreTerminal} stop={id => { const machineId = selected(); if (machineId) requestTerminalClose(machineId, id); }} />
         </section>
         <section id="machine-settings" class="machine-settings" role="tabpanel" aria-labelledby="machine-settings-tab" hidden={currentTab() !== "settings"}>
-          <dl class="machine-summary machine-overview-grid machine-settings-grid" aria-label="Machine settings">
-            <div><dt><label for="machine-default-directory">Default directory</label></dt><dd class="machine-setting-value">
-              <input id="machine-default-directory" aria-describedby="machine-directory-help" value={machineSettings(selected()!).directory}
-                placeholder={details()?.root ?? "Workspace root"} onInput={event => updateSettings({ directory: event.currentTarget.value })} />
-              <span id="machine-directory-help" class="field-help">For new file browsers and terminals in this browser tab.</span>
-            </dd></div>
-            <div><dt>Files</dt><dd><label class="machine-checkbox"><input type="checkbox" checked={machineSettings(selected()!).showHidden}
-              onChange={event => updateSettings({ showHidden: event.currentTarget.checked })} />Show hidden files</label></dd></div>
-            <div><dt><label for="terminal-font-size">Terminal font size</label></dt><dd>
-              <SelectControl id="terminal-font-size" label="Terminal font size" value={String(machineSettings(selected()!).fontSize)}
-                options={[12, 13, 14, 16].map(size => ({ value: String(size), label: `${size} px` }))}
-                onChange={value => { if (value) updateSettings({ fontSize: Number(value) }); }} />
-            </dd></div>
-            <div><dt>File access</dt><dd>Read-only, any path accessible to the daemon user.</dd></div>
-            <div><dt>Terminal</dt><dd>Independent shell running as the daemon user. Not a Copilot terminal or a filesystem sandbox.</dd></div></dl>
-          <dl class="machine-summary machine-overview-grid machine-launch-settings"><div><dt>New sessions</dt><dd>
-            <SessionLaunchSettingsPanel machineId={selected()!} online={machine()!.connected} actions={props.actions}
-              active={view.page === "machines" && currentTab() === "settings"} />
-          </dd></div></dl>
+          <div class="machine-body">
+            <MachineHeading machine={machine()!} />
+            <section class="machine-preferences" aria-label="Machine settings">
+              <h3>Files and terminals</h3>
+              <div class="machine-directory">
+                <label for="machine-default-directory">Default directory</label>
+                <input id="machine-default-directory" aria-describedby="machine-directory-help" value={machineSettings(selected()!).directory}
+                  placeholder={details()?.root ?? "Workspace root"} spellcheck={false} onInput={event => updateSettings({ directory: event.currentTarget.value })} />
+                <p id="machine-directory-help" class="field-help">New file browsers and terminals start here in this tab.</p>
+              </div>
+              <label class="machine-preference">Show hidden files<input type="checkbox" checked={machineSettings(selected()!).showHidden}
+                onChange={event => updateSettings({ showHidden: event.currentTarget.checked })} /></label>
+              <div class="machine-preference">
+                <label for="terminal-font-size">Terminal font size</label>
+                <SelectControl id="terminal-font-size" label="Terminal font size" value={String(machineSettings(selected()!).fontSize)}
+                  options={[12, 13, 14, 16].map(size => ({ value: String(size), label: `${size} px` }))}
+                  onChange={value => { if (value) updateSettings({ fontSize: Number(value) }); }} />
+              </div>
+              <p class="field-help">Files are read-only. You can browse any path the daemon user can access. Terminals run as that user, outside Copilot and without a sandbox.</p>
+            </section>
+            <section class="machine-launch-settings">
+              <h3>New sessions</h3>
+              <SessionLaunchSettingsPanel machineId={selected()!} online={machine()!.connected} actions={props.actions}
+                active={view.page === "machines" && currentTab() === "settings"} />
+            </section>
+          </div>
         </section>
       </Show>
       <For each={tabs()}>{tab => <div id={`machine-panel-${tab.id}`} class="machine-tab-panel" role="tabpanel"
@@ -234,7 +241,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
         </Show>
       </div>}</For>
       <Show when={machine()}>{item => <footer class="machine-target-footer" aria-label="Current machine" data-machine-id={item().id}
-        hidden={tabs().some(tab => tab.id === currentTab() && tab.kind === "terminal")}>
+        hidden={!tabs().some(tab => tab.id === currentTab() && tab.kind === "files")}>
         <span class="machine-target-name" ref={el => textHint(el, () => item().hostname || item().id)}>{item().alias || item().hostname || "Unnamed machine"}</span>
         <span class="machine-target-status" data-online={item().connected}><span aria-hidden="true" />{item().connected ? "Online" : "Offline"}</span>
       </footer>}</Show>

@@ -78,7 +78,8 @@ export function createAuth({ state, ui, request, activate, disconnect, renderAut
     } catch (error) {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       state.authenticating = false;
-      notice("auth-error", failureMessage(error));
+      notice("auth-error", error instanceof RequestFailure && error.kind === "auth"
+        ? "Invalid access token. Try again." : failureMessage(error));
     } finally { if (epoch === state.epoch) { state.authBusy = false; renderAuth(); } }
   }
   async function signOut() {

@@ -181,13 +181,10 @@ for (const width of [1440, 390]) test.describe(`machine alias at ${width}px`, ()
     await page.screenshot({ path: testInfo.outputPath("machine-alias-dialog.png"), animations: "disabled" });
     await save(page, "Desk");
     await expect(machine.locator(".machine-name")).toHaveText("Desk");
-    const summary = page.getByRole("definition");
-    const field = label => page.locator("#machine-overview .machine-summary > div")
-      .filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) }).locator("dd");
+    const heading = page.locator("#machine-overview .machine-heading");
     await openMachine(page, MACHINE);
-    await expect(field("Alias")).toHaveText("Desk");
-    await expect(field("Hostname")).toHaveText(MACHINE_HOSTNAME);
-    await expect(summary.filter({ hasText: MACHINE_HOSTNAME })).toHaveCount(1);
+    await expect(heading.getByRole("heading")).toHaveText("Desk");
+    await expect(heading.locator(".machine-hostname")).toHaveText(MACHINE_HOSTNAME);
     await page.screenshot({ path: testInfo.outputPath("machine-alias-hostname.png"), animations: "disabled" });
     await page.reload();
     await expect(page.locator("#machines-page")).toBeVisible();
@@ -198,8 +195,8 @@ for (const width of [1440, 390]) test.describe(`machine alias at ${width}px`, ()
     await save(page, "");
     await expect(machine.locator(".machine-name")).toHaveText(MACHINE_HOSTNAME);
     await openMachine(page, MACHINE);
-    await expect(field("Alias")).toHaveText("—");
-    await expect(field("Hostname")).toHaveText(MACHINE_HOSTNAME);
+    await expect(heading.getByRole("heading")).toHaveText(MACHINE_HOSTNAME);
+    await expect(heading.locator(".machine-hostname")).toHaveCount(0);
   });
 });
 

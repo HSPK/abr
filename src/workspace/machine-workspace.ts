@@ -22,6 +22,13 @@ export class MachineWorkspace {
   private readonly sweep: NodeJS.Timeout;
   private busy = 0;
   private closed = false;
+  private updating = false;
+  guardUpdate() {
+    if (this.opening.size || [...this.terminals.values()].some(terminal => !terminal.exited)) {
+      throw new Error("Close active workspace terminals before updating.");
+    }
+  }
+  setUpdating(value: boolean) { this.updating = value; }
   private constructor(readonly root: string, readonly shell: string, private readonly canSearch: boolean, private readonly launcher?: SessionLauncher) {
     this.files = new MachineFiles(root);
     this.search = new MachineFileSearch(path => this.files.resolve(path));
@@ -160,6 +167,7 @@ export class MachineWorkspace {
     }
     if (this.opened.has(query.id) || this.opening.has(query.id)) throw new HttpError(409, "Terminal ID was already used; open a new tab");
     if (this.terminals.size + this.opening.size >= TERMINAL_LIMIT || this.opened.size >= 4096) throw new HttpError(429, "Terminal limit reached. Close an existing terminal.");
+    if (this.updating) throw new HttpError(409, "Daemon update in progress.");
     this.opening.add(query.id);
     try {
       const cwd = await this.files.resolveWorkspace(query.cwd);

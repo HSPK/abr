@@ -95,14 +95,6 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .connection-tooltip { position: absolute; top: calc(100% + 6px); right: 0; display: none; min-width: 150px; max-width: 260px; padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); font-size: 11px; white-space: nowrap; z-index: 50; }
 .connection-dot:hover .connection-tooltip, .connection-dot:focus .connection-tooltip { display: block; }
 #main { flex: 1; min-height: 0; }
-.auth-screen { height: 100%; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px 16px; overflow: auto; overscroll-behavior: none; }
-.auth-card, .auth-footnote { flex-shrink: 0; }
-.auth-card { width: min(380px, 100%); display: grid; gap: 16px; padding: 22px; background: var(--bg); }
-.auth-heading h1 { white-space: nowrap; }
-.endpoint-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--muted); }
-.endpoint-row code { overflow-wrap: anywhere; text-align: right; }
-.auth-card input { min-height: 36px; }
-.auth-footnote { color: var(--muted); font-size: 11px; }
 .app-shell { height: 100%; min-height: 0; }
 .app-layout { height: 100%; display: grid; grid-template-columns: var(--sidebar-width, 268px) minmax(0, 1fr); min-height: 0; }
 .page-panel { height: 100%; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 14px 20px; }
@@ -134,7 +126,6 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 @media (hover: hover) and (pointer: fine) {
   .machine-row:hover { background: var(--surface); }
 }
-.machine-browse { min-width: 112px; background: var(--surface); }
 .machine-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .machine-copy { min-width: 64px; }
 .machines-table .machine-actions { text-align: right; }
@@ -615,7 +606,4 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
   .tool-dialog-find .tool-find-previous { grid-column: 2; grid-row: 2; }
   .tool-dialog-find .tool-find-next { grid-column: 3; grid-row: 2; }
   .tool-dialog-find .tool-find-close { grid-column: 4; grid-row: 2; }
-}
-@media (max-height: 640px) {
-  .auth-screen { justify-content: flex-start; }
 }

@@ -12,6 +12,7 @@ export interface GlobalSessionResult {
 export interface ApplicationActions {
   openProject(id: string): void;
   projectRequest: import("../features/projects/client.ts").ProjectRequest;
+  updateRequest: import("../features/settings/updates.ts").UpdateRequest;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
   messageControls: import("../features/messages/controller.ts").MessageControls;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;

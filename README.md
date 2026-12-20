@@ -53,6 +53,34 @@ Under **Projects**, click a project name to open its overview or use the arrow t
 
 The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. On desktop, switch to the **Sessions** view to show just the list. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
 
+### Releases and updates
+
+Each server checks the latest stable [GitHub Release](https://github.com/HSPK/abr/releases)
+at startup. **Settings → Application → Software update** checks again on demand.
+Choose **Update to v…** to update Web, this server and all daemons connected at
+that moment. Other servers and offline machines are untouched. Reconnect an
+outdated daemon and run the update again to catch it up. Reload Web after the
+server reconnects when you are ready to leave the current page.
+
+Install v0.1.1 or newer manually once on each host. Automatic installation
+requires `abr-server.service` / `abr-daemon.service` user systemd units running
+`node …/dist/cli.js server run` or `daemon run`, GitHub and npm access, tar,
+and the normal Node/native build prerequisites. Close independent workspace
+terminals and let Teams deliveries finish first. Each service verifies the
+release asset digest, stages a locked production install in `$ABR_HOME/releases`,
+and switches via `99-abr-release.conf` without editing the checkout. Daemons must
+reconnect at the requested version before the server switches. A failed local
+health check restores the previous unit configuration; already upgraded peers
+are not downgraded. Inspect `journalctl --user -u abr-update-server` or
+`-u abr-update-daemon` for restart errors. This does not update the linked
+development CLI or reload Copilot extensions.
+
+For each formal deployment, run `npm run release:version` once (patch by default),
+include both package files in the reviewed commit, and push to `main`. From
+that clean checkout run `ABR_RELEASE_NOTES="…" npm run release`. This checks
+and builds the release, packages the runtime, and publishes an exact-commit
+tag and asset with `gh`. Ordinary development pushes do not publish releases.
+
 ## Agents & Roadmap
 
 **abr** is built as a multi-agent workspace across machines, with agent backends added incrementally:

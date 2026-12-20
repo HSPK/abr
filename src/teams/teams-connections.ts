@@ -40,6 +40,7 @@ export class TeamsConnections implements TeamsService {
     return connector;
   }
   statuses(): TeamsStatus[] { return [...this.accounts.values()].map(connector => connector.status()); }
+  get delivering() { return this.legacy.delivering || [...this.accounts.values()].some(connector => connector.delivering); }
   async syncAccounts(accountIds: string[]) {
     const known = new Set(accountIds);
     for (const [id, connector] of this.accounts) {

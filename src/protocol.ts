@@ -1,3 +1,4 @@
+import { releaseVersion, updateReply, updateRequest } from "./protocol/updates.js";
 import { z } from "zod";
 import { imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
 import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
@@ -295,6 +296,7 @@ export const wireSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("registered"), sessionId: z.string() }),
   z.object({
     type: z.literal("snapshot"), machineId: machineSchema.shape.id,
+    abrVersion: releaseVersion.optional(),
     hostname: machineSchema.shape.hostname, sessions: z.array(sessionSchema).max(10000),
     historyCapabilities: z.object({ userNavigation: z.literal(true), images: z.literal(true).optional() }).optional(),
     workspace: z.literal(true).optional(),
@@ -316,6 +318,8 @@ export const wireSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("result"), result: resultSchema }),
   z.object({ type: z.literal("result-ack"), commandIds: z.array(z.string().uuid()).max(32) }),
   z.object({ type: z.literal("heartbeat") }),
+  updateRequest,
+  updateReply,
   z.object({ type: z.literal("error"), error: z.string() }),
   terminalReadRequestSchema,
   terminalReadResultSchema,

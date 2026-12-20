@@ -1,0 +1,78 @@
+.auth-screen, .auth-restore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: max(20px, var(--canvas-top)) max(24px, var(--canvas-right)) max(20px, var(--canvas-bottom)) max(24px, var(--canvas-left));
+  overflow: auto;
+  overscroll-behavior: none;
+  text-align: center;
+}
+.auth-restore { justify-content: safe center; gap: 12px; color: var(--muted); font-size: 12px; }
+.auth-restore .brand-mark { width: 24px; height: 24px; opacity: .6; }
+.auth-restore-error { max-width: 360px; line-height: 1.6; }
+.auth-card {
+  flex: none;
+  width: min(100%, 328px);
+  margin-block: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -.04em;
+}
+.auth-brand .brand-mark { width: 32px; height: 32px; }
+.auth-origin, .auth-feedback { font-size: 13px; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
+.auth-entry {
+  display: flex;
+  align-items: center;
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.auth-entry:focus-within { border-color: var(--muted); }
+.auth-entry input {
+  flex: 1;
+  width: 0;
+  min-height: 44px;
+  padding: 0 4px 0 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+}
+@media (any-pointer: coarse) {
+  .auth-entry input { font-size: 16px; }
+}
+.auth-entry #connect {
+  position: relative;
+  isolation: isolate;
+  width: 44px;
+  height: 44px;
+  color: var(--panel);
+  background: transparent;
+}
+.auth-entry #connect::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 6px;
+  border-radius: var(--radius);
+  background: var(--text);
+}
+.auth-entry input:placeholder-shown + #connect:not(:focus-visible, :active) { color: var(--muted); }
+.auth-entry input:placeholder-shown + #connect:not(:focus-visible, :active)::before { background: var(--selected); }
+.auth-entry #connect:focus-visible::before { outline: 2px solid var(--muted); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .auth-entry #connect:hover:not(:disabled)::before { opacity: .8; }
+}
+.auth-feedback { min-height: 2lh; text-wrap: balance; }
+.auth-error { color: light-dark(#b33f38, #f39d98); }

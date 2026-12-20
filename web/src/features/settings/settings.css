@@ -6,6 +6,16 @@
   background: var(--panel);
 }
 .settings-page[hidden] { display: none; }
+.settings-update-badge {
+  margin-inline-start: auto;
+  color: var(--text);
+  background: var(--hover);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 18px;
+}
+.settings-update .settings-action { margin-inline-start: auto; }
 .settings-scroll {
   flex: 1 1 0;
   min-height: 0;

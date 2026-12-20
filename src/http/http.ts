@@ -28,6 +28,9 @@ import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
 import { projectSchema, projectTargetSchema } from "../protocol/projects.js";
 import { sendFileDownload } from "./file-download.js";
+import { version } from "../shared/version.js";
+import { updateAction } from "../protocol/updates.js";
+import type { UpdateCoordinator } from "../updates/coordinator.js";
 
 const assets: Record<string, { file: string; type: string }> = {
   "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
@@ -144,6 +147,8 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
+  updates?: UpdateCoordinator;
+  checkUpdates?: boolean;
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
@@ -201,7 +206,7 @@ export function createHttpService(options: HttpOptions): Server {
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && url.pathname === "/health") {
-      json(response, 200, { status: "ok", service: options.name, version: "0.1.0", persistence: options.store.persistenceStatus() }, redact);
+      json(response, 200, { status: "ok", service: options.name, version, persistence: options.store.persistenceStatus() }, redact);
       return;
     }
     const asset = options.web && request.method === "GET" && Object.hasOwn(assets, url.pathname) ? assets[url.pathname] : undefined;
@@ -267,6 +272,17 @@ export function createHttpService(options: HttpOptions): Server {
     if (!authorized(request, options.token)) {
       if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
       webAuth.authenticate(request, { requireOrigin: unsafe });
+    }
+    if (options.updates && url.pathname === "/api/updates" && (request.method === "GET" || request.method === "POST")) {
+      if (request.method === "POST") {
+        const parsed = updateAction.safeParse(await body(request, 512));
+        if (!parsed.success) throw new HttpError(400, "Invalid update action.");
+        if (parsed.data.action === "check") await options.updates.check();
+        else options.updates.install(parsed.data.version);
+      } else if (options.checkUpdates) {
+        options.updates.refresh();
+      }
+      return json(response, 200, options.updates.status(), redact);
     }
     if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
       const input = request.method === "GET" ? Object.fromEntries(url.searchParams) : await body(request, 320 * 1024);

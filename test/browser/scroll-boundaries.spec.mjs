@@ -76,6 +76,36 @@ test("the session list scrolls normally and contains swipes at its boundaries", 
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
+for (const input of ["wheel", "touch"]) test(`${input} over the first project can reveal the clipped Projects toolbar`, async ({ page, context, request }) => {
+  await page.setViewportSize({ width: input === "wheel" ? 1280 : 390, height: 776 });
+  const response = await request.post(`${CONTROL_URL}/reset`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 60, projectGroups: 4 },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expandSessionProjects(page);
+  await page.locator("#machines-tab").click();
+  const navigation = page.locator("#workspace-tabs");
+  const projects = page.locator("#session-browser .registry-scroll");
+  await navigation.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await projects.evaluate(el => { el.scrollTop = 0; });
+  await expect(page.locator("#sessions-tab")).not.toBeInViewport({ ratio: 1 });
+  if (input === "touch") await swipe(context, page, projects, 120);
+  else {
+    const box = await projects.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -240);
+  }
+  await expect(navigation).toHaveJSProperty("scrollTop", 0);
+  await expect(page.locator("#sessions-tab")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#session-add")).toBeInViewport({ ratio: 1 });
+  await expect(projects).toHaveJSProperty("scrollTop", 0);
+  await expect(projects).toHaveCSS("overscroll-behavior-y", "none");
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
 test("swiping beyond nested machine and connection lists does not move the sidebar", async ({ page, context, request }) => {
   await page.setViewportSize({ width: 390, height: 510 });
   const headers = { authorization: `Bearer ${TEST_TOKEN}` };

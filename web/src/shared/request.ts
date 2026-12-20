@@ -30,7 +30,7 @@ export class RequestFailure extends Error {
 
 export function failureMessage(error: unknown) {
     if (error instanceof RequestFailure) {
-      if (error.kind === "auth") return "Your sign-in was rejected or expired. Sign in with a valid server token.";
+      if (error.kind === "auth") return "Your session is no longer valid. Sign in again.";
       if (error.code === "storage_unavailable") return "Server storage is busy or unavailable.";
       if (error.code === "request_timeout") return "The request timed out before its response was received.";
       if (error.kind === "protocol") return "The server returned an incompatible response. Restart the updated abr server and reload this page.";

@@ -1,9 +1,8 @@
 import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { createRenderer } from "../features/timeline/renderer.tsx";
 import { view, setView, resetView, updateRows, closeDialog, dialogOpen, notice, isConversationPage } from "./state.ts";
-import { BrowserConnection } from "../shared/connection.ts";
+import { BrowserConnection, type SyncChange } from "../shared/connection.ts";
 import { getNetworkConstraintReason, isNetworkConstrained } from "../shared/network-profile.ts";
-import type { SyncChange } from "../shared/connection.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
 import { ActiveReader } from "../features/timeline/active-reader.ts";
 import { supportsSecureIds } from "../shared/command-id.ts";
@@ -43,6 +42,7 @@ import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createProjectColors } from "../features/sessions/project-colors.ts";
 import { createInspectorController } from "./inspector.ts";
 import { createProjectRequest } from "../features/projects/client.ts";
+import { createUpdateRequest } from "../features/settings/updates.ts";
 import { createLocalFileLinks } from "./local-file-links.ts";
 export type { ApplicationActions } from "./contracts.ts";
 export function startApplication(sessionViewport: HTMLElement, confirmSignOut: () => boolean): ApplicationActions {
@@ -782,6 +782,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   void restoreSession();
   return { images, sessionTools, notify, pwa, closeSettings,
     projectRequest: createProjectRequest(request, disconnect),
+    updateRequest: createUpdateRequest(request, disconnect),
     openProject: id => {
       setView("projectId", id);
       if (state.page === "project") renderSessions();

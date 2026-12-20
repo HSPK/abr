@@ -146,7 +146,16 @@ for (const width of [1440, 390, 320]) {
     expect(icon.ok()).toBe(true);
     expect(icon.headers()["content-type"]).toContain("image/svg+xml");
     await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
-    await page.locator("#token").fill(TEST_TOKEN);
+    const token = page.getByLabel("Server access token", { exact: true });
+    const entry = page.locator(".auth-entry");
+    const before = await entry.boundingBox();
+    await token.fill("incorrect-token");
+    await token.press("Enter");
+    await expect(token).toHaveAccessibleDescription("Invalid access token. Try again.");
+    await expect(token).toHaveValue("");
+    expect(await entry.boundingBox()).toEqual(before);
+    await token.fill(TEST_TOKEN);
+    await expect(page.locator("#auth-error")).toBeHidden();
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expandSessionProjects(page);
     await expect(page.locator("#session-list .session-card")).toHaveCount(3);

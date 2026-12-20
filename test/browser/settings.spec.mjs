@@ -15,6 +15,39 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 320]) test(`Settings updates connected machines and recovers after restart at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 850 });
+  const target = "9.12.0";
+  const status = { current: manifest.version, latest: target, phase: "idle", error: null,
+    daemons: ["one", "two"].map(id => ({ id, hostname: id, version: manifest.version })) };
+  const requests = [];
+  await page.route("**/api/updates", async route => {
+    if (route.request().method() === "POST") {
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) return route.fulfill({ json: { ...status, phase: "failed", error: "two: Close active workspace terminals before updating." } });
+      status.current = target;
+      for (const daemon of status.daemons) daemon.version = target;
+      return route.fulfill({ json: { ...status, current: manifest.version, phase: "server" } });
+    }
+    return route.fulfill({ json: status });
+  });
+  await login(page);
+  if (width <= 820) await page.locator("#conversation-nav-toggle").click();
+  await expect(page.locator("#workspace-menu-toggle")).toContainText("Update");
+  await page.locator("#workspace-menu-toggle").click();
+  const row = page.locator(".settings-update");
+  await expect(row).toContainText("2 connected daemons");
+  const button = row.getByRole("button", { name: `Update to v${target}` });
+  await button.click();
+  await expect(row).toContainText("two: Close active");
+  await button.click();
+  await expect(row.getByRole("button")).toBeDisabled();
+  await expect(row.getByRole("button", { name: "Reload Web" })).toBeVisible();
+  await expect(page.locator("#workspace-menu-toggle")).not.toContainText("Update");
+  expect(requests).toEqual(Array(2).fill({ action: "install", version: target }));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 for (const width of [1440, 390, 320]) test(`settings is an independent panel and preserves the conversation at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page); await page.locator("#message").fill("Preserve my draft");

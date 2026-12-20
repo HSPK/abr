@@ -163,6 +163,10 @@ data attributes, keyboard containment, reading anchors and reduced-motion behavi
 
 ## Deployment
 
+For every formal deployment, increment the package and lockfile version with
+`npm run release:version` and publish the reviewed main commit with
+`npm run release` and release notes. See README → Releases and updates.
+
 For abr, publish completed changes to the existing deployment after the relevant
 checks pass; do not wait for a separate release request. For frontend-only
 changes, publish the built web assets without restarting services.

@@ -57,7 +57,10 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
   createEffect(() => {
     props.machineId;
     if (props.active && props.online) void load();
-    else { version++; controller?.abort(); setLoading(false); setSaving(false); }
+    else {
+      version++; controller?.abort(); setLoading(false); setSaving(false);
+      if (!props.online) { setSettings(undefined); setError(""); }
+    }
   });
   onCleanup(() => { version++; controller?.abort(); });
   async function save() {
@@ -85,11 +88,13 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
         <LoadingPlaceholder variant="inline" label="Loading launch settings" />
       </Show>
     }>
-      <label for={launcherId}>Default launcher</label>
-      <SelectControl id={launcherId} label="Default launcher" value={launcher()} disabled={saving() || !props.online || settings()?.defaultLauncher === undefined}
-        options={[{ value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}
-        onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
-      <Show when={settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
+      <div class="new-session-field">
+        <label for={launcherId}>Default launcher</label>
+        <SelectControl id={launcherId} label="Default launcher" value={launcher()} disabled={saving() || !props.online || settings()?.defaultLauncher === undefined}
+          options={[{ value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}
+          onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
+        <Show when={settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
+      </div>
       <TmuxTargetFields value={target()} change={setTarget} disabled={saving() || !props.online} />
       <Show when={error()}><p class="field-help" role="alert">{error()}</p></Show>
       <Show when={error()}><Button class="button text-button" disabled={saving() || !props.online} onClick={() => void load()}>Reload launch settings</Button></Show>

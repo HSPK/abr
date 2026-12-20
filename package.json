@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Non-invasive Copilot session bridge",
   "type": "module",
   "private": true,
@@ -18,6 +18,9 @@
     "check:test": "tsc --emitDeclarationOnly && tsc -p tsconfig.test.json --noEmit",
     "check:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json",
     "check:structure": "node scripts/check-structure.mjs",
+    "release:version": "npm version patch --no-git-tag-version",
+    "release:pack": "node scripts/release.mjs",
+    "release": "npm run check && npm run build && node scripts/release.mjs --publish",
     "test": "npm run build && npm run build:test && node --experimental-strip-types --test dist/test/*.test.js test/unit/*.test.mjs",
     "test:browser": "playwright test",
     "start": "node dist/cli.js",
