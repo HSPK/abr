@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE_HOSTNAME, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -15,6 +17,20 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`);
+async function sidebarColors(page) {
+  return page.evaluate(() => {
+    const sample = document.createElement("span");
+    document.body.append(sample);
+    const color = name => {
+      sample.style.color = `var(--${name})`;
+      return getComputedStyle(sample).color;
+    };
+    const colors = { background: color("sidebar-bg"), label: color("nav-label"), muted: color("muted"),
+      text: color("text"), hover: color("hover"), selected: color("selected") };
+    sample.remove();
+    return colors;
+  });
+}
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 test("inventory hover adds information only for a clipped name or a more specific path", async ({ page, request }) => {
@@ -49,7 +65,7 @@ for (const width of [1440, 390]) test(`isolated offline missing-directory sessio
   await expect(card(page, PAYMENTS)).toHaveCount(0);
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
   await expect(page.locator("#message")).toHaveValue("Keep this exact session draft");
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await expect(card(page, DOCS)).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: info.outputPath("stale-offline-hidden.png"), animations: "disabled" });
@@ -113,13 +129,15 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   });
   const before = await page.locator(".history-panel").boundingBox();
   await page.mouse.move(900, 600);
-  await page.locator("#sessions-tab").hover();
+  const trigger = page.locator("#sidebar-trigger");
+  await expect(trigger).toBeFocused();
+  await trigger.hover();
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);
   await expect(page.locator("#session-panel")).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   expect(await page.evaluate(() => window.__sidebarOpacity.some(value => value > 0 && value < 1))).toBe(true);
   await expect(page.locator("#sessions-tab")).not.toHaveAttribute("title");
-  await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Pin sessions");
+  await expect(page.locator("#session-pin")).toHaveAccessibleName("Pin sidebar");
   const after = await page.locator(".history-panel").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
   await expect(page.locator("#session-search")).not.toBeFocused();
@@ -128,27 +146,36 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await card(page, DOCS).click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
-  await page.locator("#sessions-tab").hover();
+  await trigger.hover();
   await card(page, PAYMENTS).click();
   await expect(page.locator("#message")).toHaveValue("Preserved draft");
-  await page.locator("#sessions-tab").hover();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await trigger.hover();
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.mouse.move(900, 600);
   await expect(page.locator("#session-panel")).toBeHidden();
-  await page.locator("#sessions-tab").hover();
+  await trigger.hover();
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#session-panel")).toBeHidden();
-  await page.locator("#sessions-tab").click();
+  await expect(trigger).toBeFocused();
   await expect(page.locator("#app")).toHaveClass(/sidebar-collapsed/);
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.mouse.move(900, 600);
-  await page.locator("#sessions-tab").hover();
+  await trigger.hover();
   await page.locator("#session-pin").click();
   await expect(page.locator("#app")).not.toHaveClass(/sidebar-collapsed/);
-  await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Sessions");
-  await expect(page.locator("#session-pin")).toHaveAttribute("aria-label", "Unpin sessions");
+  await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Projects");
+  await expect(page.locator("#session-pin")).toHaveAccessibleName("Collapse sidebar");
+  await expect(page.locator("#session-pin")).toBeFocused();
   await expect(page.locator("#session-add .icon-plus")).toBeVisible();
+  await expect(page.locator("#navigation-rail .icon-button")).toHaveCount(1);
+  await expect(page.locator("#navigation-rail .icon-button")).toHaveAccessibleName("Global search");
+  await expect.poll(async () => {
+    const pin = await page.locator("#session-pin").boundingBox();
+    const workspace = await page.locator("#workspace-pages").boundingBox();
+    return pin.x - workspace.x;
+  }).toBeGreaterThanOrEqual(0);
 });
 
 for (const width of [390, 320]) test(`mobile Info and session selection fit at ${width}px`, async ({ page }, info) => {
@@ -161,7 +188,7 @@ for (const width of [390, 320]) test(`mobile Info and session selection fit at $
   await expect(page.locator("#inspector-close")).toBeInViewport();
   await page.screenshot({ path: info.outputPath("session-info-mobile.png"), animations: "disabled" });
   await page.locator("#inspector-close").click();
-  await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await expect(page.locator("#session-panel")).toBeVisible();
   await expect(page.locator("#session-layout-toggle,#session-table")).toHaveCount(0);
   await card(page, DOCS).click();
@@ -170,23 +197,163 @@ for (const width of [390, 320]) test(`mobile Info and session selection fit at $
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("opening a group reveals only the clipped rows without scrolling the session list", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 380 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login(page);
+  const nav = page.locator("#workspace-tabs");
+  const sessions = page.locator("#session-browser .registry-scroll");
+  const machines = page.locator("#machines-tab");
+  await sessions.evaluate(list => { list.scrollTop = 32; });
+  await expect(sessions).toHaveJSProperty("scrollTop", 32);
+  await expect(nav).toHaveJSProperty("scrollTop", 0);
+  await machines.press("Enter");
+  const reveal = await nav.evaluate(element => ({
+    offset: element.scrollTop,
+    remaining: element.getBoundingClientRect().bottom - element.querySelector("#machines-group").getBoundingClientRect().bottom,
+  }));
+  expect(reveal.offset).toBeGreaterThan(0);
+  expect(reveal.remaining).toBe(0);
+  await expect(machines).toBeFocused();
+  await expect(sessions).toHaveJSProperty("scrollTop", 32);
+});
+
+test("collapsed lists restore their offsets and the search shortcut reveals Sessions", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1200, height: 380 });
+  for (let i = 0; i < 6; i++) await control(request, "machine", { id: randomUUID(), hostname: `worker-${i}`, connected: true });
+  await login(page);
+  const sessions = page.locator("#sessions-tab"), machines = page.locator("#machines-tab");
+  const list = page.locator("#session-browser .registry-scroll"), tree = page.locator("#machine-tree-scroll");
+  await list.evaluate(el => { el.scrollTop = 32; });
+  await sessions.click();
+  await machines.click();
+  await tree.evaluate(el => { el.scrollTop = 64; });
+  await machines.click();
+  await page.reload();
+  await expect(sessions).toHaveAttribute("aria-expanded", "false");
+  await expect(machines).toHaveAttribute("aria-expanded", "false");
+  await machines.click();
+  await expect(tree).toHaveJSProperty("scrollTop", 64);
+  await page.locator("#connections-tab").click();
+  await expect(page.locator(".connection-select")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("/");
+  await expect(page.locator("#session-search")).toBeFocused();
+  await expect(page.locator("#session-search")).toBeInViewport({ ratio: 1 });
+  await expect(list).toHaveJSProperty("scrollTop", 32);
+  await page.locator("#connections-tab").focus();
+  await page.locator("#workspace-tabs").evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(sessions).not.toBeInViewport();
+  await page.keyboard.press("/");
+  await expect(page.locator("#session-search")).toBeFocused();
+  await expect(page.locator("#session-search")).toBeInViewport({ ratio: 1 });
+});
+
 for (const width of [1440, 390]) test.describe(`session inventory layout at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, hasTouch: width < 820, isMobile: width < 820 });
+  test("sidebar items share text and icon columns without icon tiles", async ({ page, request }, info) => {
+    if (width < 820) await page.emulateMedia({ colorScheme: "dark" });
+    await control(request, "teams", { accounts: [{ name: "active@example.com", type: "user", current: true }] });
+    await login(page);
+    await openSidebar(page);
+    await page.locator("#machines-tab").click();
+    await page.locator("#connections-tab").click();
+    await expect(page.locator(".connection-select").first()).toBeInViewport({ ratio: 1 });
+    const palette = await sidebarColors(page);
+    await expect(page.locator("#session-panel")).toHaveCSS("background-color", palette.background);
+    await expect(page.locator("#navigation-rail")).toHaveCSS("font-size", "14px");
+    await expect(page.locator("#navigation-rail")).toHaveCSS("font-weight", "600");
+    await expect(page.locator("#sessions-tab")).toHaveCSS("font-size", "12px");
+    await expect(page.locator("#sessions-tab")).toHaveCSS("font-weight", "500");
+    await expect(page.locator("#sessions-tab")).toHaveCSS("color", palette.muted);
+    await expect(page.locator("#sessions-tab .icon-chevron")).toHaveCSS("width", "12px");
+    await expect(page.locator("#session-add .icon-plus")).toHaveCSS("width", "16px");
+    for (const name of ["sessions", "machines", "connections"]) {
+      await expect(page.locator(`#${name}-group .search-field`)).toHaveCSS("clip-path", "inset(50%)");
+    }
+    const metrics = await page.locator("#session-panel").evaluate(panel => {
+      const row = (selector, leading, label) => {
+        const button = panel.querySelector(selector);
+        const slot = button.querySelector(leading);
+        const icon = slot.querySelector("svg");
+        const text = button.querySelector(label);
+        const style = getComputedStyle(text);
+        return {
+          height: button.getBoundingClientRect().height, left: text.getBoundingClientRect().left,
+          font: [style.fontSize, style.fontWeight, style.lineHeight],
+          icon: [icon.getBoundingClientRect().left, icon.getBoundingClientRect().width, getComputedStyle(icon).color, getComputedStyle(icon).strokeWidth],
+          background: getComputedStyle(slot).backgroundColor,
+        };
+      };
+      return [row(".project-open", ".project-leading", ".project-name"),
+        row(".machine-select", ".inventory-avatar", ".inventory-title"),
+        row(".connection-select", ".inventory-avatar", ".inventory-title")];
+    });
+    expect(metrics[0].background).toBe("rgba(0, 0, 0, 0)");
+    const fontSize = width === 1440 ? "13px" : "14px";
+    const panel = await page.locator("#session-panel").boundingBox();
+    const leadingCenter = panel.x + 12 + 8 + 8;
+    expect(metrics[0].icon.slice(0, 3)).toEqual([leadingCenter - 7.5, 15, palette.muted]);
+    expect(metrics[0].left).toBe(leadingCenter + 16);
+    expect(metrics[0].font).toEqual([fontSize, "500", "20px"]);
+    expect(metrics[1]).toEqual({ ...metrics[0], font: [fontSize, "400", "20px"] });
+    expect(metrics[2]).toEqual(metrics[1]);
+    const gaps = await page.locator("#session-panel").evaluate(panel => {
+      const between = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+      const [first, next] = panel.querySelectorAll(".project-group");
+      const [machine, other] = panel.querySelectorAll(".machine-select");
+      const [sessions, machines, connections] = panel.querySelectorAll(".navigation-group");
+      return {
+        rows: [between(first.querySelector(".project-toggle"), first.querySelector(".session-card")),
+          between(machine, other), between(panel.querySelector(".connection-group-heading"), panel.querySelector(".connection-select"))],
+        projects: between(first, next),
+        sections: [between(sessions, machines), between(machines, connections)],
+      };
+    });
+    expect(gaps).toEqual({ rows: [4, 4, 4], projects: 8, sections: [12, 12] });
+    const settings = page.locator("#workspace-menu-toggle");
+    await expect(settings).toHaveCSS("font-size", fontSize);
+    await expect(settings).toHaveCSS("font-weight", "500");
+    await expect(settings).toHaveCSS("color", palette.label);
+    const icon = await settings.locator("svg").boundingBox();
+    expect([icon.x + icon.width / 2, icon.width, icon.height]).toEqual([leadingCenter, 16, 16]);
+    await page.screenshot({ path: info.outputPath("shared-sidebar.png"), fullPage: true, animations: "disabled" });
+  });
+
   test("folder and leading status share a rail while stars stay at the trailing edge", async ({ page }, info) => {
     await login(page);
     if (width < 820) await page.locator("#conversation-nav-toggle").tap();
     const session = card(page, PAYMENTS), row = session.locator("..");
     const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
     const project = group.locator(".project-toggle");
-    const folderOpen = project.locator(".icon-folder-open"), folderClosed = project.locator(".icon-folder"), chevron = project.locator(".icon-chevron");
+    const folderOpen = group.locator(".icon-folder-open"), folderClosed = group.locator(".icon-folder"), chevron = project.locator(".icon-chevron");
     const star = row.locator(".favorite-toggle");
+    const search = page.locator("#session-search");
+    const field = search.locator("..");
+    await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
+    const searchBox = await search.boundingBox();
+    const listTop = (await page.locator("#session-list").boundingBox()).y;
+    const underline = () => field.evaluate(el => getComputedStyle(el, "::before").content);
+    expect(await underline()).toBe("none");
+    await page.locator("#sessions-tab").press("Shift+F10");
+    await page.getByRole("menuitem", { name: "Search sessions" }).click();
+    await expect(search).toBeFocused();
+    await expect(search).toHaveCSS("border-width", "0px");
+    expect(await underline()).toBe("none");
+    await expect.poll(async () => (await search.boundingBox()).width).toBeGreaterThan(searchBox.width * 2);
+    const input = await search.boundingBox(), filter = await page.locator("#filter-toggle").boundingBox();
+    expect(input.x + input.width).toBeLessThanOrEqual(filter.x + 1);
+    expect(filter.x + filter.width).toBeLessThanOrEqual((await page.locator("#session-add").boundingBox()).x);
+    await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Projects");
+    expect((await page.locator("#session-list").boundingBox()).y).toBe(listTop);
+    await search.blur();
     await expect(session).toHaveClass(/inventory-row/);
     await expect(project).toHaveClass(/inventory-row/);
     await expect(session.locator(".session-avatar, .session-source-icon")).toHaveCount(0);
     await expect(session.locator('.session-leading > .session-indicator[role="img"]')).toHaveAccessibleName("Working");
     await expect(folderOpen).toHaveCSS("opacity", "1");
     await expect(folderClosed).toHaveCount(0);
-    await expect(chevron).toHaveCSS("opacity", "0");
+    await expect(chevron).toHaveCSS("opacity", "1");
+    await expect(chevron).toHaveCSS("width", "12px");
     await expect(project.locator(".project-machine")).toHaveCount(0);
     if (width > 820) await row.hover();
     await expect(star).toBeHidden();
@@ -194,6 +361,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await page.getByRole("menuitem", { name: "Star", exact: true }).click();
     await expect(star).toBeVisible();
     await expect(star).toHaveCSS("opacity", "1");
+    await expect(star.locator(".icon-star")).toHaveCSS("width", "12px");
     const geometry = await group.evaluate(element => {
       const rect = selector => element.querySelector(selector).getBoundingClientRect();
       const session = rect(".session-card"), projectRow = rect(".project-toggle"), dot = rect(".session-card .session-indicator");
@@ -201,61 +369,74 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       const titleEl = element.querySelector(".session-card .card-title"), projectEl = element.querySelector(".project-name");
       const title = titleEl.getBoundingClientRect(), project = projectEl.getBoundingClientRect();
       const titleStyle = getComputedStyle(titleEl), projectStyle = getComputedStyle(projectEl);
+      const headingStyle = getComputedStyle(document.querySelector(".conversation-heading h1"));
+      const navigationStyle = getComputedStyle(document.querySelector("#workspace-menu-toggle"));
       const star = rect(".project-sessions .inventory-row-shell > .favorite-toggle");
       const projectStarCount = element.querySelectorAll(".project-heading > .favorite-toggle").length;
-      const railIcon = document.querySelector(".navigation-rail .workspace-tab[aria-selected='false'] svg");
+      const railIcon = document.querySelector("#workspace-menu-toggle svg");
       return { height: session.height, projectHeight: projectRow.height, folderFill: getComputedStyle(folderEl).fill,
         folderStroke: getComputedStyle(folderEl).strokeWidth, railStroke: getComputedStyle(railIcon).strokeWidth,
         railColor: getComputedStyle(railIcon).color, projectStarCount,
         slot: [leading.width, leading.height], dot: [dot.width, dot.height],
-        titleFont: [titleStyle.fontFamily, titleStyle.fontSize, titleStyle.fontWeight, titleStyle.lineHeight, titleStyle.color],
-        projectFont: [projectStyle.fontFamily, projectStyle.fontSize, projectStyle.fontWeight, projectStyle.lineHeight, projectStyle.color],
+        titleFont: [titleStyle.fontFamily, titleStyle.fontSize, titleStyle.fontWeight, titleStyle.lineHeight],
+        projectFont: [projectStyle.fontFamily, projectStyle.fontSize, projectStyle.fontWeight, projectStyle.lineHeight],
+        titleColor: titleStyle.color, projectColor: projectStyle.color,
+        headingFont: headingStyle.fontFamily, titleSpacing: titleStyle.letterSpacing,
+        navigationText: [navigationStyle.fontSize, navigationStyle.lineHeight, navigationStyle.letterSpacing],
         railDifference: folder.x + folder.width / 2 - dot.x - dot.width / 2, titleDifference: title.x - project.x,
         dotBeforeTitle: dot.right <= title.left, starAfterTitle: star.left >= title.right,
-        rightInset: session.right - star.right,
+        starTarget: [star.width, star.height], titleGap: star.left - title.right,
         starCenter: star.y + star.height / 2 - session.y - session.height / 2 };
     });
-    expect(geometry.height).toBeCloseTo(width === 1440 ? 34 : 38, 1);
+    expect(geometry.height).toBeCloseTo(width === 1440 ? 28 : 32, 1);
     expect(geometry.projectHeight).toBeCloseTo(geometry.height, 1);
     expect(geometry.folderFill).toBe("none");
     expect(geometry.folderStroke).toBe(geometry.railStroke);
-    expect(geometry.railColor).toBe(geometry.titleFont[4]);
+    expect(geometry.railColor).toBe(await folderOpen.evaluate(el => getComputedStyle(el).color));
     expect(geometry.projectStarCount).toBe(0);
-    expect(geometry.projectFont).toEqual(geometry.titleFont);
-    expect(geometry.slot[0]).toBeCloseTo(18, 1);
-    expect(geometry.slot[1]).toBeCloseTo(18, 1);
-    expect(geometry.dot[0]).toBeCloseTo(7, 1);
-    expect(geometry.dot[1]).toBeCloseTo(7, 1);
+    expect(geometry.titleFont[0]).toBe(`"Inventory Han", ${geometry.headingFont}`);
+    expect(geometry.navigationText).toEqual([geometry.titleFont[1], geometry.titleFont[3], geometry.titleSpacing]);
+    expect(geometry.titleFont[2]).toBe("400");
+    expect(geometry.projectFont).toEqual([geometry.titleFont[0], geometry.titleFont[1], "500", geometry.titleFont[3]]);
+    const palette = await sidebarColors(page);
+    expect(geometry.titleColor).toBe(palette.text);
+    expect(geometry.projectColor).toBe(palette.label);
+    expect(geometry.titleColor).not.toBe(geometry.projectColor);
+    expect(geometry.slot).toEqual([16, 16]);
+    expect(geometry.dot).toEqual([6, 6]);
     expect(Math.abs(geometry.railDifference)).toBeLessThanOrEqual(1);
     expect(Math.abs(geometry.titleDifference)).toBeLessThanOrEqual(1);
     expect(geometry.dotBeforeTitle && geometry.starAfterTitle).toBe(true);
-    expect(geometry.rightInset).toBeCloseTo(6, 1);
+    expect(geometry.starTarget).toEqual([geometry.height, geometry.height]);
+    expect(geometry.titleGap).toBeLessThanOrEqual(4);
     expect(Math.abs(geometry.starCenter)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath("session-inventory.png"), animations: "disabled" });
     if (width === 1440) {
-      const selectedBg = await session.evaluate(element => getComputedStyle(element).backgroundColor);
-      expect(selectedBg).not.toBe("rgba(0, 0, 0, 0)");
+      await session.hover();
+      await expect(session).toHaveCSS("transition-duration", "0s");
+      await expect(session).toHaveCSS("background-color", palette.selected);
+      expect(palette.selected).not.toBe("rgba(0, 0, 0, 0)");
       const inactive = card(page, DOCS);
       await inactive.hover();
-      const hoverBg = await inactive.evaluate(element => getComputedStyle(element).backgroundColor);
-      expect(hoverBg).not.toBe("rgba(0, 0, 0, 0)");
-      expect(hoverBg).not.toBe(selectedBg);
+      await expect(inactive).toHaveCSS("background-color", palette.hover);
+      expect(palette.hover).not.toBe("rgba(0, 0, 0, 0)");
+      expect(palette.hover).not.toBe(palette.selected);
       await project.hover();
-      await expect(folderOpen).toHaveCSS("opacity", "0");
+      await expect(folderOpen).toHaveCSS("opacity", "1");
       await expect(chevron).toHaveCSS("opacity", "1");
-      await expect(project).toHaveCSS("background-color", hoverBg);
+      await expect(group.locator(".project-heading")).toHaveCSS("background-color", palette.hover);
       await page.screenshot({ path: info.outputPath("project-chevron-hover.png"), animations: "disabled" });
-      await page.locator("#session-search").hover();
+      await page.locator("#sessions-tab").hover();
       await expect(folderOpen).toHaveCSS("opacity", "1");
       await page.keyboard.press("Tab");
       await project.focus();
-      await expect(folderOpen).toHaveCSS("opacity", "0");
+      await expect(folderOpen).toHaveCSS("opacity", "1");
       await expect(chevron).toHaveCSS("opacity", "1");
       await session.focus();
       await expect(star).toHaveCSS("opacity", "1");
       await page.setViewportSize({ width: 900, height: 900 });
-      await expect(session).toHaveCSS("height", "34px");
-      await expect(project).toHaveCSS("height", "34px");
+      await expect(session).toHaveCSS("height", "28px");
+      await expect(project).toHaveCSS("height", "28px");
       await expect.poll(async () => {
         const button = await star.boundingBox(), card = await session.boundingBox();
         return Math.abs(button.y + button.height / 2 - card.y - card.height / 2);
@@ -266,17 +447,8 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await expect(session).toBeHidden();
     await expect(folderOpen).toHaveCount(0);
     await expect(folderClosed).toHaveCount(1);
-    if (width === 1440) {
-      await page.locator("#session-search").hover();
-      await expect(folderClosed).toHaveCSS("opacity", "1");
-      await expect(chevron).toHaveCSS("opacity", "0");
-      await project.hover();
-      await expect(folderClosed).toHaveCSS("opacity", "0");
-      await expect(chevron).toHaveCSS("opacity", "1");
-    } else {
-      await expect(folderClosed).toHaveCSS("opacity", "1");
-      await expect(chevron).toHaveCSS("opacity", "0");
-    }
+    await expect(folderClosed).toHaveCSS("opacity", "1");
+    await expect(chevron).toHaveCSS("opacity", "1");
     await expect(chevron).toHaveCSS("transform", "matrix(0, -1, 1, 0, 0, 0)");
   });
 });
@@ -301,7 +473,8 @@ test("machine and connection rows retain their avatar and trailing indicator lay
       const avatar = row.querySelector(".inventory-avatar").getBoundingClientRect();
       const title = row.querySelector(".inventory-title").getBoundingClientRect();
       const dot = row.querySelector(".session-indicator").getBoundingClientRect();
-      return row.getBoundingClientRect().height === 44 && avatar.right <= title.left && title.right < dot.left;
+      return row.getBoundingClientRect().height === document.querySelector(".session-card").getBoundingClientRect().height &&
+        avatar.right <= title.left && title.right < dot.left;
     }))).toBe(true);
   }
 });
@@ -367,7 +540,12 @@ for (const width of [1440, 320]) test(`header status and distinct session colors
   await expect(status).toHaveText("Offline");
   await expect(indicator).toHaveAttribute("data-state", "offline");
   await expect(indicator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(card(page, PAYMENTS).locator(".card-title")).toHaveCSS("color", "rgb(102, 102, 102)");
+  const palette = await sidebarColors(page);
+  const offlineTitle = card(page, PAYMENTS).locator(".card-title");
+  await expect(offlineTitle).toHaveCSS("color", palette.text);
+  await openSidebar(page);
+  await card(page, DOCS).click();
+  await expect(offlineTitle).toHaveCSS("color", palette.muted);
   const offlineColor = await indicator.evaluate(element => getComputedStyle(element).borderColor);
   expect(offlineColor).not.toBe(idleColor);
   const unknownColor = await page.evaluate(() => {

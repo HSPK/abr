@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -15,8 +16,8 @@ async function login(page) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
-async function select(page, id, mobile = false) {
-  if (mobile) await page.locator("#sessions-tab").click();
+async function select(page, id) {
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
@@ -81,7 +82,7 @@ for (const width of [1440, 390]) {
       await control(request, "session", { id: DOCS, patch: { connected: false } });
       await control(request, "native-history", { id: DOCS, unavailable: true, reason: "Copilot session directory is missing" });
       await login(page);
-      await select(page, DOCS, width <= 820);
+      await select(page, DOCS);
       const state = page.getByRole("region", { name: "Conversation status", exact: true });
       await expect(state).toContainText("History unavailable");
       await expect(state).not.toContainText("Session offline.");
@@ -133,7 +134,7 @@ for (const width of [1440, 390]) {
       await control(request, "native-history", { id: DOCS, unavailable: true });
       await login(page);
       await page.locator("#message").fill("Keep Payments draft.");
-      await select(page, DOCS, width <= 820);
+      await select(page, DOCS);
       await expect(page.locator("#history-source-notice")).toContainText("unavailable");
       await expect(page.locator("#history-empty")).toHaveText("Copilot history unavailable.");
       await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
@@ -141,7 +142,7 @@ for (const width of [1440, 390]) {
       await page.locator("#message").fill("Docs remains a valid command target.");
       await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
       await page.screenshot({ path: info.outputPath("native-source-empty-unavailable.png"), fullPage: true });
-      await select(page, PAYMENTS, width <= 820);
+      await select(page, PAYMENTS);
       await expect(page.locator("#history-source-notice")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Retry strategy");
       await expect(page.locator("#message")).toHaveValue("Keep Payments draft.");

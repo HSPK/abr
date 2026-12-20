@@ -60,6 +60,10 @@ for (const width of [1440, 390]) test(`message index loads upward and downward w
   expect(Math.abs((await firstVisible(page)).top)).toBeLessThan(2);
   await expect(page.getByRole("button", { name: /^(Previous|Next) message page$/ })).toHaveCount(0);
   const first = page.locator(`.message-marker[data-user-ordinal="${target}"]`);
+  const initial = await firstVisible(page);
+  await page.locator("#user-index-search").press("Tab");
+  await expect(first).toBeFocused();
+  expect(await firstVisible(page)).toEqual(initial);
   await first.hover(); await expect(first).toHaveCSS("border-radius", "0px");
   const before = Number(await list.getAttribute("data-total-items"));
   await edge(page, "older");
@@ -91,6 +95,9 @@ test("bar clicks place first, boundary and last messages at the top even in a sh
   for (const ordinal of [1, 5, 10]) {
     await openAt(page, ordinal, 10);
     await expect.poll(async () => (await firstVisible(page))?.ordinal).toBe(ordinal);
+    await page.locator("#user-index-search").press("Tab");
+    await expect(page.locator(`.message-marker[data-user-ordinal="${ordinal}"]`)).toBeFocused();
+    expect((await firstVisible(page)).ordinal).toBe(ordinal);
     expect(Math.abs((await firstVisible(page)).top)).toBeLessThan(2);
     await page.locator("#user-index-close").click();
   }

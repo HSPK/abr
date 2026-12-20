@@ -7,8 +7,8 @@ export class MessageArrival {
   private outgoing = new Set<string>();
   private pending = new Map<string, number>();
   private animations = new Set<Animation>();
-  private motion?: MediaQueryList;
-  private readonly motionChanged = () => { if (this.motion?.matches) this.stop(); };
+  private reducedMotion?: MediaQueryList;
+  private motionChanged = () => { if (this.reducedMotion?.matches) this.stop(); };
 
   prepare(items: readonly TimelineItem[], ready: boolean, enabled: boolean, replacements: ReadonlySet<string>) {
     if (!ready) return;
@@ -34,11 +34,11 @@ export class MessageArrival {
   play(list: VirtualList<TimelineItem>) {
     if (!list.visible || !list.following || list.interacting) { this.stop(); return; }
     if (!this.pending.size) return;
-    if (!this.motion) {
-      this.motion = matchMedia("(prefers-reduced-motion: reduce)");
-      this.motion.addEventListener("change", this.motionChanged);
+    if (!this.reducedMotion) {
+      this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+      this.reducedMotion.addEventListener("change", this.motionChanged);
     }
-    if (this.motion.matches) { this.stop(); return; }
+    if (this.reducedMotion.matches) { this.stop(); return; }
     const style = getComputedStyle(document.documentElement);
     const raw = style.getPropertyValue("--motion-panel").trim(), easing = style.getPropertyValue("--ease-out").trim();
     const duration = raw.endsWith("ms") ? parseFloat(raw) : raw.endsWith("s") ? parseFloat(raw) * 1000 : NaN;
@@ -68,8 +68,8 @@ export class MessageArrival {
   }
   clear() {
     this.stop();
-    this.motion?.removeEventListener("change", this.motionChanged);
-    this.motion = undefined;
+    this.reducedMotion?.removeEventListener("change", this.motionChanged);
+    this.reducedMotion = undefined;
     this.initialized = false;
     this.newest = 0;
     this.outgoing.clear();

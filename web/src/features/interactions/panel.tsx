@@ -1,8 +1,8 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on } from "solid-js";
 import type { InteractionField, InteractionResponse, PendingInteraction } from "../../../../src/protocol/interaction-protocol.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
-import { interactionKey, interactionLocked, interactionView as defaultInteractionView, type InteractionView } from "./controller.ts";
+import { interactionKey, interactionLocked, interactionView } from "./controller.ts";
 import "./panel.css";
 
 type Value = string | boolean | string[] | undefined;
@@ -11,10 +11,6 @@ function own<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 export interface InteractionPanelProps {
-  view?: InteractionView;
-  compact?: boolean;
-  headingActions?: JSX.Element;
-  onVisibilityChange?: (visible: boolean) => void;
   respond: (request: PendingInteraction, response: InteractionResponse) => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -85,10 +81,10 @@ function fieldValue(field: InteractionField, value: Value, allowFreeform = false
 }
 
 export function InteractionPanel(props: InteractionPanelProps) {
-  const interactionView = props.view ?? defaultInteractionView;
-  const actionIcon = (name: string) => props.compact ? <Icon name={name} /> : null;
   const id = createUniqueId();
   const [active, setActive] = createSignal("");
+  let body: HTMLDivElement | undefined;
+  createEffect(on(active, () => { if (body) body.scrollTop = 0; }));
   const [drafts, setDrafts] = createSignal<Record<string, Draft>>({});
   const [refreshError, setRefreshError] = createSignal("");
   const requests = createMemo(() => interactionView.requests.filter(request =>
@@ -114,7 +110,6 @@ export function InteractionPanel(props: InteractionPanelProps) {
   }));
   const visible = () => Boolean(interactionView.sessionId &&
     (requests().length || interactionView.waiting && (!interactionView.supported || interactionView.error || refreshError())));
-  createEffect(() => props.onVisibilityChange?.(visible()));
   const disabled = (request: PendingInteraction) => !interactionView.enabled || !interactionView.authoritative ||
     !request.canRespond || interactionLocked(request, interactionView) || unsupported(request);
   const feedback = () => {
@@ -154,7 +149,13 @@ export function InteractionPanel(props: InteractionPanelProps) {
       if (result.error) errors[field.name] = result.error;
       else if (result.value !== undefined) values[field.name] = result.value;
     }
-    if (Object.keys(errors).length) { patch({ errors }); return; }
+    if (Object.keys(errors).length) {
+      patch({ errors });
+      const invalid = body?.querySelector<HTMLElement>('[aria-invalid="true"]');
+      invalid?.focus({ preventScroll: true });
+      invalid?.closest("fieldset")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     if (JSON.stringify(values).length > 32000) {
       patch({ errors: { _request: "These answers are too large to send together. Shorten them and try again." } }); return;
     }
@@ -172,16 +173,16 @@ export function InteractionPanel(props: InteractionPanelProps) {
       <div class="interaction-actions">
         <Show when={request().kind === "permission"} fallback={<>
           <Button type="submit" form={`${id}-form`} class="button secondary compact" aria-label={submitting() ? undefined : "Send response"}
-            disabled={disabled(request())}>{actionIcon("arrow")}{submitting() ? "Submitting…" : "Send"}</Button>
+            disabled={disabled(request())}>{submitting() ? "Submitting…" : "Send"}</Button>
           <Button type="button" class="button compact" disabled={disabled(request())}
             onClick={() => void send(request(), { action: request().kind === "question" ? "decline" : "cancel" })}>
-            {actionIcon("close")}{request().kind === "question" ? "Decline" : "Cancel request"}
+            {request().kind === "question" ? "Decline" : "Cancel request"}
           </Button>
         </>}>
           <Button type="button" class="button primary" disabled={disabled(request())}
-            onClick={() => void send(request(), { action: "allow_once" })}>{actionIcon("check")}Allow once</Button>
+            onClick={() => void send(request(), { action: "allow_once" })}>Allow once</Button>
           <Button type="button" class="button secondary" disabled={disabled(request())}
-            onClick={() => void send(request(), { action: "deny" })}>{actionIcon("close")}Deny</Button>
+            onClick={() => void send(request(), { action: "deny" })}>Deny</Button>
         </Show>
       </div>
     </Show>
@@ -191,25 +192,22 @@ export function InteractionPanel(props: InteractionPanelProps) {
     <section class="interaction-panel" aria-labelledby={`${id}-heading`} data-testid="interaction-panel"
       aria-busy={submitting()}>
       <header class="interaction-heading">
-        <Show when={!props.compact}>
-          <Icon name={selected()?.kind === "permission" ? "info" : selected()?.kind === "form" ? "edit" : "messages"} />
-        </Show>
+        <Icon name={selected()?.kind === "permission" ? "info" : selected()?.kind === "form" ? "edit" : "messages"} />
         <h2 id={`${id}-heading`}>{selected()?.title || "Information requested"}</h2>
-        {props.headingActions}
         <Show when={interactionView.error || refreshError()}>
             <Button type="button" class="button compact" disabled={!interactionView.enabled || interactionView.loading}
-              aria-label="Retry pending requests" onClick={() => void refresh()}>{actionIcon("refresh")}Retry</Button>
+              aria-label="Retry pending requests" onClick={() => void refresh()}>Retry</Button>
         </Show>
       </header>
       <Show when={requests().length > 1}>
         <nav class="interaction-picker" aria-label="Pending requests">
           <For each={requests()}>{request =>
             <Button type="button" class="button compact" aria-pressed={active() === interactionKey(request)}
-              onClick={() => setActive(interactionKey(request))}>{actionIcon("messages")}<span>{request.title}</span></Button>
+              onClick={() => setActive(interactionKey(request))}><span>{request.title}</span></Button>
           }</For>
         </nav>
       </Show>
-      <div class="interaction-body" tabIndex={0} role="region" aria-label="Pending input details">
+      <div ref={body} class="interaction-body" tabIndex={0} role="region" aria-label="Pending input details">
         <Show when={interactionView.error || refreshError()}>
           <p class="interaction-note interaction-warning" role="alert">{interactionView.error || refreshError()} Responses are paused until a successful refresh.</p>
         </Show>
@@ -235,7 +233,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
                 <div class="interaction-fields"><For each={request().fields}>{(field, index) =>
                   <InteractionFieldInput field={field} id={`${id}-field-${index()}`} requestKey={active()} value={own(draft().values, field.name)}
                     error={own(draft().errors, field.name)} disabled={disabled(request())}
-                    allowFreeform={Boolean(request().allowFreeform)} compact={props.compact}
+                    allowFreeform={Boolean(request().allowFreeform)}
                     onChange={value => patch({ values: { ...draft().values, [field.name]: value }, errors: {} })} />
                 }</For></div>
               }>
@@ -263,7 +261,6 @@ export function InteractionPanel(props: InteractionPanelProps) {
               </Show>
             </form>
           </Show>
-          <Show when={props.compact}><ResponseActions /></Show>
           <Show when={Object.keys(draft().errors).length}>
             <p class="interaction-feedback interaction-warning" role="alert">{draft().errors._request || "Check the highlighted fields before sending."}</p>
           </Show>
@@ -275,14 +272,14 @@ export function InteractionPanel(props: InteractionPanelProps) {
           </Show>
         </article>}</Show>
       </div>
-      <Show when={!props.compact}><ResponseActions /></Show>
+      <ResponseActions />
     </section>
   </Show>;
 }
 
 function InteractionFieldInput(props: {
   field: InteractionField; id: string; requestKey: string; value: Value; error?: string; disabled: boolean;
-  allowFreeform: boolean; compact?: boolean; onChange: (value: Value) => void;
+  allowFreeform: boolean; onChange: (value: Value) => void;
 }) {
   const description = () => [props.field.description ? `${props.id}-help` : "", props.error ? `${props.id}-error` : ""].filter(Boolean).join(" ") || undefined;
   const text = () => typeof props.value === "string" ? props.value : "";
@@ -331,7 +328,7 @@ function InteractionFieldInput(props: {
         <Show when={shortOptions(choices().map(option => option.label))} fallback={
           <SelectControl id={props.id} label={label()} required={props.field.required}
             invalid={Boolean(props.error)} describedBy={description()} disabled={props.disabled} clearable
-            contentClass={props.compact ? undefined : "interaction-select-menu"}
+            contentClass="interaction-select-menu"
             options={selectOptions()} value={choice()} onChange={choose} />
         }>
           <div class="interaction-options-inline" role="radiogroup" aria-label={label()} aria-required={props.field.required}>
@@ -341,7 +338,7 @@ function InteractionFieldInput(props: {
                 onChange={() => choose(option.value)} /><span>{option.label}</span></label>
             }</For>
             <Show when={props.value !== undefined}><Button type="button" class="button text-button compact interaction-clear"
-              aria-label={`Clear ${label()}`} disabled={props.disabled} onClick={() => choose(undefined)}>{props.compact && <Icon name="close" />}Clear</Button></Show>
+              aria-label={`Clear ${label()}`} disabled={props.disabled} onClick={() => choose(undefined)}>Clear</Button></Show>
           </div>
         </Show>
       </Show>

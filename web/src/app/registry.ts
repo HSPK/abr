@@ -1,11 +1,11 @@
 import { sessionStatus, sourceLabels, readablePath, currentModelName, summarize, type Session } from "../domain/model.ts";
-import { setView, updateRows } from "./state.ts";
+import { setView, updateRows, view } from "./state.ts";
 import { restoreDraft, type RuntimeState } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import { reconcile } from "solid-js/store";
 import { batch } from "solid-js";
-import { spaceSession } from "../features/spaces/session.ts";
 import { newestHistoryFirst, sessionAgeLabels, weekMs } from "../domain/session-recency.ts";
+import { projectKey } from "../../../src/protocol/favorites.ts";
 
 interface RegistryContext {
   state: RuntimeState; ui: UIElements; safe(value: unknown): string;
@@ -26,9 +26,17 @@ export class RegistryRenderer {
     if (this.inventory === state.inventory) return;
     const sessions = state.inventory.view().sessions;
     this.tags = [...new Set(state.sessions.flatMap(session => session.tags))].sort((a, b) => a.localeCompare(b));
-    const spaceSessions = sessions.map(session => spaceSession(session, machineLabel(session.machineId),
-      state.inventory.machineById.get(session.machineId)?.connected === true));
-    setView("spaces", "sessions", reconcile(spaceSessions, { key: "id" }));
+    const inventorySessions = sessions.map(session => {
+      const status = sessionStatus(session);
+      return {
+        id: session.id, generation: session.generation, title: session.title || "Untitled session",
+        cwd: session.cwd, projectAlias: session.projectAlias ?? "", machineId: session.machineId,
+        machineName: machineLabel(session.machineId), machineConnected: state.inventory.machineById.get(session.machineId)?.connected === true,
+        connected: session.connected, status: status.label, statusTone: status.tone,
+        updatedAt: session.updatedAt, historyUpdatedAt: session.historyUpdatedAt,
+      };
+    });
+    setView("inventorySessions", reconcile(inventorySessions, { key: "id" }));
     updateRows("registry", "machines", state.inventory.machines.map(id => ({ id, label: machineLabel(id) })));
     setView("registry", "tags", this.tags);
     this.inventory = state.inventory;
@@ -73,8 +81,8 @@ export class RegistryRenderer {
       }, Math.min(next - now, 2_147_483_647));
     }
     const statusCounts = state.starredOnly || age !== "all" ? summarize(visibleMatches(state.inventory.filter({ starredOnly: state.starredOnly, age }))) : counts;
-    const visible = (state.sessionSort === "updated" ? matches.sort(newestHistoryFirst) : context.sort(matches)).slice(0, state.visibleSessions);
-    updateRows("registry", "sessions", visible.map(session => {
+    const sort = (rows: Session[]) => state.sessionSort === "updated" ? rows.sort(newestHistoryFirst) : context.sort(rows);
+    const toRow = (session: Session) => {
       const selected = state.selection?.id === session.id;
       const text = selected ? ui.message.value : restoreDraft(state.drafts, session)?.text;
       const status = sessionStatus(session);
@@ -88,7 +96,12 @@ export class RegistryRenderer {
         model: safe(currentModelName(session)), tags: session.tags ?? [],
         shortMachine: shortMachineId(session.machineId), draftState: text || context.hasImages(session) ? "draft" : "",
       };
-    }));
+    };
+    updateRows("registry", "sessions", sort(matches).slice(0, state.visibleSessions).map(toRow));
+    if (state.page === "project") {
+      const rows = visibleMatches(inventory.sessions.filter(session => projectKey(session.machineId, session.cwd) === view.projectId));
+      setView("projectSessions", reconcile(sort(rows).map(toRow), { key: "id" }));
+    }
     setView("registry", {
       counts: { ...statusCounts, all: statusCounts.total }, status: state.status, activeFilters, starredOnly: state.starredOnly, age, sort: state.sessionSort,
       total: counts.total, matches: matches.length, machineId: machine === "all" ? undefined : machine,

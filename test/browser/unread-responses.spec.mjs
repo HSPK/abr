@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { openMachine, openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -12,9 +13,7 @@ const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`
 async function select(page, id) {
   const target = card(page, id);
   await target.waitFor({ state: "attached" });
-  if (!await target.isVisible() || await target.evaluate(element => Boolean(element.closest("[inert]")))) {
-    await page.locator("#sessions-tab").click();
-  }
+  await openSidebar(page);
   await target.click();
 }
 async function complete(request, id) {
@@ -114,7 +113,7 @@ for (const width of [1440, 390]) test(`completed unread replies are orange until
   await expect(dot).toHaveAttribute("aria-label", "Completed (unread)");
   await page.reload();
   await expect(dot).toHaveAttribute("data-state", "unread");
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await expect(dot).toBeVisible();
   await expect(dot).toHaveAccessibleName("Completed (unread)");
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
@@ -136,12 +135,13 @@ for (const width of [1440, 390]) test(`completed unread replies are orange until
   await complete(request, "reply-3");
   await expect(dot).toHaveAttribute("data-state", "idle");
 
-  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
+  await expect(page.locator("#machines-page")).toBeVisible();
   await complete(request, "reply-4");
   await expect(dot).toHaveAttribute("data-state", "unread");
   await page.reload();
   await expect(page.locator("#machines-page")).toBeVisible();
   await expect(dot).toHaveAttribute("data-state", "unread");
-  await page.locator("#sessions-tab").click();
+  await select(page, DOCS);
   await expect(dot).toHaveAttribute("data-state", "idle");
 });

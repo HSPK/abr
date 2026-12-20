@@ -1,8 +1,8 @@
 import type { Direction, RowInsets } from "./state.ts";
 
 export interface VirtualItem { key: string; revision: string; sequence: number; sequences?: number[] }
-export interface ReadingAnchor { key: string; offset: number; inset?: number }
-export interface ScrollPosition { top: number; bottom: number; following: boolean; direction?: Direction | null }
+export interface ReadingAnchor { key: string; offset: number; inset?: number; clampToEnd?: boolean }
+export interface ScrollPosition { inputTop: number; top: number; bottom: number; following: boolean; direction?: Direction | null }
 export interface CachedItem {
   wrapper: HTMLDivElement;
   element: HTMLElement | null;
@@ -21,6 +21,7 @@ export interface VirtualListOptions<T extends VirtualItem> {
   viewport: HTMLElement;
   empty?: HTMLElement;
   render: (item: T, existing: HTMLElement | null) => HTMLElement;
+  prepare?: (item: T) => boolean;
   dispose?: (element: HTMLElement) => void;
   estimate?: (item: T) => number;
   inlineWidth?: (item: T, element: HTMLElement | null | undefined, open: boolean) => number | null;

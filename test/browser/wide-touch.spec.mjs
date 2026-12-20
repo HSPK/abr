@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { TEST_TOKEN, CONTROL_URL, MACHINE, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openMachine, openSidebar, openUserIndex } from "./panels.mjs";
 
 const times = ["2026-09-15T08:00:00.000Z", "2026-09-15T09:00:00.000Z", "2026-09-15T10:00:00.000Z"];
 async function login(page) {
@@ -34,11 +34,13 @@ for (const viewport of [{ width: 821, height: 600 }, { width: 844, height: 390 }
       await page.locator(".message-marker").nth(1).tap();
       await expect(page.locator(".user-anchor-active time")).toHaveAttribute("datetime", times[1]);
       await expect(page.locator("#message")).toHaveValue("Keep draft on wide touch.");
-      await page.locator("#conversation-nav-toggle").tap();
-      await page.locator("#machines-tab").tap();
+      await openMachine(page, MACHINE);
+      await expect(page.locator("#machines-page")).toBeVisible();
       await expect(track).toBeHidden();
-      await page.locator("#sessions-tab").tap();
+      await openSidebar(page);
+      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).tap();
       await expect(track).toBeVisible();
+      await openSidebar(page);
       await page.locator(`.session-card[data-session-id="${DOCS}"]`).tap();
       await expect(track).toBeHidden();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -52,8 +54,8 @@ test.describe("touch orientation changes", () => {
     await login(page);
     const reply = page.locator("#events .assistant .markdown").last();
     await expect(reply).toHaveCSS("font-size", "15px");
-    await expect(page.locator("#message")).toHaveCSS("font-size", "15px");
-    await expect(page.locator("#message-rich")).toHaveCSS("font-size", "15px");
+    await expect(page.locator("#message")).toHaveCSS("font-size", "16px");
+    await expect(page.locator("#message-rich")).toHaveCSS("font-size", "16px");
     await page.locator("#message").fill("Keep draft across rotation.");
     await page.locator("#user-overview").tap();
     await page.setViewportSize({ width: 390, height: 844 });

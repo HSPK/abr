@@ -61,11 +61,11 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
     await expect(panel).toContainText(example.message);
     const conversationSize = width <= 820 ? "16px" : "15px";
     const formSize = "13px";
-    await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "13px");
+    await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "14px");
     const preview = page.locator("#events .tool-toggle .tool-name").filter({ hasText: example.message });
     await expect(preview).toBeVisible();
     await expect(preview).toHaveCSS("font-size", "13px");
-    await expect(page.locator("#message")).toHaveCSS("font-size", conversationSize);
+    await expect(page.locator("#message")).toHaveCSS("font-size", width === 1440 ? conversationSize : "16px");
     await expect(page.locator("#events .event.user .event-content, #events .event.user .markdown").first()).toHaveCSS("font-size", conversationSize);
     for (const element of await panel.locator("h2, .interaction-message, legend, .interaction-note, .interaction-choice span, .interaction-actions button").all()) {
       await expect(element).toHaveCSS("font-size", formSize);

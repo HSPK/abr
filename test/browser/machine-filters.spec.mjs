@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, OTHER_MACHINE, sessions } from "./fixtures.mjs";
-import { openWorkspaceControls, chooseMachineStatus, openMachine } from "./panels.mjs";
+import { openWorkspaceControls, chooseMachineStatus, openMachine, showMachineList, sidebarAction } from "./panels.mjs";
+
+const inventory = /\/api\/sessions(?:\?version=[^/]+)?$/;
 
 const fleet = Array.from({ length: 140 }, (_, index) => {
   const machineId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -32,9 +34,11 @@ for (const width of [1440, 390, 320]) {
     test.use({ viewport: { width, height: 844 }, isMobile: width <= 820, hasTouch: width <= 820 });
 
     test("ID and state filters keep pagination local and the toolbar reachable", async ({ page }, info) => {
-      await page.route("**/api/sessions", async (route) => {
+      await page.route(inventory, async route => {
         const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
         const data = await response.json();
+        if (data.unchanged) return route.fulfill({ response });
         await route.fulfill({ response, json: { ...data, sessions: [...data.sessions, ...fleet],
           machines: [...data.machines, ...fleet.map((session) => ({ id: session.machineId, connected: false }))] } });
       });
@@ -45,7 +49,8 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       await page.locator("#message").fill("Keep this draft while finding a machine.");
       await page.locator("#input-mode").click();
-      await page.locator("#machines-tab").click();
+      await showMachineList(page);
+      await sidebarAction(page, "machines", "Search machines");
       const query = page.getByRole("searchbox", { name: "Search machines by name or ID", exact: true });
       const status = page.locator("#machine-status-filter");
       await expect(page.locator(".machine-row")).toHaveCount(100);
@@ -68,13 +73,13 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#more-machines").click();
       await expect(page.locator(".machine-row")).toHaveCount(140);
       await expect(page.locator("#more-machines")).toBeHidden();
-      await expect(query).toBeInViewport({ ratio: 1 });
       await expect(status).toBeInViewport({ ratio: 1 });
-      expect(await page.locator(".machine-sidebar .sidebar-toolbar").evaluate((element) =>
-        Math.abs(element.getBoundingClientRect().top - document.querySelector(".machine-sidebar").getBoundingClientRect().top - document.querySelector(".machine-sidebar").clientTop))).toBeLessThan(1);
+      await sidebarAction(page, "machines", "Search machines");
+      await expect(query).toBeFocused();
+      await expect(page.locator("#machine-panel .sidebar-toolbar")).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: info.outputPath("machine-sticky-filters.png") });
       await query.fill("000000000139");
-      await expect.poll(() => page.locator("#machines-page").evaluate((element) => element.scrollTop)).toBeLessThan(1);
+      await expect.poll(() => page.locator("#machine-tree-scroll").evaluate((element) => element.scrollTop)).toBeLessThan(1);
       await chooseMachineStatus(page, "all");
       await query.fill("22222222");
       await openMachine(page, OTHER_MACHINE);
@@ -82,17 +87,17 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
       await expect(page.locator("#message")).toHaveValue("Keep this draft while finding a machine.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
-      await page.locator("#machines-tab").click();
-      if (width <= 820) await page.getByRole("button", { name: "Browse machines", exact: true }).click();
+      await showMachineList(page);
       await expect(query).toHaveValue("22222222");
       await expect(page.locator(".machine-row")).toHaveCount(1);
       expect(searches).toHaveLength(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
-      await page.keyboard.press("Escape");
+      await page.getByLabel("Close settings").click();
+      await showMachineList(page);
       await page.locator("#toast").waitFor({ state: "hidden" });
-      await page.screenshot({ path: info.outputPath("machine-match-dark.png") });
+      await page.screenshot({ path: info.outputPath("machine-match-dark.png"), animations: "disabled" });
     });
   });
 }
@@ -122,8 +127,9 @@ test("machine filters follow daemon connections without losing the current query
 
 test("empty inventories and sign-out clear machine-page filter state explicitly", async ({ page, request }) => {
   let empty = false;
-  await page.route("**/api/sessions", async (route) => {
-    const response = await route.fetch();
+  await page.route(inventory, async route => {
+    const response = await route.fetch({ url: new URL("/api/sessions", page.url()).href });
+    if (!response.ok()) return route.fulfill({ response });
     const data = await response.json();
     await route.fulfill({ response, json: empty ? { ...data, sessions: [], machines: [] } : data });
   });

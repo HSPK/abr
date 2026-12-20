@@ -134,7 +134,7 @@ test("details disabled by configuration are read again on retry and reopening", 
   await login(page);
   await page.locator('[data-tool-call-id="badge-0"] .tool-badge').click();
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
-  await expect(page.locator("#tool-dialog")).toContainText(/disabled/i);
+  await expect(page.locator("#tool-dialog")).toContainText("disabled on this machine. Enable it with abr ext details on");
   disabled = false;
   await page.getByRole("button", { name: /Retry details/i }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"] pre')).toHaveText(output);
@@ -144,6 +144,7 @@ test("details disabled by configuration are read again on retry and reopening", 
   // Changing sessions discards the prior detail cache before checking reopen behavior.
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator('#events .tool-toggle[aria-expanded="false"]').click();
   await page.locator('[data-tool-call-id="badge-0"] .tool-badge').click();
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
   await expect(page.locator("#tool-dialog")).toContainText(/disabled/i);

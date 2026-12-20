@@ -88,7 +88,7 @@ export function HerdrTargetFields(props: {
     <Show when={newSession()}>
       <div class="new-session-field"><label for="herdr-session-name">Session name</label>
         <input id="herdr-session-name" value={props.value.session} placeholder="New session name" maxlength={64}
-          disabled={props.disabled} spellcheck={false} onInput={event => changeSession(event.currentTarget.value.trim(), "new")} />
+          disabled={props.disabled} spellcheck={false} onInput={event => props.change({ ...props.value, session: event.currentTarget.value.trim() })} />
       </div>
     </Show>
     <div class="new-session-field">

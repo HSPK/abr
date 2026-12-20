@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, INPUT_CAPABILITIES } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -21,6 +22,7 @@ async function login(page, request) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
 }
 async function menu(page, id = DOCS) {
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
 }
@@ -135,7 +137,7 @@ for (const status of ["accepted", "rejected"]) test(`active restart locks immedi
     await restart(page).click();
     await expect(page.getByRole("status", { name: "Session status" })).toHaveText("Restarting");
     await expect(dot).toHaveCSS("animation-name", "session-restarting");
-    await expect(dot).toHaveCSS("background-color", "rgb(102, 102, 102)");
+    await expect(dot).toHaveCSS("background-color", await page.locator(".conversation-status").evaluate(el => getComputedStyle(el).color));
     await expect(message).not.toBeEditable();
     await message.press("Enter");
     await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");

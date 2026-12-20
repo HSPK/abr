@@ -10,19 +10,17 @@ export interface GlobalSessionResult {
 }
 
 export interface ApplicationActions {
-  focusRequest: import("../features/focus/client.ts").FocusClient;
-  dispatchFocusPrompt: import("../features/focus/client.ts").FocusDispatch;
-  openFocusSession(id: string, eventId?: string, keepTask?: boolean): void;
-  selectFocusTask(id: string): void;
-  setFocusTab(tab: "overview" | "session"): void;
+  openProject(id: string): void;
+  projectRequest: import("../features/projects/client.ts").ProjectRequest;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
   messageControls: import("../features/messages/controller.ts").MessageControls;
-  panels: import("../features/timeline/panel-services.ts").PanelServices;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
   closeSettings(): void;
   toggleSessionPin(): void;
+  openWorkspace(page: import("./state.ts").WorkspacePage): void;
+  showSidebar(): void;
   setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
@@ -40,6 +38,7 @@ export interface ApplicationActions {
   contextFor(target: Element | null): ContextTarget | null;
   contextAction(action: ContextAction, context: ContextTarget): void;
   showSelectedMenu(anchor: HTMLElement): void;
+  beginTitleEdit(id: string): ((name: string) => Promise<void>) | undefined;
   saveAnnotations(event: Event): Promise<void>;
   reloadAnnotations(): Promise<void>;
   copy(value: unknown, label?: string, feedback?: (message: string) => void): Promise<unknown>;

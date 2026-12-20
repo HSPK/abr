@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
+import { openMachine, openSidebar, openWorkspaceControls } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -28,66 +28,54 @@ for (const width of [1440, 390, 320]) {
     test.use({ viewport: { width, height: 1000 }, hasTouch: width < 820, isMobile: width < 820 });
     test("independent panels preserve navigation, session browsing and the active draft", async ({ page, request }, info) => {
       await login(page);
-      const gap = width < 820 ? 6 : 12;
       const bounds = await page.evaluate(() => {
         const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-        return { rail: rect("#navigation-rail"), history: rect(".history-panel"), composer: rect("#message-form"), sidebar: rect("#session-panel") };
+        return { header: rect(".conversation-heading"), history: rect(".history-panel"), composer: rect("#message-form"), sidebar: rect("#session-panel") };
       });
-      expect(bounds.composer.top - bounds.history.bottom).toBe(gap);
-      expect(bounds.composer.left).toBe(bounds.history.left);
-      expect(bounds.composer.width).toBe(bounds.history.width);
-      expect(bounds.history.top).toBeGreaterThanOrEqual(gap);
+      expect(bounds.composer.top).toBe(bounds.history.bottom);
+      expect(bounds.composer.left - bounds.history.left).toBe(bounds.history.right - bounds.composer.right);
+      expect(bounds.composer.left - bounds.history.left).toBeGreaterThanOrEqual(8);
+      expect(bounds.header.top).toBe(bounds.history.top);
       if (width < 820) {
-        expect(bounds.history.top - bounds.rail.bottom).toBe(gap);
-        expect(bounds.history.left).toBe(bounds.rail.left);
-        expect(bounds.rail.height).toBe(48);
+        expect(bounds.history.width).toBe(width);
+        expect(bounds.header.height).toBe(48);
       } else {
-        expect(bounds.rail.top).toBe(bounds.history.top);
-        expect(bounds.rail.bottom).toBe(bounds.composer.bottom);
-        expect(bounds.history.left - bounds.sidebar.right).toBe(gap);
-      }
-      if (width > 820) {
+        expect(bounds.history.left).toBe(bounds.sidebar.right);
         expect(bounds.sidebar.top).toBe(bounds.history.top);
-        expect(bounds.sidebar.bottom).toBe(bounds.composer.bottom);
+        expect(bounds.sidebar.bottom).toBeGreaterThan(bounds.composer.bottom);
       }
-      await expect(page.locator(".history-panel")).toHaveCSS("border-top-width", "1px");
       await expect(page.locator("#message-form")).toHaveCSS("border-top-width", "1px");
       await page.screenshot({ path: info.outputPath("canvas-light.png"), animations: "disabled" });
-      await page.locator("#workspace-menu-toggle").click();
+      await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
-      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Close settings" }).click();
+      await expect(page.locator("#message")).toBeVisible();
       await page.screenshot({ path: info.outputPath("canvas-dark.png"), animations: "disabled" });
 
       await page.locator("#message").fill("Keep this canvas draft.");
       await page.locator("#input-mode").click();
       if (width > 820) {
-        await page.locator("#sessions-tab").click();
+        await page.locator("#session-pin").click();
         await expect(page.locator("#session-panel")).toBeHidden();
-        expect(await page.evaluate(() => document.querySelector(".history-panel").getBoundingClientRect().left -
-          document.querySelector("#navigation-rail").getBoundingClientRect().right)).toBe(gap);
-        await page.locator("#sessions-tab").click();
+        await expect.poll(async () => (await page.locator(".history-panel").boundingBox()).width).toBe(width);
+        await page.locator("#sidebar-trigger").hover();
+        await page.locator("#session-pin").click();
         await expect(page.locator("#session-panel")).toBeVisible();
-        expect(await page.locator("#session-panel").evaluate((element, compact) => {
-          const panel = element.getBoundingClientRect();
-          const rail = document.querySelector("#navigation-rail").getBoundingClientRect();
-          return compact ? panel.top === rail.bottom + 6 && panel.bottom === innerHeight - 6
-            : panel.top === rail.top && panel.bottom === rail.bottom;
-        }, width < 820)).toBe(true);
+        await expect.poll(async () => (await page.locator(".history-panel").boundingBox()).width).toBe(bounds.history.width);
       }
-      await page.locator("#machines-tab").click();
+      await openMachine(page, MACHINE);
       await expect(page.locator("#machines-page")).toBeVisible();
-      await expect(page.locator("#machines-page")).toHaveCSS("border-top-width", "1px");
       await page.screenshot({ path: info.outputPath("canvas-machines.png"), animations: "disabled" });
-      await page.locator("#sessions-tab").click();
-      await expect(page.locator("#session-panel")).toBeVisible();
+      await openSidebar(page);
+      await expect(page.locator("#session-panel")).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: info.outputPath("canvas-sessions.png"), animations: "disabled" });
       await expect(page.locator("#session-layout-toggle,#session-table")).toHaveCount(0);
       expect(await page.locator("#session-panel").evaluate(element => {
         const rect = element.getBoundingClientRect();
         return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
       })).toBe(true);
-      if (width <= 820) await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-      await page.keyboard.press("Escape");
+      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+      await expect(page.locator("#message")).toBeVisible();
       await expect(page.locator("#message")).toHaveValue("Keep this canvas draft.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -100,12 +88,12 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await control(request, "reset", { manySessions: 160 });
     await login(page, false);
-    expect(await page.locator("#session-panel").evaluate((panel, maximum) => {
-      const scroll = panel.querySelector(".registry-scroll");
+    expect(await page.locator("#session-panel").evaluate(panel => {
+      const scroll = panel.querySelector("#session-browser .registry-scroll");
       const bounds = panel.getBoundingClientRect();
-      return bounds.height <= maximum && bounds.bottom < innerHeight && scroll.scrollHeight > scroll.clientHeight;
-    }, width < 820 ? 938 : 976)).toBe(true);
-    await page.locator(".registry-scroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
+      return bounds.top >= 0 && bounds.bottom <= innerHeight && scroll.scrollHeight > scroll.clientHeight;
+    })).toBe(true);
+    await page.locator("#session-browser .registry-scroll").evaluate(element => { element.scrollTop = element.scrollHeight; });
     await expect(page.locator("#more-sessions")).toBeInViewport();
   });
 }

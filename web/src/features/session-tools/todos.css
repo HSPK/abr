@@ -294,12 +294,3 @@
     opacity: .8;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .todo-icon-spinner {
-    animation: none;
-  }
-  .todo-item-chevron {
-    transition: none;
-  }
-}

@@ -20,11 +20,11 @@
 }
 .interaction-heading h2 { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .interaction-heading > .ui-icon { width: 16px; height: 16px; color: var(--muted); }
-.interaction-picker { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 12px; overflow-x: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
+.interaction-picker { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 12px; overflow-x: auto; overscroll-behavior: none; border-bottom: 1px solid var(--line); }
 .interaction-picker .button { flex: 0 0 auto; max-width: 240px; }
 .interaction-picker .button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interaction-picker [aria-pressed="true"] { background: var(--surface); color: var(--text); }
-.interaction-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; scrollbar-width: thin; }
+.interaction-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 12px; scrollbar-width: thin; }
 .interaction-body article { display: grid; gap: 8px; min-width: 0; }
 .interaction-message, .interaction-details { white-space: pre-wrap; overflow-wrap: anywhere; }
 .interaction-message { font-size: 13px; line-height: 1.6; }
@@ -52,11 +52,10 @@
 .interaction-body:focus-visible { background: var(--surface); }
 .interaction-slot, .interaction-select-menu { --interaction-text: 13px; }
 .interaction-slot { background: var(--panel); }
-.interaction-slot .interaction-panel { border-top: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; }
+.interaction-slot .interaction-panel { border-top: 1px solid var(--line); overflow: auto; overscroll-behavior: none; }
 .interaction-slot .interaction-picker { border: 0; padding-block: 0 6px; }
 .interaction-slot .interaction-body { min-height: 40px; padding-block: 0 8px; }
-.interaction-slot .interaction-body:focus-visible { background: var(--panel); outline: 2px solid var(--control-focus); outline-offset: -2px; }
-.interaction-slot .interaction-field :is(input[type="text"], textarea):focus-visible { outline: 2px solid var(--control-focus); outline-offset: -2px; }
+.interaction-slot .interaction-field :is(input[type="text"], textarea):focus-visible { background: var(--surface); }
 .interaction-slot .interaction-actions {
   position: sticky;
   bottom: 0;

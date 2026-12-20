@@ -29,7 +29,7 @@ import { InteractionController } from "../features/interactions/controller.ts";
 import { PageState } from "./page-state.ts";
 import { createAuth } from "./auth.ts";
 import { InventoryRequest } from "./inventory-request.ts";
-import { applySidebarState, bindSidebarPreview } from "./sidebar-preview.ts";
+import { applySidebarState, bindSidebarPreview, focusNavigationTrigger, setSidebarPinState } from "./sidebar-preview.ts";
 import { SessionToolsController, sessionToolsView } from "../features/session-tools/controller.ts";
 import { setSubagentConversationHost, setSubagentSnapshot } from "../features/session-tools/subagent-store.ts";
 import { MessageImageReader } from "../features/timeline/message-image-cache.ts";
@@ -41,14 +41,11 @@ import { createFavorites } from "../features/sessions/favorites.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createProjectColors } from "../features/sessions/project-colors.ts";
-import { createApplicationPanels } from "./panels.ts";
 import { createInspectorController } from "./inspector.ts";
-import { bindSpaceApi } from "../features/spaces/api.ts";
-import { focusActions, isFocusOverviewOpen, transitionFocusForSession } from "../features/focus/client.ts";
-import { bindSpaceHandoffs } from "../features/spaces/handoff.ts";
+import { createProjectRequest } from "../features/projects/client.ts";
 import { createLocalFileLinks } from "./local-file-links.ts";
 export type { ApplicationActions } from "./contracts.ts";
-export function startApplication(sessionViewport: HTMLElement): ApplicationActions {
+export function startApplication(sessionViewport: HTMLElement, confirmSignOut: () => boolean): ApplicationActions {
   const RETRY_MS = 2000;
   const machineContactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
@@ -57,7 +54,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
   const registry = new RegistryRenderer();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
-  bindSpaceApi(request, disconnect);
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
   sessionViewport.addEventListener("scroll", () => inventoryRequest.scrolled(), { passive: true });
   const pwa = new BrowserPwa(notify);
@@ -80,6 +76,8 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     localLink,
     readImage: (entry, image, signal) => messageImages.read(entry, image, timeline.historyEpoch, signal),
     running: () => view.controls.running === true,
+    reconnecting: () => view.controls.runReconnecting === true ||
+      (view.connection.degraded && view.connection.reason !== "savedata"),
     liveProgress: () => view.usage?.turn,
     onToolOpen: (item, force) => timeline.openTool(item, force),
     onToolRead: (item, force) => timeline.openTool(item, force, true),
@@ -153,10 +151,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
       });
     },
   });
-  const panels = createApplicationPanels({ state, request, timeline, ui, input, notify, disconnect, persist: () => pageState?.schedule(),
-    localLink, dismiss: id => dismissCommand(id),
-    subscribe: ids => browserConnection.watch(ids), refresh: () => requestSync({ sessions: true, events: true, commands: true }, 0),
-    update: (record, status, result) => updateCommand(record, status, result) });
   layout.setViewportCoordinator((change) => timeline.preserveLayout(change));
   const browserConnection = new BrowserConnection({
     onStatus: (status) => {
@@ -169,36 +163,34 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
       renderConnection();
       controls();
     },
-    onReady: () => { inventoryRequest.connected(); panels.invalidate(); requestSync({ sessions: true, events: true, commands: true });
-      if (state.page === "focus" || state.page === "spaces") document.dispatchEvent(new Event(`abr:${state.page}-changed`)); },
+    onReady: () => { inventoryRequest.connected(); requestSync({ sessions: true, events: true, commands: true });
+      if (state.page === "project") setView("projectRefresh", n => n + 1); },
     onChange: change => {
-      if (change.spaces && state.page === "spaces") document.dispatchEvent(new Event("abr:spaces-changed"));
-      if (change.focus && state.page === "focus") document.dispatchEvent(new Event("abr:focus-changed"));
-      if (change.events && (!change.sessionIds || change.sessionIds.includes(state.selection?.id ?? ""))) sessionTools.notifyLiveActivity();
+      if (change.projects && state.page === "project") setView("projectRefresh", n => n + 1);
+      if (change.events) sessionTools.notifyLiveActivity();
       if (change.sessions && inventoryRequest.deferNotification()) change = { ...change, sessions: false };
-      if (panels.receive(change)) requestSync(change);
+      if (change.sessions || change.events || change.commands) requestSync(change);
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  pageState = new PageState({ state, ui, input, layout, timeline, notify, selectSession, setPage, setSidebar,
+  pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
     savedDraftText: (target, text) => images.storageText(target, text),
     setSidebarCollapsed, renderSessions, renderMachines, renderTheme: () => renderTheme() });
 
   const { updateCommand, refreshCommands, dismissCommand, sendCommand, submitModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
-    onCommand: (record, result) => { panels.command(record, result); sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
+    onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
   });
-  bindSpaceHandoffs(state, request, updateCommand, () => requestSync({ commands: true }, 0));
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
-  const { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+  const { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
-    restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); panels.invalidate({ sessions: true }); },
-    openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); }, addToFocus: id => { setView("focusAttach", id); setPage("focus"); },
+    restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); },
+    openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     refreshAccount: target => {
       if (target) sessionTools.invalidateAccount(target);
       requestSync({ sessions: true, events: true, commands: true }, 0);
@@ -264,8 +256,7 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
         renderRefresh();
       });
     } else state.manualRefresh = "queued";
-    if (state.page === "spaces") { panels.invalidate(); document.dispatchEvent(new Event("abr:spaces-refresh")); }
-    if (state.page === "focus") document.dispatchEvent(new Event("abr:focus-changed"));
+    if (state.page === "project") setView("projectRefresh", n => n + 1);
     if (state.page === "machines") setView("machineRefresh", value => value + 1);
     renderRefresh();
     requestSync(change, 0);
@@ -331,18 +322,25 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     layout.close();
     layout.changeViewport(() => {
       state.sidebarCollapsed = collapsed;
-      setView("sidebarPreview", false);
-      setView("sidebarCollapsed", collapsed);
+      setSidebarPinState(ui, collapsed);
       setSidebar(false);
       layout.resizeComposer();
     });
     document.dispatchEvent(new Event("abr:layout"));
   }
 
-  function showSessions() {
-    if (!isConversationPage(state.page)) setPage("sessions", false);
+  function showSidebar() {
     if (mobile.matches) { setSidebar(true); ui["session-panel"].focus({ preventScroll: true }); }
-    else { setView("sidebarPreview", state.sidebarCollapsed); setSidebar(false); }
+    else if (state.sidebarCollapsed) setSidebarCollapsed(false);
+  }
+  function showSessions() {
+    setView("sidebarGroups", "sessions", true);
+    showSidebar();
+  }
+  function openWorkspace(page: Page) {
+    setView("sidebarPreview", false);
+    setPage(page, false);
+    setSidebar(false);
   }
 
   function setPage(page: Page, focus = true) {
@@ -363,25 +361,26 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
       setSidebar(false);
       controls();
       if (page === "machines") renderMachines();
+      if (page === "project") renderSessions();
     });
     if ((nextConversation && !wasConversation) || (conversationVisible() && !wasVisible)) {
       layout.resizeComposer(); updateReaders(); markCurrentResponseRead(); requestSync({ events: true });
     } else if (wasVisible && !conversationVisible()) updateReaders();
-    if (focus) ui[page === "settings" ? "workspace-menu-toggle" : `${page}-tab`].focus({ preventScroll: true });
+    if (focus) ui[page === "settings" ? "workspace-menu-toggle" : page === "project" ? "project-heading" : `${page}-tab`].focus({ preventScroll: true });
   }
 
   function closeSettings() {
     setPage(settingsReturnPage, false);
-    ui["workspace-menu-toggle"].focus({ preventScroll: true });
+    focusNavigationTrigger(ui);
   }
 
   function conversationVisible() {
     return state.authenticated && state.viewVisible && isConversationPage(state.page) && Boolean(state.selection) &&
-      !isFocusOverviewOpen(state.page) && (!sessionToolsView.singlePanel || !view.sessionPanel);
+      (!sessionToolsView.singlePanel || !view.sessionPanel);
   }
   function agentsPanelVisible() {
     return state.authenticated && state.viewVisible && isConversationPage(state.page) && Boolean(state.selection) &&
-      !isFocusOverviewOpen(state.page) && view.sessionPanel === "agents";
+      view.sessionPanel === "agents";
   }
   function sessionHistoryActive() {
     return conversationVisible() || agentsPanelVisible();
@@ -401,17 +400,22 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
 
   function draftControls() {
     const text = ui.message.value, showCharacters = text.length >= 60000;
-    state.canSend = Boolean(input.enabled && (text.trim() || state.selection && images.has(state.selection)) && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
-    setView("controls", { canSend: state.canSend, showCharacters, charactersLeft: showCharacters ? (65536 - text.length).toLocaleString() : "" });
+    const hasDraft = Boolean(text.trim() || state.selection && images.has(state.selection));
+    state.canSend = Boolean(input.enabled && hasDraft && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
+    setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft: showCharacters ? (65536 - text.length).toLocaleString() : "" });
   }
   function controls() {
     if (state.selection) renderDraftIndicator(state.selection.id);
     const session = currentSession();
     const target = confirmedTarget();
-    // A foreground probe checks the transport, not whether the selected turn stopped.
+    // Transport readiness gates commands, not the last confirmed turn.
     const socketState = state.socketStatus.state;
-    const running = Boolean(target?.connected && target.activity === "running" && isConversationPage(state.page) &&
-      state.online && (socketState === "connected" || socketState === "checking"));
+    const interrupted = target && !target.connected && !target.restarting && target.processState !== "missing" &&
+      target.nativeDirectory !== "missing" && (target.activity === "unknown" || target.activity === "running") &&
+      timeline.session?.id === target.id && timeline.session.generation === target.generation && !!timeline.runningTurnBinding;
+    const running = Boolean(interrupted || target?.connected && target.activity === "running");
+    const runReconnecting = Boolean(interrupted || !state.online || socketState === "disconnected" || socketState === "connecting" ||
+      timeline.sourceUnavailable && !timeline.sourceMissing);
     const activityChanged = view.controls.running !== running;
     const uuidAvailable = supportsSecureIds();
     const responseReady = Boolean(state.viewVisible && isConversationPage(state.page) && target?.connected && !target.restarting && state.online && socketState === "connected" && !state.authBusy && uuidAvailable);
@@ -429,9 +433,9 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     const userNavigation = isConversationPage(state.page) && session?.adapter === "extension";
     setView("controls", {
       sending: Boolean(state.sending), agentMode: session?.agentMode, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
-      metadataLive: Boolean(session?.connected && state.online),
+      runReconnecting, metadataLive: Boolean(session?.connected && state.online),
       readOnly: !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
-      interrupt: Boolean(session?.capabilities.interrupt),
+      interrupt: Boolean(session?.connected && session.capabilities.interrupt),
       userNavigation: Boolean(userNavigation),
       canChangeMode: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "mode")),
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
@@ -459,9 +463,8 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     setPage("sessions", false);
     clearFilters(id);
     timeline.setIndexOpen(false);
-    if (mobile.matches) setSidebar(true);
-    else { setView("sidebarPreview", state.sidebarCollapsed); setSidebar(false); }
-    (ui["session-list"].querySelector("button") ?? ui["filter-toggle"]).focus({ preventScroll: true });
+    showSessions();
+    (ui["session-list"].querySelector("button") ?? ui["filter-toggle"]).focus();
   }
 
   function renderMachines() {
@@ -472,7 +475,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
         ...machine, contact: machine.lastSeenAt ? machineContactTime.format(new Date(machine.lastSeenAt)) : "Not recorded",
       })), { key: "id" }));
     }
-    if (state.page !== "machines") return;
     const query = ui["machine-search"].value;
     const status = view.machine.status;
     const matches = filterMachines(machines, { query, status });
@@ -522,11 +524,10 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     updateReaders();
   }
 
-  function selectSession(id: string, restored?: Selection, preserveFocusTask = false) {
+  function selectSession(id: string, restored?: Selection) {
     const session = state.sessions.find((item) => item.id === id);
     if (!session) return;
     const registering = view.activeCreation === id;
-    const focusChanged = transitionFocusForSession(state.page, preserveFocusTask, id);
     setView("activeCreation", "");
     if (!restored) {
       state.recentSessions = [id, ...state.recentSessions.filter(item => item !== id)].slice(0, 100);
@@ -537,7 +538,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     if (!registering) setView("sidebarPreview", false);
     if (!restored && state.selection?.id === id && state.selection.generation === session.generation) {
       markCurrentResponseRead(); setSidebar(false);
-      if (focusChanged) { controls(); updateReaders(); layout.resizeComposer(); }
       return;
     }
     const previous = restored ?? (state.selection?.id === id ? state.selection : undefined);
@@ -627,7 +627,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
           renderMachines();
           renderTarget();
           pageState?.restore();
-          if (firstConnection && location.hash.startsWith("#space=")) setPage("spaces", false);
         }
         sessionRestart.reconcile();
       }
@@ -646,7 +645,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
       const lowPriority = () => {
         if (epoch !== state.epoch || signal.aborted) return;
         if (isConversationPage(state.page) && state.viewVisible) void interactions.sync(signal);
-        if (refreshInventory) panels.invalidate({ sessions: true });
       };
       if (refreshInventory && isNetworkConstrained()) setTimeout(lowPriority, 350);
       else lowPriority();
@@ -692,7 +690,6 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
     registry.clear();
     inventoryRequest.clear();
     historyReader.clear();
-    panels.clear();
     pageState?.deactivate(preservePage);
     state.epoch++;
     clearTimeout(state.timer ?? undefined);
@@ -773,8 +770,8 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
   ));
   const { clearFilters, setSessionFilter, renderTheme } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, controls,
-    renderSessions, renderMachines, setMachineStatus, signIn, signOut, requestSync,
-    setPage, setSidebar, showSessions, sendCommand, connection, restoreSession,
+    renderSessions, renderMachines, setMachineStatus, signIn, signOut: async () => { if (confirmSignOut()) await signOut(); }, requestSync,
+    setSidebar, showSessions, sendCommand, connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
   });
@@ -783,17 +780,20 @@ export function startApplication(sessionViewport: HTMLElement): ApplicationActio
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { panels, images, sessionTools, notify, pwa, closeSettings,
-    ...focusActions(request, disconnect, state, {
-      select: (id, preserve) => selectSession(id, undefined, preserve),
-      setSidebar,
-      onViewChange: show => { controls(); updateReaders(); if (show) { markCurrentResponseRead(); layout.resizeComposer(); } },
-    }, timeline),
-    aliases, setSessionFilter, toggleSessionPin: () => setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
+  return { images, sessionTools, notify, pwa, closeSettings,
+    projectRequest: createProjectRequest(request, disconnect),
+    openProject: id => {
+      setView("projectId", id);
+      if (state.page === "project") renderSessions();
+      openWorkspace("project");
+      pageState?.schedule();
+    },
+    openWorkspace, showSidebar,
+    aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
     machineRequest: createMachineRequest(request, disconnect),
     ...createGlobalSearchActions({ state, timeline, request }),
-    messageControls, teamsConnection, sessionCreations, sessionUserSwitch, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
+    messageControls, teamsConnection, sessionCreations, sessionUserSwitch, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

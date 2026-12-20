@@ -2,21 +2,23 @@ import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js
 import { render } from "solid-js/web";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { SessionList } from "../features/sessions/list.tsx";
-import { InventorySidebar, InventoryToolbar } from "../components/inventory.tsx";
+import { SessionTitle } from "../features/sessions/session-title.tsx";
+import { InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
 import { view, isConversationPage } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { ContextSurface } from "./context-menu.tsx";
+import { Navigation, NavigationGroup, SidebarPin } from "./navigation.tsx";
 import { SessionDialogs } from "../features/sessions/dialogs.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
-import { ConnectionsPage } from "../features/connections/page.tsx";
-import { MachinesPage } from "../features/machines/page.tsx";
-import { SpacesPage } from "../features/spaces/page.tsx";
-import { FocusAllOverview, FocusDetailPanel, FocusSidebar, FocusWorkspaceBar } from "../features/focus/page.tsx";
+import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page.tsx";
+import { MachineBrowser, MachinesPage } from "../features/machines/page.tsx";
+import { ProjectPage } from "../features/projects/page.tsx";
+import { createDocumentWorkspace } from "../features/projects/document-draft.ts";
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
-import { NewSessionDialog, openNewSessionDialog } from "../features/sessions/create.tsx";
+import { NewSessionDialog } from "../features/sessions/create.tsx";
 import { SessionToolsToggle, SessionToolsPanel, SessionPanelChoice } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
@@ -33,25 +35,27 @@ import "../components/form.css";
 import "../features/machines/machines.css";
 import "../features/machines/explorer.css";
 import "../features/sessions/favorites.css";
+import "../styles/workspace.css";
 
 export function App() {
   let actions: ApplicationActions;
+  const documents = createDocumentWorkspace();
   let sessionViewport!: HTMLDivElement;
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
   const statusState = () => view.activeCreation ? "creating" : view.target.statusState;
   const statusText = () => view.activeCreation ? "Creating" : view.target.status;
   const showStatus = () => statusState() === "creating" || statusState() === "restarting";
-  const showingFocusTask = () => view.page === "focus" && Boolean(view.focusTaskId);
-  const showingFocusTaskOverview = () => showingFocusTask() && view.focusTab === "overview";
-  const showingFocusAllOverview = () => view.page === "focus" && !view.focusTaskId && view.focusTab === "overview";
-  const showingFocusOverview = () => showingFocusTaskOverview() || showingFocusAllOverview();
-  const mobileMergedHeader = () => view.compact && isConversationPage(view.page) && (view.selected || Boolean(view.activeCreation)) && !showingFocusOverview();
+  const mobileMergedHeader = () => view.compact && view.page === "sessions" && (view.selected || Boolean(view.activeCreation));
   const owner = getOwner();
-  onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport); })));
-  const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
+  onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport, documents.confirmSignOut); })));
+  const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
+    openProject: id => {
+      if (view.page === "project" && view.projectId === id) documents.get(id)?.requestReturn();
+      actions.openProject(id);
+    },
     setSessionFilter: (kind, value) => actions.setSessionFilter(kind, value),
     toggleFavorite: target => actions.toggleFavorite(target),
-    selectSession: (id: string) => actions.selectSession(id),
+    selectSession: (id: string) => { actions.openWorkspace("sessions"); actions.selectSession(id); },
     browseMachine: (id: string) => actions.browseMachine(id),
     setMachineStatus: (status: string | undefined) => actions.setMachineStatus(status),
     machineRequest: (id, query, signal) => actions.machineRequest(id, query, signal),
@@ -60,6 +64,7 @@ export function App() {
     contextFor: (target: Element | null) => actions.contextFor(target),
     contextAction: (action: ContextAction, context: ContextTarget) => actions.contextAction(action, context),
   };
+  const selectCreation = (id: string) => { actions.openWorkspace("sessions"); actions.sessionCreations.select(id); };
   return <>
     <a class="skip-link" href="#main">Skip to workspace</a>
     <main id="main">
@@ -85,39 +90,20 @@ export function App() {
           <Notice id="auth-error" class="notice danger" alert />
         </form>
       </section>
-      <ContextSurface actions={callbacks} class={`app-shell app-layout${!isConversationPage(view.page) ? " single-page" : ""}${mobileMergedHeader() ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
-          <aside id="navigation-rail" class="navigation-rail" aria-label="Navigation" inert={mobileMergedHeader() && !view.sidebar}>
-            <span class="rail-brand" aria-label="abr"><BrandMark /></span>
-            <div id="workspace-tabs" class="workspace-tabs" role="tablist" aria-label="Workspace" aria-orientation={view.compact ? "horizontal" : "vertical"}>
-              <For each={["sessions", "focus", "spaces", "machines", "connections"]}>{page =>
-                <Button id={`${page}-tab`} class="workspace-tab button icon-button" role="tab" aria-label={page[0].toUpperCase() + page.slice(1)}
-                  aria-expanded={isConversationPage(page) ? view.page === page && view.sidebarExpanded : page === "machines" && !view.compact ? view.page === page && (view.machinePinned || view.machinePreview) : undefined}
-                  aria-selected={view.page === page} aria-controls={page === "focus" ? "sessions-page" : `${page}-page`} tabIndex={view.page === page || view.page === "settings" && page === "sessions" ? 0 : -1} data-page={page}>
-                  <Icon name={page === "sessions" ? "messages" : page === "connections" ? "plug" : page} />
-                </Button>
-              }</For>
-            </div>
-            <div class="system-bar">
-              <button type="button" id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
-                hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
-                title={view.connection.degraded ? view.connection.reason : view.connection.label}
-                aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
-              <Button id="workspace-menu-toggle" class="button icon-button" aria-label="Settings" aria-pressed={view.page === "settings"} aria-controls="settings-page"><Icon name="settings" /></Button>
-            </div>
-          </aside>
+      <ContextSurface actions={callbacks} class={`app-shell app-layout${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
+          <Button id="sidebar-trigger" class="button icon-button mobile-nav-toggle" aria-label="Open sidebar" aria-controls="session-panel"
+            aria-expanded={view.sidebarExpanded} hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)}
+            inert={view.sidebar} onClick={() => actions.showSidebar()}><Icon name={view.compact ? "menu" : "sidebar"} /></Button>
+          <Show when={!view.compact && !view.sidebarCollapsed}><SidebarPin actions={() => actions} /></Show>
           <div id="sidebar-backdrop" aria-hidden="true" />
-          <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label={view.page === "focus" ? "Task browser" : "Session browser"} tabIndex="-1"
-            hidden={!isConversationPage(view.page)} loading={view.page === "sessions" && Boolean(view.refreshing)}>
-            <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />} hidden={view.page !== "sessions"}>
+          <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Navigation" tabIndex="-1">
+          <Navigation actions={() => actions}>
+            <NavigationGroup name="sessions" label="Projects">
+            <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
                 aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters) || view.registry.sort === "updated"}><Icon name="filter-lines" /></Button>
-              <Button id="session-add" class="button icon-button" aria-label="New session"
-                onClick={openNewSessionDialog}><Icon name="plus" /></Button>
-              <Button id="session-pin" class="button icon-button pin-button" hidden={view.compact}
-                aria-label={view.sidebarCollapsed ? "Pin sessions" : "Unpin sessions"}
-                aria-pressed={!view.sidebarCollapsed} onClick={() => actions.toggleSessionPin()}><Icon name="pin" /></Button>
             </InventoryToolbar>
-            <div id="session-browser" class="session-browser" hidden={view.page !== "sessions"}>
+            <div id="session-browser" class="session-browser">
               <SessionFilters onChange={callbacks.setSessionFilter} />
               <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters}>
                 <For each={["status", "starred", "age", "machine", "tag"]}>{name =>
@@ -130,9 +116,9 @@ export function App() {
                   </div>
                 }</For>
               </div>
-              <div class="registry-scroll" ref={sessionViewport}>
+              <div class="registry-scroll" ref={el => { sessionViewport = el; inventoryScrollEdges(el); }}>
                 <div id="session-list" class="session-list" aria-label="Available sessions">
-                  <SessionList viewport={sessionViewport} actions={callbacks} selectCreation={id => actions.sessionCreations.select(id)} />
+                  <SessionList viewport={sessionViewport} actions={callbacks} selectCreation={selectCreation} />
                 </div>
                 <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
                   role="status" title="No sessions found" />
@@ -142,21 +128,25 @@ export function App() {
                 <span id="session-matches">{view.registry.sessions.length} of {view.registry.matches} sessions</span>
               </div>
             </div>
-            <FocusSidebar actions={() => actions} hidden={view.page !== "focus"} />
+            </NavigationGroup>
+            <NavigationGroup name="machines" label="Machines"><MachineBrowser actions={() => actions} /></NavigationGroup>
+            <NavigationGroup name="connections" label="Connections"><ConnectionBrowser actions={() => actions} /></NavigationGroup>
+          </Navigation>
             <div id="sidebar-resize" class="sidebar-resize pane-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
           <div id="workspace-pages" class="workspace-pages">
           <SettingsPage actions={() => actions} />
           <ConnectionsPage actions={() => actions} />
-          <section id="sessions-page" class="session-page" data-focus-task={showingFocusTask() || undefined} role="tabpanel" aria-labelledby={view.page === "focus" ? "focus-tab" : "sessions-tab"} hidden={!isConversationPage(view.page)}>
-          <FocusWorkspaceBar actions={() => actions} hidden={!showingFocusTask()} />
-          <FocusAllOverview actions={() => actions} hidden={!showingFocusAllOverview()} />
-          <FocusDetailPanel actions={() => actions} hidden={!showingFocusTaskOverview()} />
-          <section id="workspace" class="workspace" aria-label="Session workspace" hidden={showingFocusOverview()}>
+          <Show keyed when={view.signedIn && view.page === "project" && view.projectId}>{id =>
+            <ProjectPage id={id} app={actions} documents={documents} actions={callbacks} selectCreation={selectCreation} />
+          }</Show>
+          <section id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!isConversationPage(view.page)}>
+          <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
             <div id="choose-session" class="empty-workspace" hidden={view.selected || Boolean(view.activeCreation)}>
-              <Show when={view.compact || view.sidebarCollapsed} fallback={<p>{view.page === "focus" ? "Select a task or session from the sidebar." : "Select a session from the sidebar."}</p>}>
-                <Button class="button text-button" onClick={() => actions.showSessions()}>{view.page === "focus" ? "Browse tasks" : "Browse sessions"}</Button>
+              <Icon name="messages" />
+              <Show when={view.compact || view.sidebarCollapsed} fallback={<p>Select a project or session from the sidebar.</p>}>
+                <Button class="button text-button" onClick={() => actions.showSessions()}>Browse projects</Button>
               </Show>
             </div>
             <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation} data-creating={view.activeCreation ? true : undefined}>
@@ -165,12 +155,17 @@ export function App() {
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="panel-header conversation-heading">
                     <Button id="conversation-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!mobileMergedHeader()}
-                      aria-label={view.page === "focus" ? "Browse tasks" : "Browse sessions"} aria-expanded={view.sidebar} aria-controls="session-panel"
-                      onClick={() => actions.showSessions()}><Icon name="menu" /></Button>
+                      aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
+                      onClick={() => actions.showSidebar()}><Icon name="menu" /></Button>
                     <div class="conversation-identity">
-                      <h1 title={sessionToolsView.singlePanel || view.activeCreation ? undefined : view.target.path}><Show when={sessionToolsView.singlePanel && !view.activeCreation} fallback={view.activeCreation ? "New session" : view.target.title}>
+                      <h1 title={view.activeCreation ? undefined : view.target.path} aria-label={view.activeCreation ? "New session" : view.target.title}>
+                        <Show keyed when={!view.activeCreation && view.target.sdk && view.selectedId} fallback={view.activeCreation ? "New session" : view.target.title}>
+                          {id => <SessionTitle id={id} actions={() => actions} />}
+                        </Show>
+                      </h1>
+                      <Show when={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}>
                         <SessionPanelChoice actions={() => actions} id="message-panel-choice" />
-                      </Show></h1>
+                      </Show>
                       <span class="conversation-status" title={statusText()}>
                         <Show when={sessionToolsView.singlePanel || showStatus()}>
                           <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
@@ -228,7 +223,7 @@ export function App() {
                   <div id="composer-resize" class="composer-resize" role="separator" aria-label="Resize message input"
                     aria-orientation="horizontal" aria-controls="message" aria-valuemin="44" aria-valuemax="420" aria-valuenow="44" tabIndex={0} />
                   <label for="message" class="visually-hidden">Instruction</label>
-                  <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message Copilot..." enterkeyhint="send" hidden={imageView.items.length > 0}
+                  <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message..." enterkeyhint="send" hidden={imageView.items.length > 0}
                     readOnly={!view.activeCreation && view.controls.readOnly} onPaste={event => actions.images.paste(event)}
                     onDragOver={event => { if (!event.currentTarget.readOnly && [...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault(); }}
                     onDrop={event => { if (!event.currentTarget.readOnly) actions.images.drop(event); }} aria-describedby="draft-notice input-help character-count"
@@ -251,7 +246,7 @@ export function App() {
                     </div>
                     <div class="composer-actions">
                       <Button id="interrupt" class="button icon-button stop-button" aria-label="Interrupt session" hidden={!view.controls.interrupt || !view.controls.running} disabled={!view.controls.ready}><Icon name="stop" /></Button>
-                      <Show when={!view.compact || view.controls.canSend}>
+                      <Show when={view.compact ? view.controls.canSend : view.controls.hasDraft}>
                         <Button id="send" class="button icon-button send-button" type="submit" aria-label="Send message" disabled={!view.controls.canSend}><Icon name="arrow-up" /></Button>
                       </Show>
                     </div>
@@ -262,7 +257,6 @@ export function App() {
           </section>
         </section>
         <MachinesPage actions={callbacks} />
-        <SpacesPage actions={() => actions} />
       </div>
       </ContextSurface>
     </main>

@@ -224,7 +224,7 @@ test("an absent anchor falls back explicitly, while an invalid bootstrap cannot 
   assert.deepEqual(t.window.entries, tail.events);
   assert.equal(t.mainTail, true);
   assert.equal(t.activeSequence, null);
-  assert.equal(notices.length, 0);
+  assert.deepEqual(notices, ["Your reading position is no longer available. Showing the latest messages."]);
   t.request = async () => null;
   await assert.rejects(run, /Invalid initial timeline response/);
   assert.deepEqual(t.window.entries, tail.events);

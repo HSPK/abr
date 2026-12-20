@@ -1,7 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openSessionSpace, pin } from "./spaces.mjs";
 
 const message = "Recover this public response. ".repeat(150);
 const detailRoute = kind => kind === "message"
@@ -73,7 +72,7 @@ for (const width of [1440, 390]) test(`a missing first journal invites a first m
   expect((await control(request, "commands")).commands).toHaveLength(1);
 });
 
-test("blank new session invites a first message on proxy-rewritten 502 and in an expanded session pin", async ({ page, request }) => {
+test("blank new session invites a first message on proxy-rewritten 502", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await control(request, "reset");
   await page.route(`**/api/sessions/${encodeURIComponent(DOCS)}/**`, route =>
@@ -85,12 +84,6 @@ test("blank new session invites a first message on proxy-rewritten 502 and in an
   await expect(page.locator("#history-source-notice")).toBeHidden();
   await expect(page.locator("#history-state")).not.toContainText("History unavailable");
   await expect(page.locator("#history-state")).not.toContainText("The server could not complete the request");
-
-  await openSessionSpace(page, [DOCS]);
-  const docsCard = pin(page, DOCS);
-  await expect(docsCard.locator(".panel-empty")).toHaveText("Send a message to start");
-  await expect(docsCard.locator(".panel-empty")).not.toContainText("History unavailable");
-  await expect(docsCard.getByRole("button", { name: "Retry history" })).toBeHidden();
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 

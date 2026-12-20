@@ -172,7 +172,7 @@ test("explicit message jumps supersede background filling of a wrapped tail", as
     await page.getByRole("button", { name: /Jump to user message: Dense tool workload start/ }).click();
     await expect(page.locator(".user-anchor-active")).toContainText("Dense tool workload start");
     const summary = page.locator("#events .tool-toggle[aria-expanded=false]");
-    if (await summary.count()) await summary.click();
+    if (await summary.count()) await summary.locator(".tool-name").click();
     await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-rows"))).toBeGreaterThan(20);
     let previous = -1, stable = 0;
     await expect.poll(async () => {

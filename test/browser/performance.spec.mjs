@@ -1,10 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
 import { writeFile } from "node:fs/promises";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, MACHINE, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
+import { openMachine } from "./panels.mjs";
 
 async function control(request, path, data = {}) {
-  const response = await request.post(`${CONTROL_URL}/${path}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
+  const response = await request.post(`${CONTROL_URL}/${path}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data, timeout: 30000 });
   expect(response.ok()).toBeTruthy();
   return response.json();
 }
@@ -34,14 +34,14 @@ test("100k events remain virtualized and user indexes stay live across toolbar p
   expect(await page.locator(".message-marker").count()).toBeLessThanOrEqual(60);
   const before = await page.locator("#events").evaluate((element) => ({ top: element.scrollTop, count: element.dataset.totalItems }));
   const switchedAt = Date.now();
-  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
   await expect(page.locator("#machines-page")).toBeVisible();
   const switchMs = Date.now() - switchedAt;
   expect(switchMs).toBeLessThan(2000);
   expect(await page.locator("#events").getAttribute("data-total-items")).toBe(before.count);
   await control(request, "events", { type: "user.message", prefix: "Live user marker" });
   await control(request, "events", { type: "assistant.message", prefix: "Live response while viewing machines" });
-  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect.poll(async () => Number(await page.locator("#user-message-rail").getAttribute("data-total-users"))).toBeGreaterThanOrEqual(1001);
   await expect(page.locator("#events")).toContainText("Live response while viewing machines");
   expect(await page.locator("#events [data-sequence]").count()).toBeLessThanOrEqual(400);
@@ -68,18 +68,20 @@ test("100k events remain virtualized and user indexes stay live across toolbar p
 test("switching toolbar pages preserves an older reading anchor and background synchronization", async ({ page, request }) => {
   await control(request, "reset", { history: 1200 });
   await connect(page);
+  const initialCount = Number(await page.locator("#events").getAttribute("data-total-items"));
   await page.locator("#events").hover();
   await page.mouse.wheel(0, -100000);
-  await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-items"))).toBeGreaterThanOrEqual(200);
+  await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-items"))).toBeGreaterThan(initialCount);
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
   const anchor = await page.locator("#events").evaluate((element) => {
     const top = element.getBoundingClientRect().top;
     const row = [...element.querySelectorAll("[data-entry-key]")].find((item) => item.getBoundingClientRect().bottom > top);
     return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
   });
-  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
+  await expect(page.locator("#events")).toBeHidden();
   await control(request, "events", { type: "user.message", prefix: "Live while away" });
-  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "1");
   const offset = await page.locator(`[data-entry-key="${anchor.key}"]`).evaluate((element) =>
     element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
@@ -94,7 +96,7 @@ test("long public messages hydrate on demand and failed requests remain explicit
   let detailRequests = 0;
   await page.route("**/events/*", (route) => {
     detailRequests++;
-    return route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"Temporarily unavailable"}' });
+    return route.fulfill({ status: 422, contentType: "application/json", body: '{"error":"Unreadable event"}' });
   });
   await connect(page);
   await expect(page.getByRole("button", { name: "Retry message", exact: true })).toBeVisible();
@@ -132,20 +134,6 @@ test("a delayed tool detail response cannot overwrite a newer lifecycle revision
   await expect(page.locator('#tool-dialog [data-tool-field="output"]')).toContainText("Latest completed output.");
   await expect(page.locator("#tool-dialog")).toBeVisible();
   await expect(tool).toHaveCount(1);
-});
-
-test("terminal viewing reads current output without replaying snapshot history", async ({ page, request }) => {
-  const { sessions } = await control(request, "reset");
-  const terminal = sessions.find((session) => session.adapter === "herdr");
-  expect(terminal).toBeTruthy();
-  await page.route("**/terminal?**", (route) => route.fulfill({ json: {
-    sessionId: terminal.id, generation: terminal.generation, capturedAt: new Date().toISOString(),
-    content: "Terminal output remains readable.", truncated: false,
-  } }));
-  await connect(page);
-  await page.locator(`.session-card[data-session-id="${terminal.id}"]`).click();
-  await expect(page.locator(".terminal-content")).toContainText("Terminal output remains readable.");
-  await expect(page.locator("#conversation-view")).toBeHidden();
 });
 
 test("a live window that reaches its memory limit can still page back to original history", async ({ page, request }) => {

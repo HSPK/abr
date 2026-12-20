@@ -3,6 +3,7 @@ import type { UIElements } from "../shared/dom.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
+import type { SessionToolsController } from "../features/session-tools/controller.ts";
 import { view, setView } from "./state.ts";
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
@@ -14,6 +15,7 @@ interface PageStateOptions {
   layout: WorkspaceLayout;
   input: InputComposer;
   timeline: TimelineController;
+  sessionTools: SessionToolsController;
   notify: (message: string) => void;
   selectSession: (id: string, restored?: Selection) => void;
   setPage: (page: Page, focus?: boolean) => void;
@@ -72,11 +74,15 @@ export class PageState {
       ? (this.saved.expandedProjects ?? (this.saved.collapsedProjects ? [] : this.progress?.expandedProjects ?? []))
       : (this.progress?.expandedProjects ?? []);
     setView("expandedProjects", [...restoredExpanded]);
-    setView("spaces", "scope", scope);
     setView("projectOrder", [...(this.progress?.projectOrder ?? this.saved?.projectOrder ?? [])]);
     setView("sessionOrder", [...(this.progress?.sessionOrder ?? this.saved?.sessionOrder ?? [])]);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
     restoreSessionFileStates(this.progress?.sessionFileStates ?? this.saved?.sessionFileStates ?? []);
+    const panels = this.progress?.sessionPanelStates ?? this.saved?.sessionPanelStates;
+    const legacy = this.saved ?? this.progress;
+    this.options.sessionTools.restorePanels(panels ?? (legacy?.selection && legacy.sessionPanel !== undefined
+      ? [[legacy.selection.id, { panel: legacy.sessionPanel, lastPanel: legacy.sessionPanel || "files",
+        width: legacy.sessionPanelWidth ?? null, side: legacy.sessionPanelSide ?? "right" }]] : []));
     this.scroll = this.saved && { sidebarScroll: this.saved.sidebarScroll, machineScroll: this.saved.machineScroll };
     this.reading = this.saved ? this.saved.reading : this.progress?.reading ?? null;
   }
@@ -84,9 +90,6 @@ export class PageState {
     if (!this.scope || this.ready) return;
     const saved = this.saved, o = this.options, { state, ui, layout, timeline } = o;
     this.saved = null;
-    setView("sessionPanel", saved?.sessionPanel ?? this.progress?.sessionPanel ?? "");
-    setView("sessionPanelWidth", saved?.sessionPanelWidth !== undefined ? saved.sessionPanelWidth : this.progress?.sessionPanelWidth ?? null);
-    setView("sessionPanelSide", saved?.sessionPanelSide ?? this.progress?.sessionPanelSide ?? "right");
     if (saved) {
       state.drafts = new Map(saved.drafts.map(draft => [draftKey(draft), { text: draft.text, mode: draft.mode }]));
       state.status = saved.status;
@@ -94,8 +97,10 @@ export class PageState {
       state.sessionAge = saved.sessionAge ?? "all";
       state.sessionSort = saved.sessionSort ?? "manual";
       state.visibleSessions = saved.visibleSessions; state.visibleMachines = saved.visibleMachines;
-      setView("machinePinned", saved.machinePinned ?? true);
-      setView("machinePanelWidth", saved.machinePanelWidth ?? null);
+      if (saved.sidebarGroups) setView("sidebarGroups", saved.sidebarGroups);
+      else if (saved.page === "machines" || saved.page === "connections") setView("sidebarGroups", saved.page, true);
+      setView("selectedMachine", saved.selectedMachine ?? null);
+      setView("selectedAccount", saved.selectedAccount ?? null);
       ui["session-search"].value = saved.query; state.machineFilter = saved.machine; state.tagFilter = saved.tag;
       ui["machine-search"].value = saved.machineQuery; setView("machine", "status", saved.machineStatus);
       if (saved.theme) document.documentElement.dataset.theme = saved.theme;
@@ -114,7 +119,8 @@ export class PageState {
       if (!saved) o.setSidebar(true);
     }
     if (saved) {
-      o.setPage(saved.page, false);
+      setView("projectId", saved.projectId ?? "");
+      o.setPage(saved.page === "project" && !saved.projectId ? "sessions" : saved.page, false);
       o.setSidebarCollapsed(saved.sidebarCollapsed);
       o.setSidebar(saved.sidebarOpen);
       layout.setFilters(saved.filtersOpen, false);
@@ -157,8 +163,7 @@ export class PageState {
       reading: snapshot.reading,
       expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder,
-      sessionFileStates: snapshot.sessionFileStates, sessionPanel: snapshot.sessionPanel,
-      sessionPanelWidth: snapshot.sessionPanelWidth, sessionPanelSide: snapshot.sessionPanelSide };
+      sessionFileStates: snapshot.sessionFileStates, sessionPanelStates: snapshot.sessionPanelStates };
     this.progressStorage.write(mergeReadingState(this.progress, this.progressStorage.read(this.scope), progress));
     this.progress = progress;
   }
@@ -168,8 +173,8 @@ export class PageState {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
-    setView("spaces", "scope", "");
     restoreSessionFileStates([]);
+    this.options.sessionTools.restorePanels([]);
     if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
   }
   private capture(scope: string): SavedPageState {
@@ -206,10 +211,10 @@ export class PageState {
       }),
       recentSessions: state.recentSessions,
       sessionFileStates: savedSessionFileStates(),
-      sessionPanel: view.sessionPanel, sessionPanelWidth: view.sessionPanelWidth, sessionPanelSide: view.sessionPanelSide,
-      page: state.page, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
-      machinePinned: view.machinePinned,
-      machinePanelWidth: view.machinePanelWidth,
+      sessionPanelStates: this.options.sessionTools.savedPanels(),
+      page: state.page, projectId: view.projectId, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
+      sidebarGroups: { ...view.sidebarGroups },
+      selectedMachine: view.selectedMachine, selectedAccount: view.selectedAccount,
       filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,

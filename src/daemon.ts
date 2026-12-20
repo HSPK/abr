@@ -7,8 +7,6 @@ import { createHttpService } from "./http/http.js";
 import { InteractionProxy, InspectionProxy } from "./sessions/session-read-rpc.js";
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
-import { SpaceAgentRelay } from "./sessions/space-agent-relay.js";
-import { FocusAgentRelay } from "./sessions/focus-agent-relay.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
@@ -50,9 +48,6 @@ function boundedError(error: unknown): string {
 export async function startDaemon(options: DaemonOptions): Promise<RunningService> {
   validateListen(options);
   const upstreamUrl = options.upstream ? websocketUrl(options.upstream.url, "/bridge/daemon", { allowRemoteHttp: true }) : undefined;
-  const spaceUpstream = upstreamUrl ? new URL(upstreamUrl) : undefined;
-  const canRelaySpaceTools = spaceUpstream && (spaceUpstream.protocol === "wss:" ||
-    ["localhost", "127.0.0.1", "[::1]"].includes(spaceUpstream.hostname));
   await mkdir(options.home, { recursive: true, mode: 0o700 });
   const directory = options.storageHome ?? options.home;
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -87,9 +82,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   const boundedHistory = new BoundedHistoryReader(options.historyRead ?? ((session, query) => nativeHistory.read(session, query)), options.historyTimeoutMs);
   let upstream: WebSocket | undefined;
-  const spaceServers = new WeakSet<WebSocket>();
-  const spaceRelay = new SpaceAgentRelay();
-  const focusServers = new WeakSet<WebSocket>(), focusRelay = new FocusAgentRelay();
   const receiptAcks = new WeakMap<WebSocket, Set<string>>();
   const replayJobs = new WeakMap<WebSocket, { again: boolean; promise: Promise<void> }>();
   let reconnect: NodeJS.Timeout | undefined;
@@ -380,8 +372,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             machineId: options.machineId, adapter: "extension",
             connected: true, updatedAt: new Date().toISOString(),
           };
-          if (!canRelaySpaceTools) delete session.capabilities.spaceTools;
-          if (!canRelaySpaceTools) delete session.capabilities.focusTools;
           const previousSession = store.getSession(session.id);
           session.lastResponse = previousSession?.lastResponse;
           session.historyUpdatedAt = previousSession?.historyUpdatedAt;
@@ -392,21 +382,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (previous && previous !== socket) previous.close(1000, "Replaced");
           publishSession(session);
           clearTimeout(registrationTimeout);
-          sendWire(socket, { type: "registered", sessionId: session.id, ...(session.capabilities.spaceTools ? { spaceTools: true } : {}),
-            ...(session.capabilities.focusTools ? { focusTools: true } : {}) });
+          sendWire(socket, { type: "registered", sessionId: session.id });
           return;
         }
         if (!session || extensions.get(session.id) !== socket) throw new Error("Register first");
-        if (message.type === "focus-agent-request") {
-          if (!session.capabilities.focusTools || message.sessionId !== session.id || message.generation !== session.generation)
-            throw new Error("Focus tool target mismatch");
-          focusRelay.forward(socket, upstream && focusServers.has(upstream) ? upstream : undefined, message);
-        } else if (message.type === "space-agent-request") {
-          if (!session.capabilities.spaceTools || message.sessionId !== session.id || message.generation !== session.generation) {
-            throw new Error("Space tool target mismatch");
-          }
-          spaceRelay.forward(socket, upstream && spaceServers.has(upstream) ? upstream : undefined, message);
-        } else if (message.type === "event") {
+        if (message.type === "event") {
           if (message.event.type === "terminal.snapshot") {
             sendWire(socket, { type: "error", error: "terminal.snapshot recording is disabled; only extension history is available" });
             socket.close(1008, "terminal.snapshot recording is disabled");
@@ -460,7 +440,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       clearTimeout(registrationTimeout);
       interactionProxy.invalidate(socket);
       inspectionProxy.invalidate(socket);
-      spaceRelay.invalidate(socket); focusRelay.invalidate(socket);
       const session = boundSessions.get(socket);
       boundSessions.delete(socket);
       if (session && extensions.get(session.id) === socket) {
@@ -490,7 +469,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         .sort((a, b) => Number(b.connected) - Number(a.connected));
       const base = {
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
-        ...(canRelaySpaceTools ? { spaceTools: true as const, focusTools: true as const } : {}),
         historyCapabilities: { userNavigation: true as const, images: true as const },
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
@@ -510,15 +488,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("message", (data) => {
       try {
         const message = parseWire(data);
-        if (message.type === "focus-agent-ready") {
-          if (upstream === socket) focusServers.add(socket);
-        } else if (message.type === "focus-agent-result") {
-          if (upstream === socket) focusRelay.receive(socket, message, extensions.get(message.sessionId));
-        } else if (message.type === "space-agent-ready") {
-          if (upstream === socket) spaceServers.add(socket);
-        } else if (message.type === "space-agent-result") {
-          if (upstream === socket) spaceRelay.receive(socket, message, extensions.get(message.sessionId));
-        } else if (message.type === "ack") {
+        if (message.type === "ack") {
           // Older servers may acknowledge activity hints. There is no durable event outbox.
         } else if (message.type === "result-ack") {
           const pending = receiptAcks.get(socket) ?? new Set<string>();
@@ -568,7 +538,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     });
     socket.on("error", (error) => console.error(`[abr-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
-      spaceRelay.invalidate(socket); focusRelay.invalidate(socket);
       if (upstream !== socket) return;
       workspace?.disconnectTerminals();
       upstream = undefined;

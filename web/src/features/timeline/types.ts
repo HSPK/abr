@@ -36,6 +36,7 @@ export interface TimelineRenderer {
   setRunningEntry: (key: string | null) => void;
   isRunningEntry: (key: string) => boolean;
   event: (item: TimelineItem, existing: HTMLElement | null, toggleGroup?: (key: string) => void) => HTMLElement;
+  prepareMarkdown?: (item: TimelineItem) => boolean;
   setEventActive?: (element: HTMLElement | null, active: boolean) => void;
   disposeEvent: (element: HTMLElement) => void;
   anchorElement: (item: TimelineItem, element: HTMLElement) => Element | null | undefined;
@@ -55,13 +56,9 @@ export interface TimelineOptions {
   notify: (message: string) => void;
   onError: (error: unknown, options?: { handledLocally?: boolean }) => void;
   onChange?: () => void;
-  onLoadingChange?: () => void;
   onHistoryReset?: () => void;
   onAgentsChange?: (snapshot: TimelineAgentsSnapshot) => void;
   onLiveCursorChange?: (cursor: number, epoch: string | null) => void;
-  navigation?: boolean;
-  compact?: boolean;
-  outbox?: import("./outbox.ts").Outbox;
 }
 export interface HistorySource { historyEpoch?: unknown }
 export interface TimelinePage extends HistorySource, Record<string, unknown> {

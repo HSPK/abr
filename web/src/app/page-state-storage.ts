@@ -6,6 +6,13 @@ const maximumLength = 1_000_000;
 const target = z.object({ id: z.string().min(1).max(512), generation: z.string().min(1).max(128) });
 // Safari's rubber-band scrolling can report a negative scrollTop for ordinary lists.
 const position = z.number().finite().max(100_000_000).transform(value => Math.max(0, value));
+const panelKind = z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]);
+const panelWidth = z.number().finite().min(220).nullable();
+const panelSide = z.enum(["left", "right"]);
+const panelSettings = z.object({
+  panel: panelKind, lastPanel: panelKind, width: panelWidth, side: panelSide,
+}).strict();
+export type SessionPanelSettings = z.infer<typeof panelSettings>;
 const fileWorkspace = z.object({
   files: z.array(z.object({ path: z.string().min(1).max(4096), preview: z.boolean().optional(),
     line: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -26,11 +33,18 @@ export const pageStateSchema = z.object({
     z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"]),
       z.array(z.string().min(1).max(4096)).max(256), fileWorkspace]),
   ])).max(100).optional(),
-  sessionPanel: z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]).optional(),
-  sessionPanelWidth: z.number().finite().min(220).nullable().optional(),
-  sessionPanelSide: z.enum(["left", "right"]).optional(),
-  page: z.enum(["sessions", "focus", "spaces", "machines", "connections", "settings"]),
+  sessionPanelStates: z.array(z.tuple([z.string().min(1).max(512), panelSettings])).max(100).optional(),
+  sessionPanel: panelKind.optional(),
+  sessionPanelWidth: panelWidth.optional(),
+  sessionPanelSide: panelSide.optional(),
+  page: z.enum(["sessions", "focus", "project", "machines", "connections", "settings"])
+    .transform(page => page === "focus" ? "sessions" : page),
+  projectId: z.string().max(26000).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
+  navigationCollapsed: z.boolean().optional(),
+  sidebarGroups: z.object({ sessions: z.boolean(), machines: z.boolean(), connections: z.boolean() }).optional(),
+  selectedMachine: z.string().max(512).nullable().optional(),
+  selectedAccount: z.string().max(512).nullable().optional(),
   machinePinned: z.boolean().optional(),
   machinePanelWidth: z.number().finite().min(180).max(480).nullable().optional(),
   sessionTable: z.boolean().optional(), // Accept old snapshots without restoring the removed layout.
@@ -60,7 +74,7 @@ export const pageStateSchema = z.object({
 export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
-  sessionFileStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
+  sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
 
@@ -71,13 +85,16 @@ function mergeOrder(previous: readonly string[] | undefined, stored: readonly st
   return resolved === undefined ? undefined : [...resolved];
 }
 
-function mergeFileStates(previous: SavedReadingState["sessionFileStates"], stored: SavedReadingState["sessionFileStates"],
-  incoming: SavedReadingState["sessionFileStates"]): SavedReadingState["sessionFileStates"] {
+function mergeSessionStates<T extends [string, ...unknown[]]>(previous: T[] | undefined, stored: T[] | undefined,
+  incoming: T[] | undefined): T[] | undefined {
   if (!previous && !stored && !incoming) return undefined;
   const before = new Map((previous ?? []).map(entry => [entry[0], entry]));
   const next = new Map((incoming ?? []).map(entry => [entry[0], entry]));
   const merged = new Map((stored ?? []).map(entry => [entry[0], entry]));
-  for (const [id, entry] of next) if (JSON.stringify(before.get(id)) !== JSON.stringify(entry)) merged.set(id, entry);
+  for (const [id, entry] of next) if (JSON.stringify(before.get(id)) !== JSON.stringify(entry)) {
+    merged.delete(id);
+    merged.set(id, entry);
+  }
   for (const [id, entry] of before) if (!next.has(id) && JSON.stringify(merged.get(id)) === JSON.stringify(entry)) merged.delete(id);
   return [...merged.values()].slice(-100);
 }
@@ -87,19 +104,14 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const expandedProjects = mergeOrder(previous?.expandedProjects, stored.expandedProjects, incoming.expandedProjects);
   const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
-  const sessionFileStates = mergeFileStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
-  const sessionPanel = previous?.sessionPanel === incoming.sessionPanel ? stored.sessionPanel ?? incoming.sessionPanel : incoming.sessionPanel;
-  const sessionPanelSide = previous?.sessionPanelSide === incoming.sessionPanelSide ? stored.sessionPanelSide ?? incoming.sessionPanelSide : incoming.sessionPanelSide;
-  const sessionPanelWidth = previous?.sessionPanelWidth === incoming.sessionPanelWidth && stored.sessionPanelWidth !== undefined
-    ? stored.sessionPanelWidth : incoming.sessionPanelWidth;
+  const sessionFileStates = mergeSessionStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
+  const sessionPanelStates = mergeSessionStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
   return { ...incoming,
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }),
     ...(sessionFileStates === undefined ? {} : { sessionFileStates }),
-    ...(sessionPanel === undefined ? {} : { sessionPanel }),
-    ...(sessionPanelSide === undefined ? {} : { sessionPanelSide }),
-    ...(sessionPanelWidth === undefined ? {} : { sessionPanelWidth }) };
+    ...(sessionPanelStates === undefined ? {} : { sessionPanelStates }) };
 }
 
 export class PageStateStorage<T extends { scope: string } = SavedPageState> {
@@ -120,6 +132,7 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
     if (this.failure !== message) {
       this.failure = message;
       console.warn(`[abr page state] ${message}`);
+      this.notify(message);
     }
   }
   read(scope: string): T | null {
@@ -139,11 +152,8 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
       if ("manualUnread" in value) delete value.manualUnread;
     }
     if (this.key === PAGE_STATE_KEY && value && typeof value === "object") {
-      if ("boardPreferences" in value) delete value.boardPreferences;
-      if ("boardWorkspace" in value) delete value.boardWorkspace;
       if ("completionNotices" in value) delete value.completionNotices;
       if ("page" in value && value.page === "notifications") value.page = "sessions";
-      if ("page" in value && value.page === "boards") value.page = "spaces";
     }
     const parsed = this.schema.safeParse(value);
     if (!parsed.success) {

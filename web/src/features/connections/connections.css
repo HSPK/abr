@@ -1,21 +1,19 @@
-#connections-page.connections-page { display: grid; grid-template-columns: var(--connection-sidebar-width, 268px) minmax(0, 1fr); padding: 0; overflow: visible; }
-.connections-sidebar-shell { position: relative; display: flex; min-height: 0; min-width: 0; }
-.connections-sidebar { flex: 1; min-width: 0; overflow: hidden; }
 .connection-group { display: flex; flex-direction: column; }
 .connection-group:has(> .empty-state) { flex: 1 0 auto; }
-.connection-group-heading { margin: 0; padding: 6px 9px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
+.connection-group-heading { display: flex; align-items: center; min-height: var(--sidebar-row-height); margin: 0 0 var(--row-gap); padding: 0 8px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
 .connection-list { display: grid; gap: 2px; }
-.connection-detail { grid-column: 2; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); overflow: hidden; }
+/* Reveal the first account with its heading even before the initial fetch resolves. */
+.connection-browser[aria-busy="true"] .connection-list:empty { min-height: var(--sidebar-row-height); }
+.connection-detail { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .connection-empty { padding: 24px; }
 .connection-content { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 13px; font-weight: 500; }
-.connection-account-heading .connection-back { display: none; }
+.connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
 .connection-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .connection-state[data-state="connected"] .connection-state-dot { background: var(--connected); }
 .connection-state[data-state="connecting"] .connection-state-dot { background: light-dark(#2563eb, #60a5fa); }
 .connection-state[data-state="error"] .connection-state-dot { background: light-dark(#dc2626, #f87171); }
-.connections-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
+.connections-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 16px 20px; }
 .connections-content > * { max-width: 636px; }
 .connection-target { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: start; gap: 16px; font-size: 12px; }
 .connection-target > label { padding-top: 9px; color: var(--muted); }
@@ -31,11 +29,6 @@
 .connection-metadata dt { color: var(--muted); }
 .connection-metadata dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .connection-metadata code { min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
-#connections-page[data-compact="true"] { grid-template-columns: minmax(0, 1fr); }
-#connections-page[data-compact="true"] .connection-detail { grid-column: 1; }
-#connections-page[data-compact="true"][data-detail="true"] .connections-sidebar-shell,
-#connections-page[data-compact="true"][data-detail="false"] .connection-detail { display: none; }
-#connections-page[data-compact="true"] .connection-back { display: inline-flex; }
 #connections-page[data-compact="true"] .connections-content { padding: 16px; }
 #connections-page[data-compact="true"] .connection-target { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 #connections-page[data-compact="true"] .connection-target > label { padding-top: 0; }

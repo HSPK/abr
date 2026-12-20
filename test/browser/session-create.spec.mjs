@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openMachine } from "./panels.mjs";
+import { openMachine, openSidebar } from "./panels.mjs";
 
 async function setup(page, request) {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
@@ -12,6 +12,52 @@ async function setup(page, request) {
   await expandSessionProjects(page);
   await expect(page.locator("#session-add")).toBeVisible();
 }
+
+test("retrying unavailable launch options preserves the directory and never submits", async ({ page, request }, info) => {
+  await setup(page, request);
+  let reads = 0, starts = 0;
+  await page.route("**/api/machines/*/workspace", route => {
+    const { operation } = route.request().postDataJSON();
+    if (operation === "session-open") starts++;
+    if (operation === "session-capabilities" && ++reads === 1)
+      return route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } });
+    return route.continue();
+  });
+  await page.locator("#session-add").click();
+  const dialog = page.locator("#new-session-dialog"), launcher = dialog.locator("#new-session-launcher");
+  const directory = dialog.locator("#new-session-directory"), submit = dialog.getByRole("button", { name: "Create session" });
+  await expect(launcher).toHaveText("Unavailable");
+  await expect(launcher).toBeDisabled();
+  await expect(launcher).toHaveAccessibleDescription(/Launch options not found/);
+  await expect(dialog).not.toContainText("File or directory");
+  await expect(submit).toBeDisabled();
+  await directory.fill("/chosen-project");
+  await page.screenshot({ path: info.outputPath("launch-options.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(launcher).toHaveText("tmux");
+  await expect(directory).toHaveValue("/chosen-project");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  expect([reads, starts]).toEqual([2, 0]);
+});
+
+test("a missing launch directory can be corrected by choosing a project", async ({ page, request }) => {
+  await setup(page, request);
+  await page.route("**/api/machines/*/workspace", route => route.request().postDataJSON().operation === "session-open"
+    ? route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } })
+    : route.continue());
+  await page.locator("#session-add").click();
+  const directory = page.locator("#new-session-directory");
+  await directory.fill("/removed-project");
+  await page.getByRole("button", { name: "Create session", exact: true }).click();
+  await expect(directory).toHaveAccessibleDescription(/Choose another directory/);
+  await expect(directory).toHaveValue("/removed-project");
+  await page.getByRole("combobox", { name: "Project" }).fill("payments");
+  await page.getByRole("option", { name: /^payments-api\b/ }).click();
+  await expect(directory).toHaveValue("/workspace/services/payments-api");
+  await expect(directory).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#new-session-dialog").getByRole("alert")).toHaveCount(0);
+});
 
 for (const status of [400, 409, 408, 503]) test(`launch HTTP ${status} distinguishes correction from an uncertain outcome`, async ({ page, request }) => {
   await setup(page, request);
@@ -95,6 +141,8 @@ test("dismissed Fork keeps its exit title and immediate New session never inheri
   await page.locator("#session-add").click();
   await expect(page.getByRole("dialog", { name: "New session", exact: true })).toBeVisible();
   await expect(page.locator("#new-session-machine")).toBeEnabled();
+  await expect(page.locator("#new-session-machine")).toBeFocused();
+  await expect(page.locator("#new-session-directory")).not.toHaveValue("/workspace/services/payments-api");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
 });
 for (const kind of ["create", "fork"]) test(`${kind} opens a connected session without startup polling`, async ({ page, request }) => {
@@ -130,14 +178,14 @@ for (const kind of ["create", "fork"]) test(`${kind} opens a connected session w
   expect(await page.evaluate(() => window.__startupPolls)).toBe(0);
   expect(submissions).toBe(1);
 });
-for (const width of [1440, 390]) for (const kind of ["create", "fork", "resume"]) test(`${kind} launch details appear only in Info and survive reload at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390]) for (const kind of ["create", "fork"]) test(`${kind} launch details appear only in Info and survive reload at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await setup(page, request);
   let reply, reads = 0, submissions = 0;
   await page.route("**/api/machines/*/workspace", async route => {
     const query = route.request().postDataJSON();
     if (query.operation === "session-launch-info") { reads++; return route.continue(); }
-    if (!["session-open", "session-fork", "session-resume"].includes(query.operation)) return route.continue();
+    if (!["session-open", "session-fork"].includes(query.operation)) return route.continue();
     submissions++;
     const response = await route.fetch();
     reply = await response.json();
@@ -146,15 +194,12 @@ for (const width of [1440, 390]) for (const kind of ["create", "fork", "resume"]
   if (kind === "fork") {
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
-  } else if (kind === "resume") {
-    await page.getByRole("button", { name: "Recent sessions", exact: true }).click();
-    await page.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
   } else await page.getByRole("button", { name: "New session", exact: true }).click();
-  const submit = page.getByRole("button", { name: kind === "fork" ? "Fork session" : kind === "resume" ? "Resume session" : "Create session", exact: true });
+  const submit = page.getByRole("button", { name: kind === "fork" ? "Fork session" : "Create session", exact: true });
   await expect(submit).toBeEnabled();
   await submit.click();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
-  const title = kind === "fork" ? "Forked Copilot session" : kind === "resume" ? "Saved native conversation" : "New Copilot session";
+  const title = kind === "fork" ? "Forked Copilot session" : "New Copilot session";
   await expect(page.locator(".conversation-identity h1")).toHaveText(title);
   await expect(page.locator(".session-attach-command")).toHaveCount(0);
   expect(reads).toBe(0);
@@ -169,7 +214,8 @@ for (const width of [1440, 390]) for (const kind of ["create", "fork", "resume"]
   await page.screenshot({ path: info.outputPath("session-launch-info.png"), animations: "disabled" });
   await page.locator("#inspector-close").click();
   await page.reload();
-  if (!await page.locator("#session-panel").isVisible()) await page.locator("#sessions-tab").click();
+  await expect(page.locator("#app")).toBeVisible();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${MACHINE}:extension:${reply.nativeSessionId}"]`).click();
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
@@ -325,7 +371,7 @@ test("a relative launch immediately appears in a new project on its chosen machi
     await directory.fill("./services/payments-api/");
     await page.getByRole("button", { name: "Create session", exact: true }).click();
     await expect(page.locator("#new-session-dialog")).toBeHidden();
-    await page.locator("#sessions-tab").click();
+    await openSidebar(page);
     const pending = project.locator("[data-creating-id]");
     await expect(pending).toBeInViewport();
     await expect(original.locator("[data-creating-id]")).toHaveCount(0);
@@ -344,7 +390,7 @@ for (const width of [1440, 390]) test(`session Add creates on the chosen directo
   await setup(page, request);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep my existing draft");
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.getByRole("button", { name: "New session", exact: true }).click();
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
@@ -363,7 +409,7 @@ for (const width of [1440, 390]) test(`session Add creates on the chosen directo
   await expect(page.getByRole("dialog", { name: "New session", exact: true })).toBeHidden();
   await expect(page.locator(".conversation-identity h1")).toHaveText("New Copilot session");
   await expect(page.locator("#message")).toHaveValue("");
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("Keep my existing draft");
 });
@@ -397,6 +443,47 @@ test("unavailable launch methods are not chosen as the initial default", async (
   await expect(page.getByRole("option", { name: "Herdr", exact: true })).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await expect(page.locator("#new-session-launcher")).toHaveText("Herdr");
+});
+
+test.describe("touch launch form", () => {
+  test.use({ viewport: { width: 402, height: 812 }, isMobile: true, hasTouch: true });
+  test("shared tmux fields match the other controls and keep their tap areas", async ({ page, request }, info) => {
+    await setup(page, request);
+    await page.locator("#session-add").tap();
+    const dialog = page.locator("#new-session-dialog");
+    await dialog.getByRole("button", { name: /tmux target/i }).tap();
+    await page.getByRole("option", { name: "Shared tmux session" }).tap();
+    await dialog.getByLabel("Socket name").fill("abr");
+    await dialog.getByLabel("Target session").fill("abr");
+    await dialog.locator("h2").tap();
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const layout = await dialog.evaluate(el => {
+      const controls = [...el.querySelectorAll(".select-control-trigger, input:not([type=hidden]), button[type=submit]")];
+      const bounds = controls.map(control => {
+        const { x, y, height, width } = control.getBoundingClientRect();
+        const style = getComputedStyle(control);
+        const font = parseFloat(style.fontSize) * new DOMMatrix(style.transform).a;
+        return { x, y, height, width, font, border: style.borderTopWidth };
+      });
+      return { bounds, overflow: el.querySelector("form").scrollWidth > el.querySelector("form").clientWidth };
+    });
+    expect(layout.overflow).toBe(false);
+    const [machine, launcher, project, directory, tmux, socket, target, submit] = layout.bounds;
+    for (const control of layout.bounds) {
+      expect(control.font).toBeCloseTo(machine.font);
+      expect(control.height).toBeCloseTo(machine.height, 1);
+      expect(Math.round(control.height)).toBeGreaterThanOrEqual(44);
+      expect(control.border).toBe("0px");
+    }
+    expect(socket.y).toBe(target.y);
+    expect(project.width).toBeGreaterThan(machine.width);
+    expect(socket.x).toBe(machine.x);
+    expect(target.x).toBe(launcher.x);
+    expect(tmux.y - directory.y).toBeCloseTo(directory.y - project.y);
+    expect(socket.y - tmux.y).toBeCloseTo(directory.y - project.y);
+    expect(submit.width).toBeCloseTo(tmux.width);
+    await page.screenshot({ path: info.outputPath("tmux-touch.png"), animations: "disabled" });
+  });
 });
 
 for (const width of [1440, 390, 320]) test(`background startup waits quietly before and after the receipt at ${width}px`, async ({ page, request }, info) => {
@@ -451,13 +538,12 @@ test("machine launch defaults persist and are used by new session creation", asy
   await page.getByLabel("Target session", { exact: true }).fill("work");
   await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save launch settings", exact: true })).toBeDisabled();
-  await page.locator("#sessions-tab").click();
   await page.getByRole("button", { name: "New session", exact: true }).click();
   await expect(page.locator("#new-session-dialog").getByLabel("Target session", { exact: true })).toHaveValue("work");
   await expect(page.locator("#new-session-dialog").getByLabel("Socket name", { exact: true })).toHaveValue("default");
 });
 
-test("saved default launcher survives refresh and initializes create, fork and resume without changing explicit choices", async ({ page, request }) => {
+test("saved default launcher survives refresh and a create override does not leak into Fork", async ({ page, request }) => {
   await setup(page, request);
   await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
@@ -466,22 +552,21 @@ test("saved default launcher survives refresh and initializes create, fork and r
   await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Save launch settings", exact: true })).toBeDisabled();
   await page.reload();
-  await page.locator("#sessions-tab").click();
-  for (const kind of ["create", "fork", "resume"]) {
-    if (kind === "create") await page.getByRole("button", { name: "New session", exact: true }).click();
-    else if (kind === "fork") {
-      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
-      await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
-    } else {
-      await page.getByRole("button", { name: "Recent sessions", exact: true }).click();
-      await page.getByRole("button", { name: "Resume Saved native conversation", exact: true }).click();
-    }
-    await expect(page.locator("#new-session-launcher")).toHaveText("Herdr");
-    await page.locator("#new-session-launcher").click();
-    await page.getByRole("option", { name: "tmux", exact: true }).click();
-    await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
-    await page.locator("#new-session-close").click();
-  }
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const launcher = page.locator("#new-session-launcher");
+  await expect(launcher).toHaveText("Herdr");
+  await launcher.click();
+  await page.getByRole("option", { name: "tmux", exact: true }).click();
+  await expect(launcher).toHaveText("tmux");
+  await page.locator("#new-session-close").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
+  await expect(launcher).toHaveText("Herdr");
+  await expect(page.locator("#new-session-directory")).toHaveValue("/workspace/services/payments-api");
+  await expect(page.locator("#new-session-dialog .tmux-target-fields")).toHaveCount(0);
+  const posted = page.waitForRequest(r => r.url().endsWith("/workspace") && r.postDataJSON()?.operation === "session-fork");
+  await page.getByRole("button", { name: "Fork session", exact: true }).click();
+  expect((await posted).postDataJSON()).toMatchObject({ launcher: "herdr", source: { sessionId: PAYMENTS } });
 });
 
 test("an unavailable saved default falls back to an available launcher", async ({ page, request }) => {
@@ -526,61 +611,28 @@ test("old daemon capabilities cannot enable a foreground terminal fallback", asy
   await expect(page.locator("#new-session-dialog")).not.toContainText("abr terminal");
 });
 
-test("navigation tabs preserve pinning and explicit sidebar controls own pin changes", async ({ page, request }) => {
+test("keyboard group navigation preserves shared pinning and new sessions reopen the session group", async ({ page, request }) => {
   await setup(page, request);
   await expect(page.locator("#sidebar-toggle")).toHaveCount(0);
   await page.locator("#sessions-tab").click();
   await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
-  await page.locator("#sessions-tab").click();
-  await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
+  await page.locator("#sessions-tab").press("ArrowDown");
+  await expect(page.locator("#machines-tab")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#machine-panel")).toBeVisible();
+  await expect(page.locator("#machines-page")).toBeHidden();
   await page.locator("#session-pin").click();
   await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
-  await page.locator("#machines-tab").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await page.locator("#machines-tab").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await page.locator("#machine-pin").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await page.locator("#connections-tab").click();
-  await page.locator("#sessions-tab").click();
-  await expect(page.locator(".app-shell")).toHaveClass(/sidebar-collapsed/);
   await expect(page.locator("#session-panel")).toBeHidden();
-  await page.locator("#sessions-tab").click();
-  // Include the delayed hover-open window, not just the immediate click result.
-  await page.waitForTimeout(250);
-  await expect(page.locator("#session-panel")).toBeHidden();
-  await page.locator("#sessions-tab").press("ArrowRight");
-  await expect(page.locator("#spaces-tab")).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator("#machine-panel")).toBeHidden();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await page.locator("#machines-tab").press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.locator("#session-panel")).toBeHidden();
-  await page.mouse.move(900, 600);
-  await page.locator("#sessions-tab").hover();
-  await expect(page.locator("#session-pin")).toBeVisible();
-  await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Sessions");
-  await page.locator("#session-pin").click();
+  await page.locator("#sidebar-trigger").press("Enter");
   await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
-  await page.locator("#machines-tab").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await expect(page.locator("#machines-tab")).toHaveAccessibleName("Machines");
-  await expect(page.locator("#machine-panel")).toBeHidden();
-  await page.mouse.move(900, 600);
-  await page.locator("#machines-tab").hover();
-  await page.locator("#machine-pin").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await page.locator("#machines-tab").focus();
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.locator("#spaces-tab")).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await expect(page.locator("#machine-panel").getByRole("button", { name: /Add|New/ })).toHaveCount(0);
+  await expect(page.locator("#machine-panel")).toBeVisible();
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "false");
+  await page.locator("#session-add").click();
+  await page.getByRole("button", { name: "Create session", exact: true }).click();
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".conversation-identity h1")).toHaveText("New Copilot session");
 });
 
 test("uncertain session creation is not automatically repeated or allowed to consume the current draft", async ({ page, request }) => {

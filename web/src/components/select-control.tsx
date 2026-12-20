@@ -37,6 +37,7 @@ export interface SelectControlProps {
 export function SelectControl(props: SelectControlProps) {
   const [open, setOpen] = createSignal(false);
   let trigger!: HTMLButtonElement;
+  let content: HTMLDivElement | undefined;
   const mount = popupMount(() => trigger);
   const options = createMemo<Option[]>(() => [
     ...(props.clearable ? [{ key: "unset", value: undefined, label: props.placeholder ?? "Choose…" }] : []),
@@ -49,7 +50,13 @@ export function SelectControl(props: SelectControlProps) {
       // Reconciliation can repeat or remove the current option; clearing uses the unset option.
       if (option && !option.disabled && option.value !== props.value) props.onChange(option.value);
     }}
-    open={open()} onOpenChange={value => { setOpen(value); props.onOpenChange?.(value); }} disabled={props.disabled} required={props.required}
+    open={open()} onOpenChange={value => {
+      const restore = !value && content?.contains(document.activeElement);
+      setOpen(value);
+      // Return focus before an older menu finishes its exit transition.
+      if (restore) trigger.focus({ preventScroll: true });
+      props.onOpenChange?.(value);
+    }} disabled={props.disabled} required={props.required}
     validationState={props.invalid ? "invalid" : "valid"} disallowEmptySelection
     placeholder={props.placeholder ?? "Choose…"} modal={false} preventScroll={false}
     placement="bottom-start" gutter={4} fitViewport overflowPadding={8} sameWidth={props.sameWidth ?? true}
@@ -59,10 +66,10 @@ export function SelectControl(props: SelectControlProps) {
     </Select.Item>}>
     <Select.Trigger ref={trigger} id={props.id} class="select-control-trigger" aria-label={props.label} data-value={props.value}
       aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}>
-      <Select.Value<Option>>{state => state.selectedOption().label}</Select.Value>
+      <Select.Value<Option>>{state => state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
-    <Select.Portal mount={mount()}><Select.Content class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
+    <Select.Portal mount={mount()}><Select.Content ref={content} class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
       <Select.Listbox ref={stabilizeMenuPointer} class="select-control-options" aria-label={props.label} />
     </Select.Content></Select.Portal>
   </Select>;

@@ -278,8 +278,10 @@ for (const action of ["close", "sign out in another tab"]) {
   });
 }
 
-test("user and Copilot sections have distinct backgrounds without changing text alignment", async ({ page }, info) => {
+test("user and Copilot sections use distinct speaker labels on an aligned, unfilled timeline", async ({ page }, info) => {
   await login(page);
+  await expect(page.locator("#events .event.user .event-label").first()).toHaveText("Fixture User");
+  await expect(page.locator('#events [data-speaker="copilot"] .event-label').first()).toHaveText("Fixture model");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
     const sections = await page.evaluate(() => {
@@ -292,7 +294,8 @@ test("user and Copilot sections have distinct backgrounds without changing text 
         copilotLeft: assistant.querySelector(".markdown").getBoundingClientRect().left,
       };
     });
-    expect(sections.user).not.toBe(sections.copilot);
+    expect(sections.user).toBe("rgba(0, 0, 0, 0)");
+    expect(sections.copilot).toBe(sections.user);
     expect(sections.userLeft).toBe(sections.copilotLeft);
     await page.screenshot({ path: info.outputPath(`speaker-sections-${theme}.png`) });
   }

@@ -165,7 +165,7 @@ test("find state survives live field replacement but clears on closing search an
     await find.focus();
     await find.evaluate((element) => { window.savedFieldFind = element; });
     defer = true;
-    const updated = `${output}\nLine 151: ERR_RETRY_LIMIT [42] recorded after refresh`;
+    const updated = `${output}\nLine 151: ERR_RETRY_LIMIT [42] recorded after refresh\nLine 152: ERR_RETRY_LIMIT again`;
     await control(request, "events", { type: "tool.execution_complete", data: {
       toolCallId: "badge-0", success: false, output: updated, detailsCaptured: true,
     } });
@@ -177,10 +177,19 @@ test("find state survives live field replacement but clears on closing search an
     await page.screenshot({ path: info.outputPath("find-during-refresh.png") });
     release(); release = undefined;
     await expect(pre).toHaveText(updated);
-    await expect(page.locator("#tool-find-count")).toHaveText("2 / 4");
+    await expect(page.locator("#tool-find-count")).toHaveText("2 / 5");
     await expect(pre.locator("mark")).toBeInViewport({ ratio: 1 });
     expect(await find.evaluate((element) => element === window.savedFieldFind)).toBe(true);
     await expect(find).toBeFocused();
+    await find.press("Shift+Enter");
+    await find.press("Shift+Enter");
+    await expect(page.locator("#tool-find-count")).toHaveText("5 / 5");
+    await control(request, "events", { type: "tool.execution_complete", data: {
+      toolCallId: "badge-0", success: false, output, detailsCaptured: true,
+    } });
+    await expect(page.locator("#tool-find-count")).toHaveText("3 / 3");
+    await page.locator("#tool-find-next").click();
+    await expect(page.locator("#tool-find-count")).toHaveText("1 / 3");
     await page.getByRole("button", { name: "Close tool search", exact: true }).click();
     await expect(page.locator("#tool-dialog-find")).toBeHidden();
     await expect(find).toHaveValue("");

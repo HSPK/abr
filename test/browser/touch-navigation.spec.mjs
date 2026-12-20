@@ -18,74 +18,156 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-test("landscape tablet sidebars slide in and out beside the rail unless motion is reduced", async ({ page }) => {
+test("sidebar close button leaves room before the brand after touch and keyboard open", async ({ page }, info) => {
+  await login(page);
+  await page.locator("#conversation-nav-toggle").tap();
+  const pin = page.getByRole("button", { name: "Close sidebar" });
+  await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
+  const highlight = () => pin.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+  expect(await highlight()).toBe("rgba(0, 0, 0, 0)");
+  await page.keyboard.press("Tab");
+  await expect(pin).toBeFocused();
+  expect(await highlight()).not.toBe("rgba(0, 0, 0, 0)");
+  const brand = page.locator("#navigation-rail").getByText("abr", { exact: true });
+  const [button, text] = await Promise.all([pin.boundingBox(), brand.boundingBox()]);
+  expect(text.x - button.x - button.width).toBeGreaterThanOrEqual(6);
+  await page.screenshot({ path: info.outputPath("sidebar-brand-focus.png"), animations: "disabled" });
+  await pin.tap();
+  await expect(page.locator("#session-panel")).toBeHidden();
+});
+
+async function searchSidebar(page) {
+  const tab = page.locator("#sessions-tab");
+  const box = await tab.boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 20, y: box.y + 16 }] });
+  const item = page.getByRole("menuitem", { name: "Search sessions" });
+  await expect(item).toBeVisible();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
+  await expect(tab).toHaveAttribute("aria-expanded", "true");
+  await item.tap();
+  await expect(page.locator("#session-search")).toBeFocused();
+}
+
+for (const width of [390, 320]) test(`tapping the session title edits in place beside the panel menu at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 844 });
+  await login(page);
+  const title = page.locator(".conversation-heading input");
+  const menu = page.locator("#message-panel-choice");
+  const geometry = () => Promise.all([title, menu, page.locator(".conversation-status"), page.locator("#session-actions-toggle")].map(el => el.boundingBox()));
+  const before = await geometry();
+  const titleGap = before[1].x - before[0].x - before[0].width;
+  expect(titleGap).toBeCloseTo(4, 1);
+  expect(before[0].height).toBeCloseTo(44, 1);
+  await title.tap({ position: { x: 18, y: 20 } });
+  await expect(title).toBeFocused();
+  expect(await title.evaluate(el => getComputedStyle(el.parentElement, "::after").borderBottomWidth)).toBe("0px");
+  expect(await geometry()).toEqual(before);
+  await title.fill("Long mobile session title ".repeat(6));
+  expect(await title.inputValue()).toHaveLength(128);
+  expect(await geometry()).toEqual(before);
+  await page.screenshot({ path: info.outputPath("editing-title.png"), animations: "disabled" });
+  await menu.tap();
+  await expect(page.getByRole("menu", { name: "Choose session panel" })).toBeVisible();
+  await expect(title).not.toBeFocused();
+  await expect(title).toBeEnabled();
+  await expect(title).toHaveValue("Long mobile session title ".repeat(6).slice(0, 128).trim());
+  const after = await geometry();
+  expect(after[0]).toEqual({ ...before[0], width: expect.any(Number) });
+  expect(after[0].width).toBeGreaterThan(before[0].width);
+  expect(after[1].x).toBeCloseTo(after[0].x + after[0].width + 4, 1);
+  expect(after[3]).toEqual(before[3]);
+});
+
+test("tablet sidebar fills the safe area and fades only edges with more sessions", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1194, height: 824 });
+  await control(request, "reset", { manySessions: 60, projectGroups: 5 });
+  await login(page);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--canvas-top", "32px");
+    document.documentElement.style.setProperty("--canvas-bottom", "24px");
+  });
+  const panel = page.locator("#session-panel");
+  const bounds = await panel.boundingBox();
+  expect(bounds.y).toBe(0);
+  expect(bounds.height).toBe(824);
+  expect((await page.locator(".sidebar-brand").boundingBox()).y).toBe(32);
+  for (const selector of ["#workspace-menu-toggle", "#message-form"]) {
+    const rect = await page.locator(selector).boundingBox();
+    expect(rect.y + rect.height).toBe(800);
+  }
+  const search = page.locator("#session-search");
+  const group = await page.locator("#sessions-tab").boundingBox();
+  expect((await search.boundingBox()).y).toBeCloseTo(group.y, 1);
+  expect(group.height).toBe(36);
+  await expect(panel.locator(".session-card").first()).toHaveCSS("height", "32px");
+  const list = page.locator("#session-browser .registry-scroll");
+  const mask = () => list.evaluate(el => getComputedStyle(el).maskImage);
+  await list.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(mask).toMatch(/linear-gradient.* 0px, .*calc\(100% - /);
+  await list.evaluate(el => { el.scrollTop = 131; });
+  await expect.poll(mask).toMatch(/linear-gradient.* [1-9]\d*px, .*calc\(100% - /);
+  await page.screenshot({ path: info.outputPath("tablet-scroll.png"), animations: "disabled" });
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(mask).toMatch(/linear-gradient.* [1-9]\d*px, .* 100%,/);
+  await searchSidebar(page);
+  await search.fill("Payments API");
+  const field = search.locator("..");
+  await expect(field).toHaveCSS("height", "26px");
+  const textSize = await search.evaluate(el => {
+    const style = getComputedStyle(el);
+    return parseFloat(style.fontSize) * new DOMMatrix(style.transform).a;
+  });
+  expect(textSize).toBe(13);
+  expect((await search.boundingBox()).height).toBeCloseTo(group.height, 1);
+  await expect(list).toHaveCSS("mask-image", "none");
+  await expect(list.locator(".session-card")).toHaveCount(1);
+});
+
+test("landscape tablet slides the whole sidebar together, including Projects and the brand", async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 834 });
   await login(page);
-  for (const [tabId, pinId, selector] of [
-    ["sessions-tab", "session-pin", "#session-panel"], ["machines-tab", "machine-pin", ".machine-sidebar-shell"],
-  ]) {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    const tab = page.locator(`#${tabId}`), panel = page.locator(selector);
-    await tab.tap();
-    await page.locator(`#${pinId}`).tap();
+  const panel = page.locator("#session-panel");
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    await page.emulateMedia({ reducedMotion });
+    const sample = await panel.evaluate(el => {
+      const positions = () => [el, el.querySelector("#sessions-tab"), el.querySelector(".sidebar-brand")].map(item => item.getBoundingClientRect().x);
+      const start = positions();
+      document.getElementById("session-pin").click();
+      const slide = el.getAnimations().find(animation => animation.transitionProperty === "transform");
+      slide.pause();
+      slide.currentTime = slide.effect.getTiming().duration / 2;
+      const offsets = positions().map((x, index) => x - start[index]);
+      slide.finish();
+      return { offsets, width: el.offsetWidth };
+    });
+    expect(sample.offsets[0]).toBeLessThan(0);
+    expect(sample.offsets[0]).toBeGreaterThan(-sample.width);
+    for (const offset of sample.offsets) expect(offset).toBeCloseTo(sample.offsets[0], 1);
     await expect(panel).toBeHidden();
-    for (const opening of [true, false]) {
-      await panel.evaluate(el => {
-        window.__slideFrames = [];
-        const sample = () => {
-          const style = getComputedStyle(el), x = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41;
-          if (style.visibility === "visible" && x < -el.offsetWidth * .1 && x > -el.offsetWidth * .9) {
-            const tab = document.querySelector('#workspace-tabs [aria-selected="true"]').getBoundingClientRect();
-            window.__slideFrames.push(document.elementFromPoint(tab.x + tab.width / 2, tab.y + tab.height / 2)?.closest('[role="tab"]')?.id);
-          }
-          if (el.getAnimations().length) requestAnimationFrame(sample);
-        };
-        el.addEventListener("transitionrun", () => requestAnimationFrame(sample), { once: true });
-      });
-      await tab.tap();
-      if (opening) await expect(panel).toHaveCSS("transform", "none");
-      else await expect(panel).toBeHidden();
-      const frames = await page.evaluate(() => window.__slideFrames);
-      expect(frames.length).toBeGreaterThan(0);
-      expect([...new Set(frames)]).toEqual([tabId]);
-    }
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await tab.tap();
-    await expect(panel).toHaveCSS("transition-duration", "0s");
+    await page.locator("#sidebar-trigger").tap();
     await expect(panel).toHaveCSS("transform", "none");
-    await tab.tap();
-    await expect(panel).toBeHidden();
   }
 });
 
-test("landscape tablet rail taps toggle unpinned sidebars without resizing or repinning", async ({ page }) => {
+test("tablet group taps preserve the workspace size and do not switch the draft", async ({ page }) => {
   await page.setViewportSize({ width: 1194, height: 834 });
   await login(page);
-  const sessions = page.locator("#sessions-tab"), panel = page.locator("#session-panel"), pin = page.locator("#session-pin");
+  const sessions = page.locator("#sessions-tab"), panel = page.locator("#session-panel");
   await page.locator("#message").fill("Keep this draft");
-  await pin.tap();
-  await expect(panel).toBeHidden();
   const history = page.locator(".history-panel"), before = await history.boundingBox();
   await sessions.tap();
-  await expect(sessions).toHaveAttribute("aria-expanded", "true");
-  await expect(pin).toHaveAccessibleName("Pin sessions");
+  await expect(sessions).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toBeVisible();
   expect(await history.boundingBox()).toEqual(before);
   await sessions.tap();
-  await expect(panel).toBeHidden();
-  await sessions.tap();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).tap();
-  await expect(panel).toBeHidden();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
-  await sessions.tap();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).tap();
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
-  await sessions.tap();
-  await pin.tap();
-  await expect(pin).toHaveAccessibleName("Unpin sessions");
 
   const machines = page.locator("#machines-tab"), machinePanel = page.locator("#machine-panel");
-  await machines.tap();
-  await page.locator("#machine-pin").tap();
   await expect(machinePanel).toBeHidden();
   await machines.tap();
   await expect(machines).toHaveAttribute("aria-expanded", "true");
@@ -93,10 +175,44 @@ test("landscape tablet rail taps toggle unpinned sidebars without resizing or re
   await expect(machinePanel).toBeHidden();
   await machines.tap();
   await machinePanel.locator(".machine-select").first().tap();
-  await expect(machinePanel).toBeHidden();
-  await machines.tap();
-  await page.locator("#machine-pin").tap();
-  await expect(page.locator("#machine-pin")).toHaveAccessibleName("Unpin machines");
+  await expect(machinePanel).toBeVisible();
+  await expect(page.locator("#machine-detail")).toBeVisible();
+  expect((await page.locator("#machine-detail").boundingBox()).x).toBe(before.x);
+});
+
+test("tablet pen swipes leave projects and sessions in place until a deliberate hold", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1194, height: 824 });
+  await control(request, "reset", { manySessions: 60 });
+  await login(page);
+  const list = page.locator("#session-browser .registry-scroll");
+  await list.evaluate(el => { el.scrollTop = 0; });
+  const project = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
+  const session = project.locator(".session-card").nth(4);
+  const order = () => list.locator("[data-project-key], [data-session-key]").evaluateAll(rows =>
+    rows.map(row => row.dataset.projectKey ?? row.dataset.sessionKey));
+  const before = await order();
+  const pen = await page.context().newCDPSession(page);
+  const send = (type, x, y) => pen.send("Input.dispatchMouseEvent", {
+    type, pointerType: "pen", x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1,
+  });
+  for (const row of [project.locator(".project-open"), session]) {
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const box = await row.boundingBox();
+    const x = box.x + 40, y = box.y + box.height / 2;
+    await send("mousePressed", x, y);
+    await send("mouseMoved", x, y - 80);
+    expect(await list.locator("[data-dragging]").count()).toBe(0);
+    await send("mouseReleased", x, y - 80);
+    expect(await order()).toEqual(before);
+  }
+  const box = await session.boundingBox();
+  const x = box.x + 40, y = box.y + box.height / 2;
+  await send("mousePressed", x, y);
+  await expect(session.locator("..")).toHaveAttribute("data-dragging", "true");
+  await send("mouseMoved", x, y - 60);
+  await send("mouseReleased", x, y - 60);
+  expect(await order()).not.toEqual(before);
+  await pen.detach();
 });
 
 for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highlight rows before selection at ${width}px`, async ({ page }, info) => {
@@ -104,17 +220,17 @@ for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highli
   await login(page);
   await page.locator("#conversation-nav-toggle").tap();
   await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
-  const spaces = page.locator("#spaces-tab"), navBox = await spaces.boundingBox();
+  const settings = page.locator("#workspace-menu-toggle"), navBox = await settings.boundingBox();
   await page.mouse.move(navBox.x + navBox.width / 2, navBox.y + navBox.height / 2);
-  expect(await spaces.evaluate(element => element.matches(":hover"))).toBe(true);
-  await expect(spaces).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await settings.evaluate(element => element.matches(":hover"))).toBe(true);
+  await expect(settings).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const navTouch = await page.context().newCDPSession(page);
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: navBox.x + 10, y: navBox.y + 15 }] });
-  await expect(spaces).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(settings).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: navBox.x + 70, y: navBox.y + 15 }] });
   await navTouch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await navTouch.detach();
-  await expect(spaces).toHaveAttribute("aria-selected", "false");
+  await expect(settings).toHaveAttribute("aria-pressed", "false");
   const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
   const payments = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
   expect(await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches)).toBe(true);
@@ -126,7 +242,6 @@ for (const width of [390, 320]) test(`sidebar touch-down and swipe do not highli
   await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   await expect(docs).toHaveAttribute("aria-pressed", "false");
   await expect(docs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await page.screenshot({ path: info.outputPath("sidebar-touch-contact.png"), animations: "disabled" });
   await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 35 }] });
   await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 60 }] });
   await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -182,6 +297,35 @@ for (const width of [1440, 390, 320]) test.describe(`connection status at ${widt
     await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
     expect(await anchor.boundingBox()).toEqual(anchorBefore);
   });
+});
+
+test("session actions stay below the header through touch down, dismissal and reopening", async ({ page }, info) => {
+  await page.setViewportSize({ width: 402, height: 670 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page);
+  await page.locator("#app").evaluate(el => el.style.setProperty("--canvas-top", "62px"));
+  const more = page.locator("#session-actions-toggle");
+  const actions = page.getByRole("menu", { name: "Actions", exact: true });
+  const button = await more.boundingBox(), header = await page.locator(".conversation-heading").boundingBox();
+  await more.tap();
+  await expect(actions).toBeVisible();
+  const initial = await actions.boundingBox();
+  expect(initial.x + initial.width).toBeCloseTo(button.x + button.width, 0);
+  expect(initial.y).toBeCloseTo(header.y + header.height + 4, 0);
+  expect(initial.y + initial.height).toBeLessThanOrEqual(670 - 8);
+  await page.screenshot({ path: info.outputPath("header-actions.png"), animations: "disabled" });
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: button.x + 15, y: button.y + 12 }] });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await actions.boundingBox()).toEqual(initial);
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await touch.detach();
+  await expect(actions).toBeHidden();
+  await more.tap();
+  await expect(actions).toBeVisible();
+  expect(await actions.boundingBox()).toEqual(initial);
+  await actions.getByRole("menuitem", { name: "Copy workspace path" }).scrollIntoViewIfNeeded();
+  await expect(actions.getByRole("menuitem", { name: "Copy workspace path" })).toBeInViewport();
 });
 
 for (const width of [390, 320]) test(`header actions toggle and keep drafts while the list has no extra session buttons at ${width}px`, async ({ page, request }, info) => {
@@ -310,19 +454,16 @@ test("message links and code-copy controls keep their own touch behavior", async
   await expect(page.getByRole("menu")).toBeHidden();
 });
 
-test("mobile drawer slides both ways with a fading backdrop and space around search", async ({ page }, info) => {
+test("mobile drawer slides both ways without dimming the conversation and keeps inline search", async ({ page }, info) => {
   await login(page);
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.evaluate(() => {
-    window.__drawerSamples = [];
+    window.__drawerMoved = false;
     window.__sampleDrawer = true;
     const panel = document.getElementById("session-panel");
     const sample = () => {
       const rect = panel.getBoundingClientRect();
-      window.__drawerSamples.push({
-        partlyOnscreen: rect.left < -16 && rect.right > 16,
-        backdrop: Number(getComputedStyle(document.getElementById("sidebar-backdrop")).opacity),
-      });
+      if (rect.left < -16 && rect.right > 16) window.__drawerMoved = true;
       if (window.__sampleDrawer) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -330,26 +471,43 @@ test("mobile drawer slides both ways with a fading backdrop and space around sea
   await page.locator("#conversation-nav-toggle").tap();
   const drawer = page.locator("#session-panel");
   await expect(drawer).toHaveCSS("transform", "none");
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.partlyOnscreen))).toBe(true);
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.backdrop > 0 && value.backdrop < 1))).toBe(true);
-  const field = await page.locator("#session-search").boundingBox(), toolbar = await drawer.locator(".sidebar-toolbar").boundingBox();
-  expect(toolbar.height).toBe(48);
-  expect(Math.abs(field.y + field.height / 2 - toolbar.y - toolbar.height / 2)).toBeLessThan(1);
-  const surface = await drawer.locator(".sidebar-toolbar .search-field").evaluate(el => getComputedStyle(el, "::before").height);
-  expect(surface).toBe("36px");
-  expect(field.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => window.__drawerMoved)).toBe(true);
+  expect((await drawer.boundingBox()).width).toBeCloseTo(293, 0);
+  await expect(drawer).toHaveCSS("box-shadow", "none");
+  const backdrop = page.locator("#sidebar-backdrop");
+  await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(backdrop).toHaveCSS("transition-duration", "0s");
+  const field = await page.locator("#session-search").boundingBox(), toolbar = await drawer.locator("#sessions-group .sidebar-toolbar").boundingBox();
+  const heading = await page.locator("#sessions-tab").boundingBox();
+  expect(toolbar.y).toBe(heading.y);
+  expect(toolbar.x).toBeGreaterThanOrEqual(heading.x + heading.width);
+  expect(field.y + field.height / 2).toBeCloseTo(heading.y + heading.height / 2, 1);
+  await expect(page.locator("#session-search")).toHaveCSS("border-width", "0px");
+  expect(field.height).toBeCloseTo(heading.height, 1);
+  expect(field.width).toBeCloseTo(36, 1);
   await page.screenshot({ path: info.outputPath("touch-drawer.png"), animations: "disabled" });
-  await page.evaluate(() => { window.__drawerSamples = []; });
-  await page.locator("#sessions-tab").tap();
+  const search = page.locator("#session-search");
+  const listTop = (await page.locator("#session-list").boundingBox()).y;
+  await searchSidebar(page);
+  await search.fill("Payments");
+  await expect(page.locator(".session-card")).toHaveCount(1);
+  expect((await page.locator("#session-list").boundingBox()).y).toBe(listTop);
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.press("Escape");
+  await expect(page.locator("#sessions-tab")).toBeFocused();
+  await expect.poll(() => search.boundingBox()).toEqual(field);
+  await page.evaluate(() => { window.__drawerMoved = false; });
+  await page.locator("#session-pin").tap();
   await expect(page.locator("#session-panel")).toHaveAttribute("inert");
   await expect(page.locator("#workspace")).not.toHaveAttribute("inert");
   await expect(page.locator("#session-panel")).toBeHidden();
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.partlyOnscreen))).toBe(true);
-  expect(await page.evaluate(() => window.__drawerSamples.some(value => value.backdrop > 0 && value.backdrop < 1))).toBe(true);
+  expect(await page.evaluate(() => window.__drawerMoved)).toBe(true);
+  await expect(backdrop).toBeHidden();
   await page.evaluate(() => { window.__sampleDrawer = false; });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator("#conversation-nav-toggle").tap();
-  await expect(page.locator("#session-panel")).toHaveCSS("transition-duration", "0s");
+  await expect(page.locator("#session-panel")).toHaveCSS("transition-duration", /0\.2s/);
 });
 
 test("edge drag tracks the finger, cancels and closes from a session without selecting it", async ({ page }, info) => {
@@ -365,9 +523,10 @@ test("edge drag tracks the finger, cancels and closes from a session without sel
   });
   await send("touchStart", 14);
   await send("touchMove", 110);
-  await expect.poll(async () => (await panel.boundingBox())?.x).toBeCloseTo(-224, 0);
-  expect((await rail.boundingBox()).x).toBeCloseTo(-224, 0);
-  await expect(page.locator("#sidebar-backdrop")).toHaveCSS("opacity", "0.3");
+  const width = await panel.evaluate(el => el.offsetWidth);
+  await expect.poll(async () => (await panel.boundingBox())?.x).toBeCloseTo(96 - width, 0);
+  expect((await rail.boundingBox()).x).toBeCloseTo(96 - width, 0);
+  await expect(page.locator("#sidebar-backdrop")).toBeHidden();
   await page.screenshot({ path: info.outputPath("partial-drawer.png") });
   await send("touchCancel");
   await expect(panel).toBeHidden();
@@ -407,7 +566,7 @@ test("grabbing a moving drawer keeps the first drag frame aligned with the finge
     document.getElementById("conversation-nav-toggle").click();
     const panel = document.getElementById("session-panel");
     const rail = document.getElementById("navigation-rail");
-    for (const element of [panel, rail, document.getElementById("sidebar-backdrop")]) {
+    for (const element of [panel, rail]) {
       for (const animation of element.getAnimations()) {
         animation.pause();
         animation.currentTime = 50;
@@ -453,7 +612,7 @@ test("a short edge pull settles back but a flick opens the drawer even with redu
   await expect(panel).toBeHidden();
   await pull(base + .3, 50);
   await expect(panel).toHaveCSS("transform", "none");
-  await expect(panel).toHaveCSS("transition-duration", "0s");
+  await expect(panel).not.toHaveCSS("transition-duration", "0s");
   await page.locator("#sidebar-backdrop").tap({ position: { x: 355, y: 340 } });
   await expect(panel).toBeHidden();
   await touch.detach();

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 
 async function control(request, operation, data = {}) {
@@ -17,7 +18,7 @@ async function setup(page, request) {
   await page.locator("#message").fill("Keep the original draft");
 }
 async function forkMenu(page, id = PAYMENTS) {
-  if (page.viewportSize().width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
 }
 async function openFork(page, id = PAYMENTS) {
@@ -55,7 +56,7 @@ for (const width of [1440, 390, 320]) test(`fork targets the clicked session and
   await expect(page.locator(".conversation-identity h1")).toHaveText("Forked Copilot session");
   await expect(page.locator("#message")).toHaveValue("");
   expect((await control(request, "commands")).commands).toHaveLength(0);
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("Keep the original draft");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -94,7 +95,7 @@ test("old daemon cannot silently create an empty session instead of a fork", asy
   await openFork(page);
   await expect(page.locator("#new-session-dialog")).toContainText("Update the owning daemon");
   await expect(page.getByRole("button", { name: "Fork session", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Close Fork session", exact: true })).toBeFocused();
+  await expect(page.locator("#new-session-launcher")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Fork session", exact: true })).toBeHidden();
   await page.getByRole("button", { name: "New session", exact: true }).click();

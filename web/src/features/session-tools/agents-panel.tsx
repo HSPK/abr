@@ -4,7 +4,7 @@ import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, isConversationPage } from "../../app/state.ts";
-import { Button, EmptyState, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon, PopoverTrigger } from "../../components/index.ts";
 import {
   AgentDirectory,
   cleanText as safe,
@@ -348,6 +348,21 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     return "No agents reported";
   };
 
+  let origin: { binding: string; key: string; top: number } | undefined;
+  function restoreList(list: HTMLDivElement) {
+    const previous = origin;
+    origin = undefined;
+    if (!previous) return;
+    queueMicrotask(() => {
+      if (!list.isConnected || sessionToolsView.binding !== previous.binding) return;
+      list.scrollTop = previous.top;
+      const index = filteredAgents().findIndex(agent => agent.selectionKey === previous.key);
+      const row = list.querySelectorAll<HTMLButtonElement>(".agent-list-row")[index];
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   function returnToList() {
     props.actions().sessionTools.selectAgent(null);
     queueMicrotask(() => {
@@ -361,7 +376,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
       <Show
         when={activeAgent()}
         fallback={
-          <div class="registry-scroll agents-list" aria-label="Subagents">
+          <div ref={restoreList} class="registry-scroll agents-list" aria-label="Subagents">
             <For each={filteredAgents()}>
               {agent => {
                 const elapsed = () => agentElapsed(agent, now());
@@ -371,12 +386,12 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                     type="button"
                     class="agent-list-row"
                     data-progress={agent.progressState}
-                    onClick={() => props.actions().sessionTools.selectAgent({
-                      key: agent.selectionKey,
-                      id: agent.id,
-                      toolCallId: agent.toolCallId,
-                      label: agent.label,
-                    })}
+                    onClick={event => {
+                      origin = { binding: sessionToolsView.binding, key: agent.selectionKey, top: event.currentTarget.parentElement!.scrollTop };
+                      props.actions().sessionTools.selectAgent({
+                        key: agent.selectionKey, id: agent.id, toolCallId: agent.toolCallId, label: agent.label,
+                      });
+                    }}
                   >
                     <span class="agent-list-top">
                       <span class="session-tool-dot" data-progress={agent.progressState} role="img" aria-label={agent.status} />
@@ -421,6 +436,9 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
               <div class="subagent-detail-header">
                 <Button
                   class="button icon-button subagent-back"
+                  ref={button => {
+                    if (origin) queueMicrotask(() => button.focus({ preventScroll: true }));
+                  }}
                   aria-label="Back to all agents"
                   onClick={returnToList}
                 >
@@ -436,13 +454,13 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                   </Show>
                 </div>
                 <Popover open={detailsOpen()} onOpenChange={setDetailsOpen} modal={false} preventScroll={false} placement="bottom-end" gutter={6}>
-                  <Popover.Trigger
+                  <PopoverTrigger
                     class="button icon-button subagent-details-trigger"
                     aria-label="Subagent details"
                     data-active={detailsOpen()}
                   >
                     <Icon name="info" />
-                  </Popover.Trigger>
+                  </PopoverTrigger>
                   <Popover.Portal>
                     <Popover.Content
                       ref={detailsContent}

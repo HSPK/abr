@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, TEST_LOGIN_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, TEST_LOGIN_TOKEN, PAYMENTS, MACHINE, expandSessionProjects } from "./fixtures.mjs";
+import { openMachine, openWorkspaceControls } from "./panels.mjs";
 
 async function login(page, token = TEST_TOKEN) {
   await page.goto("/");
@@ -149,7 +149,7 @@ test("refresh revalidates changes made between prepared inventory and websocket 
     await new Promise(resolve => { releaseAuth = resolve; });
     await route.fulfill({ response });
   });
-  await page.route("**/api/sessions", async route => {
+  await page.route(url => url.pathname === "/api/sessions", async route => {
     const response = await route.fetch();
     inventories++;
     await route.fulfill({ response });
@@ -174,7 +174,8 @@ test("refresh revalidates changes made between prepared inventory and websocket 
 for (const destination of ["machines", "settings"]) test(`refreshing ${destination} defers hidden conversation reads until opened`, async ({ page, request }) => {
   await login(page);
   await expect(page.locator("#events")).toContainText("Retry strategy");
-  await page.locator(destination === "settings" ? "#workspace-menu-toggle" : "#machines-tab").click();
+  if (destination === "settings") await openWorkspaceControls(page);
+  else await openMachine(page, MACHINE);
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.page)).toBe(destination);
   const reads = [];
   page.on("request", request => {
@@ -186,7 +187,7 @@ for (const destination of ["machines", "settings"]) test(`refreshing ${destinati
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
   await page.waitForTimeout(150);
   expect(reads).toEqual([]);
-  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#message")).toHaveValue("Keep this draft while restoring authentication.");
   expect(reads.filter(path => path.endsWith("/bootstrap"))).toHaveLength(1);
@@ -221,7 +222,7 @@ test("mobile PWA loads the current web build on the first navigation with old as
   });
   await page.reload();
   await expect(page.locator("#message")).toHaveValue("Keep this draft while restoring authentication.");
-  await page.locator("#workspace-menu-toggle").click();
+  await openWorkspaceControls(page);
   const build = await page.locator("#settings-page time[datetime]").getAttribute("datetime");
   const assets = await page.evaluate(() => [...document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"]')]
     .map(el => new URL(el.src || el.href)).filter(url => ["/assets/app.js", "/assets/index.css"].includes(url.pathname))

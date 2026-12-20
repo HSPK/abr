@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex, openWorkspaceControls, refreshWorkspace } from "./panels.mjs";
+import { openSidebar, openUserIndex, openWorkspaceControls } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -75,32 +75,39 @@ test("a departing dialog never takes focus from a newly opened model picker", as
 for (const width of [1440, 320]) {
   test(`live session reordering preserves keyboard focus and the selected draft at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 844 });
+    const update = (id, day) => control(request, "session", { id, patch: { historyUpdatedAt: `2026-01-0${day}T12:00:00Z` } });
+    await update(PAYMENTS, 2);
+    await update(DOCS, 1);
     await login(page);
     await select(page);
     await page.locator("#message").fill("Keep the Payments draft and exact target.");
     await page.locator("#input-mode").click();
-    if (width <= 820) await page.locator("#sessions-tab").click();
-    await page.locator("#session-search").click();
-    for (let index = 0; index < 5; index++) await page.keyboard.press("Tab");
+    if (width <= 820) await page.locator("#conversation-nav-toggle").click();
+    await page.locator("#filter-toggle").click();
+    await page.locator("#session-sort").click();
+    await page.getByRole("option", { name: "Last updated" }).click();
+    await page.locator("#filter-toggle").click();
+    await page.locator('.project-group[data-project="/workspace/docs"] .project-toggle').press("Tab");
     const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
     await expect(docs).toBeFocused();
-    const scrollTop = await page.locator(".registry-scroll").evaluate((element) => element.scrollTop);
+    const list = page.locator("#session-browser .registry-scroll");
+    const scrollTop = await list.evaluate(element => element.scrollTop);
     await page.screenshot({ path: info.outputPath("keyboard-before-reorder.png") });
 
-    await control(request, "session", { id: DOCS, patch: { activity: "waiting_permission" } });
+    await update(DOCS, 3);
     await expect(page.locator(".session-card").first()).toHaveAttribute("data-session-id", DOCS);
     await expect(docs).toBeFocused();
     await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", PAYMENTS);
     await expect(page.locator("#message")).toHaveValue("Keep the Payments draft and exact target.");
     await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
-    expect(await page.locator(".registry-scroll").evaluate((element) => element.scrollTop)).toBe(scrollTop);
+    await expect(list).toHaveJSProperty("scrollTop", scrollTop);
     await page.screenshot({ path: info.outputPath("keyboard-after-reorder.png") });
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: /Migration review/ })).toBeFocused();
+    await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-open')).toBeFocused();
 
-    await page.locator("#session-search").click();
-    await control(request, "session", { id: DOCS, patch: { activity: "idle" } });
-    await expect(page.locator(".session-card").nth(2)).toHaveAttribute("data-session-id", DOCS);
+    await page.locator("#session-search").focus();
+    await update(DOCS, 1);
+    await expect(page.locator(".session-card").nth(1)).toHaveAttribute("data-session-id", DOCS);
     await expect(page.locator("#session-search")).toBeFocused();
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
@@ -108,38 +115,40 @@ for (const width of [1440, 320]) {
 
 test("operator console signs in without storing the bearer token and provides useful session filters", async ({ page }, info) => {
   await page.goto("/");
-  await expect(page.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#session-panel")).toBeHidden();
   await page.evaluate(async () => { await document.fonts.ready; });
   await page.screenshot({ path: info.outputPath("console-access.png"), fullPage: true });
   await page.getByLabel("Server access token", { exact: true }).fill("incorrect-token");
   await page.locator("#connect").click();
   await expect(page.locator("#auth-error")).toBeVisible();
-  await expect(page.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#session-panel")).toBeHidden();
   await page.getByLabel("Server access token", { exact: true }).fill(TEST_TOKEN);
   await page.locator("#connect").click();
   await expect(page.locator("#app")).toBeVisible();
   await expandSessionProjects(page);
-  await expect(page.locator(".topbar")).toBeVisible();
+  await expect(page.locator("#session-panel")).toBeVisible();
   await page.screenshot({ path: info.outputPath("console-empty-workspace.png"), fullPage: true });
-  await expect(page.locator(".session-card")).toHaveCount(5);
+  await expect(page.locator(".session-card")).toHaveCount(3);
   await expect(page.locator(".overview")).toHaveCount(0);
   await expect(page.locator("#registry-options")).toBeHidden();
   await openOptions(page, "registry-options");
-  await expect(page.locator("#filter-attention")).toHaveText("1");
-  await page.getByRole("button", { name: /^Attention/ }).click();
+  await expect(page.locator("#filter-working")).toHaveText("1");
+  await page.locator('[data-status="working"]').click();
   await expect(page.locator(".session-card")).toHaveCount(1);
-  await expect(page.locator(".session-card")).toContainText("Migration review");
-  await page.getByRole("button", { name: /^All \d/ }).click();
+  await expect(page.locator(".session-card")).toContainText("Payments API");
+  await expect(page.locator("#registry-options")).toBeHidden();
+  await page.locator("#clear-status-filter").click();
+  await expect(page.locator(".session-card")).toHaveCount(3);
   await page.getByLabel("Search sessions", { exact: true }).fill("payments 4201");
   await expect(page.locator(".session-card")).toHaveCount(1);
   await expect(page.locator(".session-card")).toContainText("Payments API");
   expect(page.url()).not.toContain(TEST_TOKEN);
-  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(TEST_TOKEN);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(TEST_TOKEN);
   await openWorkspaceControls(page);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.locator("#auth-screen")).toBeVisible();
-  await expect(page.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator("#token")).toHaveValue("");
 });
 
@@ -189,7 +198,7 @@ test("cached session inventory follows live searchable metadata and clears on si
   await expect(page.locator(".session-card")).toHaveCount(3);
 });
 
-test("workspace hierarchy identifies sources and keeps wide-screen prose readable", async ({ page, request }, info) => {
+test("workspace hierarchy keeps wide-screen prose readable and selection stable", async ({ page, request }, info) => {
   await control(request, "events", { type: "assistant.message", data: {
     content: `# Rollout notes\n\n## Verification\n\n${"Preserve the idempotency key across retries and keep the rollout reversible. ".repeat(12)}\n\n### Rollback\n\nKeep the previous retry budget available.\n\n\`\`\`js\nconst retryBudget = 3;\n\`\`\``,
   } });
@@ -198,33 +207,44 @@ test("workspace hierarchy identifies sources and keeps wide-screen prose readabl
   const rich = page.locator(".markdown").filter({ has: page.getByRole("heading", { name: "Rollout notes", exact: true }) });
   await expect(rich).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-  await expect(page.locator(".card-source")).toHaveText(["herdr", "SDK", "SDK", "Process", "SDK"]);
-  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-source`)).toHaveAttribute("title", "Copilot SDK");
-  await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toHaveCSS("font-weight", "600");
+  const weight = await page.locator(".session-card[aria-pressed=false] .card-title").first().evaluate(el => getComputedStyle(el).fontWeight);
+  await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toHaveCSS("font-weight", weight);
   await expect(rich).toHaveCSS("font-size", "15px");
   await expect(rich.locator("h1")).toHaveCSS("font-size", "22px");
   await expect(rich.locator("h2")).toHaveCSS("font-size", "18px");
   await expect(rich.locator("h3")).toHaveCSS("font-size", "16px");
   const widths = await rich.evaluate((element) => ({
-    full: element.getBoundingClientRect().width,
+    full: document.querySelector("#events").getBoundingClientRect().width,
     prose: element.querySelector("p").getBoundingClientRect().width,
     code: element.querySelector(".code-block").getBoundingClientRect().width,
   }));
   expect(widths.prose).toBeLessThan(widths.full);
   expect(widths.code).toBeLessThan(widths.full);
   await page.screenshot({ path: info.outputPath("workspace-hierarchy-light.png") });
+  await openWorkspaceControls(page);
   await page.locator("#theme-toggle").click();
+  await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({ path: info.outputPath("workspace-hierarchy-dark.png") });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#session-panel")).toHaveJSProperty("inert", true);
+  await openSidebar(page);
   await expect(page.locator("#session-browser")).toBeVisible();
-  await expect(page.locator(".card-source")).toHaveCount(5);
+  await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", PAYMENTS);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("workspace-sources-mobile-dark.png") });
+  await page.screenshot({ path: info.outputPath("workspace-sources-mobile-dark.png"), animations: "disabled" });
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", DOCS);
   await expect(page.locator("#session-panel")).not.toHaveClass(/is-open/);
+});
+
+test("navigation, composer and prose use system fonts while code stays monospace", async ({ page }) => {
+  await login(page);
+  await select(page);
+  for (const selector of [".session-card[aria-pressed=true] .card-title", "#message", ".markdown"]) {
+    await expect(page.locator(selector).first()).toHaveCSS("font-family", /^(?:"Inventory Han", )?system-ui\b/);
+  }
+  await expect(page.locator(".code-block code").first()).toHaveCSS("font-family", /monospace/);
 });
 
 test("one timeline renders sanitized messages together with tool calls and their details", async ({ page, context }, info) => {
@@ -245,7 +265,8 @@ test("one timeline renders sanitized messages together with tool calls and their
   await expect(page.locator("#events").getByRole("tab")).toHaveCount(0);
   await expect(page.locator(".tool-call")).toHaveCount(1);
   const tool = page.locator('.tool-call[data-tool-call-id="tool-1"]');
-  await expect(tool.locator(".tool-name")).toHaveText("bash");
+  await expect(tool.locator(".tool-name")).toHaveText("Run shell command");
+  await expect(tool.locator(".tool-badge")).toHaveAccessibleName(/bash/);
   await expect(tool).toHaveAttribute("data-tool-status", "Completed");
   await tool.locator(".tool-badge").hover();
   await expect(page.locator("#tool-preview")).toHaveCount(0);
@@ -257,23 +278,19 @@ test("one timeline renders sanitized messages together with tool calls and their
   await page.locator("#tool-dialog-close").click();
   await page.evaluate(async () => { await document.fonts.ready; });
   const typography = await page.locator(".markdown").evaluate((element) => {
-    const style = getComputedStyle(element);
-    const pane = document.querySelector("#events").getBoundingClientRect();
+    const pane = element.closest(".event").getBoundingClientRect();
     const bounds = element.getBoundingClientRect();
     return {
-      family: style.fontFamily,
       left: bounds.left - pane.left,
       right: pane.right - bounds.right,
-      loaded: [...document.fonts].some((font) => font.family.includes("IBM Plex Sans") && font.status === "loaded"),
     };
   });
-  expect(typography.family).toContain("IBM Plex Sans");
-  expect(typography.loaded).toBeTruthy();
-  expect(typography.left).toBe(16);
-  expect(typography.right).toBe(46);
+  expect(typography.left).toBe(19);
+  expect(typography.right).toBe(24);
   await page.locator("#events").evaluate((element) => { element.scrollTop = -element.scrollHeight; });
   await page.locator("#toast").waitFor({ state: "hidden" });
   await page.screenshot({ path: info.outputPath("console-desktop.png"), fullPage: true });
+  await openWorkspaceControls(page);
   await page.locator("#theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("#theme-moon")).toBeVisible();
@@ -306,6 +323,7 @@ test("one timeline renders sanitized messages together with tool calls and their
     return (values[0] + 0.05) / (values[1] + 0.05);
   });
   expect(contrast).toBeGreaterThanOrEqual(4.5);
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: info.outputPath("console-dark.png"), fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -317,7 +335,6 @@ test("a tool completion updates its open dialog without duplicating or expanding
     type: "tool.execution_start",
     data: { toolCallId: "live-call", toolName: "view", arguments: '{"path":"src/server.ts"}', detailsCaptured: true },
   });
-  await refreshWorkspace(page);
   const tool = page.locator('.tool-call[data-tool-call-id="live-call"]');
   await expect(tool).toHaveAttribute("data-tool-status", "Running");
   await tool.locator(".tool-badge").click();
@@ -388,16 +405,22 @@ test("long histories keep synchronizing while the reading window remains stable 
   await control(request, "reset", { history: 1200 });
   await login(page);
   await select(page);
-  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "500");
+  await expect(page.locator("#events")).toHaveAttribute("data-total-items", "80");
   expect(await page.locator("#events [data-sequence]").count()).toBeLessThanOrEqual(100);
   await page.locator("#events").hover();
   await page.mouse.wheel(0, -100000);
-  await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-items"))).toBeGreaterThanOrEqual(1000);
+  await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-total-items"))).toBeGreaterThan(80);
   const before = Number(await page.locator("#events").getAttribute("data-synced-through") ?? 0);
-  const reading = await page.locator("#events").evaluate((element) => ({ top: element.scrollTop, count: element.dataset.totalItems }));
+  const firstVisible = () => page.locator("#events").evaluate(viewport => {
+    const top = viewport.getBoundingClientRect().top;
+    const row = [...viewport.querySelectorAll("[data-entry-key]")].find(el => el.getBoundingClientRect().bottom > top + 1);
+    return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
+  });
+  const reading = await firstVisible();
   await control(request, "events", { prefix: "Live while reading" });
   await expect.poll(async () => Number(await page.locator("#events").getAttribute("data-synced-through"))).toBeGreaterThan(before);
-  expect(await page.locator("#events").getAttribute("data-total-items")).toBe(reading.count);
+  await expect.poll(firstVisible).toEqual(reading);
+  await expect(page.locator("#events")).not.toContainText("Live while reading");
   await page.locator("#events").focus();
   await page.keyboard.press("End");
   await expect(page.locator("#events")).toContainText("Live while reading");
@@ -405,21 +428,21 @@ test("long histories keep synchronizing while the reading window remains stable 
   await expect(page.locator("#history-window, #pause-events")).toHaveCount(0);
 });
 
-test("network loss disables submission without discarding drafts; expired auth locks the console", async ({ page }) => {
+test("network loss disables submission without discarding drafts; expired auth locks the console", async ({ page, context }) => {
   await login(page);
   await select(page);
-  await page.getByLabel("Instruction", { exact: true }).fill("Keep this draft while offline");
-  await page.route("**/api/sessions", (route) => route.abort("failed"));
-  await openWorkspaceControls(page);
-  await page.getByRole("button", { name: "Refresh sessions", exact: true }).click();
+  await page.getByRole("textbox", { name: "Instruction" }).fill("Keep this draft while offline");
+  await context.setOffline(true);
   await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
   await expect(page.locator("#connection-notice")).toHaveCount(0);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-  await expect(page.getByLabel("Instruction", { exact: true })).toHaveValue("Keep this draft while offline");
-  await page.unroute("**/api/sessions");
+  await expect(page.locator("#message")).toHaveValue("Keep this draft while offline");
+  await context.setOffline(false);
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
-  await page.route("**/api/sessions", (route) => route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"expired"}' }));
-  await page.getByRole("button", { name: "Refresh sessions", exact: true }).click();
+  await page.route(url => url.pathname === "/api/sessions", route => route.fulfill({ status: 401, json: { error: "expired" } }));
+  await context.setOffline(true);
+  await expect(page.locator("#connection-status")).toBeVisible();
+  await context.setOffline(false);
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("");
 });
@@ -429,49 +452,21 @@ test("unconfirmed submissions are reconciled without automatic resubmission", as
   await select(page);
   let submissions = 0;
   await page.route("**/api/commands", (route) => { submissions++; return route.abort("failed"); });
-  await page.getByLabel("Instruction", { exact: true }).fill("Do not retry me automatically");
+  await page.getByRole("textbox", { name: "Instruction" }).fill("Do not retry me automatically");
   await page.locator("#message").press("Enter");
-  await expect(page.locator("#command-feedback")).toContainText("unconfirmed");
+  await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
   await expect(page.locator("#message")).toHaveValue("");
   await page.waitForTimeout(2400);
   expect(submissions).toBe(1);
 });
 
-test("read-only sources stay non-controllable and large registries render an initial bounded page", async ({ page, request }) => {
+test("large registries render an initial bounded page and exclude legacy terminal sources", async ({ page, request }) => {
   await control(request, "reset", { manySessions: 150 });
   await login(page);
   await expect(page.locator(".session-card")).toHaveCount(100);
   await page.getByLabel("Search sessions", { exact: true }).fill("Migration review");
-  await select(page, "Migration review");
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-  await expect(page.locator("#interrupt")).toBeHidden();
-  await expect(page.locator("#terminal-warning")).toBeVisible();
-  await expect(page.locator("#previous-user")).toBeHidden();
-  await expect(page.locator("#next-user")).toBeHidden();
-  await page.getByLabel("Allow terminal controls for this selection", { exact: true }).check();
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-});
-
-test("primary source presentation never silently retargets a selected session or draft", async ({ page, request }) => {
-  await control(request, "reset", { duplicateSources: true });
-  await login(page);
-  await expect(page.locator(".session-card")).toHaveCount(5);
-  await select(page);
-  await page.locator("#message").fill("Keep this draft bound to the SDK session");
-  await openOptions(page, "registry-options");
-  await page.locator("#secondary-sources").check();
-  await expect(page.locator(".session-card")).toHaveCount(7);
-  await select(page, "Payments terminal");
-  await openOptions(page, "registry-options");
-  await page.locator("#secondary-sources").uncheck();
-  await expect(page.locator(".session-card")).toHaveCount(5);
-  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments terminal");
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-  await select(page);
-  await expect(page.locator("#message")).toHaveValue("Keep this draft bound to the SDK session");
-  await openOptions(page, "registry-options");
-  await page.locator("#source-filter").selectOption("process");
-  await expect(page.locator(".session-card")).toHaveCount(2);
+  await expect(page.locator("#no-sessions")).toBeVisible();
+  await expect(page.locator(".session-card")).toHaveCount(0);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
@@ -500,7 +495,7 @@ test("session details remain on demand at all sizes and keep keyboard focus cont
   await expect(page.getByRole("button", { name: "Session actions" })).toBeFocused();
 });
 
-test("the default interface chrome is compact, monochrome and free of left accent strips", async ({ page, request }) => {
+test("the default interface chrome is compact, neutral and free of left accent strips", async ({ page, request }) => {
   await login(page);
   await select(page);
   await expect(page.locator("#session-inspector")).toBeHidden();
@@ -511,7 +506,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
   await expect(page.locator("#history-footer")).toBeHidden();
   await expect(page.locator("#load-more")).toHaveCount(0);
   const inspect = () => page.evaluate(() => {
-    const selectors = [".topbar", ".session-card", ".session-card[aria-pressed=true]", ".workspace-tabs", ".history-panel", ".composer", ".button", ".markdown", "#message"];
+    const selectors = ["#navigation-rail", ".session-card", "#workspace-tabs", ".history-panel", ".composer", ".markdown", "#message"];
     const colors = [];
     const decorations = [];
     for (const selector of selectors) {
@@ -523,7 +518,7 @@ test("the default interface chrome is compact, monochrome and free of left accen
         }
         decorations.push({
           left: style.borderLeftWidth, right: style.borderRightWidth,
-          shadow: style.boxShadow,
+          shadow: element.matches(".composer") ? undefined : style.boxShadow,
           before: getComputedStyle(element, "::before").content,
           after: getComputedStyle(element, "::after").content,
         });
@@ -531,16 +526,16 @@ test("the default interface chrome is compact, monochrome and free of left accen
     }
     return {
       colors, decorations,
-      toolbarHeight: document.querySelector("#workspace-tabs").getBoundingClientRect().height,
-      headerCount: document.querySelectorAll(".topbar").length,
+      toolbarHeight: document.querySelector(".conversation-heading").getBoundingClientRect().height,
+      headerCount: document.querySelectorAll(".conversation-heading").length,
     };
   });
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     const appearance = await inspect();
-    for (const color of appearance.colors) expect(color[0] === color[1] && color[1] === color[2]).toBeTruthy();
+    for (const color of appearance.colors) expect(Math.max(...color) - Math.min(...color)).toBeLessThanOrEqual(5);
     for (const decoration of appearance.decorations) {
-      expect(decoration.shadow).toBe("none");
+      if (decoration.shadow) expect(decoration.shadow).toBe("none");
       expect(decoration.left).toBe(decoration.right);
       expect(["none", "normal"]).toContain(decoration.before);
       expect(["none", "normal"]).toContain(decoration.after);
@@ -556,7 +551,6 @@ test("the default interface chrome is compact, monochrome and free of left accen
   expect(focus.width).toBe(0);
   expect(focus.shadow).toBe("none");
   await control(request, "session", { id: PAYMENTS, patch: { title: "A long session title that must not consume additional heading rows ".repeat(6) } });
-  await refreshWorkspace(page);
   await expect(page.locator(".session-card[aria-pressed=true] .card-title")).toContainText("A long session title");
   await page.setViewportSize({ width: 390, height: 844 });
   const compact = await inspect();
@@ -572,7 +566,7 @@ test("mobile navigation and desktop keyboard access have no horizontal overflow"
   await expect(page.getByRole("heading", { name: "Retry strategy" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.screenshot({ path: info.outputPath("console-mobile.png"), fullPage: true });
-  await page.getByRole("button", { name: "Show sessions", exact: true }).click();
+  await openSidebar(page);
   await expect(page.getByLabel("Search sessions", { exact: true })).toBeVisible();
   await select(page, "Documentation build");
   await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
@@ -593,7 +587,7 @@ test("empty message envelopes disappear and assistant headings are grouped per u
   await expect(page.locator("#events")).toContainText("Second public chunk.");
   await expect(page.locator("#events")).toContainText("Final public chunk.");
   await expect(page.locator("#events")).toContainText("1 attachment");
-  await expect(page.locator(".event.assistant .event-label")).toHaveText(["Copilot", "Copilot"]);
+  await expect(page.locator(".event.assistant .event-label")).toHaveText(["Fixture model", "Fixture model"]);
   await expect(page.locator(".event.agent-message")).toHaveCount(0);
   await expect(page.locator("#events")).not.toContainText("Agent routing");
   await expect(page.locator("#events")).not.toContainText("Subagent instructions");
@@ -632,9 +626,8 @@ test("the independent user index jumps to unloaded history and keeps receiving n
   await page.getByRole("button", { name: /Jump to user message: Newest user request/ }).click();
   await expect(page.locator('[data-user-message="true"]')).toContainText("Newest user request");
   await expect(page.locator(".user-anchor-active")).toHaveCSS("margin", "0px");
-  const offset = await page.locator('[data-user-message="true"]').evaluate((element) =>
-    element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
-  expect(Math.abs(offset)).toBeLessThan(20);
+  await expect(page.locator(".user-anchor-active")).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.locator("#events").evaluate(el => Math.abs(el.scrollTop))).toBeLessThan(1);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
@@ -657,10 +650,11 @@ for (const width of [1440, 390]) {
       };
     });
     const before = await geometry();
+    await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: Alignment sample/ }).click();
     await expect(message).toHaveClass(/user-anchor-active/);
     expect(await geometry()).toEqual(before);
-    await expect(message).toHaveCSS("padding", "8px 46px 8px 16px");
+    await expect(message).toHaveCSS("padding", width <= 820 ? "4px 36px 12px 16px" : "4px 24px 12px 19px");
     const decoration = await message.evaluate((element) => {
       const style = getComputedStyle(element);
       const viewport = document.querySelector("#events");
@@ -690,7 +684,7 @@ test("login survives reload and another tab, while explicit sign-out revokes the
   expect(await page.evaluate(() => document.cookie)).not.toContain("abr_session");
   await page.reload();
   await expect(page.locator("#app")).toBeVisible();
-  await expect(page.locator(".topbar")).toBeVisible();
+  await expect(page.locator("#session-panel")).toBeVisible();
   await openWorkspaceControls(page);
   await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   const other = await context.newPage();
@@ -699,17 +693,17 @@ test("login survives reload and another tab, while explicit sign-out revokes the
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(other.locator("#auth-screen")).toBeVisible();
-  await expect(page.locator(".topbar")).toBeHidden();
-  await expect(other.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await expect(other.locator("#session-panel")).toBeHidden();
   await page.reload();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#app")).toBeHidden();
-  await expect(page.locator(".topbar")).toBeHidden();
+  await expect(page.locator("#session-panel")).toBeHidden();
   expect((await context.cookies()).some((item) => item.name === "abr_session")).toBeFalsy();
   await other.close();
 });
 
-test("the connection dot reports actual websocket round-trip latency and theme is icon-only", async ({ page }) => {
+test("the connection dot reports actual websocket round-trip latency and settings show the active theme", async ({ page }) => {
   const sockets = [];
   page.on("websocket", (socket) => sockets.push(socket.url()));
   await login(page);
@@ -717,8 +711,10 @@ test("the connection dot reports actual websocket round-trip latency and theme i
   await expect(page.locator("#connection-status")).toBeHidden();
   await expect(page.locator("#connection-status")).toHaveAttribute("title", /WebSocket latency: \d+ ms/);
   expect(sockets.some((url) => url.endsWith("/bridge/browser"))).toBeTruthy();
-  expect((await page.locator("#theme-toggle").innerText()).trim()).toBe("");
+  await openWorkspaceControls(page);
+  await expect(page.locator("#theme-toggle")).toHaveText("Light");
   await page.locator("#theme-toggle").click();
+  await expect(page.locator("#theme-toggle")).toHaveText("Dark");
   await expect(page.locator("#theme-moon")).toBeVisible();
 });
 
@@ -761,7 +757,7 @@ test("the workspace has focused navigation and an inset composer without page ov
   await expect(page.locator("#load-more, #jump-latest")).toHaveCount(0);
   await expect(page.locator("#navigation-rail")).toBeVisible();
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
-  await expect(page.getByRole("tab", { name: "Sessions", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#target-title, #event-search, #search-toggle, .side-rail")).toHaveCount(0);
   const composer = await page.locator(".composer").evaluate((element) => ({
     border: getComputedStyle(element).borderTopWidth,

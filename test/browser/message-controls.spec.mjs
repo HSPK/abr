@@ -94,6 +94,7 @@ test("cancel and Escape leave native history and drafts unchanged", async ({ pag
     if (cancel === "button") await message.getByRole("button", { name: "Cancel edit" }).click();
     else await message.getByRole("textbox", { name: "Edit message" }).press("Escape");
     await expect(message.getByRole("textbox")).toHaveCount(0);
+    await expect(page.locator("#events")).toBeFocused();
     await expect(page.locator("#events")).toContainText("Retry strategy");
   }
   await expect(page.locator("#message")).toHaveValue("Unrelated draft");
@@ -111,9 +112,28 @@ test("rewind cancellation and Escape preserve the conversation and composer draf
     if (action === "cancel") await cancel.click();
     else await page.keyboard.press("Escape");
     await expect(page.getByRole("form", { name: "Rewind message", exact: true })).toHaveCount(0);
+    await expect(page.locator("#events")).toBeFocused();
     await expect(page.locator("#events")).toContainText("Retry strategy");
     await expect(page.locator("#message")).toHaveValue("Keep this draft");
   }
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("editing a message leaves copy available but prevents competing history actions", async ({ page, request }) => {
+  await login(page, request);
+  await control(request, "events", { type: "user.message", data: { content: "Later message" } });
+  const other = page.locator(".event.user").filter({ hasText: "Later message" });
+  await expect(other).toBeVisible();
+  const message = await editHistory(page, "Keep editing");
+  await other.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Copy message" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Edit message|Rewind from here/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(message.getByRole("textbox")).toHaveValue("Keep editing");
+  await message.getByRole("button", { name: "Cancel edit" }).click();
+  await other.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rewind from here" })).toBeEnabled();
+  await expect(page.getByRole("menuitem", { name: "Edit message" })).toBeEnabled();
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 

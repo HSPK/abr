@@ -91,7 +91,7 @@ export class TeamsConnection {
   }
   async refreshAccounts() {
     const target = this.view.target, epoch = this.context.state.epoch;
-    if (!target) return;
+    if (!target || this.view.busy) return;
     this.accountController?.abort();
     const controller = new AbortController();
     this.accountController = controller;
@@ -144,14 +144,13 @@ export class TeamsConnection {
   }
   async change(action: "connect" | "disconnect") {
     const { state, request } = this.context, target = this.view.target;
-    if (!target || this.view.busy || this.view.loading || !this.view.status || this.view.revision !== this.view.status.revision) return;
+    if (!target || this.view.busy || this.view.loading || this.view.accountsLoading || !this.view.status || this.view.revision !== this.view.status.revision) return;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
     if (!state.authenticated || !state.online || !session || action === "connect" && (!session.connected || !session.capabilities.prompt)) {
       this.store[1]("error", "The session or connection changed. Reopen Connect Teams."); return;
     }
     const accountId = this.view.selectedAccountId;
-    if (action === "connect" && (this.view.accountsLoading ||
-        !this.view.accounts?.accounts.some(account => account.id === accountId && account.type === "user"))) {
+    if (action === "connect" && !this.view.accounts?.accounts.some(account => account.id === accountId && account.type === "user")) {
       this.store[1]("error", "Select a signed-in Azure user account before connecting."); return;
     }
     const epoch = state.epoch, controller = new AbortController(), id = commandId(), expectedRevision = this.view.revision;
@@ -185,8 +184,9 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
   const connectionStatus = () => current() ? status()?.status ?? "disconnected" : "disconnected";
   const active = () => ["connecting", "connected"].includes(connectionStatus());
   const changed = () => !state().busy && Boolean(state().revision && state().revision !== status()?.revision);
-  const disabled = () => state().loading || state().busy || !state().revision || changed() ||
-    !active() && (state().accountsLoading || !state().accounts?.accounts.some(account => account.id === state().selectedAccountId && account.type === "user"));
+  const refreshing = () => state().loading || state().accountsLoading;
+  const disabled = () => refreshing() || state().busy || !state().revision || changed() ||
+    !active() && !state().accounts?.accounts.some(account => account.id === state().selectedAccountId && account.type === "user");
   const accountNote = () => state().accountsLoading ? "Checking Azure accounts…"
     : state().accountsError || state().accounts?.error ||
       (state().accounts?.status === "signed_out" ? "No cached account. Run az login."
@@ -209,7 +209,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
         <p>Upload the ZIP as a custom app in Teams, then send the bot a message.</p>
       </li>
       <li><div class="teams-step-heading"><h3>Sign in on the server</h3>
-        <Button class="button icon-button" aria-label="Refresh Azure accounts" disabled={state().accountsLoading} aria-busy={state().accountsLoading}
+        <Button class="button icon-button" aria-label="Refresh Azure accounts" disabled={state().busy || refreshing()} aria-busy={state().accountsLoading}
           onClick={() => void props.controller.refreshAccounts()}><Icon name="refresh" /></Button>
         </div>
         <p>Use the same work account as Teams. Server requires CorpNet/VPN.</p>
@@ -235,7 +235,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
       <li><h3>Connect this session</h3></li>
     </ol>
     <div class="dialog-actions">
-      <Button class="button icon-button" aria-label="Reload status" disabled={state().busy || state().loading} aria-busy={state().loading} onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
+      <Button class="button icon-button" aria-label="Reload status" disabled={state().busy || refreshing()} aria-busy={refreshing()} onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
       <Button id="teams-close" class="button secondary" onClick={() => closeDialog("teams-dialog")}>Close</Button>
       <Button class="button primary" aria-description={state().title} disabled={disabled()} onClick={() => void props.controller.change(active() ? "disconnect" : "connect")}>
         {state().busy ? "Updating…" : active() ? "Disconnect Teams" : "Connect Teams"}

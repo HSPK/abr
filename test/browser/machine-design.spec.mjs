@@ -18,7 +18,7 @@ test.beforeEach(async ({ request }) => {
 for (const width of [1440, 390]) test(`machine inventory shares session rows and clean empty states at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
-  await expect(page.locator("#choose-session .brand-mark,#choose-session svg")).toHaveCount(0);
+  await expect(page.locator("#choose-session")).toBeVisible();
   const style = element => {
     const css = getComputedStyle(element);
     return { height: element.getBoundingClientRect().height, padding: css.padding, gap: css.gap, radius: css.borderRadius,
@@ -26,8 +26,8 @@ for (const width of [1440, 390]) test(`machine inventory shares session rows and
   };
   const sessionStyle = await page.locator(".session-card").first().evaluate(style);
   await page.locator("#machines-tab").click();
-  await expect(page.locator(".machine-empty svg,.machine-empty .brand-mark")).toHaveCount(0);
-  await expect(page.locator("#machine-panel")).toHaveClass(/inventory-sidebar/);
+  await expect(page.locator("#machines-page")).toBeHidden();
+  await expect(page.locator("#session-panel #machine-panel")).toBeVisible();
   await expect(page.locator("#machine-matches,#machine-total,.machine-sidebar-footer")).toHaveCount(0);
   expect(await page.locator(".machine-select").first().evaluate(style)).toEqual(sessionStyle);
   await expect(page.locator("#machine-list .project-group,#machine-list [aria-expanded],#machine-list [data-session-id]")).toHaveCount(0);
@@ -36,6 +36,7 @@ for (const width of [1440, 390]) test(`machine inventory shares session rows and
   await expect(page.locator("#machine-overview .machine-overview-grid")).toBeVisible();
   await expect(page.locator(".machine-stat-strip")).toHaveCount(0);
   await expect(page.locator(".machine-detail-heading .machine-tabs")).toBeVisible();
+  await expect(page.locator(".machine-tab").first()).toHaveCSS("font-family", /^system-ui\b/);
   await expect(page.getByRole("tab", { name: "Overview", exact: true }).locator(".icon-machines")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Settings", exact: true }).locator(".icon-settings")).toHaveCount(1);
   await expect(page.locator("#machine-overview")).toContainText("Browse root");
@@ -85,20 +86,20 @@ for (const width of [1440, 390, 320]) test(`machine settings share overview alig
   await page.screenshot({ path: info.outputPath("machine-settings.png"), fullPage: true, animations: "disabled" });
 });
 
-test("machine pin and hover preview reuse session behavior without changing drafts or detail geometry", async ({ page }, info) => {
+test("machine selection survives a shared sidebar preview and reload without changing drafts", async ({ page }, info) => {
   await login(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Preserved through machine pinning");
   await page.locator("#machines-tab").click();
   await openMachine(page, MACHINE);
-  await page.locator("#machine-pin").click();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#machine-panel")).toBeHidden();
-  expect(await page.locator("#machine-panel").evaluate(element => element.inert)).toBe(true);
+  await expect(page.locator("#session-panel")).toHaveAttribute("inert");
   const before = await page.locator(".machine-detail").boundingBox();
   await page.mouse.move(900, 600);
-  await page.locator("#machines-tab").hover();
+  await page.locator("#sidebar-trigger").hover();
   await expect(page.locator("#machine-panel")).toBeVisible();
-  await expect(page.locator("#machine-panel")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   await expect(page.locator("#machine-search")).not.toBeFocused();
   const after = await page.locator(".machine-detail").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
@@ -107,20 +108,12 @@ test("machine pin and hover preview reuse session behavior without changing draf
   await expect(page.locator("#machine-panel")).toBeHidden();
   await expect(page.locator(".machine-target-footer")).toContainText("review-node");
   await expect(page.locator("#message")).toHaveValue("Preserved through machine pinning");
-  await page.locator("#machines-tab").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "false");
-  await expect(page.locator("#machine-panel")).toBeHidden();
-  await page.mouse.move(900, 600);
-  await page.locator("#machines-tab").hover();
-  await page.locator("#machine-pin").click();
-  await expect(page.locator("#machines-page")).toHaveAttribute("data-pinned", "true");
-  await page.locator("#machine-pin").click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.machinePinned)).toBe(false);
   await page.reload();
   await expect(page.locator("#machines-page")).toBeVisible();
+  await expect(page.locator(".machine-target-footer")).toHaveAttribute("data-machine-id", OTHER_MACHINE);
   await expect(page.locator("#machine-panel")).toBeHidden();
   await page.mouse.move(900, 600);
-  await page.locator("#machines-tab").hover();
+  await page.locator("#sidebar-trigger").hover();
   await expect(page.locator("#machine-panel")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#machine-panel")).toBeHidden();

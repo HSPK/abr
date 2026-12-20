@@ -88,36 +88,6 @@ without this advertised control require a one-time native extension reload.
 Neither machine processes nor tmux panes are searched or manipulated to bypass
 that bootstrap requirement.
 
-## Agent access to a Space selection
-
-The owner selects nodes and a connected Copilot session **and generation** before
-creating a handoff. The handoff UUID identifies that selection; it is not a
-bearer credential. Creating a grant does not itself send a prompt. The selected
-session can use the native `abr_space_read` and `abr_space_apply` tools; these
-do not use owner CLI credentials. The read returns scoped structured nodes and
-links. The write takes the read revision, a unique request UUID and a batch of
-`add`, `update` or `link` operations. An agent can ask the owner for a decision
-on a work item with `status: "decision"` and 2–8 `decisionOptions`. Only the
-owner can answer; the agent must leave pending decisions open.
-The write returns a revision receipt, not the
-entire Space. If the reply is lost, read again; do not generate a replacement
-request just to retry.
-
-The extension connects to its loopback daemon. The daemon must connect to the
-server over loopback or TLS; remote plaintext daemon links do not advertise
-Spaces. Both services must support the Space protocol. Use `abr ext
-update` (or `abr ext install` on first install) and reload the target session's
-extensions to load abr extension 0.1.36 or later. A reload changes the session
-generation and requires a new handoff. Grants expire after one hour and can
-also be revoked by the owner. This flow has no agent shell/CLI fallback:
-an ordinary shell cannot prove it is the selected SDK session. The scoped tools
-do not list other Spaces, choose sessions, enqueue prompts, or start processes.
-Calls attributed by the SDK to a child agent are rejected. The trust boundary
-is the selected session/generation; older SDKs may omit child attribution.
-This is an application-level boundary, not OS isolation from an agent separately
-allowed to run arbitrary shell commands as the abr owner. Protect owner config
-and credentials with the host's sandbox/account permissions.
-
 ## Deliberately not exposed as direct CLI commands
 
 | API / transport | Reason |
@@ -132,8 +102,7 @@ and credentials with the host's sandbox/account permissions.
 | `/api/sessions/:id/terminal` | Server explicitly rejects it (legacy captured terminals removed) |
 | Machine terminal WebSocket attach/input/resize/ack/detach | Interactive browser transport with flow-control/DOM lifecycle, not stable standalone HTTP actions; CLI exposes independent terminal inventory/open/close, not captured Copilot terminals |
 | Daemon registration, upstream workspace/history/inspection/interaction requests, extension reports, receipt replay/claims | Internal exact-binding RPC and durable delivery implementation; never raw CLI commands |
-| Focus workbench (`GET /api/focus`, `POST /api/focus/{operations,coordinator,sync}`) | Browser or authenticated owner HTTP. Mutations require an exact `baseRevision` and UUID `requestId`. No CLI subcommand. |
-| `abr_focus_read`, `abr_focus_evidence`, `abr_focus_propose` | Native tools for the enabled coordinator session and generation only. Evidence is bounded; proposals remain pending until the owner acts. |
+| Project overview (`GET /api/project?machineId=…&cwd=…`, `PUT /api/project`) | Browser or authenticated owner HTTP. Save status, progress and Markdown documents with the current `revision`. No CLI subcommand. |
 | Static UI/PWA/font/terminal-surface assets | Presentation resources, not operations |
 
 Receipts do not mean task completion. A background launch returns request UUID,

@@ -27,7 +27,8 @@ function confirmedPending(item: LocalPrompt) {
   return item.status === "queued" || item.status === "accepted" && item.deliveryMode === "enqueue" && Boolean(item.messageId);
 }
 function preservesTurn(item: LocalPrompt) {
-  return confirmedPending(item) || (item.deliveryMode ?? item.command.mode) === "enqueue";
+  // A queued delivery receipt is not a request to queue behind the current turn.
+  return (item.deliveryMode ?? item.command.mode) === "enqueue";
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();

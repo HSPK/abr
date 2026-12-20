@@ -64,7 +64,7 @@ export function FileActionsMenu(props: {
       if (path) void props.model.copy(path, "Relative path copied");
     }
   }
-  return <ContextMenu modal={false} onOpenChange={setOpen}>
+  return <ContextMenu modal={false} fitViewport overflowPadding={8} overlap onOpenChange={setOpen}>
     <MenuLifecycle root={props.model.root()} hasTarget={Boolean(target())} />
     <ContextMenu.Trigger as="div" {...props.surface} disabled={!target()}
       onContextMenu={prepare} onPointerDown={event => {

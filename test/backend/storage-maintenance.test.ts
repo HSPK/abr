@@ -25,6 +25,35 @@ const makeSession = (): Session => {
   };
 };
 
+test("upgrading removes Focus data without losing sessions or mixing project workspaces", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-projects-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const session = makeSession();
+  const target = { machineId: session.machineId, cwd: session.cwd };
+  const store = new BridgeStore(path, { history: false });
+  store.putSession(session);
+  const original = store.getProject(target);
+  const saved = store.setProject({ ...original, progress: 42 });
+  assert.ok(saved);
+  assert.equal(store.setProject(original), undefined);
+  store.close();
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE focus_state(body TEXT); CREATE TABLE focus_receipts(body TEXT);");
+  legacy.close();
+  const reopened = new BridgeStore(path, { history: false });
+  try {
+    assert.deepEqual(reopened.getSession(session.id), session);
+    assert.deepEqual(reopened.getProject({ ...target, cwd: `${target.cwd}/` }), saved);
+    assert.equal(reopened.getProject({ ...target, machineId: randomUUID() }).revision, 0);
+    assert.equal(reopened.getProject({ ...target, cwd: "/other/workspace" }).revision, 0);
+  } finally { reopened.close(); }
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('focus_state','focus_receipts')").all(), []);
+  } finally { db.close(); }
+});
+
 test("storage migration preserves every table and receipt, keeps originals and redirects compaction", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-migration-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -83,20 +112,12 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   const settled: Command = { ...pending, id: randomUUID(), text: "settled instruction must not be retained" };
   const connectionDelivery: ConnectionDelivery = { id: randomUUID(), connector: "teams", connectionRevision: randomUUID(),
     target: target.id, createdAt: new Date().toISOString(), status: "sent" };
-  const spaceRequestId = randomUUID(), cardId = randomUUID();
-  const focusEdit = { baseRevision: 0, requestId: randomUUID(), operations: [{ type: "add_task" as const, task: { id: randomUUID(), title: "Keep focus" } }] };
-  const handoff = { requestId: randomUUID(), sessionId: target.id, generation: target.generation, nodeIds: [cardId] };
-  const spaceEdit = { requestId: randomUUID(), baseRevision: 0, operations: [{ type: "add" as const, node: {
-    id: cardId, kind: "note" as const, title: "Keep", body: "Shared work", x: 0, y: 0, width: 120, height: 80,
-  } }] };
+  const project = { machineId: target.machineId, cwd: target.cwd, status: "In progress" as const, progress: 42,
+    documents: [{ id: randomUUID(), title: "Plan", markdown: "# Next steps" }], revision: 0 };
   for (const name of ["server.sqlite", "daemon.sqlite"]) {
     const path = join(home, name);
     const legacy = new BridgeStore(path);
-    legacy.putSession({ ...target, connected: true, capabilities: { ...target.capabilities, spaceTools: true } });
-    const space = legacy.space.create({ requestId: spaceRequestId, title: "Workspace" });
-    legacy.focus.write({ kind: "owner", input: focusEdit });
-    legacy.space.operations(space.id, spaceEdit);
-    legacy.space.grant(space.id, handoff);
+    legacy.setProject(project);
     legacy.putSession(target);
     legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
     legacy.setReadMarker({ sessionId: target.id, generation: target.generation, responseId: null, manualUnread: true, revision: 0 });
@@ -125,17 +146,13 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, spaces: 1, space_receipts: 1, space_grants: 1, space_grant_items: 1, focus_state: 1, focus_receipts: 1 });
+      project_colors: 1, projects: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
-    assert.equal(current.focus.write({ kind: "owner", input: focusEdit }).applied, false);
-    assert.equal(current.focus.get().tasks[0]?.title, "Keep focus");
+    assert.equal(current.setProject(project), undefined);
+    assert.deepEqual(current.getProject({ machineId: target.machineId, cwd: target.cwd }), { ...project, revision: 1 });
     assert.deepEqual(current.getSession(target.id), target);
-    const space = current.space.create({ requestId: spaceRequestId, title: "Workspace" });
-    assert.equal(current.space.operations(space.id, spaceEdit).revision, 1);
-    current.putSession({ ...target, connected: true, capabilities: { ...target.capabilities, spaceTools: true } });
-    assert.equal(current.space.agentRead({ handoffId: handoff.requestId, sessionId: target.id, generation: target.generation }).nodes[0]?.body, "Shared work");
     assert.deepEqual(current.annotations()[target.id], { name: "Project label", tags: ["work"], revision: 1 });
     assert.deepEqual(current.readMarkers()[target.id], { revision: 1, responseId: null, manualUnread: true });
     assert.equal(current.machines()[0]?.hostname, "fixture-host");

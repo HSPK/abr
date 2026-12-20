@@ -16,7 +16,7 @@ const statuses = [
 export function SessionFilters(props: { onChange: ApplicationActions["setSessionFilter"] }) {
   return <Portal><section id="registry-options" class="session-filters" role="dialog" aria-label="Session filters" hidden={!view.filtersOpen}>
     <div class="filter-heading-row">
-      <h2 class="filter-heading">Sort and filter sessions</h2>
+      <h2 class="filter-heading">Sort &amp; filter</h2>
       <Button id="starred-filter" class="filter-starred-toggle" aria-label="Only starred sessions" aria-pressed={Boolean(view.registry.starredOnly)}>
         <Icon name="star" /><span>Starred</span>
       </Button>
@@ -31,27 +31,27 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
         <SelectControl id="session-sort" label="Sort sessions by" value={view.registry.sort}
           options={[{ value: "manual", label: "Default order" }, { value: "updated", label: "Last updated" }]}
           onChange={value => props.onChange("sort", value)} disabled={!view.filtersOpen}
-          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+          popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div>
       <div class="session-filter-field"><label for="age-filter">Updated</label>
         <SelectControl id="age-filter" label="Filter by history update" value={view.registry.age}
           options={Object.entries(sessionAgeLabels).map(([value, label]) => ({ value, label }))}
           onChange={value => props.onChange("age", value)} disabled={!view.filtersOpen}
-          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+          popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div>
       <div class="session-filter-field"><label for="machine-filter">Machine</label>
         <SelectControl id="machine-filter" label="Filter by machine" value={view.registry.machineId ?? "all"}
           options={[{ value: "all", label: "All machines" }, ...view.registry.machines.map(machine => ({ value: machine.id, label: machine.label }))]}
           onChange={value => props.onChange("machine", value)} disabled={!view.filtersOpen}
-          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+          popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div>
       <Show when={view.registry.tags.length || view.registry.scopes.tag}><div class="session-filter-field"><label for="tag-filter">Tag</label>
         <SelectControl id="tag-filter" label="Filter by tag" value={view.registry.scopes.tag ?? ""}
           options={[{ value: "", label: "All tags" }, ...view.registry.tags.map(tag => ({ value: tag, label: tag }))]}
           onChange={value => props.onChange("tag", value)} disabled={!view.filtersOpen}
-          popupOwner="registry-options" contentClass="session-filter-select-menu" sameWidth={false} />
+          popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div></Show>
     </div>
-    <Button id="reset-filters" class="button text-button compact" disabled={!view.registry.activeFilters}>Reset filters</Button>
+    <Button id="reset-filters" class="button text-button compact" hidden={!view.registry.activeFilters}>Reset filters</Button>
   </section></Portal>;
 }

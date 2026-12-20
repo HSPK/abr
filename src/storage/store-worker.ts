@@ -3,16 +3,11 @@ import { chmodSync, existsSync, lstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BridgeStore } from "./store.js";
 import { CommandConflictError, PendingInputError, isReceiptRead, type MetadataChange, type ResultWrite, type StoreCall } from "./store-protocol.js";
-import { SpaceError } from "./space-domain.js";
-import { FocusError } from "./focus-domain.js";
-import { checkSpaceFence, type SpaceFence } from "./space-store.js";
 
 const port = parentPort;
 if (!port) throw new Error("Metadata worker requires a parent");
 const { path, writeGate, readOnly = false } = workerData as { path: string; writeGate?: SharedArrayBuffer; readOnly?: boolean };
 let lock: DatabaseSync | undefined, store: BridgeStore | undefined, failed = false, commandsChanged = false;
-let spacesChanged = false;
-let focusChanged = false;
 const claims = new Map<number, string>();
 class WriterBusyError extends Error {}
 function acquire() {
@@ -40,26 +35,11 @@ function cancel(id: number) {
     error: "Durable command claim was not confirmed before timeout; no dispatch or automatic retry." });
   claims.delete(id);
 }
-function execute(call: StoreCall, id: number, deadline: number): unknown {
+function execute(call: StoreCall, id: number): unknown {
   const db = store!;
-  const check = (fence?: SpaceFence) => () => {
-    gate();
-    if (Date.now() >= deadline) throw new SpaceError(503, "Space transaction expired before completion.");
-    checkSpaceFence(fence);
-  };
   switch (call.method) {
-    case "focusGet": return db.focus.get();
-    case "focusReplay": return db.focus.replay(...call.args);
-    case "focusWrite": return db.focus.write(call.args[0], check(call.args[1]));
-    case "focusAgentRead": return db.focus.agentRead(call.args[0], check(call.args[1]));
-    case "spaceList": return db.space.list();
-    case "spaceCreate": return db.space.create(...call.args, check());
-    case "spaceGet": return db.space.get(...call.args);
-    case "spaceOperations": return db.space.operations(...call.args, check());
-    case "spaceGrant": return db.space.grant(call.args[0], call.args[1], check(call.args[2]));
-    case "spaceRevoke": return db.space.revoke(...call.args, check());
-    case "spaceAgentRead": return db.space.agentRead(call.args[0], check(call.args[1]));
-    case "spaceAgentOperations": return db.space.agentOperations(call.args[0], call.args[1], check(call.args[2]));
+    case "getProject": return db.getProject(...call.args);
+    case "setProject": return db.setProject(...call.args);
     case "setAlias": return db.setAlias(...call.args);
     case "setProjectColor": return db.setProjectColor(...call.args);
     case "setReadMarker": return db.setReadMarker(...call.args);
@@ -95,8 +75,6 @@ try {
   }
   store.onChange(change => {
     if (change.type === "commands") commandsChanged = true;
-    if (change.type === "spaces") spacesChanged = true;
-    if (change.type === "focus") focusChanged = true;
   });
 } catch (error) {
   failed = true;
@@ -106,8 +84,6 @@ try {
 port.on("message", (message: { type: string; id: number; changes?: MetadataChange[]; call?: StoreCall; deadline?: number; writes?: ResultWrite[] }) => {
   try {
     commandsChanged = false;
-    spacesChanged = false;
-    focusChanged = false;
     if (message.type === "close") {
       for (const id of claims.keys()) cancel(id);
       try { store?.close(); } finally { release(); }
@@ -132,23 +108,22 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
       if (Date.now() >= message.deadline) {
         port.postMessage({ type: "result", id: message.id, expired: true, error: { status: 503, message: "Metadata operation expired before execution." } }); return;
       }
-      let result: unknown, error: { status: SpaceError["status"]; message: string } | undefined;
+      let result: unknown, error: { status: 409 | 429 | 503; message: string } | undefined;
       try {
         if (readOnly) gate();
-        result = execute(message.call, message.id, message.deadline);
+        result = execute(message.call, message.id);
       }
       catch (cause) {
-        error = cause instanceof SpaceError || cause instanceof FocusError ? { status: cause.status, message: cause.message }
-          : cause instanceof CommandConflictError ? { status: 409, message: cause.message }
+        error = cause instanceof CommandConflictError ? { status: 409, message: cause.message }
           : cause instanceof PendingInputError ? { status: 429, message: cause.message }
           : { status: 503, message: "Metadata operation failed. Check disk health and permissions; nothing was retried." };
-        if (error.status === 503 && !(cause instanceof SpaceError)) console.error(`[abr-store] database operation failed: method=${message.call.method}`,
+        if (error.status === 503) console.error(`[abr-store] database operation failed: method=${message.call.method}`,
           cause instanceof Error ? cause.name : "unknown error",
           cause instanceof Error && "errcode" in cause ? cause.errcode : "");
       }
       const expired = Date.now() >= message.deadline;
       if (expired) cancel(message.id);
-      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged, spacesChanged, focusChanged,
+      port.postMessage({ type: "result", id: message.id, result, error, expired, commandsChanged,
         ...(commandsChanged ? { pendingBytes: store!.pendingPayloadBytes() } : {}) });
     } else throw new Error("Invalid metadata worker request");
   } catch {

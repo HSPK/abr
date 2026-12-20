@@ -2,7 +2,7 @@ import { ComposerLayout } from "../features/composer/layout.ts";
 import { ResizeHandle } from "../shared/resize.ts";
 import { popupContains, type UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
-import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY } from "../shared/viewport.ts";
+import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY, inventoryWidth } from "../shared/viewport.ts";
 
 function containFocus(event: KeyboardEvent, container: HTMLElement) {
   if (event.key !== "Tab") return;
@@ -51,12 +51,15 @@ export class WorkspaceLayout {
       limits: () => this.sidebarLimits(), preferred: () => this.sidebarWidth, change: width => this.setSidebarWidth(width),
     });
     ui["filter-toggle"].addEventListener("click", () => this.setFilters(!this.filtersOpen));
+    ui["workspace-tabs"].addEventListener("scroll", () => {
+      if (this.filtersOpen) this.setFilters(true, false);
+    }, { passive: true });
     document.addEventListener("pointerdown", (event) => {
-      if (!(event.target instanceof Node)) return;
+      if (!this.filtersOpen || !(event.target instanceof Node)) return;
       if (!popupContains(ui["registry-options"], event.target) && !ui["filter-toggle"].contains(event.target)) this.setFilters(false, false);
     });
     document.addEventListener("keydown", (event) => {
-      if (event.defaultPrevented || this.filtersOpen && document.querySelector('[data-popup-owner="registry-options"]')) return;
+      if (event.defaultPrevented || this.filtersOpen && document.querySelector('[data-popup-owner="registry-options"]:not([data-closed])')) return;
       if (this.filtersOpen && event.key === "Escape" && event.target instanceof Node &&
           (ui["registry-options"].contains(event.target) || event.target === ui["filter-toggle"])) {
         event.preventDefault(); event.stopPropagation(); this.setFilters(false);
@@ -110,19 +113,26 @@ export class WorkspaceLayout {
 
   setFilters(open: boolean, restoreFocus = true) {
     const changed = this.filtersOpen !== open;
-    setView("filtersOpen", open);
     if (open) {
-      const panel = this.ui["registry-options"], anchor = this.ui["filter-toggle"].getBoundingClientRect();
+      const panel = this.ui["registry-options"], toggle = this.ui["filter-toggle"];
+      const anchor = toggle.getBoundingClientRect();
       const viewport = window.visualViewport, left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
       const sidebar = this.ui["session-panel"].getBoundingClientRect();
-      const bottom = this.ui["filter-toggle"].closest(".sidebar-toolbar")?.getBoundingClientRect().bottom ?? anchor.bottom;
-      panel.style.width = `${Math.min(280, sidebar.width - 16, (viewport?.width ?? innerWidth) - 16)}px`;
+      const bottom = toggle.closest(".sidebar-toolbar")?.getBoundingClientRect().bottom ?? anchor.bottom;
+      const viewportWidth = viewport?.width ?? innerWidth;
+      const availableWidth = Math.min(sidebar.width, viewportWidth) - 16;
+      const width = this.mobile.matches ? availableWidth : Math.min(280, availableWidth);
+      const x = Math.max(left + 8, Math.min(Math.max(sidebar.left + 8, anchor.right - width), left + viewportWidth - width - 8));
+      panel.style.width = `${width}px`;
+      panel.style.left = `${x}px`;
       panel.style.maxHeight = `${Math.max(80, top + (viewport?.height ?? innerHeight) - bottom - 16)}px`;
       panel.style.top = `${bottom + 8}px`;
-      panel.style.left = `${Math.max(left + 8, Math.min(Math.max(sidebar.left + 8, anchor.right - panel.offsetWidth), left + (viewport?.width ?? innerWidth) - panel.offsetWidth - 8))}px`;
-      if (changed && restoreFocus && !panel.contains(document.activeElement)) panel.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     }
-    if (!open && changed && restoreFocus) this.ui["filter-toggle"].focus({ preventScroll: true });
+    if (!changed) return;
+    setView("filtersOpen", open);
+    if (!restoreFocus) return;
+    if (!open) this.ui["filter-toggle"].focus({ preventScroll: true });
+    else this.ui["registry-options"].querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
   }
 
   get filtersOpen() { return view.filtersOpen; }
@@ -197,9 +207,7 @@ export class WorkspaceLayout {
   sidebarLimits() {
     const style = getComputedStyle(this.ui.app);
     const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-    const gap = parseFloat(style.columnGap);
-    const rail = parseFloat(style.getPropertyValue("--rail-width"));
-    const reserved = inset + (this.mobile.matches ? 0 : rail + gap * 2 + 480);
+    const reserved = inset + (this.mobile.matches ? 0 : 480);
     const max = Math.max(1, Math.min(480, innerWidth - reserved));
     return { min: Math.min(this.mobile.matches ? 200 : 220, max), max };
   }
@@ -212,7 +220,7 @@ export class WorkspaceLayout {
 
   applySidebarWidth() {
     const { min, max } = this.sidebarLimits();
-    const standard = this.mobile.matches ? 320 : innerWidth <= 1100 ? 244 : 268;
+    const standard = this.mobile.matches ? Math.min(360, max * .75) : inventoryWidth();
     const width = Math.round(Math.max(min, Math.min(max, this.sidebarWidth ?? standard)));
     const root = document.documentElement;
     const value = `${width}px`;

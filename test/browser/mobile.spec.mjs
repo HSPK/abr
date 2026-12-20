@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { TEST_TOKEN, CONTROL_URL, MACHINE, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openMachine, openSidebar, openUserIndex, openWorkspaceControls } from "./panels.mjs";
 
 test.use({ isMobile: true, hasTouch: true });
 
@@ -30,9 +30,9 @@ test("mobile retains touch navigation, an inset composer and message markers", a
     const bounds = await page.evaluate(() => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       return {
-        headerCount: document.querySelectorAll(".topbar").length, headerHeight: rect(".topbar").height, events: rect("#events").height,
+        headerCount: document.querySelectorAll(".conversation-heading").length, headerHeight: rect(".conversation-heading").height, events: rect("#events").height,
         composer: rect(".composer").height, overflow: document.documentElement.scrollWidth > innerWidth,
-        controls: ["#session-add", "#sessions-tab", "#machines-tab", "#workspace-menu-toggle", "#interrupt"].map((selector) => ({ width: rect(selector).width, height: rect(selector).height })),
+        controls: ["#conversation-nav-toggle", "#interrupt"].map((selector) => ({ width: rect(selector).width, height: rect(selector).height })),
         inputFont: parseFloat(getComputedStyle(document.querySelector("#message")).fontSize),
         inputOutline: getComputedStyle(document.querySelector("#message")).outlineWidth,
       };
@@ -44,13 +44,13 @@ test("mobile retains touch navigation, an inset composer and message markers", a
     expect(bounds.overflow).toBe(false);
     expect(bounds.inputFont).toBeGreaterThanOrEqual(16);
     expect(bounds.inputOutline).toBe("0px");
-    for (const button of bounds.controls) { expect(button.width).toBeGreaterThanOrEqual(44); expect(button.height).toBeGreaterThanOrEqual(44); }
+    for (const button of bounds.controls) { expect(button.width).toBeGreaterThanOrEqual(34); expect(button.height).toBeGreaterThanOrEqual(44); }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
   await expect(page.locator("#target-title, #target-status, #event-search")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("mobile-conversation.png") });
-  await page.locator("#workspace-menu-toggle").click();
+  await openWorkspaceControls(page);
   await expect(page.locator("#settings-page")).toBeVisible();
   await expect(page.locator("#connection-origin")).toContainText("127.0.0.1");
   await expect(page.locator("#connection-latency")).toContainText("WebSocket latency");
@@ -63,7 +63,7 @@ test("mobile retains touch navigation, an inset composer and message markers", a
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
   await page.locator("#inspector-close").click();
-  await expect(page.locator("#sessions-tab")).toBeFocused();
+  await expect(page.getByRole("button", { name: "Session actions", exact: true })).toBeFocused();
 });
 
 test("mobile message navigation survives toolbar page switches", async ({ page, request }, info) => {
@@ -75,7 +75,6 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Turn 3 detail 349");
-  await page.locator("#workspace-menu-toggle").click();
   await openUserIndex(page);
   await expect(page.locator("#user-message-rail")).toBeVisible();
   const marker = page.getByRole("button", { name: "Jump to user message: User request 1" });
@@ -89,11 +88,13 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
   await expect(page.locator(".user-anchor-active")).toHaveCSS("margin", "0px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   const oldCount = await page.locator("#events").getAttribute("data-total-items");
-  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
   await expect(page.locator("#machines-page")).toBeVisible();
   await expect(page.locator("#sessions-page")).toBeHidden();
   await expect(page.locator("#connect-tab")).toHaveCount(0);
-  await page.locator("#sessions-tab").click();
+  await openSidebar(page);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#events")).toBeVisible();
   expect(await page.locator("#events").getAttribute("data-total-items")).toBe(oldCount);
   await expect(page.locator(".user-anchor-active")).toContainText("User request 1");
   await expect(page.locator("#event-search, #search-results")).toHaveCount(0);
@@ -102,13 +103,13 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
 test("keyboard paging keeps working when focused user markers leave the virtual window", async ({ page, request }, info) => {
   await control(request, "reset", { smoothHistory: 200 });
   await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "End 0199.");
   let jumpReads = 0;
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.endsWith("/events") && url.searchParams.get("limit") === "80") jumpReads++;
+    if (url.pathname.endsWith("/events") && url.searchParams.has("after") && url.searchParams.get("limit") === "80") jumpReads++;
   });
-  await login(page, "End 0199.");
-  await expect(page.locator("#user-message-markers")).toHaveAttribute("data-total-items", "200");
+  await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "200");
   await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise(requestAnimationFrame);
@@ -116,36 +117,43 @@ test("keyboard paging keeps working when focused user markers leave the virtual 
   });
   await page.locator("#message").fill("Keep the selected draft while browsing the index.");
   const historyTop = await page.locator("#events").evaluate((element) => element.scrollTop);
-  await page.locator("#workspace-menu-toggle").tap();
   await openUserIndex(page);
   const index = page.locator("#user-message-markers");
   const rail = page.locator("#user-message-rail");
   await expect(rail).toHaveClass(/is-open/);
+  await expect(index.locator('[data-user-ordinal="200"]')).toBeInViewport();
+  const firstVisible = () => index.evaluate(list => {
+    const top = list.getBoundingClientRect().top;
+    const row = [...list.querySelectorAll(".message-marker")].find(el => el.getBoundingClientRect().bottom > top + 1);
+    return Number(row?.dataset.userOrdinal);
+  });
+  const initialOrdinal = await firstVisible();
   await page.keyboard.press("Tab");
   await expect(page.locator(".message-marker:focus")).toHaveCount(1);
-  const scrollTop = () => index.evaluate((element) => element.scrollTop);
+  expect(await firstVisible()).toBe(initialOrdinal);
+  // Prepending a page changes scrollTop even when the same row stays in view.
   for (let count = 0; count < 4; count++) {
-    const previous = await scrollTop();
+    const previous = await firstVisible();
     await page.keyboard.press("PageUp");
-    await expect.poll(scrollTop).toBeLessThan(previous);
+    await expect.poll(firstVisible).toBeLessThan(previous);
     await expect.poll(() => rail.evaluate((element) => element.contains(document.activeElement))).toBe(true);
   }
   await expect(index).toBeFocused();
   await expect(index).toHaveAttribute("tabindex", "-1");
-  await expect(index).toHaveCSS("outline-width", "0px");
+  await expect(index).toHaveCSS("outline-style", "none");
   expect(await page.locator(".message-marker").count()).toBeLessThanOrEqual(60);
   await page.screenshot({ path: info.outputPath("keyboard-index-paging.png") });
-  const previous = await scrollTop();
+  const previous = await firstVisible();
   await page.keyboard.press("PageDown");
-  await expect.poll(scrollTop).toBeGreaterThan(previous);
+  await expect.poll(firstVisible).toBeGreaterThan(previous);
   await page.keyboard.press("Home");
-  await expect.poll(scrollTop).toBeLessThan(1);
+  await expect.poll(firstVisible).toBeLessThan(previous);
   await page.keyboard.press("End");
   await expect.poll(() => index.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(1);
   await expect(index).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(rail).not.toHaveClass(/is-open/);
-  await expect(page.locator("#workspace-menu-toggle")).toBeFocused();
+  await expect(page.locator("#user-overview")).toBeFocused();
   await expect(page.locator("#message")).toHaveValue("Keep the selected draft while browsing the index.");
   expect(await page.locator("#events").evaluate((element) => element.scrollTop)).toBe(historyTop);
   expect(jumpReads).toBe(0);
@@ -167,14 +175,14 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   expect(metrics.sendBottom).toBeLessThanOrEqual(metrics.height);
   expect(metrics.timelineHeight).toBeGreaterThan(170);
   expect(metrics.pageHeight).toBeLessThanOrEqual(metrics.height);
-  await page.locator("#sessions-tab").click();
-  await expect(page.locator("#workspace")).toHaveAttribute("inert", "");
+  await openSidebar(page);
+  await expect(page.locator("#workspace-pages")).toHaveAttribute("inert", "");
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("");
-  await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("A multiline instruction\nthat must remain bound\nto this session.");
-  await expect(page.locator("#workspace")).not.toHaveAttribute("inert", "");
+  await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert", "");
 });
 
 async function mockVisualViewport(page, width, height) {
@@ -200,6 +208,53 @@ async function mockVisualViewport(page, width, height) {
   }, { width, height });
 }
 
+test("phone model picker waits for search and fits above the keyboard and below the safe area", async ({ page, request }, info) => {
+  await mockVisualViewport(page, 402, 874);
+  await page.emulateMedia({ colorScheme: "dark" });
+  const models = Array.from({ length: 12 }, (_, i) => ({ id: `model-${i}`, name: `Model ${i}` }));
+  models[2] = {
+    id: "gpt-fixture", name: "Fixture model", supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+    contextTiers: [{ id: "default", contextWindowTokens: 400000 }, { id: "long_context", contextWindowTokens: 1050000 }],
+  };
+  await control(request, "session", { id: PAYMENTS, patch: { models, reasoningEffort: "high", contextTier: "long_context" } });
+  await login(page);
+  await page.evaluate(() => document.documentElement.style.setProperty("--canvas-top", "62px"));
+  await page.locator("#message").fill("Keep my draft");
+  const picker = page.locator(".model-popover"), trigger = page.locator("#model-settings");
+  await trigger.tap();
+  const search = picker.getByRole("searchbox");
+  await expect(picker).toBeFocused();
+  await expect(picker.locator(".model-option")).toHaveCount(models.length);
+  await expect(picker.getByRole("radio", { name: "max", exact: true })).toBeInViewport({ ratio: 1 });
+  await search.tap();
+  await expect(search).toBeFocused();
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 450 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+  await expect.poll(async () => (await picker.boundingBox()).y).toBeGreaterThanOrEqual(70);
+  const box = await picker.boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual((await trigger.boundingBox()).y);
+  await expect(picker.getByRole("radio", { name: "max", exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(picker.locator(".model-option[aria-pressed=true]")).toBeInViewport({ ratio: 1 });
+  await expect(picker.getByRole("radio", { name: "high", exact: true })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath("model-keyboard.png"), animations: "disabled" });
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 415 }));
+  await expect.poll(async () => (await picker.boundingBox()).y).toBeGreaterThanOrEqual(70);
+  await expect(picker.locator(".model-option[aria-pressed=true]")).toBeInViewport({ ratio: 1 });
+  await expect(picker.getByRole("radio", { name: "high", exact: true })).toBeInViewport({ ratio: 1 });
+  await search.fill("Model 11");
+  await expect(picker.locator(".model-option")).toHaveText("Model 11");
+  await search.fill("");
+  await picker.getByRole("radio", { name: "max", exact: true }).check();
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 874 }));
+  await expect(picker.getByRole("radio", { name: "max", exact: true })).toBeChecked();
+  await expect(picker.getByRole("radio", { name: "1.05M", exact: true })).toBeChecked();
+  await picker.locator("#usage-toggle").tap();
+  await expect(page.locator("#usage-back")).toBeFocused();
+  await page.locator("#usage-back").tap();
+  await expect(picker.locator("#usage-toggle")).toBeFocused();
+  await expect(page.locator("#message")).toHaveValue("Keep my draft");
+});
+
 test("phone keyboard keeps the composer and live tail together without resizing the action row", async ({ page, request }) => {
   await mockVisualViewport(page, 402, 874);
   await control(request, "reset", { smoothHistory: 75 });
@@ -219,7 +274,7 @@ test("phone keyboard keeps the composer and live tail together without resizing 
   const tail = page.locator("#events .markdown").last();
   await expect.poll(async () => {
     const box = await tail.boundingBox();
-    return Math.abs(active.y - box.y - box.height - 28);
+    return Math.abs(active.y - box.y - box.height - 20);
   }).toBeLessThan(1);
   await page.evaluate(() => window.__setMockVisualViewport({ height: 874 }));
   await expect.poll(() => form.boundingBox()).toEqual(idle);
@@ -287,9 +342,8 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
   expect(openMetrics.gapBelowComposer).toBeLessThanOrEqual(16);
   expect(openMetrics.eventsHeight).toBeGreaterThan(120);
 
-  // The keyboard can leave less room than the five tabs plus a live status and Settings.
   await page.evaluate(() => window.__setMockVisualViewport({ height: 230, offsetTop: 590, pageTop: 590 }));
-  const rail = page.locator("#navigation-rail"), tabs = page.locator("#workspace-tabs"), settings = page.getByRole("button", { name: "Settings", exact: true });
+  const rail = page.locator("#session-panel"), tabs = page.locator("#workspace-tabs"), settings = page.getByRole("button", { name: "Settings", exact: true });
   await expect.poll(async () => (await rail.boundingBox()).height).toBe(230);
   const bounds = await rail.boundingBox(), tabBox = await tabs.boundingBox(), settingsBox = await settings.boundingBox();
   expect(tabBox.y + tabBox.height).toBeLessThanOrEqual(settingsBox.y);

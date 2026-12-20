@@ -18,7 +18,9 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
     if (scroll) scroll.scrollTop = 0;
   });
   const virtual = createVirtualizer<HTMLDivElement, HTMLDivElement>({
-    get count() { return rows().length; }, getScrollElement: () => scroll,
+    get count() { return rows().length; },
+    // A delayed scroll-end read from a hidden tree reports zero, even deep in the list.
+    getScrollElement: () => props.active ? scroll : null,
     estimateSize: () => 28, overscan: 10, getItemKey: index => rows()[index]!.id,
   });
   const visibleRows = createMemo(() => new Map(virtual.getVirtualItems().flatMap(item => {

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
+import { openMachine, openSidebar, showMachineList, sidebarAction } from "./panels.mjs";
 
 const key = "abr.page-state.v1";
 async function control(request, action, data = {}) {
@@ -17,8 +18,7 @@ async function login(page, expected = "Retry strategy") {
 }
 async function select(page, id) {
   const card = page.locator(`.session-card[data-session-id="${id}"]`);
-  const panel = page.locator("#session-panel");
-  if (!await panel.isVisible() || await panel.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#conversation-nav-toggle").click();
+  await openSidebar(page);
   await expandSessionProjects(page);
   await card.click();
 }
@@ -121,6 +121,28 @@ for (const width of [1440, 390]) test(`mobile rubber-band offsets preserve a sma
   await page.screenshot({ path: info.outputPath("mobile-page-state-restored.png"), animations: "disabled" });
 });
 
+test("storage quota failure warns before refresh without blocking the current draft", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await login(page);
+  const input = page.locator("#message");
+  await input.fill("Saved draft");
+  await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Saved draft");
+  await page.evaluate(key => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(name, value) {
+      if (this === sessionStorage && name === key) throw new DOMException("Full", "QuotaExceededError");
+      save.call(this, name, value);
+    };
+  }, key);
+  await input.fill("Unsaved draft");
+  await expect(page.locator("#toast")).toContainText("Keep a copy of your drafts before refreshing");
+  await expect(page.locator("#toast")).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(key => sessionStorage.getItem(key), key)).toBeNull();
+  await input.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Unsaved draft");
+});
+
 test("authenticated new tabs initialize both inventory searches empty and preserve real queries on refresh", async ({ page, context }) => {
   await login(page);
   const other = await context.newPage();
@@ -128,13 +150,14 @@ test("authenticated new tabs initialize both inventory searches empty and preser
   await expect(other.locator("#app")).toBeVisible();
   await expect(other.locator("#session-search")).toHaveValue("");
   await expect(other.locator(".session-card")).toHaveCount(3);
-  await other.locator("#machines-tab").click();
+  await showMachineList(other);
   await expect(other.locator("#machine-search")).toHaveValue("");
   await expect(other.locator(".machine-row")).toHaveCount(2);
+  await sidebarAction(other, "machines", "Search machines");
   await other.locator("#machine-search").fill("undefined");
   await other.reload();
   await expect(other.locator("#machine-search")).toHaveValue("undefined");
-  await other.locator("#sessions-tab").click();
+  await sidebarAction(other, "sessions", "Search sessions");
   await other.locator("#session-search").fill("Documentation");
   await other.reload();
   await expect(other.locator("#session-search")).toHaveValue("Documentation");
@@ -152,7 +175,7 @@ for (const width of [1440, 390]) test(`refresh restores selection, per-session d
   await select(page, PAYMENTS);
   if (width === 390) await page.locator("#conversation-nav-toggle").click();
   await page.locator('.project-group[data-project="/workspace/docs"] .project-toggle').click();
-  if (width === 390) await page.locator("#sessions-tab").click();
+  if (width === 390) await page.locator("#session-pin").click();
   await page.locator("#message").fill("Newest input before immediate refresh");
   await page.reload();
   await expect(page.locator("#message")).toHaveValue("Newest input before immediate refresh");
@@ -185,7 +208,7 @@ test("panel sizes, sidebar, filters and active page survive refresh", async ({ p
   await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator("#message")).toHaveValue("Keep size and view.");
   await expect(page.locator("#composer-resize")).toHaveAttribute("aria-valuenow", composer);
-  await page.locator("#sessions-tab").hover();
+  await page.locator("#sidebar-trigger").hover();
   await page.locator("#session-pin").click();
   await expect(page.locator("#sidebar-resize")).toHaveAttribute("aria-valuenow", sidebar);
   await page.locator("#filter-toggle").click();
@@ -193,13 +216,17 @@ test("panel sizes, sidebar, filters and active page survive refresh", async ({ p
   await page.reload();
   await expect(page.locator("#registry-options")).toBeVisible();
   await expect(page.locator("#session-search")).toHaveValue("Payments");
-  await page.locator("#machines-tab").click();
+  await page.locator("#filter-toggle").click();
+  await showMachineList(page);
+  await sidebarAction(page, "machines", "Search machines");
   await page.locator("#machine-search").fill("dev-workstation");
+  await openMachine(page, MACHINE);
   await page.reload();
-  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#machines-page")).toBeVisible();
   await expect(page.locator("#machine-search")).toHaveValue("dev-workstation");
   await page.screenshot({ path: info.outputPath("restored-panels.png"), animations: "disabled" });
-  await page.locator("#sessions-tab").click();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#composer-resize")).toHaveAttribute("aria-valuenow", composer);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
@@ -292,10 +319,11 @@ test("composer actions have transparent idle surfaces and retain their pointer t
     await page.setViewportSize({ width, height: 900 });
     const secondary = await add.evaluate(shape);
     const stop = await page.locator("#interrupt").evaluate(shape);
-    const other = await page.locator(width === 402 ? "#camera-capture" : "#send").evaluate(shape);
+    const other = await page.locator(width === 402 ? "#camera-capture" : "#session-tools-toggle").evaluate(shape);
     await expect(page.locator("#model-settings")).toHaveText("GPT-6.3 Astra");
     await page.locator("#model-settings").click();
     await expect(page.locator("#usage-toggle .usage-label")).toHaveText("100%");
+    await page.locator("#usage-toggle").click();
     await expect(page.locator("#composer-details .composer-context-size")).toHaveText("272K");
     await page.keyboard.press("Escape");
     const queue = page.locator("#input-mode");
@@ -333,7 +361,9 @@ for (const width of [1440, 390]) for (const reopen of ["refresh", "cold"]) test(
   await expect(events).toHaveAttribute("aria-busy", "false");
   await events.evaluate(element => { element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); element.scrollTop = 1000 - (element.scrollHeight - element.clientHeight); });
   await expect(events).not.toContainText("Response 0249");
-  const anchor = await events.evaluate(element => {
+  const anchor = await events.evaluate(async element => {
+    // Let the virtual list replace the previous window before measuring the new top row.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const top = element.getBoundingClientRect().top;
     const node = [...element.querySelectorAll(".event[data-sequence]")].find(item => item.getBoundingClientRect().bottom > top + 2);
     return { sequence: node.dataset.sequence, offset: node.querySelector(":scope > .event-content, :scope > .markdown").getBoundingClientRect().top - top };
@@ -370,7 +400,7 @@ for (const width of [1440, 390]) for (const marker of ["read", "unread"]) test(`
   await login(page);
   await select(page, DOCS);
   if (marker === "unread") {
-    if (width < 600) await page.locator("#sessions-tab").click();
+    await openSidebar(page);
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
   }

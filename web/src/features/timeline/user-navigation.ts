@@ -13,6 +13,7 @@ import {
 } from "./navigation-model.ts";
 
 type Overview = UserOverview & { window?: UserWindow };
+export const USER_ROW_HEIGHT = 78;
 const date = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
 });
@@ -59,7 +60,6 @@ export class UserNavigation implements UserNavigationActions {
 
   constructor(timeline: TimelineController) {
     this.timeline = timeline;
-    if (!timeline.navigationEnabled) return;
     const list = timeline.userList;
     list.viewport.addEventListener("touchmove", () => {
       this.scroll({ direction: list.scrollDirection });
@@ -515,11 +515,12 @@ export class UserNavigation implements UserNavigationActions {
       this.timeline.ui["user-index-empty"].textContent = result.entries.length ? "Loading messages…" :
         job.q ? "No matching questions." : result.total === 0 ? "No user messages." : "No messages in this range.";
       const selected = job.ordinal ? window.entries.find(entry => entry.ordinal === job.ordinal) : undefined;
+      this.position();
+      const fits = window.matched * USER_ROW_HEIGHT <= list.viewport.clientHeight;
       list.setItems(window.entries.map(item), job.preserve || job.merge ? { follow: false } : {
-        follow: false, anchor: selected || window.entries[0] ? { key: `user:${(selected ?? window.entries[0])!.id}`, offset: 0 } : null,
+        follow: false, anchor: selected || window.entries[0] ? { key: `user:${(selected ?? window.entries[0])!.id}`, offset: 0, clampToEnd: fits } : null,
       });
       if (!this.running) setView("loading", false);
-      this.position();
       this.scheduleFill();
     }
     const selected = result.entries.find(entry => entry.ordinal === job.ordinal);
@@ -769,7 +770,7 @@ export class UserNavigation implements UserNavigationActions {
         .reduce((height, selector) => height + (this.panel.querySelector<HTMLElement>(selector)?.offsetHeight ?? 0), 0);
       const rows = this.listWindow ? Math.max(1, Math.min(NAVIGATION_PAGE_SIZE, this.listWindow.matched))
         : this.timeline.userList.items.length || (view.matched === null && (view.loading || view.query) ? 4 : 1);
-      const height = Math.min(420, bottom - top - 16, Math.max(140, history.height - 16), Math.max(140, chrome + rows * 78));
+      const height = Math.min(420, bottom - top - 16, Math.max(140, history.height - 16), Math.max(140, chrome + rows * USER_ROW_HEIGHT + 2));
       const lower = Math.min(bottom - 8, Math.max(history.bottom - 8, top + height + 8));
       this.panel.style.setProperty("--user-index-height", `${height}px`);
       this.panel.style.left = `${Math.max(8, Math.min(rect.left - this.panel.offsetWidth - 8, innerWidth - this.panel.offsetWidth - 8))}px`;

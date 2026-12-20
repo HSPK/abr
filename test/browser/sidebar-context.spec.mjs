@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -15,7 +16,7 @@ async function login(page, select = true) {
   if (select) await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
 }
 async function menu(page, id, action) {
-  if (!await page.locator("#session-panel").isVisible()) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
   await page.getByRole("menuitem", { name: action, exact: true }).click();
@@ -25,6 +26,140 @@ async function save(page) {
   await expect(page.locator("#annotation-dialog")).toHaveCount(0);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("one sidebar keeps the active draft across independent groups and project details", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page, false);
+  const rail = page.locator("#navigation-rail");
+  await page.screenshot({ path: info.outputPath("workspace-empty.png"), animations: "disabled" });
+  await rail.getByRole("button", { name: "Global search" }).click();
+  await expect(page.locator("#global-search-input")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.locator("#session-add").click();
+  await expect(page.locator("#new-session-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.locator("#message").fill("Keep this workspace draft");
+  await expect(page.locator("#app .inventory-sidebar")).toHaveCount(1);
+  await expect(page.locator("#session-panel .group-toggle")).toHaveText(["Projects", "Machines", "Connections"]);
+  const bounds = await page.locator("#workspace").boundingBox();
+  for (const group of ["machines", "connections"]) {
+    await page.locator(`#${group}-tab`).click();
+    await expect(page.locator(`#${group}-group .inventory-row`).first()).toBeVisible();
+    expect(await page.locator("#workspace").boundingBox()).toEqual(bounds);
+    await expect(page.locator("#message")).toHaveValue("Keep this workspace draft");
+  }
+  const project = page.locator('#session-list [data-project="/workspace/docs"] .project-open');
+  await project.press("Enter");
+  await expect(page.locator("#project-page")).toBeVisible();
+  await page.locator("#machines-tab").click();
+  await page.reload();
+  await expect(project).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#connections-tab")).toHaveAttribute("aria-expanded", "true");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(page.locator("#message")).toHaveValue("Keep this workspace draft");
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  const message = page.locator("#events .event.user").first();
+  await expect(message).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(message).toHaveCSS("border-radius", "0px");
+  await page.screenshot({ path: info.outputPath("workspace-active.png"), animations: "disabled" });
+});
+
+test("Escape dismisses the sidebar preview before leaving Settings", async ({ page }) => {
+  await login(page);
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#session-pin").click();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#sidebar-trigger").hover();
+  await expect(page.locator("#session-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await expect(page.locator("#settings-page")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#message")).toBeVisible();
+});
+
+test("collapsing the sidebar leaves only the workspace and hover previews the complete sidebar", async ({ page }) => {
+  await login(page);
+  const list = page.locator("#session-panel");
+  const expanded = await list.boundingBox();
+  const workspace = page.locator("#workspace");
+  const widths = await workspace.evaluateHandle(element => {
+    const samples = new Set([element.clientWidth]);
+    const observer = new ResizeObserver(() => samples.add(element.clientWidth));
+    observer.observe(element);
+    return { samples, observer };
+  });
+  await page.locator("#session-pin").click();
+  await expect(list).toBeHidden();
+  expect((await workspace.boundingBox()).x).toBe(0);
+  expect(await widths.evaluate(({ samples, observer }) => {
+    observer.disconnect();
+    return samples.size;
+  })).toBe(2);
+  await page.locator("#sidebar-trigger").hover();
+  await expect(list).toHaveCSS("transform", "none");
+  await expect(list.locator("#sessions-tab")).toBeVisible();
+  expect((await workspace.boundingBox()).x).toBe(0);
+  await page.locator("#session-pin").click();
+  await expect(page.locator("#sidebar-trigger")).toBeHidden();
+  await expect.poll(() => list.boundingBox()).toEqual(expanded);
+});
+
+test("inline session title edits preserve the caret, draft and original session across a switch", async ({ page }) => {
+  await login(page);
+  await page.locator("#message").fill("Unsent draft");
+  const title = page.locator(".conversation-heading input");
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "PUT" && request.url().endsWith("/annotations")) writes.push(request.postDataJSON());
+  });
+  const initial = await title.boundingBox();
+  await title.click({ position: { x: 12, y: 16 } });
+  await expect(title).toBeFocused();
+  const caret = await title.evaluate(el => el.selectionStart);
+  expect(caret).toBeGreaterThan(0);
+  expect(caret).toBeLessThan("Payments".length);
+  await title.press("/");
+  await expect(title).toBeFocused();
+  expect(await title.boundingBox()).toEqual(initial);
+  await title.press("Escape");
+  await expect(title).toHaveValue("Payments API");
+  await title.fill("支付 / Review");
+  await title.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(title).toBeFocused();
+  expect(writes).toEqual([]);
+  await title.press("Enter");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("支付 / Review");
+  await expect(page.locator("#message")).toHaveValue("Unsent draft");
+  await title.fill("  ");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(title).toHaveValue("Documentation build");
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("Payments API");
+  expect(writes).toEqual([{ name: "支付 / Review", tags: [], revision: 0 }, { name: "", tags: [], revision: 1 }]);
+});
+
+test("inline title conflicts do not overwrite another editor's title or tags", async ({ page }) => {
+  await login(page);
+  const title = page.locator(".conversation-heading input");
+  await title.fill("Local draft");
+  const update = { name: "Other browser", tags: ["review"], revision: 0 };
+  const response = await page.request.put(`/api/sessions/${encodeURIComponent(PAYMENTS)}/annotations`, {
+    headers: { origin: new URL(page.url()).origin }, data: update,
+  });
+  expect(response.ok()).toBe(true);
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText(update.name);
+  await expect(title).toHaveValue("Local draft");
+  await title.press("Enter");
+  await expect(page.locator("#toast")).toContainText("changed elsewhere");
+  await expect(title).toHaveValue(update.name);
+  await title.fill("Reviewed");
+  await title.press("Enter");
+  await expect(title).toBeEnabled();
+  const inventory = await (await page.request.get("/api/sessions")).json();
+  expect(inventory.annotations[PAYMENTS]).toEqual({ name: "Reviewed", tags: ["review"], revision: 2 });
+});
 
 test("desktop sidebar still highlights hover and keyboard focus without selecting", async ({ page }, info) => {
   await login(page);
@@ -60,7 +195,13 @@ for (const width of [1440, 390]) test(`context menus preserve annotations and dr
   await page.screenshot({ path: info.outputPath("session-menu.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
-  for (const selector of ["#workspace-tabs", "#spaces-tab svg", "#workspace-menu-toggle"]) {
+  await page.locator(".conversation-heading").click({ button: "right", position: { x: 4, y: 4 } });
+  await expect(actions).toHaveCount(0);
+  if (width === 390) await page.locator("#conversation-nav-toggle").click();
+  await page.locator("#sessions-tab").click({ button: "right" });
+  await expect(actions.getByRole("menuitem", { name: "Search sessions" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  for (const selector of ["#navigation-rail .icon-search", "#workspace-menu-toggle"]) {
     const target = page.locator(selector);
     await target.click({ button: "right", position: { x: 2, y: 2 } });
     await expect(actions).toHaveCount(0);
@@ -68,18 +209,14 @@ for (const width of [1440, 390]) test(`context menus preserve annotations and dr
       bubbles: true, cancelable: true,
     })))).toBe(false);
   }
-  for (const selector of [".conversation-heading", "#session-panel .sidebar-toolbar"]) {
-    const target = page.locator(selector);
-    if (await target.isVisible()) {
-      await target.click({ button: "right", position: { x: 4, y: 4 } });
-      await expect(actions).toHaveCount(0);
-    }
-  }
-  await page.locator("#spaces-tab").focus();
+  await page.locator("#sessions-group .sidebar-toolbar").click({ button: "right", position: { x: 4, y: 4 } });
+  await expect(actions).toHaveCount(0);
+  await page.locator("#workspace-menu-toggle").focus();
   await page.keyboard.press("Shift+F10");
   await expect(actions).toHaveCount(0);
-  await expect(page.locator("#spaces-tab")).toHaveAttribute("aria-selected", "false");
+  await expect(page.locator("#workspace-menu-toggle")).toHaveAttribute("aria-pressed", "false");
   await page.screenshot({ path: info.outputPath("tabs-without-menu.png"), animations: "disabled" });
+  if (width === 390) await page.keyboard.press("Escape");
   await expect(page.locator("#message")).toHaveValue("Keep this draft while using context menus.");
   expect(writes).toBe(0);
   expect((await control(page.request, "commands")).commands).toHaveLength(0);
@@ -91,7 +228,7 @@ test("extension-only grouped chat list and vertical navigation replace the page 
   await expect(page).toHaveTitle("Agent Bridge");
   await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
   await expect(page.locator("header:visible, .topbar")).toHaveCount(0);
-  await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "vertical");
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
   await expect(page.locator(".session-card")).toHaveCount(3);
   await expect(page.locator('.session-card[data-session-id*=":herdr:"], .session-card[data-session-id*=":process:"]')).toHaveCount(0);
   const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
@@ -100,7 +237,7 @@ test("extension-only grouped chat list and vertical navigation replace the page 
   await expect(page.locator(".session-card .card-path, .session-card .card-machine, .session-card .session-tags")).toHaveCount(0);
   await expect(page.locator(".session-card .session-avatar, .session-card .session-source-icon")).toHaveCount(0);
   await expect(page.locator(".session-card .session-leading .session-indicator")).toHaveCount(3);
-  const positions = await page.locator("#workspace-tabs button").evaluateAll(items => items.map(item => item.getBoundingClientRect()));
+  const positions = await page.locator(".group-toggle").evaluateAll(items => items.map(item => item.getBoundingClientRect()));
   expect(new Set(positions.map(rect => rect.x)).size).toBe(1);
   expect(positions[0].y).toBeLessThan(positions[1].y);
   expect(positions[1].y).toBeLessThan(positions[2].y);
@@ -126,9 +263,9 @@ test("same-named project folders stay separate without adding path prefixes", as
     toolbar: document.querySelector(".sidebar-toolbar").getBoundingClientRect().bottom,
     project: document.querySelector(".project-toggle").getBoundingClientRect().top,
   }));
-  expect(bounds.project - bounds.toolbar).toBeGreaterThanOrEqual(4);
+  expect(bounds.project).toBe(bounds.toolbar);
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.locator("#sessions-tab").click();
+  await page.locator("#sidebar-trigger").click();
   for (const label of await page.locator(".project-name").all()) {
     await expect(label).toHaveCSS("white-space", "nowrap");
     await expect(label).toHaveCSS("text-overflow", "ellipsis");
@@ -140,15 +277,21 @@ test("same-named project folders stay separate without adding path prefixes", as
   expect(errors).toEqual([]);
 });
 
-test("reduced motion disables decorative transitions without removing keyboard focus feedback", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("keyboard expansion reveals the full list immediately without animating its height", async ({ page }) => {
   await login(page);
-  await menu(page, DOCS, "Rename");
-  await expect(page.locator("#annotation-dialog")).toHaveCSS("animation-name", "none");
-  await page.keyboard.press("Escape");
-  await page.locator(`.session-card[data-session-id="${DOCS}"]`).focus();
-  await expect(page.locator(`.session-card[data-session-id="${DOCS}"]`)).toHaveCSS("transition-duration", "0s");
-  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveCSS("animation-name", "none");
+  const sessions = page.locator("#sessions-tab");
+  const group = page.locator("#sessions-group");
+  const before = await group.boundingBox();
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    await page.emulateMedia({ reducedMotion });
+    await sessions.press("Enter");
+    await expect(sessions).toBeFocused();
+    await expect(group).toBeHidden();
+    await sessions.press("Enter");
+    expect(await group.boundingBox()).toEqual(before);
+    await expect(sessions).toBeFocused();
+    await expect(page.locator("#session-list")).toBeVisible();
+  }
 });
 
 test("right-click rename and tags persist across browsers without renaming Copilot or switching the active draft", async ({ page, context }) => {
@@ -224,6 +367,32 @@ test("message context menus copy public content and code while input fields keep
   await expect(card).toBeFocused();
 });
 
+for (const width of [1440, 390, 320]) test(`keyboard metadata actions wait for Save and restore focus on cancel at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await openSidebar(page);
+  const card = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  const writes = [];
+  page.on("request", request => {
+    if (request.method() === "PUT" && request.url().includes("/annotations")) writes.push(request.postDataJSON());
+  });
+  for (const [name, input] of [["Rename", "#session-name"], ["Edit tags", "#session-tags"]]) {
+    await card.press("Shift+F10");
+    const item = page.getByRole("menuitem", { name, exact: true });
+    await expect(item).toBeVisible();
+    const count = await page.getByRole("menuitem").count();
+    for (let i = 0; i < count && !await item.evaluate(el => el.matches(":focus")); i++) await page.keyboard.press("ArrowDown");
+    await expect(item).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(input)).toBeFocused();
+    await page.locator(input).fill("Unsaved");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#annotation-dialog")).toHaveCount(0);
+    await expect(card).toBeFocused();
+    expect(writes).toHaveLength(0);
+  }
+});
+
 for (const touch of [false, true]) {
   test.describe(touch ? "touch menu dismissal" : "mouse menu dismissal", () => {
     test.use({ hasTouch: touch, viewport: { width: touch ? 390 : 1440, height: 1000 } });
@@ -233,8 +402,8 @@ for (const touch of [false, true]) {
       await page.locator(".event.user").first().click({ button: "right" });
       await expect(actions).toBeVisible();
       const blank = page.locator(".conversation-heading");
-      if (touch) await blank.tap({ position: { x: 8, y: 8 } });
-      else await blank.click({ position: { x: 8, y: 8 } });
+      if (touch) await blank.tap({ position: { x: 8, y: 1 } });
+      else await blank.click({ position: { x: 8, y: 1 } });
       await expect(actions).toHaveCount(0, { timeout: 1500 });
       const trigger = page.getByRole("button", { name: "Session actions", exact: true });
       if (touch) await trigger.tap();
@@ -246,8 +415,11 @@ for (const touch of [false, true]) {
       await expect(page.locator("#message")).toBeFocused();
       await trigger.click();
       await expect(actions).toBeVisible();
+      if (touch) await page.locator("#conversation-nav-toggle").tap();
       await page.locator("#machines-tab").click();
       await expect(actions).toHaveCount(0);
+      await expect(page.locator("#workspace")).toBeVisible();
+      await page.locator(".machine-select").first().click();
       await expect(page.locator("#machines-page")).toBeVisible();
     });
 
@@ -287,27 +459,30 @@ test("native attention stays visible in the session list without an inbox", asyn
 });
 
 for (const width of [390, 320]) {
-  test(`rail, grouped drawer and settings work without page overflow at ${width}px`, async ({ page }) => {
+  test(`shared drawer and settings work without page overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await login(page);
     await expect(page.locator("#session-panel")).toBeHidden();
-    await page.locator("#sessions-tab").click();
+    await page.locator("#conversation-nav-toggle").click();
     await expect(page.locator("#session-panel")).toBeVisible();
     await expect(page.locator("#workspace-pages")).toHaveAttribute("inert", "");
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
     await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert");
+    await page.locator("#conversation-nav-toggle").click();
     await page.locator("#machines-tab").click();
+    await page.locator(".machine-select").first().click();
     await expect(page.locator("#machines-page")).toBeVisible();
+    await page.locator("#sidebar-trigger").click();
     await page.locator("#workspace-menu-toggle").click();
     await expect(page.locator("#settings-page")).toBeInViewport({ ratio: 1 });
     await page.locator("#theme-toggle").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    expect(await page.locator(".session-card[aria-pressed=true]").evaluate(element => getComputedStyle(element).color)).toBe("rgb(237, 237, 237)");
+    await expect(page.locator(".session-card[aria-pressed=true]")).toHaveCount(0);
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator("#navigation-rail").evaluate(element => element.getBoundingClientRect().height)).toBe(48);
-    await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
-    await page.locator("#sessions-tab").click();
+    await expect(page.locator("#machines-page")).toBeVisible();
+    await page.locator("#sidebar-trigger").click();
+    await expect(page.locator("#workspace-tabs")).toBeVisible();
     await expect(page.locator(".project-group")).toHaveCount(3);
   });
 }

@@ -105,7 +105,6 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#history-loading")).toBeHidden();
       await info.attach("upper-boundary-anchor", { body: JSON.stringify({ width, before: waiting.offset, after: offset }), contentType: "application/json" });
     } finally {
-      await page.locator("#machines-tab").click();
       for (const release of releases) release();
     }
   });
@@ -134,7 +133,7 @@ for (const width of [1440, 390]) {
     expect(geometry.maximumHeightError).toBeLessThan(1);
     expect(Math.abs(geometry.tailGap)).toBeLessThanOrEqual(1);
     expect(geometry.lastBottom).toBeLessThanOrEqual(geometry.viewportBottom + 1);
-    expect(Math.abs(geometry.viewportBottom - geometry.lastBottom - 28)).toBeLessThan(1);
+    expect(geometry.viewportBottom - geometry.lastBottom).toBeCloseTo(width === 390 ? 16 : 28, 0);
   });
 
   test(`sender headings retain the requested breathing room at ${width}px`, async ({ page, request }) => {
@@ -148,8 +147,8 @@ for (const width of [1440, 390]) {
     }));
     expect(sections.length).toBeGreaterThan(2);
     for (const section of sections) {
-      expect(section.top).toBe(16);
-      expect(section.bottom).toBe(section.assistant ? 8 : 16);
+      expect(section.top).toBe(section.assistant ? 12 : 4);
+      expect(section.bottom).toBe(section.assistant ? 8 : 12);
     }
   });
 }

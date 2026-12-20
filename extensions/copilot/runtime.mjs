@@ -142,8 +142,6 @@ function publicUser(status) {
 
 export async function startBridge({
   session,
-  spaceTools,
-  focusTools,
   closeHost,
   home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr"),
   cwd,
@@ -325,12 +323,6 @@ export async function startBridge({
     nativeSessionId: session.sessionId, generation, cwd, pid: process.ppid, title: String(title).slice(0, 512),
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: inputs }, activity: "unknown", usage: {},
   };
-  if (spaceTools && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(daemonUrl(config.daemon)).hostname)) {
-    registration.capabilities.spaceTools = true;
-  }
-  if (focusTools && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(daemonUrl(config.daemon)).hostname)) {
-    registration.capabilities.focusTools = true;
-  }
   const receiptsRoot = join(home, "copilot-commands");
   await mkdir(receiptsRoot, { mode: 0o700, recursive: true });
   await privatePath(receiptsRoot, true);
@@ -789,12 +781,6 @@ export async function startBridge({
       if (ready || !text(frame.sessionId, 512) || (sessionId && sessionId !== frame.sessionId)) throw new Error("Invalid registered session");
       sessionId = frame.sessionId;
       ready = true;
-      if (registration.capabilities.spaceTools && frame.spaceTools === true) {
-        spaceTools.bind({ nativeSessionId: session.sessionId, sessionId, generation, send });
-      }
-      if (registration.capabilities.focusTools && frame.focusTools === true) {
-        focusTools.bind({ nativeSessionId: session.sessionId, sessionId, generation, send });
-      }
       retryDelay = reconnectMinMs;
       clearTimeout(handshake);
       publishMetadata();
@@ -809,10 +795,6 @@ export async function startBridge({
         sent.delete(frame.eventId);
       }
       flush();
-    } else if (frame.type === "focus-agent-result") {
-      if (ready && !stopped) focusTools?.receive(frame);
-    } else if (frame.type === "space-agent-result") {
-      if (ready && !stopped) spaceTools?.receive(frame);
     } else if (frame.type === "interaction-read-request") {
       if (!ready || !uuid.test(frame.requestId) || frame.sessionId !== sessionId || frame.generation !== generation) throw new Error("Invalid interaction read target");
       const owner = socket;
@@ -927,8 +909,6 @@ export async function startBridge({
       if (socket !== current) return;
       const registrationTimeout = !ready && event.code === 1008 && event.reason === "Registration required";
       ready = false;
-      spaceTools?.disconnect();
-      focusTools?.disconnect();
       clearTimeout(handshake);
       clearInterval(heartbeat);
       const closure = `code ${event.code}, reason ${JSON.stringify(event.reason.slice(0, 123))}`;
@@ -1187,8 +1167,6 @@ export async function startBridge({
   function stop(emitDetach = true) {
     if (closing) return closing;
     stopped = true;
-    spaceTools?.disconnect();
-    focusTools?.disconnect();
     for (const controller of deadlines) controller.abort(new Error("Extension stopped before input acceptance was confirmed"));
     unsubscribe();
     interactionReads.close();

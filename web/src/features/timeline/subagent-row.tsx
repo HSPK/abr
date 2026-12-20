@@ -11,8 +11,6 @@ function singleLine(value: unknown): string {
 export function SubagentRow(props: {
   entry: TimelineItem;
   active?: () => boolean;
-  inlineDetailId?: string;
-  expanded?: boolean;
   onOpen: (event: MouseEvent & { currentTarget: HTMLButtonElement }) => void;
 }) {
   const agent = () => props.entry.agentTask!;
@@ -59,8 +57,7 @@ export function SubagentRow(props: {
   return <div class="activity-entry subagent-task" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
     data-agent-id={agent().id} data-agent-status={agent().state} data-progress={progressState()}>
     <button type="button" class="activity-row subagent-row-button" data-detail-trigger="true"
-      aria-controls={props.inlineDetailId} aria-expanded={props.expanded}
-      aria-label={`${safe(agent().label)}, ${safe(agent().state)}${progressText() ? `, ${progressText()}` : ""}${elapsedText() ? `, ${elapsedText()}` : ""}. ${props.inlineDetailId ? "Show subagent details" : "Open subagent panel"}`}
+      aria-label={`${safe(agent().label)}, ${safe(agent().state)}${progressText() ? `, ${progressText()}` : ""}${elapsedText() ? `, ${elapsedText()}` : ""}. Open subagent panel`}
       onClick={props.onOpen}>
       <ActivityMarker class="subagent-icon" icon="agents" />
       <strong class="subagent-name">{safe(agent().label)}</strong>

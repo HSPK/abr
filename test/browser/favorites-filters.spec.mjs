@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, MACHINE, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -61,7 +62,7 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
       await page.locator("#message").fill("Preserve my draft");
-      if (width < 820) await page.locator("#sessions-tab").click();
+      if (width < 820) await page.locator("#conversation-nav-toggle").click();
       const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
       const row = card.locator("..");
       if (width > 820) await row.hover();
@@ -72,7 +73,7 @@ for (const width of [1440, 390, 320]) {
       await expect(row.locator(".favorite-toggle")).toBeVisible();
       await expect(row.locator(".favorite-toggle")).toHaveAttribute("aria-pressed", "true");
       await expect(card.locator(".star-marker")).toHaveCount(0);
-      await page.locator("#session-search").click();
+      await page.locator("#navigation-rail > span").last().click();
       await expect(row.locator(".favorite-toggle")).toHaveCSS("opacity", "1");
       await expect(row.locator(".icon-star")).toHaveCount(1);
       await expect(card).toHaveAttribute("aria-pressed", "false");
@@ -85,7 +86,7 @@ for (const width of [1440, 390, 320]) {
       await page.reload();
       await expect(page.locator("#app")).toBeVisible();
       await expect(page.locator("#message")).toHaveValue("Preserve my draft");
-      if (width < 820 && await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+      await openSidebar(page);
       await expect(card).toHaveAttribute("data-starred", "true");
       await expect(page.locator(".project-heading .favorite-toggle")).toHaveCount(0);
       if (width > 820) {
@@ -94,7 +95,7 @@ for (const width of [1440, 390, 320]) {
         await card.tap();
         await page.locator("#session-actions-toggle").tap();
         await page.getByRole("menuitem", { name: "Unstar", exact: true }).tap();
-        await page.locator("#sessions-tab").tap();
+        await page.locator("#conversation-nav-toggle").tap();
         await expect(row.locator(".favorite-toggle")).toBeHidden();
       }
       await expect(group.locator(".session-card").first()).toHaveAttribute("data-session-id", DOCS);
@@ -114,7 +115,7 @@ for (const width of [1440, 390, 320]) {
       await expect(popup).toBeHidden();
       await expect(toggle).toBeFocused();
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
-      const chip = await page.locator("#status-scope").boundingBox(), toolbar = await page.locator("#session-panel .sidebar-toolbar").boundingBox();
+      const chip = await page.locator("#status-scope").boundingBox(), toolbar = await page.locator("#sessions-group .sidebar-toolbar").boundingBox();
       expect(chip.y - toolbar.y - toolbar.height).toBeGreaterThanOrEqual(10);
       await toggle.click();
       await popup.locator("#reset-filters").focus(); await page.keyboard.press("Tab");
@@ -130,7 +131,7 @@ for (const width of [1440, 390, 320]) {
         await page.screenshot({ path: info.outputPath("filters-popup-dark.png"), animations: "disabled" });
       }
       await page.keyboard.press("Escape"); await expect(toggle).toBeFocused();
-      await toggle.click(); await page.locator("#session-search").click(); await expect(popup).toBeHidden();
+      await toggle.click(); await page.locator("#navigation-rail > span").last().click(); await expect(popup).toBeHidden();
       await page.screenshot({ path: info.outputPath("active-filter-chips.png"), animations: "disabled" });
       await page.locator("#clear-status-filter").click();
       await expect(page.locator(".session-card")).toHaveCount(3);
@@ -152,7 +153,7 @@ test("the popup remains usable from an unpinned hover-preview sidebar", async ({
   await page.locator("#session-pin").click();
   await expect(page.locator("#app")).toHaveClass(/sidebar-collapsed/);
   await page.locator("#message").hover();
-  await page.locator("#sessions-tab").hover();
+  await page.locator("#sidebar-trigger").hover();
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);
   await page.locator("#filter-toggle").click();
   const popup = page.getByRole("dialog", { name: "Session filters", exact: true });

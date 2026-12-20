@@ -38,6 +38,8 @@ for (const width of [1440, 390]) {
     await control(request, "events", { type: "user.message", data: { content: "After the assistant tail." } });
     await login(page);
     await expect(page.locator(".event.user").last()).toContainText("After the assistant tail.");
+    await page.getByRole("button", { name: /8 tool calls/ }).click();
+    await expect(page.locator('[data-tool-call-id="boundary-7"] .tool-badge')).toBeVisible();
     const boundaries = () => page.locator("#events").evaluate(viewport => {
       const users = [...viewport.querySelectorAll(".event.user")];
       const afterTool = users.find(element => element.textContent.includes("After the tool run."));
@@ -104,19 +106,29 @@ for (const width of [1440, 390, 320]) {
       } else {
         await expect.soft(dot).toHaveCount(1);
         const choice = page.getByRole("button", { name: "Choose session panel", exact: true });
+        const input = page.locator(".conversation-heading input");
         for (const [title, truncated] of [["ABR", false], ["Long session title ".repeat(15), true]]) {
           await control(request, "session", { id: PAYMENTS, patch: { title } });
-          await expect(choice.locator(":scope > span")).toHaveText(title);
-          expect(await choice.locator(":scope > span").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(truncated);
+          await expect(input).toHaveValue(title);
+          expect(await input.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(truncated);
+          const name = await input.boundingBox(), arrow = await choice.boundingBox();
+          expect(arrow.x - name.x - name.width).toBeCloseTo(4, 1);
+          if (!truncated) expect(name.width).toBeLessThan(36);
           await expect(dot).toBeInViewport();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           await page.screenshot({ path: info.outputPath(truncated ? "long-heading.png" : "short-heading.png"), animations: "disabled" });
         }
-        await control(request, "session", { id: PAYMENTS, patch: { title: "Payments API" } });
-        await expect(choice).toHaveText("Payments API");
+        await control(request, "session", { id: PAYMENTS, patch: { title: "ABR 开发" } });
+        await expect(input).toHaveValue("ABR 开发");
+        if (width === 390) await page.emulateMedia({ colorScheme: "dark" });
         await expect(choice).not.toHaveAttribute("title");
         await choice.click();
         await expect(page.getByRole("menuitem", { name: "Messages", exact: true })).toBeVisible();
+        const trigger = await choice.boundingBox(), indicator = await dot.boundingBox();
+        expect(indicator.x - trigger.x - trigger.width).toBeGreaterThanOrEqual(9);
+        const header = await page.locator(".conversation-heading").boundingBox();
+        const menu = page.getByRole("menu", { name: "Choose session panel" });
+        await expect.poll(async () => (await menu.boundingBox()).y - header.y - header.height).toBeGreaterThanOrEqual(3);
         expect(await choice.evaluate(button => {
           const bounds = button.getBoundingClientRect(), clipped = [];
           for (let parent = button.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
@@ -131,6 +143,7 @@ for (const width of [1440, 390, 320]) {
         })).toEqual([]);
         await page.screenshot({ path: info.outputPath("session-heading-menu.png"), animations: "disabled" });
         await page.keyboard.press("Escape");
+        if (width === 390) await page.emulateMedia({ colorScheme: "light" });
         await expect(dot).toHaveAttribute("data-state", "working");
         await expect(dot).toHaveCSS("background-color", "rgb(21, 128, 61)");
         expect((await status.boundingBox()).width).toBeLessThanOrEqual(1);
@@ -169,17 +182,17 @@ for (const width of [1440, 390, 320]) {
       const geometry = await page.evaluate(() => {
         const rect = selector => document.querySelector(selector).getBoundingClientRect();
         const input = rect("#message"), form = rect("#message-form"), queue = rect(".queue-control"), add = rect(".image-add");
-        const plus = rect(".image-add .icon-plus");
+        const plus = rect(".image-add .icon-plus path");
         const rail = rect("#user-message-rail"), viewport = rect("#conversation-view");
-        return { inputInset: input.left - form.left, addOffset: plus.left + plus.width / 2 - input.left, queueGap: queue.left - add.right,
+        return { inputInset: input.left - form.left, addOffset: plus.left - input.left, queueGap: queue.left - add.right,
           centered: rail.top + rail.height / 2 - viewport.top - viewport.height / 2 };
       });
       expect(geometry.inputInset).toBeCloseTo(width < 820 ? 15 : 19, 0);
-      expect(Math.abs(geometry.addOffset)).toBeLessThanOrEqual(8);
+      expect(Math.abs(geometry.addOffset)).toBeLessThanOrEqual(1.5);
       expect(geometry.queueGap).toBeGreaterThanOrEqual(0);
       expect(Math.abs(geometry.centered)).toBeLessThan(1);
       expect(await page.locator(".composer-actions > button").evaluateAll(buttons => buttons.map(b => b.id)))
-        .toEqual(width < 820 ? ["interrupt"] : ["interrupt", "send"]);
+        .toEqual(["interrupt"]);
       await expect(page.locator("#composer-model")).toHaveText("GPT-6.2 Astra");
       await expect(page.locator("#input-mode .icon-queue")).toBeVisible();
       await expect(page.locator("#input-mode")).toHaveText("");
@@ -211,14 +224,15 @@ for (const width of [1440, 390, 320]) {
       const composerBefore = await page.locator("#message-form").boundingBox();
       await page.locator("#model-settings").click();
       await expect(page.locator("#composer-details")).toBeVisible();
-      await expect(page.locator("#composer-details .composer-effort")).toHaveText("high");
-      await expect(page.locator("#composer-details .composer-context-size")).toHaveText("100K");
+      await expect(page.locator("#composer-details .model-summary")).toBeHidden();
       await expect(page.locator("#composer-details .usage-label")).toHaveText("32%");
       await expect(page.locator("#model-dialog, #usage-dialog, .dialog-backdrop")).toHaveCount(0);
       expect(await page.locator("#message-form").boundingBox()).toEqual(composerBefore);
       await page.screenshot({ path: info.outputPath("models-inline.png"), animations: "disabled" });
       await page.getByRole("button", { name: "Other model", exact: true }).click();
       await page.locator("#usage-toggle").click();
+      await expect(page.locator("#composer-details .composer-effort")).toHaveText("high");
+      await expect(page.locator("#composer-details .composer-context-size")).toHaveText("100K");
       await expect(page.locator("#composer-details")).toContainText("32,000 / 100,000");
       await page.getByRole("button", { name: "Back to model selection" }).click();
       await expect(page.getByRole("button", { name: "Other model", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -227,7 +241,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#composer-details")).toHaveCount(0);
       await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
       await page.locator("#message").fill("");
-      await page.locator("#model-settings").click();
+      await page.getByRole("button", { name: "Change model", exact: true }).click();
       await page.locator("#usage-toggle").click();
       await expect(page.locator("#composer-details")).toContainText("32,000 / 100,000");
       expect(await page.locator("#composer-details").evaluate(element => {
@@ -236,8 +250,21 @@ for (const width of [1440, 390, 320]) {
       })).toBe(true);
       expect(await page.locator("#message-form").boundingBox()).toEqual(composerBefore);
       await page.screenshot({ path: info.outputPath("usage-inline.png"), animations: "disabled" });
+      const picker = page.locator("#model-settings");
+      const highlight = el => {
+        const surface = getComputedStyle(el, "::before");
+        return { fill: surface.backgroundColor, outline: surface.outlineStyle };
+      };
+      const expanded = await picker.evaluate(highlight);
+      expect(expanded.fill).not.toBe("rgba(0, 0, 0, 0)");
+      await page.mouse.move(0, 0);
       await page.keyboard.press("Escape");
       await expect(page.locator("#composer-details")).toHaveCount(0);
+      await expect(picker).toBeFocused();
+      await expect(picker).toHaveCSS("outline-style", "none");
+      expect(await picker.evaluate(highlight)).toEqual({ fill: expanded.fill, outline: "none" });
+      await expect(picker.locator("#composer-model")).toHaveCSS("text-decoration-line", "none");
+      await page.screenshot({ path: info.outputPath("model-focus.png"), animations: "disabled" });
 
       const annotation = await page.request.put(`/api/sessions/${encodeURIComponent(PAYMENTS)}/annotations`, {
         headers: { origin: new URL(page.url()).origin }, data: { name: "", tags: ["work"], revision: 0 },
@@ -274,27 +301,36 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#session-search")).toBeFocused();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     });
-    test("circular send button follows draft availability without growing the composer", async ({ page, request }) => {
+    test("circular send button follows draft availability without growing the composer", async ({ page, request }, info) => {
+      if (width === 390) await page.emulateMedia({ colorScheme: "dark" });
       await login(page);
       const form = page.locator("#message-form");
       const send = page.locator("#send");
-      const expectEmptySend = async () => {
-        if (width < 820) return expect(send).toHaveCount(0);
-        await expect(send).toBeVisible();
-        await expect(send).toBeDisabled();
-      };
-      await expectEmptySend();
+      await expect(send).toHaveCount(0);
+      await expect(page.locator("#interrupt")).toBeVisible();
+      await page.locator("#message").fill("   ");
+      await expect(send).toHaveCount(0);
       const before = await form.boundingBox();
       await page.locator("#message").fill("Hello");
       await expect(send).toBeVisible();
       await expect(send).toBeEnabled();
       await expect(send).toHaveCSS("border-radius", "50%");
+      const colors = await send.evaluate(button => ({
+        fill: getComputedStyle(button, "::before").backgroundColor,
+        arrow: getComputedStyle(button.querySelector("svg")).stroke,
+        text: getComputedStyle(document.body).color,
+        stop: getComputedStyle(document.querySelector("#interrupt"), "::before").backgroundColor,
+      }));
+      expect(colors.fill).not.toBe(colors.text);
+      expect(colors.fill).not.toBe(colors.stop);
+      expect(colors.arrow).not.toBe(colors.fill);
+      await page.screenshot({ path: info.outputPath("send-button.png"), animations: "disabled" });
       const after = await form.boundingBox();
       expect(after.height).toBe(before.height);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await send.click();
       await expect(page.locator("#message")).toHaveValue("");
-      await expectEmptySend();
+      await expect(send).toHaveCount(0);
       await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("Hello");
     });
     test("minimalist agent mode switcher appears only when supported and preserves draft", async ({ page, request }) => {
@@ -320,6 +356,10 @@ for (const width of [1440, 390, 320]) {
       await expect(modeButton).toHaveAccessibleName("Agent mode: Default");
       await expect(modeButton.locator(".icon-agents")).toBeVisible();
       await expect(modeButton).toHaveText("");
+      const modeIcon = await modeButton.locator("svg").boundingBox();
+      const model = await page.locator("#composer-model").boundingBox();
+      expect(modeIcon.width).toBe(16);
+      expect(model.x - modeIcon.x - modeIcon.width).toBeLessThanOrEqual(17);
       const modeBox = await modeButton.boundingBox();
       await page.locator("#message").fill("Keep this draft");
       const composerBefore = await page.locator("#message-form").boundingBox();

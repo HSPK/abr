@@ -12,23 +12,26 @@ export async function expectDividerCentered(handle, before, after, orientation =
 
 export async function openUserIndex(page) {
   if (await page.locator("#user-index-panel[hidden]").count()) {
-    if (await page.locator("#sessions-page").isHidden() || await page.locator("#sessions-tab").getAttribute("aria-expanded") === "true") {
-      await page.locator("#sessions-tab").click();
-    }
+    if (await page.locator("#workspace-pages[inert]").count()) await page.locator("#session-pin").click();
     await page.locator("#user-overview").press("ArrowRight");
   }
 }
 
 export async function openWorkspaceControls(page) {
-  if (await page.locator("#settings-page").isHidden()) await page.locator("#workspace-menu-toggle").click();
+  if (await page.locator("#settings-page").isHidden()) {
+    await openSidebar(page);
+    await page.locator("#workspace-menu-toggle").click();
+  }
 }
 
-export async function refreshWorkspace(page) {
-  await page.locator("#workspace-menu-toggle").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Refresh", exact: true }).click();
+export async function openSidebar(page) {
+  if (await page.locator("#session-panel").getAttribute("inert") !== null) {
+    await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  }
 }
 
 export async function chooseSessionFilter(page, kind, value) {
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   if (await page.locator("#registry-options").isHidden()) await page.locator("#filter-toggle").click();
   await page.locator(`#${kind}-filter`).click();
@@ -39,9 +42,14 @@ export async function chooseMachineStatus(page, status) {
   const label = { all: "All states", online: "Online", offline: "Offline" }[status];
   if (!label) throw new Error("Unknown machine filter fixture");
   await showMachineList(page);
-  if (!await page.locator("#machine-status-filter").isVisible()) await page.getByRole("button", { name: "Filter machines", exact: true }).click();
+  if (!await page.locator("#machine-status-filter").isVisible()) await sidebarAction(page, "machines", "Filter machines");
   await page.locator("#machine-status-filter").click();
   await page.getByRole("option", { name: label, exact: true }).click();
+}
+
+export async function sidebarAction(page, group, name) {
+  await page.locator(`#${group}-tab`).click({ button: "right" });
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 export async function openMachine(page, id) {
@@ -49,11 +57,9 @@ export async function openMachine(page, id) {
   await page.locator(`.machine-row[data-machine-id="${id}"] .machine-select`).click();
 }
 
-async function showMachineList(page) {
-  if (await page.locator("#machine-search").isVisible()) return;
-  const back = page.getByRole("button", { name: "Browse machines", exact: true });
-  if (await back.isVisible()) await back.click();
-  else await page.locator("#machines-tab").click();
+export async function showMachineList(page) {
+  await openSidebar(page);
+  if (await page.locator("#machines-tab").getAttribute("aria-expanded") !== "true") await page.locator("#machines-tab").click();
 }
 
 export async function newMachineTab(page, kind) {

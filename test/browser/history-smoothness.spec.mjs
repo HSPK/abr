@@ -53,6 +53,8 @@ for (const width of [1440, 390]) test(`sending keeps loaded history beyond the s
     await expect(page.locator("#events")).toHaveAttribute("data-oldest-sequence", before.oldest);
     await expect(page.locator("#events")).toContainText("Keep the history that was already loaded.");
     await expect(page.locator("#events")).toContainText("Response 0119");
+    await expect(page.locator("#events")).toHaveJSProperty("scrollTop", 0);
+    await expect(page.getByRole("button", { name: "Jump to latest messages" })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("sent-with-history.png"), animations: "disabled" });
     release();
@@ -432,7 +434,7 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#history-loading")).toBeHidden();
       const offset = await page.locator(".user-anchor-active").evaluate((element) =>
         element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
-      expect(Math.abs(offset)).toBeLessThan(2);
+      expect(Math.abs(offset - 12)).toBeLessThan(1);
       await writeFile(info.outputPath("navigation-response.json"), JSON.stringify({ width, feedbackMs: clicked.elapsed, jumpPageSize: jumpLimit, initialCenter: initial, jumpCenter: loading, targetOffset: offset }, null, 2));
     } finally { releaseTail?.(); releaseJump?.(); }
   });
@@ -555,12 +557,11 @@ test("fast scrolling prefetches several screens ahead without merging until the 
 
 test("a failed message jump preserves the live window and remains explicitly retryable", async ({ page, request }) => {
   await seed(request, { navigation: true });
-  let rejectJump, rejected = false;
+  let rejectJump, failures = 0;
   await page.route("**/events?**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has("after") && url.searchParams.get("limit") === "80" && !rejected) {
-      rejected = true;
-      await new Promise((resolve) => { rejectJump = resolve; });
+    if (url.searchParams.has("after") && url.searchParams.get("limit") === "80" && failures < 2) {
+      if (++failures === 1) await new Promise((resolve) => { rejectJump = resolve; });
       await route.fulfill({ status: 503, json: { error: "Fixture history unavailable" } });
     } else await route.continue();
   });
@@ -571,6 +572,7 @@ test("a failed message jump preserves the live window and remains explicitly ret
     await expect.poll(() => typeof rejectJump).toBe("function");
     rejectJump();
     await expect(page.locator("#action-error")).toBeVisible();
+    expect(failures).toBe(2);
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "80");
     await expect(page.locator("#events")).toHaveAttribute("aria-busy", "false");
     await openUserIndex(page);
@@ -589,6 +591,8 @@ for (const width of [1440, 390]) {
     const markers = page.locator(".message-marker");
     const current = page.locator('.message-marker[aria-current="location"]');
     await expect(current).toHaveAttribute("aria-label", /User request 3/);
+    await expect(markers).toHaveCount(3);
+    for (const marker of await markers.all()) await expect(marker).toBeInViewport({ ratio: 1 });
     const positions = await markers.evaluateAll(items => items.map(item =>
       item.getBoundingClientRect().top - items[0].getBoundingClientRect().top));
     await page.getByRole("button", { name: /Jump to user message: User request 1/ }).click();

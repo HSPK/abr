@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
-import { chooseMachineStatus, expectDividerCentered } from "./panels.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, INPUT_CAPABILITIES } from "./fixtures.mjs";
+import { chooseMachineStatus, expectDividerCentered, openSidebar, sidebarAction } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -52,7 +52,7 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
       const rows = await page.locator("#events > .virtual-rows").boundingBox();
       expect(rows.x).toBe(composer.x);
       expect(rows.width).toBe(composer.width);
-      expect(composer.width).toBe(1040);
+      expect(composer.width).toBe(Math.min(1040, history.width - 2 * gutter));
       const input = await page.locator("#message").boundingBox();
       expect((await panel.locator(".interaction-message").boundingBox()).x).toBe(input.x);
     } else expect(inset).toBe(gutter);
@@ -87,28 +87,27 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     await login(page);
     await page.locator("#message").fill("Preserve the active draft.");
     const history = await page.locator(".history-panel").boundingBox();
-    const sidebar = await page.locator("#session-panel").boundingBox();
     const workspace = await page.locator("#workspace").boundingBox();
-    const canvas = { x: width > 820 ? sidebar.x : history.x, right: history.x + history.width, top: history.y, bottom: workspace.y + workspace.height };
+    const canvas = { x: history.x, right: history.x + history.width, top: history.y, bottom: workspace.y + workspace.height };
     if (width <= 820) await page.locator("#conversation-nav-toggle").click();
     await page.locator("#machines-tab").click();
+    await expect(page.locator("#machines-page")).toBeHidden();
+    await page.locator(".machine-select").first().click();
     const box = await page.locator("#machines-page").boundingBox();
     expect(Math.abs(box.x - canvas.x)).toBeLessThan(1);
     expect(Math.abs(box.x + box.width - canvas.right)).toBeLessThan(1);
-    if (width > 820) expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
-    else {
-      const rail = await page.locator("#navigation-rail").boundingBox();
-      expect(box.y).toBe(rail.y + rail.height);
-    }
+    expect(Math.abs(box.y - canvas.top)).toBeLessThan(1);
+    expect(await page.locator("#machine-detail").boundingBox()).toEqual(box);
     expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
     await expect(page.locator(".machine-row")).toHaveCount(2);
-    await page.getByRole("button", { name: "Filter machines", exact: true }).click();
+    await openSidebar(page);
+    await sidebarAction(page, "machines", "Filter machines");
     await page.locator("#machine-status-filter").click();
     await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("machines-aligned.png"), animations: "disabled" });
-    await page.locator("#sessions-tab").click();
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#message")).toHaveValue("Preserve the active draft.");
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
@@ -119,7 +118,7 @@ test("the machine select supports keyboard navigation, page changes and refresh 
   await page.locator("#machines-tab").click();
   await chooseMachineStatus(page, "offline");
   await page.reload();
-  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#machine-status-filter")).toHaveText("Offline");
   await page.getByRole("button", { name: "Filter machines", exact: true }).click();
   await page.locator("#machine-status-filter").press("Enter");
@@ -132,37 +131,40 @@ test("the machine select supports keyboard navigation, page changes and refresh 
   await expect(page.locator(".select-control-content")).toHaveCount(0);
 });
 
-test("inventory tab dividers stay in the middle of their panel gutters", async ({ page }) => {
+test("one sidebar divider stays centered for both machine and connection details", async ({ page }) => {
   await login(page);
   for (const width of [1440, 1000]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const [tab, name, before, after] of [
-      ["machines", "Resize machine list", "#machine-panel", "#machine-detail"],
-      ["connections", "Resize connection list", "#connection-list-panel", "#connection-detail"],
+    for (const [tab, row, after] of [
+      ["machines", ".machine-select", "#machine-detail"],
+      ["connections", ".connection-select", "#connection-detail"],
     ]) {
-      await page.locator(`#${tab}-tab`).click();
-      const handle = page.getByRole("separator", { name, exact: true });
-      await expectDividerCentered(handle, page.locator(before), page.locator(after));
+      const group = page.locator(`#${tab}-tab`);
+      if (await group.getAttribute("aria-expanded") === "false") await group.click();
+      await page.locator(row).first().click();
+      const handle = page.getByRole("separator", { name: "Resize sidebar", exact: true });
+      await expectDividerCentered(handle, page.locator("#session-panel"), page.locator(after));
       const initial = Number(await handle.getAttribute("aria-valuenow"));
       await handle.focus();
       await handle.press("ArrowRight");
       await expect(handle).toHaveAttribute("aria-valuenow", String(initial + 10));
-      await expectDividerCentered(handle, page.locator(before), page.locator(after));
+      await expectDividerCentered(handle, page.locator("#session-panel"), page.locator(after));
     }
   }
 });
 
 test("navigation and toolbar icons stay aligned and overflow actions use visible filled dots", async ({ page }, info) => {
   await login(page);
-  const reference = page.locator("#sessions-tab svg");
+  const reference = page.locator("#navigation-rail .icon-search");
   const iconStyle = icon => icon.evaluate(el => {
     const style = getComputedStyle(el);
     return [style.width, style.height, style.strokeWidth, style.strokeLinecap, style.strokeLinejoin];
   });
   const standard = await iconStyle(reference);
+  const actionStyle = await iconStyle(page.locator("#session-actions-toggle svg"));
   const dots = async button => {
     const icon = button.locator("svg");
-    expect(await iconStyle(icon)).toEqual(standard);
+    expect(await iconStyle(icon)).toEqual(actionStyle);
     await expect(icon).toHaveCSS("stroke", "none");
     await expect(icon).toHaveCSS("fill", await button.evaluate(el => getComputedStyle(el).color));
     const bounds = await icon.evaluate(el => {
@@ -173,9 +175,14 @@ test("navigation and toolbar icons stay aligned and overflow actions use visible
     expect(bounds.x + bounds.width / 2).toBe(12);
     expect(bounds.y + bounds.height / 2).toBe(12);
   };
-  for (const selector of ["#workspace-menu-toggle", "#session-add", "#filter-toggle", ".image-add"]) {
-    expect(await iconStyle(page.locator(`${selector} svg`))).toEqual(standard);
+  expect(await iconStyle(page.locator("#workspace-menu-toggle svg"))).toEqual(standard);
+  expect(await iconStyle(page.locator("#session-pin svg"))).toEqual(await iconStyle(page.locator("#session-add svg")));
+  for (const icon of await page.locator(".composer-controls > button > svg").all()) {
+    expect(await iconStyle(icon)).toEqual(actionStyle);
   }
+  expect(actionStyle).toEqual(standard);
+  expect(await iconStyle(page.locator("#filter-toggle svg"))).toEqual(standard);
+  expect(await iconStyle(page.locator("#navigation-rail .icon-search"))).toEqual(await iconStyle(page.locator("#session-add svg")));
   const actions = page.locator("#session-actions-toggle");
   await dots(actions);
   await dots(page.locator("#session-tools-toggle"));
@@ -190,46 +197,86 @@ test("navigation and toolbar icons stay aligned and overflow actions use visible
   await page.keyboard.press("Escape");
   await expect(actions).toBeFocused();
   await expect(actions).toHaveAttribute("aria-expanded", "false");
-  await page.locator("#session-pin").click();
+  const pin = page.locator("#session-pin");
+  await pin.press("Enter");
   await expect(page.locator("#session-panel")).toBeHidden();
+  await expect(page.locator("#sidebar-trigger")).toBeFocused();
+  await expect(page.locator("#sidebar-trigger")).toHaveCSS("outline-style", "none");
+  await expect(page.locator("#sidebar-trigger")).toHaveCSS("background-color", hover);
   await page.screenshot({ path: info.outputPath("collapsed-icons.png"), animations: "disabled" });
-  await page.locator("#spaces-tab").click();
-  await dots(page.getByRole("button", { name: "Space options" }));
 });
 
-for (const width of [780, 1440]) test(`toolbar hover stays centered without resizing targets at ${width}px`, async ({ page }, info) => {
+for (const width of [780, 1440]) test(`toolbar hover stays centered without resizing targets at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 800 });
   await page.emulateMedia({ colorScheme: width === 780 ? "light" : "dark" });
+  await control(request, "session", { id: PAYMENTS, patch: {
+    agentMode: "interactive", modelName: "GPT-6.3 Astra",
+    capabilities: { read: true, prompt: true, interrupt: true, terminal: false, input: {
+      ...INPUT_CAPABILITIES, slashCommands: [...INPUT_CAPABILITIES.slashCommands, { name: "mode", description: "Switch agent mode", usage: "/mode" }],
+    } },
+  } });
   await login(page);
   const compact = width === 780;
   if (compact) await expect(page.locator("#navigation-rail")).toBeHidden();
-  const controls = compact ? ["#conversation-nav-toggle", "#message-panel-choice"] : ["#session-add", "#filter-toggle", "#session-tools-toggle"];
+  const sidebarActions = ['#navigation-rail [aria-label="Global search"]', "#session-add", "#filter-toggle"];
+  const controls = compact ? ["#conversation-nav-toggle", "#message-panel-choice"] : [...sidebarActions, "#session-tools-toggle"];
   const sample = el => {
     const surface = getComputedStyle(el, "::before");
-    return { background: getComputedStyle(el).backgroundColor, fill: surface.backgroundColor,
+    return { color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor, fill: surface.backgroundColor,
       height: surface.height, width: surface.width, radius: surface.borderRadius,
-      top: surface.top, bottom: surface.bottom, square: el.matches(".icon-button, .session-tools-button") };
+      top: surface.top, bottom: surface.bottom, square: el.matches(".icon-button"), composer: Boolean(el.closest(".composer-controls")) };
   };
   const clear = "rgba(0, 0, 0, 0)";
-  let paint;
-  for (const selector of [...controls, "#session-actions-toggle", ".image-add", "#input-mode", "#model-settings"]) {
+  const text = await page.locator("body").evaluate(el => getComputedStyle(el).color);
+  const paints = new Map();
+  for (const selector of [...controls, "#session-actions-toggle", ".image-add", "#input-mode", "#agent-mode-settings", "#model-settings"]) {
     const button = page.locator(selector);
     const before = await button.boundingBox();
+    const resting = await button.evaluate(sample);
+    expect(resting.fill).toBe(clear);
     await button.hover();
     const style = await button.evaluate(sample);
-    paint ??= style.fill;
+    if (!paints.has(style.composer)) paints.set(style.composer, style.fill);
     expect(style.fill, selector).not.toBe(clear);
-    expect(style, selector).toMatchObject({ background: clear, fill: paint, height: "32px", radius: "8px" });
+    const highlightSize = sidebarActions.includes(selector) ? "28px" : "32px";
+    expect(style, selector).toMatchObject({ background: clear, fill: paints.get(style.composer), height: highlightSize, radius: "8px" });
     expect(style.top).toBe(style.bottom);
-    if (style.square) expect(style.width).toBe("32px");
+    if (style.square) expect(style.width).toBe(highlightSize);
     expect(await button.boundingBox()).toEqual(before);
     if (compact) expect(before.height).toBeGreaterThanOrEqual(44);
+    if (style.composer && selector !== ".image-add") {
+      const state = selector === "#input-mode" ? "aria-pressed" : "aria-expanded";
+      await expect(button).toHaveCSS("color", text);
+      const hovered = await button.evaluate(sample);
+      await button.click();
+      await expect(button).toHaveAttribute(state, "true");
+      await page.mouse.move(width / 2, 200);
+      await expect.poll(() => button.evaluate(sample)).toEqual(hovered);
+      if (selector === "#input-mode") {
+        expect(await button.boundingBox()).toEqual(before);
+        await page.locator("#message-form").screenshot({ path: info.outputPath("queue-selected.png"), animations: "disabled" });
+      }
+      await button.click();
+      await expect(button).not.toHaveAttribute(state, "true");
+    }
     if (["#conversation-nav-toggle", "#message-panel-choice", "#model-settings"].includes(selector)) {
       const region = selector === "#model-settings" ? "#message-form" : ".conversation-heading";
       await page.locator(region).screenshot({ path: info.outputPath(`${selector.slice(1)}-hover.png`), animations: "disabled" });
     }
     await page.mouse.move(width / 2, 200);
-    expect((await button.evaluate(sample)).fill).toBe(clear);
+    expect((await button.evaluate(sample)).fill).toBe(resting.fill);
+  }
+  if (!compact) {
+    await page.locator("#input-mode").click();
+    await page.locator("#session-tools-toggle").click();
+    await expect(page.locator("#session-tools-panel")).toBeVisible();
+    await page.locator("#agent-mode-settings").hover();
+    await expect(page.locator("#agent-mode-settings")).toHaveCSS("color", text);
+    const selected = await page.locator("#input-mode").evaluate(sample);
+    for (const selector of ["#agent-mode-settings", "#session-tools-toggle"]) {
+      expect(await page.locator(selector).evaluate(sample)).toEqual(selected);
+    }
+    await page.locator("#message-form").screenshot({ path: info.outputPath("composer-highlights.png"), animations: "disabled" });
   }
 });
 
@@ -250,11 +297,13 @@ test("all panel headers share consistent height and spacing across desktop panel
       gap: parseFloat(style.columnGap || style.gap || "0"),
     };
   });
-  const sidebar = await headerMetrics("#session-panel .sidebar-toolbar");
+  const sidebar = await headerMetrics("#session-panel .sidebar-brand");
+  const search = await headerMetrics("#sessions-group .sidebar-toolbar");
   const conversation = await headerMetrics(".conversation-heading");
+  expect(conversation.height).toBe(44);
   const tools = await headerMetrics(".session-tools-heading");
   const rail = page.locator("#navigation-rail");
-  const sidebarColor = await rail.evaluate(el => getComputedStyle(el).backgroundColor);
+  const sidebarColor = await page.locator("#session-panel").evaluate(el => getComputedStyle(el).backgroundColor);
   for (const pane of [rail, page.locator("#session-panel"), page.locator(".history-panel"), page.locator("#session-tools-panel")]) {
     await expect(pane).toHaveCSS("border-radius", "0px");
     await expect(pane).toHaveCSS("box-shadow", "none");
@@ -267,9 +316,13 @@ test("all panel headers share consistent height and spacing across desktop panel
   for (const metrics of [sidebar, conversation, tools]) {
     expect(metrics.paddingTop).toBe(0);
     expect(metrics.paddingBottom).toBe(0);
-    expect(metrics.paddingRight).toBe(sidebar.paddingRight);
   }
-  expect(tools.paddingLeft).toBe(conversation.paddingLeft);
+  expect(sidebar.paddingRight).toBe(12);
+  expect(tools.paddingRight).toBe(conversation.paddingRight);
+  const pin = await page.locator("#session-pin").boundingBox();
+  const title = await page.locator(".conversation-identity").boundingBox();
+  expect(title.x).toBeGreaterThan(pin.x + pin.width);
+  expect(tools.paddingLeft).toBeLessThan(conversation.paddingLeft);
   expect(tools.gap).toBe(conversation.gap);
   const sidebarBtn = await page.locator("#session-panel .sidebar-toolbar .icon-button:visible").first().boundingBox();
   const conversationBtn = await page.locator("#session-actions-toggle").boundingBox();
@@ -279,23 +332,28 @@ test("all panel headers share consistent height and spacing across desktop panel
   expect(Math.abs(toolsBtn.width - sidebarBtn.width)).toBeLessThan(1);
   expect(Math.abs(toolsBtn.height - sidebarBtn.height)).toBeLessThan(1);
 
+  await page.getByRole("group", { name: "Session panel header" }).press("ArrowLeft");
+  expect((await headerMetrics(".session-tools-heading")).paddingLeft).toBe(conversation.paddingLeft);
+  expect((await headerMetrics(".conversation-heading")).paddingLeft).toBe(tools.paddingLeft);
+
   await page.locator("#machines-tab").click();
   await page.locator(".machine-row").first().click();
-  await expect(page.locator("#machine-panel")).toHaveCSS("background-color", sidebarColor);
+  await expect(page.locator("#session-panel #machine-panel")).toBeVisible();
   const machineSidebar = await headerMetrics("#machine-panel .sidebar-toolbar");
   const machineDetail = await headerMetrics("#machine-detail .machine-detail-heading");
-  expect(Math.abs(machineSidebar.height - sidebar.height)).toBeLessThan(1);
+  expect(Math.abs(machineSidebar.height - search.height)).toBeLessThan(1);
   expect(Math.abs(machineDetail.height - sidebar.height)).toBeLessThan(1);
   expect(machineDetail.paddingTop).toBe(0);
   expect(machineDetail.paddingBottom).toBe(0);
-  expect(machineDetail.paddingRight).toBe(sidebar.paddingRight);
+  expect(machineDetail.paddingRight).toBe(conversation.paddingRight);
+  expect(machineDetail.paddingLeft).toBe(conversation.paddingLeft);
 
   await page.locator("#connections-tab").click();
-  await expect(page.locator("#connection-list-panel")).toHaveCSS("background-color", sidebarColor);
+  await expect(page.locator("#session-panel #connection-list-panel")).toBeVisible();
   const connSidebar = await headerMetrics("#connection-list-panel .sidebar-toolbar");
-  expect(Math.abs(connSidebar.height - sidebar.height)).toBeLessThan(1);
-  expect(connSidebar.paddingLeft).toBe(sidebar.paddingLeft);
-  expect(connSidebar.paddingRight).toBe(sidebar.paddingRight);
+  expect(Math.abs(connSidebar.height - search.height)).toBeLessThan(1);
+  expect(connSidebar.paddingLeft).toBe(search.paddingLeft);
+  expect(connSidebar.paddingRight).toBe(search.paddingRight);
 
   await page.locator("#workspace-menu-toggle").click();
   const settings = await headerMetrics(".settings-header");
@@ -304,31 +362,17 @@ test("all panel headers share consistent height and spacing across desktop panel
   expect(settings.paddingBottom).toBe(0);
   expect(settings.paddingLeft).toBe(conversation.paddingLeft);
 
-  await page.locator("#sessions-tab").click();
   const projectToggle = page.locator("#session-list .project-toggle").first();
   const projectH = (await projectToggle.boundingBox()).height;
   if ((await projectToggle.getAttribute("aria-expanded")) !== "true") await projectToggle.click();
   const sessionCardH = (await page.locator("#session-list .session-card").first().boundingBox()).height;
   expect(Math.abs(projectH - sessionCardH)).toBeLessThan(1);
 
-  await page.locator("#focus-tab").click();
-  const focusToolbar = await headerMetrics("#focus-tree .sidebar-toolbar");
-  const focusFooter = await headerMetrics("#focus-tree .focus-status-strip");
-  expect(Math.abs(focusToolbar.height - sidebar.height)).toBeLessThan(1);
-  expect(Math.abs(focusToolbar.height - conversation.height)).toBeLessThan(1);
-  expect(Math.abs(focusFooter.height - focusToolbar.height)).toBeLessThan(1);
-  expect(focusToolbar.paddingLeft).toBe(sidebar.paddingLeft);
-  expect(focusToolbar.paddingRight).toBe(sidebar.paddingRight);
-  expect(focusFooter.paddingLeft).toBe(sidebar.paddingLeft);
-  expect(focusFooter.paddingRight).toBe(sidebar.paddingRight);
-  await page.getByRole("button", { name: "New task", exact: true }).click();
-  await page.getByLabel("New task title").fill("Height check");
-  await page.getByRole("button", { name: "Create task" }).click();
-  const focusRowH = (await page.locator("#focus-tree .focus-row").first().boundingBox()).height;
-  expect(Math.abs(focusRowH - sessionCardH)).toBeLessThan(1);
-  await page.locator("#focus-tree .focus-task").filter({ hasText: "Height check" }).click();
-  const focusDetailHeader = await headerMetrics("#focus-task-bar");
-  expect(Math.abs(focusDetailHeader.height - conversation.height)).toBeLessThan(1);
-  expect(focusDetailHeader.paddingLeft).toBe(conversation.paddingLeft);
-  expect(focusDetailHeader.paddingRight).toBe(conversation.paddingRight);
+  await page.locator("#session-list .project-open").first().click();
+  const projectHeader = await headerMetrics("#project-page .project-header");
+  expect(Math.abs(projectHeader.height - sidebar.height)).toBeLessThan(1);
+  expect(projectHeader.paddingLeft).toBe(conversation.paddingLeft);
+  expect(projectHeader.paddingRight).toBe(conversation.paddingRight);
+  const row = await page.locator("#project-page .session-card").first().boundingBox();
+  expect(Math.abs(row.height - sessionCardH)).toBeLessThan(1);
 });

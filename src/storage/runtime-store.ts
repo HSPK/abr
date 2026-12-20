@@ -8,10 +8,7 @@ import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } fr
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema, type ProjectColor, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
-import type { SpaceAgentBinding, SpaceOpsRequest } from "../protocol/space-protocol.js";
-import type { FocusBinding } from "../protocol/focus-protocol.js";
-import type { FocusAccess } from "./focus-store.js";
-import { checkSpaceFence, type SpaceFence, type SpaceOwnerAccess } from "./space-store.js";
+import type { Project, ProjectTarget } from "../protocol/projects.js";
 
 export class RuntimeStore {
   private readonly sessionCache = new Map<string, Session>();
@@ -27,7 +24,6 @@ export class RuntimeStore {
   private readonly sessionContacts = new Map<string, number>();
   private readonly sizes = new Map<string, number>();
   private readonly listeners = new Set<(change: StoreChange) => void>();
-  private readonly agentFences = new Map<string, SpaceFence & { callers: number }>();
   private cacheBytes = 0;
   private reservedBytes = 0;
   private reservedRows = 0;
@@ -43,8 +39,6 @@ export class RuntimeStore {
     for (const value of snapshot.projectColors) this.cache(this.projectColorCache, "p:", projectKey(value.machineId, value.cwd), value);
     this.favoriteRevision = snapshot.favorites.revision;
     this.persistence.onCommandsChanged = () => this.changed({ type: "commands" });
-    this.persistence.onSpacesChanged = () => this.changed({ type: "spaces" });
-    this.persistence.onFocusChanged = () => this.changed({ type: "focus" });
   }
   static async open(path: string, options: PersistenceOptions = {}) {
     const persistence = new StorePersistence(path, options);
@@ -75,52 +69,11 @@ export class RuntimeStore {
     for (const listener of this.listeners) try { listener(change); } catch { console.error("[abr-store] change listener failed"); }
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
-  readonly focus = {
-    get: () => this.persistence.call("focusGet", []),
-    replay: (kind, input) => this.persistence.call("focusReplay", [kind, input]),
-    write: action => {
-      const binding = "binding" in action ? action.binding :
-        action.kind === "config" && action.input.action === "bind" ? action.input : undefined;
-      return binding ? this.withAgentBinding(binding, fence => this.persistence.call("focusWrite", [action, fence]), "focusTools")
-        : this.persistence.call("focusWrite", [action]);
-    },
-  } satisfies FocusAccess;
-  focusAgentRead(binding: FocusBinding) {
-    return this.withAgentBinding(binding, fence => this.persistence.call("focusAgentRead", [binding, fence]), "focusTools");
-  }
-  readonly space = {
-    list: () => this.persistence.call("spaceList", []),
-    create: input => this.persistence.call("spaceCreate", [input]),
-    get: id => this.persistence.call("spaceGet", [id]),
-    operations: (id, input) => this.persistence.call("spaceOperations", [id, input]),
-    grant: (id, input) => this.withAgentBinding(input, fence => this.persistence.call("spaceGrant", [id, input, fence])),
-    revoke: (id, handoffId) => this.persistence.call("spaceRevoke", [id, handoffId]),
-  } satisfies SpaceOwnerAccess;
-  spaceAgentRead(binding: SpaceAgentBinding) {
-    return this.withAgentBinding(binding, fence => this.persistence.call("spaceAgentRead", [binding, fence]));
-  }
-  spaceAgentOperations(binding: SpaceAgentBinding, input: SpaceOpsRequest) {
-    return this.withAgentBinding(binding, fence => this.persistence.call("spaceAgentOperations", [binding, input, fence]));
-  }
-  private async withAgentBinding<T>({ sessionId, generation }: Pick<SpaceAgentBinding, "sessionId" | "generation">,
-    action: (fence: SpaceFence) => Promise<T>, capability: "spaceTools" | "focusTools" = "spaceTools"): Promise<T> {
-    const session = this.sessionCache.get(sessionId);
-    if (!session?.connected || session.adapter !== "extension" || session.generation !== generation ||
-        !session.capabilities[capability] || !this.machineCache.get(session.machineId)?.connected) {
-      throw new PersistenceError("Agent session binding is unavailable or has changed.", 409);
-    }
-    let fence = this.agentFences.get(sessionId);
-    if (!fence) {
-      fence = { live: new SharedArrayBuffer(4), callers: 0 };
-      this.agentFences.set(sessionId, fence);
-    }
-    fence.callers++;
-    try { const result = await action({ live: fence.live }); checkSpaceFence(fence); return result; }
-    finally { if (!--fence.callers && this.agentFences.get(sessionId) === fence) this.agentFences.delete(sessionId); }
-  }
-  private invalidateAgentBinding(sessionId: string) {
-    const fence = this.agentFences.get(sessionId);
-    if (fence) { Atomics.store(new Int32Array(fence.live), 0, 1); this.agentFences.delete(sessionId); }
+  getProject(target: ProjectTarget) { return this.persistence.call("getProject", [target]); }
+  setProject(input: Project) {
+    return this.persistence.call("setProject", [input], saved => {
+      if (saved) this.changed({ type: "projects" });
+    });
   }
   getSession(id: string) { const value = this.sessionCache.get(id); return value ? structuredClone(value) : undefined; }
   sessions() { return structuredClone([...this.sessionCache.values()].sort((a, b) => a.id.localeCompare(b.id))); }
@@ -180,10 +133,6 @@ export class RuntimeStore {
   }
   putSession(session: Session) {
     const value = sessionSchema.parse(session), previous = this.sessionCache.get(value.id);
-    if (this.agentFences.has(value.id) && (!value.connected || previous?.generation !== value.generation ||
-        previous.adapter !== value.adapter || !isDeepStrictEqual(previous.capabilities, value.capabilities))) {
-      this.invalidateAgentBinding(value.id);
-    }
     const machine = this.machineCache.has(value.machineId) ? undefined : { id: value.machineId, connected: false };
     const machineBytes = machine ? Buffer.byteLength(JSON.stringify(machine)) + 128 : 0;
     const size = this.checkCache("s:" + value.id, value, machineBytes, machine ? 1 : 0);
@@ -215,7 +164,6 @@ export class RuntimeStore {
     else this.cache(this.machineCache, "m:", id, value);
   }
   disconnectMachine(id: string) {
-    for (const sessionId of this.agentFences.keys()) if (this.sessionCache.get(sessionId)?.machineId === id) this.invalidateAgentBinding(sessionId);
     const previous = this.machineCache.get(id);
     if (previous?.connected) this.saveMachine({ ...previous, connected: false }, true);
     this.contacts.delete(id);

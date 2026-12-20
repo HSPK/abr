@@ -81,7 +81,7 @@ export function FilePreview(props: {
         } else if (selectedMode === "preview" && ready) {
           const sameFile = renderedPath === current.path;
           const message = await renderStaticPreview(frame, current, { root, machineId: props.machineId, actions: props.actions,
-            assets: props.model.capabilities().assets, dark, signal, preserveScroll: sameFile });
+            capabilities: props.model.capabilities(), dark, signal, preserveScroll: sameFile });
           if (version === renderVersion) {
             renderedPath = current.path;
             setNotice(message);

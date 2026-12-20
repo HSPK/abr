@@ -33,6 +33,9 @@ export class MessageControls {
     inline: null as MessageTarget | null,
   });
   get view() { return this.store[0]; }
+  get historyLocked() {
+    return Boolean(this.view.busy || this.view.recovery || this.view.unknown || this.view.inline);
+  }
   constructor(context: Context) {
     this.context = context;
     createEffect(() => {
@@ -54,7 +57,7 @@ export class MessageControls {
       this.store[1]({ recovery: true, inline: null });
       return false;
     }
-    if (this.view.recovery || this.view.inline && !this.view.outcome) return false;
+    if (this.historyLocked) return false;
     this.read?.abort();
     this.target = { ...target };
     this.epoch = this.context.state.epoch;
@@ -75,6 +78,7 @@ export class MessageControls {
   }
   cancelHistory() {
     if (this.view.busy || this.view.unknown) return;
+    if (this.view.inline) this.context.timeline.ui.events.focus({ preventScroll: true });
     this.read?.abort();
     this.original = null;
     this.command = null;

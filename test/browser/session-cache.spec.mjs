@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 const headers = { authorization: `Bearer ${TEST_TOKEN}` };
 async function control(request, action, data = {}) {
@@ -9,9 +9,8 @@ async function control(request, action, data = {}) {
   return response.json();
 }
 async function select(page, id) {
-  const card = page.locator(`.session-card[data-session-id="${id}"]`);
-  if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
-  await card.click();
+  await openSidebar(page);
+  await page.locator(`.session-card[data-session-id="${id}"]`).click();
 }
 async function login(page) {
   await page.goto("/");

@@ -107,7 +107,7 @@ test("releasing a receipt publication wakes recovery after its native handoff is
   assert.deepEqual(states, [{ waiting: false, published: 1 }]);
 });
 
-test("a queued receipt keeps progress on the published turn, even when the next native prompt arrives first", () => {
+for (const mode of ["immediate", "enqueue"]) test(`a pending ${mode} prompt only preserves the previous run for explicit Queue`, () => {
   const { t, native } = timeline();
   t.session.connected = true;
   t.render.isRunning = () => true;
@@ -115,23 +115,24 @@ test("a queued receipt keeps progress on the published turn, even when the next 
   first.event.timestamp = "2026-04-20T10:00:00Z";
   const reply = { sequence: 10, event: { ...first.event, id: "reply", type: "assistant.message", data: { content: "Working" } } };
   t.window.merge([first, reply]);
-  t.outbox.add({ id: "next", sessionId: "s", generation: "g", kind: "prompt", mode: "immediate", text: "Next" }, t.session, 10, "epoch");
+  t.outbox.add({ id: "next", sessionId: "s", generation: "g", kind: "prompt", mode, text: "Next" }, t.session, 10, "epoch");
   t.outbox.update("next", "queued");
+  t.paint(true);
+  assert.equal(t.list.items.some(row => row.runProgress), mode === "enqueue");
   const next = native(11, "next-native", "Next");
   next.event.timestamp = "2026-04-20T10:01:00Z";
   t.window.merge([next]);
   t.paint(true);
   assert.equal(t.list.items.at(-1).localStatus, "Pending");
-  assert.equal(t.list.items.at(-2).runProgress.ownerKey, "event:reply");
-  assert.equal(t.list.items.at(-2).runProgress.startedAt, first.event.timestamp);
-  assert.equal(t.outbox.blocksReply(10, "epoch", t.session), false);
+  assert.equal(t.list.items.at(-2).runProgress?.ownerKey, mode === "enqueue" ? "event:reply" : undefined);
+  assert.equal(t.outbox.blocksReply(10, "epoch", t.session), mode !== "enqueue");
   t.outbox.update("next", "accepted", { messageId: "next-native" });
   t.paint(true);
   assert.equal(t.list.items.at(-1).runProgress.startedAt, next.event.timestamp);
   assert.equal(t.outbox.entries.size, 0);
 });
 
-test("user-index pagination does not hide current assistant progress; incomplete event pages still do", () => {
+test("catch-up keeps a confirmed run but cannot start a run or move it to a historical window", () => {
   const { t, native } = timeline();
   t.session.connected = true;
   t.render.isRunning = () => true;
@@ -141,12 +142,20 @@ test("user-index pagination does not hide current assistant progress; incomplete
   t.window.merge([prompt]);
   t.live.merge([prompt]);
   t.moreSync = true;
-  t.moreEvents = false;
-  t.paint(true);
-  assert.ok(t.list.items.find(row => row.speakerHeader)?.runProgress);
   t.moreEvents = true;
   t.paint(true);
   assert.ok(!t.list.items.some(row => row.runProgress));
+  t.moreEvents = false;
+  t.paint(true);
+  const progress = t.list.items.find(row => row.speakerHeader)?.runProgress;
+  assert.ok(progress);
+  t.moreEvents = true;
+  t.paint(true);
+  assert.deepEqual(t.list.items.at(-1).runProgress, progress);
+  t.sourceUnavailable = true;
+  t.paint(true);
+  assert.deepEqual(t.list.items.at(-1).runProgress, progress);
+  t.sourceUnavailable = false;
   Object.assign(t, { moreEvents: false, mainTail: false, windowReady: true, liveCursor: 20,
     historyAfter: { newest: 11, cursor: 20 } });
   t.paint(false);
@@ -154,6 +163,25 @@ test("user-index pagination does not hide current assistant progress; incomplete
   t.historyAfter.cursor = 15;
   t.paint(false);
   assert.ok(!t.list.items.some(row => row.runProgress));
+});
+
+test("an incomplete update never carries progress across a native turn boundary", () => {
+  const { t, native } = timeline();
+  t.session.connected = true;
+  t.render.isRunning = () => true;
+  const first = native(1, "one", "First"), next = native(2, "two", "Next");
+  first.event.timestamp = "2026-04-20T10:00:00Z";
+  next.event.timestamp = "2026-04-20T10:01:00Z";
+  t.window.merge([first]);
+  t.paint(true);
+  assert.equal(t.list.items.at(-1).runProgress.startedAt, first.event.timestamp);
+  t.moreEvents = true;
+  t.window.merge([next]);
+  t.paint(true);
+  assert.ok(!t.list.items.some(row => row.runProgress));
+  t.moreEvents = false;
+  t.paint(true);
+  assert.equal(t.list.items.at(-1).runProgress.startedAt, next.event.timestamp);
 });
 
 test("an identity-only native record filtered out of the projection is not a visible handoff", () => {

@@ -2,4 +2,9 @@
 .events .event.compact-notification { grid-template-columns: minmax(0, 1fr); padding-block: 0; padding-inline-start: var(--activity-edge); }
 .event.compact-notification:not(.user-anchor-active) { background: transparent; }
 .event.compact-notification > .automatic-input { grid-column: 1; }
+.event.compact-notification .event-content {
+  max-height: min(320px, calc(var(--viewport-height, 100dvh) * .35));
+  overflow: auto;
+  overscroll-behavior: none;
+}
 .event.user > .automatic-input > summary { padding-inline-start: calc(var(--activity-edge) - var(--message-edge)); }

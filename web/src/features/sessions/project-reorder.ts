@@ -1,15 +1,14 @@
 import { reorderProjectIds, reorderSessionIds } from "../../domain/model.ts";
 
 const DRAG_THRESHOLD = 4;
-const TOUCH_HOLD_MS = 320;
-const TOUCH_CANCEL_MOVE = 8;
+const HOLD_MS = 320;
+const HOLD_CANCEL_MOVE = 8;
 const EDGE_ZONE = 44;
 const MAX_SCROLL_STEP = 14;
 const FLIP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 const FLIP_MS = 200;
 const SETTLE_MS = 160;
 
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const activeSettle = new WeakMap<HTMLElement, () => void>();
 
 interface SortableSpec {
@@ -48,7 +47,7 @@ function sortableElements(container: HTMLElement, spec: SortableSpec) {
 }
 
 function animateFlip(container: HTMLElement | null, spec: SortableSpec, commit: () => void, skipId?: string) {
-  if (!container || reducedMotion()) { commit(); return; }
+  if (!container) { commit(); return; }
   const before = new Map<string, number>();
   for (const element of sortableElements(container, spec)) {
     const key = spec.keyOf(element);
@@ -126,7 +125,7 @@ function startSortableDrag(
 ) {
   const { event, id } = options;
   if (event.button !== 0 || event.isPrimary === false) return;
-  const touch = event.pointerType === "touch";
+  const requiresHold = event.pointerType === "touch" || event.pointerType === "pen";
   const item = (event.currentTarget as HTMLElement).closest<HTMLElement>(`[${spec.attr}]`);
   if (!item || item.parentElement !== container || spec.keyOf(item) !== id) return;
   activeSettle.get(item)?.();
@@ -214,7 +213,7 @@ function startSortableDrag(
     options.onDraggingChange(id);
     document.body.classList.add("is-reordering-projects");
     item!.style.transition = "none";
-    if (touch) {
+    if (requiresHold) {
       window.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
       window.addEventListener("contextmenu", onContextMenu, true);
       try { navigator.vibrate?.(10); } catch { /* Haptics are optional. */ }
@@ -257,7 +256,7 @@ function startSortableDrag(
       item!.style.transform = "";
       options.onDraggingChange(null);
     };
-    if (reducedMotion() || Math.abs(remaining) < 0.5) {
+    if (Math.abs(remaining) < 0.5) {
       finalize();
     } else {
       activeSettle.set(item!, finalize);
@@ -276,8 +275,8 @@ function startSortableDrag(
     lastY = move.clientY;
     if (!active) {
       const distance = Math.hypot(move.clientX - startX, move.clientY - startY);
-      if (touch) {
-        if (distance > TOUCH_CANCEL_MOVE) finish(true);
+      if (requiresHold) {
+        if (distance > HOLD_CANCEL_MOVE) finish(true);
         return;
       }
       if (distance < DRAG_THRESHOLD) return;
@@ -302,10 +301,10 @@ function startSortableDrag(
   window.addEventListener("pointercancel", onCancel, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("blur", onBlur);
-  if (touch) holdTimer = window.setTimeout(() => {
+  if (requiresHold) holdTimer = window.setTimeout(() => {
     holdTimer = 0;
     if (beginDrag()) applyTransform();
-  }, TOUCH_HOLD_MS);
+  }, HOLD_MS);
 }
 
 /** Pointer-driven live sortable drag for project groups with 0ms cursor tracking and FLIP glide. */

@@ -5,6 +5,7 @@ import { view, isConversationPage } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
+import { FileToolbar } from "../machines/file-toolbar.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
 import { createFileUploader } from "../machines/file-upload.ts";
 import { FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
@@ -43,7 +44,6 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const [files, setFiles] = createSignal<SessionFileTab[]>(saved?.files ?? []);
   const [activeFile, setActiveFile] = createSignal(saved?.activeFile ?? "");
   const initialRoot = saved?.root || cwd();
-  const [folder, setFolder] = createSignal(initialRoot);
   let container!: HTMLDivElement;
   let footerHost!: HTMLDivElement;
   let findHost!: HTMLSpanElement;
@@ -69,15 +69,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
   const sidebarError = () => model.missingFolder() && sidebarVisible();
   const size = paneWidth(() => container, preferredWidth, 260);
-  createEffect(() => { const root = model.root(); if (root) setFolder(root); });
   async function changeFolder(path: string) {
     if (!await model.changeRoot(path)) return;
-    setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
+    setShowDocument(false); setSidebarHidden(false);
     persist();
   }
   async function navigate(direction: -1 | 1) {
     if (!await model.navigateRoot(direction)) return;
-    setFolder(model.root()); setShowDocument(false); setSidebarHidden(false);
+    setShowDocument(false); setSidebarHidden(false);
     persist();
   }
   const active = createMemo(() => isConversationPage(view.page) && view.sessionPanel === "files" && Boolean(machineId && cwd() && sessionToolsView.online));
@@ -197,7 +196,6 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (path !== root && !path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
       if (!await model.changeRoot(parentPath(path), undefined, model.document())) return;
       if (disposed || requestVersion !== openVersion || !active()) return;
-      setFolder(model.root());
       persist();
     }
     await refreshLines();
@@ -249,22 +247,17 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   }
   const changesLoading = () => mode() === "changes" && !git.status && loading();
   return <section class="session-files" aria-label="Session files" data-document={showDocument()} data-compact={compact()} data-sidebar-hidden={sidebarHidden()}>
-    <form class="file-workspace-toolbar session-files-folder" onSubmit={event => { event.preventDefault(); void changeFolder(folder()); }}>
-      <div class="file-navigation-actions">
-        <Button type="button" class="button icon-button" aria-label={sidebarVisible() ? "Hide file sidebar" : "Show file sidebar"}
-          aria-expanded={sidebarVisible()} aria-controls="session-file-list" onClick={toggleSidebar}><Icon name="sidebar" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!model.canBack() || model.changingRoot()}
-          onClick={() => void navigate(-1)}><Icon name="back" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!model.canForward() || model.changingRoot()}
-          onClick={() => void navigate(1)}><Icon name="forward" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Session working folder" disabled={model.changingRoot()}
-          onClick={() => { setFolder(cwd()); void changeFolder(cwd()); }}><Icon name="home" /></Button>
-      </div>
-      <input class="file-path-input" aria-label="Working folder" value={folder()} autocomplete="off" spellcheck={false} maxLength={4096}
-        onInput={event => setFolder(event.currentTarget.value)}
-        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
-      <span ref={findHost} class="file-find-host" />
-    </form>
+    <FileToolbar model={model} label="Working folder" changeFolder={changeFolder}
+      trailing={<span ref={findHost} class="file-find-host" />}>
+      <Button type="button" class="button icon-button" aria-label={sidebarVisible() ? "Hide file sidebar" : "Show file sidebar"}
+        aria-expanded={sidebarVisible()} aria-controls="session-file-list" onClick={toggleSidebar}><Icon name="sidebar" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!model.canBack() || model.changingRoot()}
+        onClick={() => void navigate(-1)}><Icon name="back" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!model.canForward() || model.changingRoot()}
+        onClick={() => void navigate(1)}><Icon name="forward" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Session working folder" disabled={model.changingRoot()}
+        onClick={() => void changeFolder(cwd())}><Icon name="home" /></Button>
+    </FileToolbar>
     <Show when={model.error() && !sidebarError()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
     <FileUploadBar uploader={uploader} />
     <div ref={footerHost} class="session-files-status-host" />

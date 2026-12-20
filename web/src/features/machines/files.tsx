@@ -3,6 +3,7 @@ import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import { createFileWorkspace } from "./file-workspace.ts";
 import { FileTree } from "./file-tree.tsx";
+import { FileToolbar } from "./file-toolbar.tsx";
 import { FileSearch } from "./file-search.tsx";
 import { FilePreview } from "./file-preview.tsx";
 import { createFileUploader } from "./file-upload.ts";
@@ -23,7 +24,6 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
     return /^[a-z]:$/i.test(parent) ? parent + path[separator] : parent;
   });
   const [section, setSection] = createSignal<"explorer" | "search">("explorer");
-  const [folder, setFolder] = createSignal(props.tab.path ?? "");
   const [showDocument, setShowDocument] = createSignal(false);
   const sidebarError = () => model.missingFolder() && (!view.compact || !showDocument());
   const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
@@ -48,7 +48,6 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
     uploadInput.value = "";
     uploadInput.click();
   }
-  createEffect(on(model.root, path => setFolder(path)));
   createEffect(on(() => [props.active, props.online] as const, ([active, online]) => model.activate(active && online)));
   createEffect(on(() => props.settings.showHidden, () => model.refresh(), { defer: true }));
   createEffect(() => {
@@ -83,29 +82,21 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
     if (await model.navigateRoot(direction)) { setShowDocument(false); setSection("explorer"); }
   }
   return <section class="machine-files vscode-files" aria-label="File browser" data-compact={view.compact} data-document={showDocument()}>
-    <form class="file-workspace-toolbar" onSubmit={event => {
-      event.preventDefault(); void changeRoot(folder());
-    }}>
-      <div class="file-navigation-actions">
-        <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!props.online || !model.canBack() || model.changingRoot()}
-          onClick={() => void navigate(-1)}><Icon name="back" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!props.online || !model.canForward() || model.changingRoot()}
-          onClick={() => void navigate(1)}><Icon name="forward" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Parent folder" disabled={!props.online || !parentFolder() || model.changingRoot()}
-          onClick={() => { const next = parentFolder(); if (next) void changeRoot(next); }}><Icon name="arrow-up" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Refresh files" disabled={!props.online}
-          aria-busy={Boolean(model.branches().get(model.root())?.busy)}
-          onClick={() => { model.refresh(); setRefreshVersion(v => v + 1); }}><Icon name="refresh" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Home folder" disabled={!props.online || model.changingRoot()}
-          onClick={() => void changeRoot(props.tab.homePath ?? props.tab.path ?? "")}><Icon name="home" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Search files" aria-pressed={section() === "search"}
-          onClick={() => { setSection(section() === "search" ? "explorer" : "search"); setShowDocument(false); }}><Icon name="search" /></Button>
-      </div>
-      <input class="file-path-input" aria-label="Workspace folder" value={folder()} maxlength="4096"
-        spellcheck={false} autocomplete="off" disabled={!props.online || model.changingRoot()}
-        onInput={event => setFolder(event.currentTarget.value)}
-        onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setFolder(model.root()); } }} />
-    </form>
+    <FileToolbar model={model} label="Workspace folder" changeFolder={changeRoot} disabled={!props.online || model.changingRoot()}>
+      <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!props.online || !model.canBack() || model.changingRoot()}
+        onClick={() => void navigate(-1)}><Icon name="back" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!props.online || !model.canForward() || model.changingRoot()}
+        onClick={() => void navigate(1)}><Icon name="forward" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Parent folder" disabled={!props.online || !parentFolder() || model.changingRoot()}
+        onClick={() => { const next = parentFolder(); if (next) void changeRoot(next); }}><Icon name="arrow-up" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Refresh files" disabled={!props.online}
+        aria-busy={Boolean(model.branches().get(model.root())?.busy)}
+        onClick={() => { model.refresh(); setRefreshVersion(v => v + 1); }}><Icon name="refresh" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Home folder" disabled={!props.online || model.changingRoot()}
+        onClick={() => void changeRoot(props.tab.homePath ?? props.tab.path ?? "")}><Icon name="home" /></Button>
+      <Button type="button" class="button icon-button" aria-label="Search files" aria-pressed={section() === "search"}
+        onClick={() => { setSection(section() === "search" ? "explorer" : "search"); setShowDocument(false); }}><Icon name="search" /></Button>
+    </FileToolbar>
     <Show when={!props.online}><p class="file-pane-note" role="status">Machine is offline.</p></Show>
     <Show when={model.error() && !sidebarError()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
     <Show when={gitError()}><p class="file-pane-note" role="alert">{gitError()}</p></Show>

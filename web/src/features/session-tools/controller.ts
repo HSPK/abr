@@ -4,6 +4,7 @@ import type { Session } from "../../../../src/protocol.ts";
 import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
 import { view, setView, isConversationPage, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
+import type { SessionPanelSettings } from "../../app/page-state-storage.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { isRecord } from "../../shared/guards.ts";
 import type { TimelineEntry } from "../../domain/model.ts";
@@ -31,6 +32,7 @@ export const [sessionToolsView, setTools] = createStore({
   slots: slots(),
 });
 export class SessionToolsController {
+  private panels = new Map<string, SessionPanelSettings>();
   private lastPanel: SessionPanelKind = "files";
   private session: Session | null = null;
   private ready = false;
@@ -70,11 +72,31 @@ export class SessionToolsController {
     if (grid) observer.observe(grid);
     onCleanup(() => { observer.disconnect(); this.clear(); });
   }
+  restorePanels(entries: [string, SessionPanelSettings][]) {
+    this.panels = new Map(entries);
+    this.lastPanel = "files";
+  }
+  savedPanels() { return [...this.panels]; }
+  private rememberPanel() {
+    const id = this.session?.id;
+    if (!id) return;
+    this.panels.delete(id);
+    this.panels.set(id, { panel: view.sessionPanel, lastPanel: this.lastPanel, width: view.sessionPanelWidth, side: view.sessionPanelSide });
+    if (this.panels.size > 100) this.panels.delete(this.panels.keys().next().value!);
+  }
   setSession(session: Session | null, ready: boolean) {
     const binding = session ? `${session.id}\0${session.generation}` : "";
     if (binding !== sessionToolsView.binding) {
+      const changed = session?.id !== this.session?.id;
       this.clear();
       setView("usagePage", "summary");
+      if (changed) {
+        const saved = session && this.panels.get(session.id);
+        // Live inspection panels can follow selection, but Files belongs to its session.
+        const panel = saved?.panel ?? (session && view.sessionPanel !== "files" ? view.sessionPanel : "");
+        this.lastPanel = saved?.lastPanel ?? (panel || "files");
+        setView({ sessionPanel: panel, sessionPanelWidth: saved?.width ?? null, sessionPanelSide: saved?.side ?? "right" });
+      }
     }
     this.session = session;
     this.ready = ready;
@@ -102,6 +124,7 @@ export class SessionToolsController {
     if (kind !== "agents") setTools("selectedAgent", null);
     if (kind || view.sessionPanel) this.lastPanel = kind || view.sessionPanel;
     this.layout.changeViewport(() => { setView("sessionPanel", kind); this.layout.resizeComposer(); });
+    this.rememberPanel();
     document.dispatchEvent(new Event("abr:layout"));
     if (sessionToolsView.singlePanel || !kind) queueMicrotask(() => {
       const id = sessionToolsView.singlePanel ? kind ? "session-tools-choice" : "message-panel-choice" : "session-tools-toggle";
@@ -129,6 +152,7 @@ export class SessionToolsController {
   }
   setSide(side: "left" | "right") {
     this.layout.changeViewport(() => { setView("sessionPanelSide", side); this.layout.resizeComposer(); });
+    this.rememberPanel();
     document.dispatchEvent(new Event("abr:layout"));
   }
   selectAgent(target: AgentSelectionTarget | null) {
@@ -141,13 +165,16 @@ export class SessionToolsController {
   }
   resize(width: number | null) {
     setView("sessionPanelWidth", width === null ? null : Math.max(220, Math.min(sessionToolsView.maxWidth, Math.round(width))));
+    this.rememberPanel();
   }
   private applyWidth() {
     const grid = document.querySelector<HTMLElement>(".operation-grid");
     if (!grid?.clientWidth) return;
     const available = grid.clientWidth, singlePanel = view.compact || available <= 620;
     const filesSplit = !singlePanel && view.sessionPanel === "files";
-    const max = filesSplit ? available - (parseFloat(getComputedStyle(grid).columnGap) || 0)
+    const style = filesSplit ? getComputedStyle(grid) : null;
+    // Keep the two resize targets separate even when Files hides the conversation.
+    const max = style ? available - (parseFloat(style.columnGap) || 0) - parseFloat(style.getPropertyValue("--resize-hitbox"))
       : Math.max(220, Math.min(720, singlePanel ? available : available - 360));
     const initial = singlePanel ? 320 : filesSplit ? Math.min(600, available - 360) : 300;
     const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? initial));
@@ -254,7 +281,7 @@ export class SessionToolsController {
       const failures = (this.failures.get(kind) ?? 0) + 1;
       this.failures.set(kind, failures);
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
-      const message = `${failureMessage(error)} ${kind === "models" ? "Use Refresh models to try again." : "Retrying automatically."}`;
+      const message = kind === "models" ? "Could not load models. Reopen the picker to try again." : `${failureMessage(error)} Retrying automatically.`;
       setTools("slots", kind, "error", message);
     } finally {
       if (this.pending.get(kind) === controller) {

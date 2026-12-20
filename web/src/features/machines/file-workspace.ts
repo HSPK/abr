@@ -128,6 +128,7 @@ export function createFileWorkspace(
           if (job.path === root()) {
             if (reply.path !== job.path) {
               setBranches(previous => { const next = new Map(previous); next.delete(job.path); return next; });
+              if (activePath() === job.path) setActivePath(reply.path);
               setRoot(reply.path); setExpanded(previous => new Set([...previous].filter(path => path !== job.path)).add(reply.path));
             }
             if (rootPosition() < 0) { setRootHistory([reply.path]); setRootPosition(0); }
@@ -399,7 +400,10 @@ export function createFileWorkspace(
     },
     clearFile() {
       fileVersion++; fileController?.abort(); refreshingFile = false;
-      batch(() => { setDocument(undefined); setFileProblem(undefined); setError(""); setOpening(false); setOpeningPath(""); });
+      batch(() => {
+        setActivePath(root()); setDocument(undefined); setFileProblem(undefined);
+        setError(""); setOpening(false); setOpeningPath("");
+      });
     },
     refresh() {
       rootVersion++; rootController?.abort(); setChangingRoot(false);

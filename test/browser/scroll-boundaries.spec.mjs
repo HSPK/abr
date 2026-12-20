@@ -76,6 +76,84 @@ test("the session list scrolls normally and contains swipes at its boundaries", 
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
+test("swiping beyond nested machine and connection lists does not move the sidebar", async ({ page, context, request }) => {
+  await page.setViewportSize({ width: 390, height: 510 });
+  const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+  const control = async (action, data) => expect((await request.post(`${CONTROL_URL}/${action}`, { headers, data })).ok()).toBe(true);
+  await control("reset", { manySessions: 40 });
+  for (let i = 0; i < 12; i++) {
+    await control("machine", { id: `33333333-3333-4333-8333-${String(i).padStart(12, "0")}`, hostname: `build-${i}`, connected: true });
+  }
+  await control("teams", { accounts: Array.from({ length: 16 }, (_, i) => ({ name: `account-${i}@example.com`, type: "user", current: !i })) });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").tap();
+  await expandSessionProjects(page);
+  const navigation = page.locator("#workspace-tabs");
+  for (const group of ["machines", "connections"]) {
+    await page.locator(`#${group}-tab`).tap();
+    const list = page.locator(`#${group}-group .registry-scroll`);
+    await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+    await list.scrollIntoViewIfNeeded();
+    const top = await navigation.evaluate(el => el.scrollTop);
+    expect(top).toBeGreaterThan(0);
+    await list.evaluate(el => { el.scrollTop = 0; });
+    await swipe(context, page, list, 100);
+    expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+    await swipe(context, page, list, -100);
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await swipe(context, page, list, -100);
+    expect(await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeCloseTo(0, 0);
+    expect(await navigation.evaluate(el => el.scrollTop)).toBe(top);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  }
+});
+
+test("navigation, search, menus and project lists suppress bounce without trapping normal scrolling", async ({ page, request, context, browserName }) => {
+  const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+  expect((await request.post(`${CONTROL_URL}/reset`, { headers, data: { manySessions: 100 } })).ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").tap();
+  const navigation = page.locator("#workspace-tabs");
+  await expect(navigation).toBeVisible();
+  await expect(navigation).toHaveCSS("overscroll-behavior-y", "none");
+  await expect(page.locator("#session-browser .registry-scroll")).toHaveCSS("overscroll-behavior-y", "none");
+  await page.locator("#machines-tab").tap();
+  await expect(page.locator("#machine-tree-scroll")).toHaveCSS("overscroll-behavior-y", "none");
+  await page.locator("#connections-tab").tap();
+  await expect(page.locator("#connections-group .registry-scroll")).toHaveCSS("overscroll-behavior-y", "none");
+  await page.getByRole("button", { name: "Global search", exact: true }).tap();
+  const results = page.locator("#global-search-results");
+  await expect(results).toHaveCSS("overscroll-behavior-y", "none");
+  await page.locator("#global-search-input").press("ArrowUp");
+  await expect.poll(() => results.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await page.locator('#session-list [data-project="/workspace/services/payments-api"] .project-open').tap();
+  const project = page.locator(".project-scroll");
+  await expect(project).toHaveCSS("overscroll-behavior-y", "none");
+  await page.locator("#project-status").tap();
+  await expect(page.getByRole("listbox", { name: "Project status" })).toHaveCSS("overscroll-behavior-y", "none");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Project actions").tap();
+  await expect(page.getByRole("menu")).toHaveCSS("overscroll-behavior-y", "none");
+  await page.keyboard.press("Escape");
+  const bottom = await project.evaluate(el => el.scrollHeight - el.clientHeight);
+  expect(bottom).toBeGreaterThan(0);
+  for (const edge of [0, bottom]) {
+    await project.evaluate((el, edge) => { el.scrollTop = edge; }, edge);
+    const distance = edge === 0 ? 100 : -100;
+    if (browserName === "chromium") await swipe(context, page, project, distance);
+    else await project.evaluate((el, dy) => el.scrollBy(0, -dy), distance);
+    expect(await project.evaluate(el => el.scrollTop)).toBeCloseTo(edge, 0);
+  }
+  if (browserName === "chromium") await swipe(context, page, project, 100);
+  else await project.evaluate(el => el.scrollBy(0, -100));
+  await expect.poll(() => project.evaluate(el => el.scrollTop)).toBeLessThan(bottom);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 for (const origin of ["start", "end"]) for (const edge of ["start", "end"]) {
   test(`${origin}-origin messages stop at the ${edge} boundary and still accept history updates`, async ({ page, context }) => {
     await setup(page, edge, origin);

@@ -57,10 +57,16 @@ test("desktop overview expands only the preview and its neighbors without moving
   const index = Math.floor(idle.length / 2);
   const current = idle.find(tick => tick.current);
   expect(current.width).toBeGreaterThan(idle[index].width);
+  const opacity = marker => marker.evaluate(el => Number(getComputedStyle(el).opacity));
+  const resting = await opacity(markers.first());
+  expect(resting).toBeLessThan(.25);
+  expect(await opacity(track.locator('[data-current="true"]'))).toBeGreaterThan(resting);
   await page.screenshot({ path: info.outputPath("desktop-overview.png") });
   const bounds = await track.boundingBox();
   await page.mouse.move(bounds.x + 2, idle[index].middle);
   await expect(markers.nth(index)).toHaveAttribute("data-preview", "true");
+  expect(await opacity(markers.first())).toBeGreaterThan(resting);
+  expect(await opacity(markers.nth(index))).toBeGreaterThan(await opacity(markers.first()));
   const preview = await ticks();
   for (const [i, tick] of preview.entries()) {
     const distance = Math.abs(i - index);
@@ -75,10 +81,22 @@ test("desktop overview expands only the preview and its neighbors without moving
   await page.screenshot({ path: info.outputPath("desktop-overview-preview.png") });
   await page.mouse.move(bounds.x - 40, idle[index].middle);
   await expect.poll(ticks).toEqual(idle);
+  await expect.poll(() => opacity(markers.first())).toBe(resting);
 });
 
 test("the overview contains only ticks and retains exact keyboard jumps", async ({ page, request }) => {
   await login(page, request, 10);
+  const events = page.locator("#events");
+  const first = events.locator(".event.user").filter({ hasText: "User request 0000" });
+  const topGapError = () => first.evaluate(element =>
+    Math.abs(element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top - 12));
+  await events.evaluate(async element => {
+    await document.fonts.ready;
+    element.scrollTop = -element.scrollHeight;
+  });
+  // The bottom-origin scroller rounds both its extent and its native scroll offset.
+  await expect.poll(topGapError).toBeLessThan(2);
+  await events.evaluate(element => { element.scrollTop = 0; });
   await expect(page.locator(".overview-marker")).toHaveCount(10);
   await expect(page.locator("#user-index-toggle")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Session actions", exact: true })).toBeVisible();
@@ -97,11 +115,39 @@ test("the overview contains only ticks and retains exact keyboard jumps", async 
   await expect(page.locator("#user-message-preview")).toContainText("User request 0000");
   await track.press("Enter");
   await expect(page.locator(".event.user.user-anchor-active")).toContainText("User request 0000");
+  await expect.poll(topGapError).toBeLessThan(2);
   await expect(page.locator("#user-index-panel")).toBeHidden();
   await expect(page.getByRole("button", { name: /^(Return to previous reading position|Latest messages)$/ })).toHaveCount(0);
   expect(await track.boundingBox()).toEqual(before);
   await page.locator("#events").press("End");
   await expect(page.locator("#events")).toContainText("Response 0009");
+});
+
+for (const width of [1440, 390]) test(`jumping to a short last turn keeps the preceding context and normal bottom gap at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page, request, 120);
+  const events = page.locator("#events");
+  const track = page.locator("#user-overview");
+  const last = events.locator(".event.user").filter({ hasText: "User request 0119" });
+  const position = () => last.evaluate(element =>
+    element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
+  await expect(last).toBeInViewport();
+  const initial = await position();
+  expect(initial).toBeGreaterThan(40);
+  for (const fromHistory of [false, true]) {
+    if (fromHistory) {
+      await track.press("Home");
+      await track.press("Enter");
+      await expect(events.locator(".user-anchor-active")).toContainText("User request 0000");
+    }
+    await track.press("End");
+    await track.press("Enter");
+    await expect(last).toHaveClass(/user-anchor-active/);
+    await expect.poll(async () => Math.abs(await position() - initial)).toBeLessThan(2);
+    await expect(events.getByText(/End 0118\./)).toBeInViewport();
+    await expect(track.locator(".overview-marker").last()).toHaveAttribute("data-current", "true");
+  }
+  await page.screenshot({ path: info.outputPath("last-message-jump.png"), fullPage: true });
 });
 
 for (const width of [1440, 390]) test(`latest cue restores the live tail and clears unread activity at ${width}px`, async ({ page, request }, info) => {
@@ -126,7 +172,7 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   await expect.poll(fadeHeight).toBeGreaterThan(0);
   const fullHeight = await fadeHeight();
   const lineHeight = await page.locator("#events .markdown").first().evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
-  expect(fullHeight).toBeLessThan(lineHeight);
+  expect(fullHeight).toBeGreaterThan(lineHeight * 2);
   await expect(latest).not.toContainText("New messages");
   await control(request, "events", { type: "assistant.message", prefix: "New while reading" });
   await expect(latest).toContainText("New messages");
@@ -138,25 +184,42 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
   const [button, conversation, rail] = await Promise.all([latest.boundingBox(),
     page.locator("#conversation-view").boundingBox(), page.locator("#user-message-rail").boundingBox()]);
   const edge = await fade.boundingBox();
-  expect(edge.y + edge.height).toBeGreaterThan(conversation.y + conversation.height);
+  const composer = await page.locator("#message-form").boundingBox();
+  expect(edge.y + edge.height).toBeCloseTo(composer.y, 1);
+  expect(conversation.y + conversation.height).toBeCloseTo(composer.y, 1);
   expect(Math.abs(button.x + button.width / 2 - conversation.x - conversation.width / 2)).toBeLessThan(1);
   expect(button.x + button.width).toBeLessThan(rail.x);
   await page.screenshot({ path: info.outputPath("latest-cue.png"), animations: "disabled" });
+  await openRange(page, .65);
+  await expect(page.locator("#user-message-markers .message-marker").first()).toBeVisible();
+  if (width === 390) {
+    const hit = await latest.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)?.closest(".message-marker")?.dataset.userOrdinal;
+    });
+    expect(Number(hit)).toBeGreaterThan(1);
+    await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await expect(page.locator(".event.user.user-anchor-active")).toContainText(`User request ${String(Number(hit) - 1).padStart(4, "0")}`);
+  } else await page.locator("#user-index-close").click();
+  await expect(latest).toContainText("New messages");
   await latest.click();
   await expect(latest).toHaveCount(0);
   await expect.poll(fadeHeight).toBe(0);
   await expect(page.locator("#events")).toContainText("New while reading");
   await expect(page.locator("#events")).toBeFocused();
-  for (const distance of [2, 24]) {
+  let partialHeight = 0;
+  for (const distance of [2, 24, 80]) {
     await page.locator("#events").evaluate((element, distance) => {
       element.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true, cancelable: true }));
       element.scrollTop = -distance;
     }, distance);
     await expect(latest).toHaveCount(0);
-    if (distance === 2) {
-      await expect.poll(fadeHeight).toBeGreaterThan(0);
-      expect(await fadeHeight()).toBeLessThan(fullHeight / 2);
-    } else await expect.poll(fadeHeight).toBe(fullHeight);
+    if (distance === 80) await expect.poll(fadeHeight).toBe(fullHeight);
+    else {
+      await expect.poll(fadeHeight).toBeGreaterThan(partialHeight);
+      partialHeight = await fadeHeight();
+      expect(partialHeight).toBeLessThan(fullHeight / 2);
+    }
   }
   await page.screenshot({ path: info.outputPath("near-bottom.png"), animations: "disabled" });
   await page.locator("#events").evaluate(element => {
@@ -183,7 +246,7 @@ for (const width of [1440, 390]) test(`latest cue restores the live tail and cle
     }, { top, touch: width === 390 });
     expect(await viewport.evaluate(element => element.scrollTop)).toBe(top);
     await expect(latest).toHaveCount(0);
-    await expect.poll(fadeHeight).toBe(top === 0 ? 0 : fullHeight);
+    await expect.poll(fadeHeight).toBe(top === 0 ? 0 : partialHeight);
     await control(request, "events", { type: "assistant.message", prefix: `Following again ${top}` });
     await expect(viewport.getByText(`Following again ${top} 0`, { exact: true })).toBeInViewport();
     await expect.poll(() => viewport.evaluate(el => Math.abs(el.scrollTop))).toBeLessThanOrEqual(1);
@@ -353,6 +416,9 @@ test.describe("touch overview navigation", () => {
   test("a captured touch drag previews without scrolling the page and commits one exact target", async ({ page, request }, info) => {
     await login(page, request, 300);
     const track = page.locator("#user-overview"), box = await track.boundingBox();
+    const tickOpacity = () => track.locator(".overview-marker").first().evaluate(el => Number(getComputedStyle(el).opacity));
+    const resting = await tickOpacity();
+    expect(resting).toBeLessThan(.25);
     const original = await page.locator("#events").evaluate(element => element.scrollTop);
     const cdp = await page.context().newCDPSession(page);
     let jumps = 0;
@@ -370,6 +436,7 @@ test.describe("touch overview navigation", () => {
       expect(jumps).toBe(0);
       expect(await page.evaluate(() => scrollY)).toBe(0);
       expect(await page.locator("#events").evaluate(element => element.scrollTop)).toBe(original);
+      await expect.poll(tickOpacity).toBeGreaterThan(resting);
       await page.screenshot({ path: info.outputPath("touch-overview-preview.png"), animations: "disabled" });
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await expect(page.locator(".event.user.user-anchor-active")).toContainText(`User request ${String(ordinal - 1).padStart(4, "0")}`);

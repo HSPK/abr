@@ -3,7 +3,7 @@ import { expandSessionProjects } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
-import { expectDividerCentered, newMachineTab, openMachine } from "./panels.mjs";
+import { expectDividerCentered, newMachineTab, openMachine, openSidebar } from "./panels.mjs";
 
 async function login(page) {
   await page.goto("/");
@@ -12,10 +12,19 @@ async function login(page) {
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Preserved during file browsing");
-  await page.locator("#machines-tab").click();
   await openMachine(page, MACHINE);
   await newMachineTab(page, "files");
   await expect(page.getByRole("treeitem", { name: "src", exact: true })).toBeVisible();
+}
+async function openSessionFiles(page) {
+  await openSidebar(page);
+  await expandSessionProjects(page);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const files = page.getByRole("region", { name: "Session files", exact: true });
+  await expect(files).toBeVisible();
+  return files;
 }
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
@@ -30,9 +39,11 @@ test("file and folder menus copy the clicked item's paths and name without downl
   });
   await login(page);
   const tree = page.getByRole("tree", { name: "Files", exact: true });
+  const address = page.getByRole("textbox", { name: "Workspace folder" }), root = await address.inputValue();
   await tree.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+  await expect(address).toHaveValue(`${root}/README.txt`);
   await tree.getByRole("treeitem", { name: "src", exact: true }).click();
-  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  await expect(address).toHaveValue(`${root}/src`);
   for (const [row, action, expected] of [
     ["nested", "Copy path", `${root}/src/nested`], ["note.txt", "Copy name", "note.txt"],
     ["note.txt", "Copy relative path", "src/note.txt"],
@@ -65,6 +76,7 @@ test("one left click dismisses the file menu and activates the same or another r
 
 test("right-click downloads the original multi-chunk file without changing the open preview", async ({ page, request }) => {
   await login(page);
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
   await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
   await page.getByRole("treeitem", { name: "reports", exact: true }).click();
   await page.getByRole("treeitem", { name: "large.html", exact: true }).click({ button: "right" });
@@ -73,13 +85,56 @@ test("right-click downloads the original multi-chunk file without changing the o
   const download = await pending;
   expect(download.suggestedFilename()).toBe("large.html");
   const bytes = await readFile(await download.path());
-  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
   expect(bytes.equals(await readFile(join(root, "reports", "large.html")))).toBe(true);
   await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
   expect((await request.get(download.url())).status()).toBe(401);
   const stale = new URL(download.url()); stale.searchParams.set("revision", "outdated");
   expect((await page.request.get(stale.href)).status()).toBe(409);
 });
+for (const width of [1440, 390]) test(`standalone PNG previews exceed the embedded asset limit at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  const path = join(root, "assets", "learning-all.png");
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960; canvas.height = 768;
+    const context = canvas.getContext("2d"), pixels = context.createImageData(canvas.width, canvas.height);
+    for (let offset = 0; offset < pixels.data.length; offset += 65536)
+      crypto.getRandomValues(pixels.data.subarray(offset, offset + 65536));
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await writeFile(path, Buffer.from(png, "base64"));
+  try {
+    await page.getByRole("treeitem", { name: "assets", exact: true }).click();
+    await page.getByRole("treeitem", { name: "learning-all.png", exact: true }).click();
+    const image = page.frameLocator(".file-html-preview:visible").getByRole("img", { name: "Image preview" });
+    await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(960);
+    await expect(image).toBeInViewport();
+    expect(await image.evaluate(img => img.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await expect(page.locator(".file-document > .file-pane-note")).toHaveCount(0);
+  } finally { await unlink(path); }
+});
+
+test("an invalid image clears the previous preview and explains the decode failure", async ({ page }) => {
+  await login(page);
+  const root = await page.getByRole("textbox", { name: "Workspace folder" }).inputValue();
+  const path = join(root, "assets", "broken.png");
+  await writeFile(path, "not a PNG");
+  try {
+    await page.getByRole("treeitem", { name: "assets", exact: true }).click();
+    await page.getByRole("treeitem", { name: "logo.svg", exact: true }).click();
+    const image = page.frameLocator(".file-html-preview:visible").locator("img");
+    await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(20);
+    const back = page.getByRole("button", { name: "Back to files", exact: true });
+    if (await back.isVisible()) await back.click();
+    await page.getByRole("treeitem", { name: "broken.png", exact: true }).click();
+    await expect(page.locator(".file-document > .file-pane-note")).toContainText("could not be decoded");
+    await expect(image).toHaveCount(0);
+  } finally { await unlink(path); }
+});
+
 for (const width of [1440, 390]) test(`video preview plays and seeks inside the file browser at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
@@ -148,7 +203,7 @@ test("source preview highlights TypeScript syntax", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => getSelection()?.toString().length)).toBe(6);
 });
 
-for (const width of [1440, 390]) test(`double-click selection and editor-local find at ${width}px`, async ({ page }, info) => {
+for (const width of [1440, 390, 320]) test(`double-click selection and editor-local find at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
   let reads = 0;
@@ -187,6 +242,9 @@ for (const width of [1440, 390]) test(`double-click selection and editor-local f
   await input.fill("shared_\\w+");
   await expect(find.locator("output")).toHaveText("1 / 2");
   await expect(source.locator(".cm-searchMatch-selected")).toBeVisible();
+  const match = await source.locator(".cm-searchMatch-selected").boundingBox();
+  const panel = await find.boundingBox();
+  expect(match.y).toBeGreaterThanOrEqual(panel.y + panel.height);
   await page.screenshot({ path: info.outputPath("find-in-file.png"), animations: "disabled" });
   await input.press("Escape");
   await expect(find).toHaveCount(0);
@@ -408,9 +466,7 @@ test("the visible repository tree removes deleted files even when Git reports no
       if (q.operation === "directory") reads.push(q.path);
       return route.continue();
     });
-    await page.locator("#sessions-tab").click();
-    await page.getByRole("button", { name: "Session tools", exact: true }).click();
-    const panel = page.getByRole("region", { name: "Session files", exact: true });
+    const panel = await openSessionFiles(page);
     const input = panel.getByRole("textbox", { name: "Working folder" });
     await input.fill(root); await input.press("Enter");
     await panel.getByRole("button", { name: "Repository", exact: true }).click();
@@ -501,11 +557,7 @@ test("Session Files updates Git decorations without reloading unchanged director
     }
     return route.continue();
   });
-  await page.locator("#sessions-tab").click();
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  const files = page.getByRole("region", { name: "Session files", exact: true });
-  await expect(files).toBeVisible();
+  const files = await openSessionFiles(page);
   await expect(files.getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
   const refresh = async () => {
     const response = page.waitForResponse(response => response.request().method() === "POST"
@@ -561,11 +613,7 @@ for (const width of [1440, 390]) test(`Git gutter renders compact million-line c
     ] } });
     return route.continue();
   });
-  await page.locator("#sessions-tab").click();
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  if (width === 1440) await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  await openSessionFiles(page);
   await expect(page.locator('[role="menu"][aria-label="Session panels"]')).toHaveCount(0);
   if (width === 1440) await page.getByRole("separator", { name: "Resize session tools", exact: true }).press("End");
   await page.locator(".session-change-row").filter({ hasText: "range.ts" }).click();
@@ -725,6 +773,35 @@ for (const width of [1440, 390]) test(`lazy tree and rg results open the exact s
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("returning from a compact file preview renders the scrolled tree without another swipe", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  await login(page);
+  await page.route("**/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "file-document") {
+      return route.fulfill({ json: { operation: query.operation, path: query.path, content: "hello", size: 5, binary: false, truncated: false } });
+    }
+    if (query.operation !== "directory") return route.continue();
+    const data = await (await route.fetch()).json();
+    const entries = Array.from({ length: 180 }, (_, i) => ({
+      name: `item${i}.txt`, path: `${data.path}/item${i}.txt`, kind: "file", size: 5, modified: null,
+    }));
+    await route.fulfill({ json: { ...data, entries, total: entries.length, nextOffset: null } });
+  });
+  await page.getByRole("button", { name: "Refresh files" }).click();
+  const tree = page.getByRole("tree", { name: "Files", exact: true });
+  await expect(tree.getByText("item0.txt", { exact: true })).toBeVisible();
+  await tree.evaluate(el => { el.scrollTop = 2520; });
+  const row = tree.getByRole("treeitem", { name: "item94.txt" });
+  await expect(row).toBeInViewport();
+  const before = await row.boundingBox();
+  await row.click();
+  await expect(page.getByLabel("File source", { exact: true })).toContainText("hello");
+  await page.getByRole("button", { name: "Back to files" }).click();
+  await expect(row).toBeInViewport();
+  expect((await row.boundingBox()).y).toBe(before.y);
+});
+
 test("large trees virtualize rows, paginate with the keyboard and defer hidden directory reads", async ({ page }) => {
   await login(page);
   const offsets = [];
@@ -768,6 +845,7 @@ test("large trees virtualize rows, paginate with the keyboard and defer hidden d
 
 test("changing the explorer root invalidates an outstanding file response", async ({ page }) => {
   await login(page);
+  const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), root = await path.inputValue();
   let release, started = false;
   const held = new Promise(resolve => { release = resolve; });
   await page.route("**/workspace", async route => {
@@ -781,8 +859,8 @@ test("changing the explorer root invalidates an outstanding file response", asyn
   try {
     await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
     await expect.poll(() => started).toBe(true);
-    const path = page.getByRole("textbox", { name: "Workspace folder", exact: true });
-    await path.fill(`${await path.inputValue()}/src`);
+    await expect(path).toHaveValue(`${root}/README.txt`);
+    await path.fill(`${root}/src`);
     await path.press("Enter");
     await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
     await expect(page.locator(".cm-content")).toContainText("Nested file preview");
@@ -803,7 +881,7 @@ for (const width of [1440, 390, 320]) test(`folder context root, path entry and 
   await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Set as top-level folder", exact: true })).toBeVisible();
   const menu = page.getByRole("menu", { name: "Folder actions" });
-  await expect(menu).toBeInViewport();
+  await expect(menu).toBeInViewport({ ratio: 1 });
   const bounds = await menu.boundingBox();
   expect(bounds.width).toBeLessThan(180);
   expect(bounds.height).toBeLessThan(200);
@@ -876,9 +954,9 @@ test("latest root choice wins and failed navigation cannot overwrite root histor
 test("file tree and machine inventory resize independently with pointer and keyboard", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
-  const machine = page.getByRole("separator", { name: "Resize machine list", exact: true });
+  const machine = page.getByRole("separator", { name: "Resize sidebar", exact: true });
   const tree = page.getByRole("separator", { name: "Resize file tree", exact: true });
-  const sidebar = page.locator("#machine-panel"), explorer = page.getByRole("complementary", { name: "Explorer sidebar" });
+  const sidebar = page.locator("#session-panel"), explorer = page.getByRole("complementary", { name: "Explorer sidebar" });
   const preview = page.locator(".file-preview-pane:visible");
   await expectDividerCentered(machine, sidebar, page.locator("#machine-detail"));
   await expectDividerCentered(tree, explorer, preview);
@@ -907,7 +985,7 @@ test("file tree and machine inventory resize independently with pointer and keyb
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Nested file preview");
   await page.screenshot({ path: info.outputPath("resizable-workspace.png"), fullPage: true, animations: "disabled" });
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.machinePanelWidth)).toBe(machineWidth + 50);
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.sidebarWidth)).toBe(machineWidth + 50);
   await page.reload();
   await expect(page.locator("#machines-page")).toBeVisible();
   await expect.poll(async () => (await sidebar.boundingBox()).width).toBe(machineWidth + 50);
@@ -1029,11 +1107,7 @@ test("drag-and-drop uploads files into root, target subfolders, resolves conflic
       headers: { authorization: `Bearer ${TEST_TOKEN}` },
       data: { id: PAYMENTS, patch: { cwd: root } },
     });
-    await page.locator("#sessions-tab").click();
-    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-    await page.getByRole("button", { name: "Session tools", exact: true }).click();
-    const sessionFiles = page.getByRole("region", { name: "Session files", exact: true });
-    await expect(sessionFiles).toBeVisible();
+    const sessionFiles = await openSessionFiles(page);
     await expect(sessionFiles.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
     const sessionBody = sessionFiles.locator(".session-files-body");
     await dragOver(sessionBody, [{ name: "session-drop.txt", content: "from-session-panel" }]);

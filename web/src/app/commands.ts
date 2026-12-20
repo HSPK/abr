@@ -60,9 +60,6 @@ export function createCommands(context: CommandContext) {
     record.status = status;
     timeline.outbox.update(record.command.id, status, result);
     context.onCommand?.(record, result);
-    if (record.origin === "space" && previousStatus !== "sending" && previousStatus !== status) {
-      if (status === "rejected") notify(`Space handoff was not delivered: ${safe(result.error ?? "rejected")}.`);
-    }
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
     }
@@ -75,7 +72,7 @@ export function createCommands(context: CommandContext) {
       notice("command-feedback", message);
       if (status === "delivery_unknown" && previousStatus !== status && record.command.kind !== "prompt") notify("Delivery unconfirmed");
     }
-    if (status === "rejected" && record.origin !== "panel" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
+    if (status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
         selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation })) {
       ui.message.value = record.command.text;
       if (record.command.kind === "prompt") images.restore({ id: record.command.sessionId, generation: record.command.generation }, record.command.attachments);

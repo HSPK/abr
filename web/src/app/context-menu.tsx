@@ -12,7 +12,7 @@ import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
-const tabBars = "#navigation-rail,[role=tablist]";
+const tabBars = '#navigation-rail,.sidebar-destination,.group-toggle[aria-expanded="false"],[role=tablist]';
 export interface ContextSurfaceProps {
   actions: Pick<ApplicationActions, "contextFor" | "contextAction">;
   class?: string;
@@ -77,6 +77,7 @@ function ProjectColorMenu(props: { projectId: string; run: (action: ContextActio
 export function ContextSurface(props: ContextSurfaceProps) {
   const [disabled, setDisabled] = createSignal(false);
   const [context, setContext] = createSignal<ContextTarget | null>(null);
+  const [headerMenu, setHeaderMenu] = createSignal(false);
   let opener: HTMLElement | null | undefined;
   let restoreFocus = true;
   let deferredAction: { action: ContextAction; target: ContextTarget } | undefined;
@@ -113,22 +114,26 @@ export function ContextSurface(props: ContextSurfaceProps) {
     restoreFocus = true;
     if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", "false");
     opener = target?.closest<HTMLElement>("button,[tabindex]") ?? document.getElementById("events");
+    setHeaderMenu(opener?.id === "session-actions-toggle");
     if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(view.contextOpen));
     setContext(next);
   }
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (typeof action === "string" && ["info", "add-focus", "restart", "close", "fork", "switch-user", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "switch-user", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
   const projectContext = () => { const current = context(); return current?.kind === "project" ? current : undefined; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
+  const group = () => { const current = context(); return current?.kind === "group" ? current.name : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
-  return <ContextMenu modal={false} overlap fitViewport overflowPadding={8}
+  return <ContextMenu modal={false} fitViewport overflowPadding={8}
+    placement={headerMenu() ? "bottom-end" : "right-start"} gutter={headerMenu() ? 4 : 2}
+    shift={headerMenu() ? 0 : 2} flip={!headerMenu()} overlap={!headerMenu()}
     onOpenChange={open => {
       doubleTap.reset();
       if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(open));
@@ -138,6 +143,12 @@ export function ContextSurface(props: ContextSurfaceProps) {
     <ContextMenu.Trigger as="div" id="app" class={props.class} hidden={props.hidden} disabled={disabled()}
       onContextMenu={prepare} onPointerDown={event => {
         pointerType = event.pointerType;
+        // A closing tap must not move the open menu to the long-press coordinates.
+        if (pointerType !== "mouse" && view.contextOpen && opener?.hasAttribute("data-context-trigger") &&
+            event.target instanceof Node && opener.contains(event.target)) {
+          setDisabled(true);
+          return;
+        }
         if (event.pointerType !== "mouse") prepare(event);
         doubleTap.start(event, event.pointerType === "touch" ? messageTargetFor(event) : undefined);
       }}
@@ -168,6 +179,15 @@ export function ContextSurface(props: ContextSurfaceProps) {
           }
           setContext(null);
         }}>
+        <Show when={group()}>
+          <ContextMenu.Item class="context-item" onSelect={() => run("search-group")}><Icon name="search" />Search {group()}</ContextMenu.Item>
+          <Show when={group() === "machines"}>
+            <ContextMenu.Item class="context-item" onSelect={() => run("filter-machines")}><Icon name="filter-lines" />Filter machines</ContextMenu.Item>
+          </Show>
+          <Show when={group() === "connections"}>
+            <ContextMenu.Item class="context-item" onSelect={() => run("reload-connections")}><Icon name="refresh" />Reload connections</ContextMenu.Item>
+          </Show>
+        </Show>
         <Show when={context()?.selection}><ContextMenu.Item class="context-item" onSelect={() => run("copy-selection")}><Icon name="copy" />Copy selection</ContextMenu.Item></Show>
         <Show when={formula()}>
           <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-latex")}><Icon name="copy" />Copy formula as LaTeX</ContextMenu.Item>
@@ -188,7 +208,6 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={context()?.kind === "session"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("add-focus")}><Icon name="focus" />Add to Focus task…</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
           <Show when={sessionContext()}>{session =>
@@ -217,9 +236,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={projectContext()}>{project => <>
           <ProjectColorMenu projectId={projectKey(project().machineId, project().cwd)} run={run} />
-          <ContextMenu.Separator class="context-separator" />
-          <ContextMenu.Item class="context-item" disabled={!project().canMoveUp} onSelect={() => run("project-move-up")}><Icon name="arrow-up" />Move project up</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" disabled={!project().canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
+          <Show when={project().canMoveUp || project().canMoveDown}>
+            <ContextMenu.Separator class="context-separator" />
+            <ContextMenu.Item class="context-item" disabled={!project().canMoveUp} onSelect={() => run("project-move-up")}><Icon name="arrow-up" />Move project up</ContextMenu.Item>
+            <ContextMenu.Item class="context-item" disabled={!project().canMoveDown} onSelect={() => run("project-move-down")}><Icon name="arrow-down" />Move project down</ContextMenu.Item>
+          </Show>
           <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>

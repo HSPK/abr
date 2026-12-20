@@ -5,10 +5,7 @@ import type { Favorites, FavoriteTarget, FavoriteChange } from "../protocol/favo
 import type { InventoryAlias } from "../protocol/inventory-aliases.js";
 import type { ProjectColor, ProjectColorMutation } from "../protocol/project-colors.js";
 import type { ReadMarker, ReadMarkerMutation } from "../protocol/read-markers.js";
-import type { SpaceAgentBinding, SpaceCreate, SpaceDoc, SpaceGrant, SpaceList, SpaceOpsRequest, SpaceSelection } from "../protocol/space-protocol.js";
-import type { SpaceFence, SpaceOwnerAccess } from "./space-store.js";
-import type { FocusAccess, FocusWrite, FocusResult } from "./focus-store.js";
-import type { FocusBinding, FocusDoc } from "../protocol/focus-protocol.js";
+import type { Project, ProjectTarget } from "../protocol/projects.js";
 
 export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
 export interface RealtimeSnapshot {
@@ -33,19 +30,9 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
-  focusGet: { args: []; result: FocusDoc };
-  focusReplay: { args: Parameters<FocusAccess["replay"]>; result: FocusDoc | undefined };
-  focusWrite: { args: [action: FocusWrite, fence?: SpaceFence]; result: FocusResult };
-  focusAgentRead: { args: [binding: FocusBinding, fence: SpaceFence]; result: FocusDoc };
+  getProject: { args: [target: ProjectTarget]; result: Project };
+  setProject: { args: [project: Project]; result: Project | undefined };
   setReadMarker: { args: [mutation: ReadMarkerMutation]; result: ReadMarker | undefined };
-  spaceList: { args: []; result: SpaceList };
-  spaceCreate: { args: [input: SpaceCreate]; result: SpaceDoc };
-  spaceGet: { args: [id: string]; result: SpaceDoc };
-  spaceOperations: { args: [id: string, request: SpaceOpsRequest]; result: SpaceDoc };
-  spaceGrant: { args: [id: string, grant: SpaceGrant, fence: SpaceFence]; result: { handoffId: string } };
-  spaceRevoke: { args: [id: string, handoffId: string]; result: void };
-  spaceAgentRead: { args: [binding: SpaceAgentBinding, fence: SpaceFence]; result: SpaceSelection };
-  spaceAgentOperations: { args: [binding: SpaceAgentBinding, request: SpaceOpsRequest, fence: SpaceFence]; result: SpaceSelection };
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setProjectColor: { args: [input: ProjectColorMutation]; result: ProjectColor };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
@@ -75,7 +62,7 @@ export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors"> & {
-  [K in "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+  [K in "getProject" | "setProject" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
-} & { space: SpaceOwnerAccess; focus: FocusAccess };
+};

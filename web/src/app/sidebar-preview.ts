@@ -1,121 +1,101 @@
 import { createEffect, onCleanup } from "solid-js";
-import { closeDialog, isConversationPage, view, setView, type WorkspacePage } from "./state.ts";
+import { closeDialog, view, setView } from "./state.ts";
 import { popupContains, type UIElements } from "../shared/dom.ts";
 
-export function focusNavigationTrigger(ui: UIElements, page: WorkspacePage) {
-  if (ui.app.classList.contains("mobile-merged-header")) {
-    const toggle = [...ui.app.querySelectorAll<HTMLElement>(".mobile-nav-toggle")]
-      .find(element => !element.hidden && !element.closest("[inert]") && element.getClientRects().length > 0);
-    if (toggle) { toggle.focus({ preventScroll: true }); return; }
-  }
-  ui[page === "focus" ? "focus-tab" : "sessions-tab"].focus({ preventScroll: true });
+export function focusNavigationTrigger(ui: UIElements) {
+  const toggle = [...ui.app.querySelectorAll<HTMLElement>(".mobile-nav-toggle")]
+    .find(element => !element.closest("[inert]") && element.getClientRects().length > 0);
+  (toggle ?? ui["workspace-menu-toggle"]).focus({ preventScroll: true });
 }
 
-export function applySidebarState(ui: UIElements, state: { page: WorkspacePage; sidebarOpen: boolean; sidebarCollapsed: boolean }, mobile: MediaQueryList, open: boolean, closeOverlay: () => void) {
-  open = Boolean(open);
+export function setSidebarPinState(ui: UIElements, collapsed: boolean) {
+  const restoreFocus = document.activeElement?.matches("#session-pin, #sidebar-trigger");
+  setView("sidebarPreview", false);
+  setView("sidebarCollapsed", collapsed);
+  if (restoreFocus) ui[collapsed ? "sidebar-trigger" : "session-pin"].focus({ preventScroll: true });
+}
+
+export function applySidebarState(ui: UIElements, state: { sidebarOpen: boolean; sidebarCollapsed: boolean }, mobile: MediaQueryList, open: boolean, closeOverlay: () => void) {
+  open = open && mobile.matches;
   if (open) closeDialog("inspector-dialog");
   state.sidebarOpen = open;
-  const drawer = open && mobile.matches;
-  if (drawer) { setView("composerPanel", ""); closeOverlay(); }
+  if (open) { setView("composerPanel", ""); closeOverlay(); }
   const expanded = mobile.matches ? open : !state.sidebarCollapsed || view.sidebarPreview;
-  const railInsideDrawer = mobile.matches && ui.app.classList.contains("mobile-merged-header");
-  ui.workspace.inert = drawer;
-  ui["workspace-pages"].inert = drawer;
-  if (!expanded && (ui["session-panel"].contains(document.activeElement) || (railInsideDrawer && ui["navigation-rail"].contains(document.activeElement)))) {
-    focusNavigationTrigger(ui, state.page);
-  }
-  setView("sidebar", drawer);
+  const restore = !expanded && ui["session-panel"].contains(document.activeElement);
+  ui["workspace-pages"].inert = open;
+  setView("sidebar", open);
   setView("sidebarExpanded", expanded);
   ui["session-panel"].inert = !expanded;
-  ui["session-browser"].inert = !expanded || state.page !== "sessions";
+  if (restore) queueMicrotask(() => { if (!view.sidebarExpanded) focusNavigationTrigger(ui); });
 }
 
 export function bindSidebarPreview(ui: UIElements, update: () => void) {
-  bindInventoryPreview({
-    trigger: [ui["sessions-tab"], ui["focus-tab"]],
-    activeTrigger: () => ui[view.page === "focus" ? "focus-tab" : "sessions-tab"],
-    panel: ui["session-panel"], update,
-    enabled: () => view.signedIn && !view.compact && isConversationPage(view.page) && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean),
-    visible: () => view.sidebarPreview, setVisible: value => setView("sidebarPreview", value),
-    blocked: () => view.contextOpen || (view.page === "sessions" && view.filtersOpen),
-    related: () => view.page === "sessions" && view.filtersOpen ? ui["registry-options"] : null,
-  });
-}
-
-export function bindInventoryPreview(options: {
-  trigger: HTMLElement | HTMLElement[]; activeTrigger?(): HTMLElement; panel: HTMLElement; enabled(): boolean; visible(): boolean;
-  setVisible(value: boolean): void; blocked(): boolean; update?(): void;
-  related?(): HTMLElement | null;
-}) {
-  const triggers = Array.isArray(options.trigger) ? options.trigger : [options.trigger];
-  const currentTrigger = () => options.activeTrigger ? options.activeTrigger() : triggers[0];
+  const trigger = ui["sidebar-trigger"], panel = ui["session-panel"];
+  const enabled = () => view.signedIn && !view.compact && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean);
+  const blocked = () => view.contextOpen || view.filtersOpen;
   const hover = matchMedia("(hover: hover) and (pointer: fine)");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const inside = (target: EventTarget | null) => target instanceof Node &&
-    (currentTrigger().contains(target) || options.panel.contains(target) || popupContains(options.related?.(), target));
+    (trigger.contains(target) || panel.contains(target) || view.filtersOpen && popupContains(ui["registry-options"], target));
   function cancel() { clearTimeout(timer); timer = undefined; }
   function close() {
     cancel();
-    if (!options.visible()) return;
-    options.setVisible(false);
-    options.update?.();
+    if (!view.sidebarPreview) return;
+    setView("sidebarPreview", false);
+    update();
   }
   function open(event: PointerEvent) {
-    cancel();
-    if (event.currentTarget !== currentTrigger() || event.pointerType !== "mouse" || !hover.matches || !options.enabled()) return;
+    if (timer || view.sidebarPreview || event.pointerType !== "mouse" || !hover.matches || !enabled()) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!hover.matches || !options.enabled()) return;
-      options.setVisible(true);
-      options.update?.();
+      if (!hover.matches || !enabled()) return;
+      setView("sidebarPreview", true);
+      update();
     }, 100);
   }
   function leave() {
     cancel();
+    if (!view.sidebarPreview) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!options.blocked() && !inside(document.activeElement)) close();
+      if (!blocked() && !panel.contains(document.activeElement)) close();
     }, 180);
   }
   const pointerleave = (event: PointerEvent) => { if (event.pointerType === "mouse" && hover.matches) leave(); };
-  const focusout = (event: FocusEvent) => { if (options.visible() && inside(event.target)) leave(); };
+  const focusout = (event: FocusEvent) => { if (view.sidebarPreview && inside(event.target)) leave(); };
   const pointerdown = (event: PointerEvent) => {
-    if (options.visible() && !inside(event.target) &&
+    if (view.sidebarPreview && !inside(event.target) &&
       !(event.target instanceof Element && event.target.closest(".context-menu"))) close();
   };
   const pointermove = (event: PointerEvent) => {
-    if (event.pointerType === "mouse" && hover.matches && options.visible() && !inside(event.target) && !options.blocked() && !timer) leave();
+    if (event.pointerType === "mouse" && hover.matches && view.sidebarPreview && !inside(event.target) && !blocked() && !timer) leave();
   };
   const keydown = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && options.visible() && !options.blocked() && !event.defaultPrevented) {
+    if (event.key === "Escape" && view.sidebarPreview && !blocked() && !event.defaultPrevented) {
       event.preventDefault();
       close();
-      currentTrigger().focus({ preventScroll: true });
+      trigger.focus({ preventScroll: true });
     }
   };
-  for (const trigger of triggers) {
-    trigger.addEventListener("pointerenter", open);
-    trigger.addEventListener("pointerleave", pointerleave);
-    // A click must not leave a delayed hover preview queued behind navigation.
-    trigger.addEventListener("click", cancel);
-  }
-  options.panel.addEventListener("pointerenter", cancel);
-  options.panel.addEventListener("pointerleave", pointerleave);
+  // Revealing the trigger under a stationary pointer after Escape must not reopen it.
+  trigger.addEventListener("pointermove", open);
+  trigger.addEventListener("pointerleave", pointerleave);
+  trigger.addEventListener("click", cancel);
+  panel.addEventListener("pointerenter", cancel);
+  panel.addEventListener("pointerleave", pointerleave);
   document.addEventListener("focusout", focusout);
   document.addEventListener("pointerdown", pointerdown);
   document.addEventListener("pointermove", pointermove);
   document.addEventListener("keydown", keydown);
   hover.addEventListener("change", close);
-  createEffect(() => { if (!options.enabled()) close(); });
+  createEffect(() => { if (!enabled()) close(); });
   onCleanup(() => {
     cancel();
-    for (const trigger of triggers) {
-      trigger.removeEventListener("pointerenter", open);
-      trigger.removeEventListener("pointerleave", pointerleave);
-      trigger.removeEventListener("click", cancel);
-    }
-    options.panel.removeEventListener("pointerenter", cancel);
-    options.panel.removeEventListener("pointerleave", pointerleave);
+    trigger.removeEventListener("pointermove", open);
+    trigger.removeEventListener("pointerleave", pointerleave);
+    trigger.removeEventListener("click", cancel);
+    panel.removeEventListener("pointerenter", cancel);
+    panel.removeEventListener("pointerleave", pointerleave);
     document.removeEventListener("focusout", focusout);
     document.removeEventListener("pointerdown", pointerdown);
     document.removeEventListener("pointermove", pointermove);

@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
+import { openMachine } from "./panels.mjs";
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFile } from "node:fs/promises";
 
@@ -25,7 +27,7 @@ async function setup(page, request, format, machineId = MACHINE) {
 for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolute"]]) {
   test(`${format} file links open the session Files panel at ${width}px`, async ({ page, context, request }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    const { root } = await setup(page, request, format);
+    const { root, path } = await setup(page, request, format);
     const requests = [];
     page.on("request", request => requests.push(request.url()));
     const link = page.getByRole("link", { name: "Open report", exact: true });
@@ -33,7 +35,16 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
     await link.click();
     await expect(page.locator("#sessions-page")).toBeVisible();
     await expect(page.locator("#session-tools-panel")).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
+    const address = page.getByRole("textbox", { name: "Working folder", exact: true });
+    await expect(address).toHaveValue(path);
+    await address.focus();
+    await expect(address).toHaveCSS("box-shadow", "none");
+    await address.fill(`${root}/another-folder`);
+    await address.press("Escape");
+    await expect(address).toHaveValue(path);
+    await expect(address).not.toBeFocused();
+    await address.press("Enter");
+    await expect(page.locator(".session-files > .file-pane-note")).toHaveCount(0);
     const preview = page.frameLocator(".file-html-preview:visible");
     await expect(preview.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
     await expect(preview.locator("#inline")).toHaveText("Waiting");
@@ -47,6 +58,12 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("built-in-file-browser.png"), animations: "disabled" });
     if (width < 820) {
+      await page.locator("#session-tools-nav-toggle").click();
+      await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+      await expect(page.locator("#session-tools-panel")).toBeHidden();
+      await page.locator("#conversation-nav-toggle").click();
+      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+      await expect(address).toHaveValue(path);
       await page.locator("#session-tools-choice").click();
       await page.getByRole("menuitem", { name: "Messages", exact: true }).click();
     } else await page.getByRole("button", { name: "Close session tools", exact: true }).click();
@@ -57,9 +74,42 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
     await page.getByRole("tab", { name: "interactive.html", exact: true }).press("Delete");
     await expect(page.locator("#session-file-list")).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Open session files" })).toBeHidden();
+    await expect(address).toHaveValue(root);
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
 }
+
+test("Files hover stays centered inside the navigation and footer controls", async ({ page, request }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await setup(page, request, "relative");
+  await page.getByRole("link", { name: "Open report" }).click();
+  const panel = page.locator(".session-files");
+  const background = button => button.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+  const back = panel.getByRole("button", { name: "Back folder" });
+  await expect(back).toBeDisabled();
+  const clear = await background(back);
+  let hover;
+  for (const name of ["Hide file sidebar", "Session working folder", "Source"]) {
+    const button = panel.getByRole("button", { name, exact: true });
+    await expect(button).toBeVisible();
+    const before = await button.boundingBox();
+    expect(await background(button)).toBe(clear);
+    await button.hover();
+    hover ??= await background(button);
+    expect(hover).not.toBe(clear);
+    expect(await background(button)).toBe(hover);
+    expect(await button.boundingBox()).toEqual(before);
+    if (name !== "Source") {
+      const size = await button.evaluate(el => {
+        const surface = getComputedStyle(el, "::before");
+        return [surface.width, surface.height, surface.top, surface.bottom];
+      });
+      expect(size[0]).toBe(size[1]);
+      expect(size[2]).toBe(size[3]);
+    }
+  }
+  await page.screenshot({ path: info.outputPath("files-hover-dark.png"), animations: "disabled" });
+});
 
 test("session changes and open tabs download the right-clicked file", async ({ page, request }) => {
   const { root, path } = await setup(page, request, "relative");
@@ -181,7 +231,7 @@ test("sending leaves Session Files untouched and a resumed diff stays visible un
 
     await page.locator("#workspace-menu-toggle").click();
     revision++;
-    await page.locator("#sessions-tab").click();
+    await page.getByRole("button", { name: "Close settings" }).click();
     await expect.poll(() => reads.includes("git-diff")).toBe(true);
     await expect(diff).toBeVisible();
     await expect(diff).toHaveText("+diff version 0");
@@ -366,14 +416,17 @@ test.describe("touch file tabs", () => {
 });
 
 test("file links select their owning machine rather than the previous machine selection", async ({ page, request }) => {
-  const { root } = await setup(page, request, "relative");
-  await page.locator("#machines-tab").click();
-  await page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .machine-select`).click();
-  await page.locator("#sessions-tab").click();
+  const { path } = await setup(page, request, "relative");
+  await openMachine(page, OTHER_MACHINE);
+  await expect(page.locator(".machine-target-footer")).toHaveAttribute("data-machine-id", OTHER_MACHINE);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  const documentRead = page.waitForRequest(request => request.url().endsWith("/workspace")
+    && request.postDataJSON()?.path === path);
   await page.getByRole("link", { name: "Open report", exact: true }).click();
+  expect((await documentRead).url()).toContain(`/machines/${MACHINE}/workspace`);
   await expect(page.locator("#sessions-page")).toBeVisible();
-  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
-  await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(root);
+  await expect(page.getByRole("heading", { name: "Payments API", level: 1 })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Working folder", exact: true })).toHaveValue(path);
 });
 
 test("missing file links show a centered preview error without moving the sidebar", async ({ page, context, request }) => {
@@ -388,7 +441,7 @@ test("missing file links show a centered preview error without moving the sideba
   const error = page.locator("#session-file-preview .file-document-empty").getByRole("alert");
   await expect(error).toHaveText("File or directory no longer exists");
   await expect(page.getByRole("tab", { name: "missing.txt" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("textbox", { name: "Working folder" })).toHaveValue(root);
+  await expect(page.getByRole("textbox", { name: "Working folder" })).toHaveValue(`${dirname(root)}/missing-folder/missing.txt`);
   expect(await sidebar.boundingBox()).toEqual(before);
   const delta = await error.evaluate(el => {
     const r = el.getBoundingClientRect(), p = el.closest("#session-file-preview").getBoundingClientRect();
@@ -452,11 +505,15 @@ test("session file tabs, active file and sidebar preferences survive refresh and
   await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
   await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "interactive.html", exact: true }).click();
+  const address = page.getByRole("textbox", { name: "Working folder", exact: true });
+  await expect(address).toHaveValue(`${root}/reports/interactive.html`);
   await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading", { name: "Interactive local report" })).toBeVisible();
   await page.getByRole("tab", { name: "README.txt", exact: true }).click();
+  await expect(address).toHaveValue(`${root}/README.txt`);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("abr.reading-state.v1"))?.sessionFileStates?.[0]?.[4]?.activeFile))
     .toBe(`${root}/README.txt`);
   await page.reload();
+  await expect(address).toHaveValue(`${root}/README.txt`);
   await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: "README.txt", exact: true })).toHaveCSS("font-style", "italic");
   await expect(report).toHaveCSS("font-style", "normal");
@@ -596,6 +653,8 @@ test("Files dividers drag to available space and restore wide preferences", asyn
   const wide = await width(panel);
   expect(wide).toBeGreaterThan(grid.width - 20);
   await expect(page.locator("#conversation-column")).toBeHidden();
+  const pin = await page.locator("#session-pin").boundingBox();
+  expect((await page.locator("#session-tools-choice").boundingBox()).x).toBeGreaterThanOrEqual(pin.x + pin.width);
   await drag(inner, 560 - await width(list));
   await expect.poll(() => width(list)).toBe(560);
   await page.reload();
@@ -605,7 +664,9 @@ test("Files dividers drag to available space and restore wide preferences", asyn
   const narrowGrid = page.locator(".operation-grid");
   await expect(narrowGrid).toHaveAttribute("data-single-panel", "false");
   await expect.poll(async () => Math.abs(await width(narrowGrid) - await width(panel))).toBeLessThan(20);
+  const sidebar = page.locator("#session-panel"), sidebarWidth = await width(sidebar);
   await drag(outer, 280);
+  expect(await width(sidebar)).toBe(sidebarWidth);
   await expect(page.locator("#message")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("Preserved draft");
   await expect.poll(async () => await width(narrowGrid) - await width(panel)).toBeGreaterThan(270);

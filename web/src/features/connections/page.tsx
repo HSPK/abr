@@ -1,81 +1,72 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
-import { InventoryRow, InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
+import { InventoryRow, InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { view } from "../../app/state.ts";
-import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
+import { setView, view } from "../../app/state.ts";
 import { TEAMS_BOT_PACKAGE } from "../../../../src/protocol/teams-protocol.ts";
 import type { ConnectionsController } from "./controller.ts";
 import "./connections.css";
 
 export function ConnectionsPage(props: { actions: () => ApplicationActions }) {
-  const [selected, setSelected] = createSignal<string | null>(null);
-  const [preferred, setPreferred] = createSignal<number | null>(null);
-  let container!: HTMLElement;
-  const size = paneWidth(() => container, preferred, 268, 180, 480, 332);
-  createEffect(() => { if (!view.signedIn) { setSelected(null); setPreferred(null); } });
-  return <section ref={container} id="connections-page" class="page-panel connections-page" role="tabpanel" aria-labelledby="connections-tab"
-    style={{ "--connection-sidebar-width": `${size.width()}px` }} data-compact={view.compact} data-detail={Boolean(selected())}
-    hidden={view.page !== "connections"}>
+  const controller = () => props.actions().teamsConnection.panel;
+  return <section id="connections-page" class="page-panel connections-page" aria-labelledby="connections-tab"
+    data-compact={view.compact} data-detail={Boolean(view.selectedAccount)} hidden={view.page !== "connections"}>
     <h1 class="visually-hidden">Connections</h1>
     <Show when={view.signedIn && view.page === "connections"}>
-      <ConnectionPanel controller={props.actions().teamsConnection.panel} selected={selected()} select={setSelected}
-        size={size} preferred={preferred()} resize={setPreferred} />
+      <section id="connection-detail" class="connection-detail" aria-label="Connection details">
+        <Show when={view.selectedAccount && controller().row(view.selectedAccount) && view.selectedAccount} keyed
+          fallback={<EmptyState class="connection-empty" icon="plug" message="Select a connection" />}>
+          {id => <TeamsAccount controller={controller()} id={id} />}
+        </Show>
+      </section>
     </Show>
   </section>;
 }
-function accountLabel(controller: ConnectionsController, id: string) {
-  return controller.view.accounts?.accounts.find(account => account.id === id)?.name ?? `Account ${id.slice(0, 8)}`;
+
+export function ConnectionBrowser(props: { actions: () => ApplicationActions }) {
+  return <Show when={view.signedIn && (view.page === "connections" || view.sidebarGroups.connections && view.sidebarExpanded)}>
+    <ConnectionList controller={props.actions().teamsConnection.panel} select={id => {
+      setView("selectedAccount", id);
+      props.actions().openWorkspace("connections");
+      if (view.compact) queueMicrotask(() => document.getElementById("connection-detail-heading")?.focus({ preventScroll: true }));
+    }} />
+  </Show>;
 }
 function connectionLabel(controller: ConnectionsController, id: string) {
   const status = controller.status(id);
   return controller.row(id)?.busy ? "Updating…" : status?.status === "connected" ? status.busy ? "Working" : "Connected"
     : status?.status === "connecting" ? "Connecting…" : status?.status === "error" ? "Needs attention" : "Disconnected";
 }
-function ConnectionPanel(props: {
-  controller: ConnectionsController; selected: string | null; select(id: string | null): void;
-  size: ReturnType<typeof paneWidth>; preferred: number | null; resize(value: number | null): void;
-}) {
+function ConnectionList(props: { controller: ConnectionsController; select(id: string): void }) {
   const state = () => props.controller.view;
   const [search, setSearch] = createSignal("");
   createEffect(on(() => view.connection.connected, () => { void props.controller.refresh(); }));
   onCleanup(() => props.controller.cancel());
-  const accounts = createMemo(() => {
-    const ids = state().accounts?.accounts.filter(account => account.type === "user" && account.id).map(account => account.id!) ?? [];
-    return [...new Set([...ids, ...state().statuses.map(status => status.accountId).filter((id): id is string => Boolean(id))])];
+  const accounts = createMemo(() => props.controller.accountIds());
+  const visible = createMemo(() => search() ? props.controller.accountIds(search()) : accounts());
+  createEffect(() => {
+    const current = state();
+    if (view.selectedAccount && current.accounts && !current.loading && !current.error && !current.accounts.error &&
+        !accounts().includes(view.selectedAccount)) setView("selectedAccount", null);
   });
-  const visible = createMemo(() => accounts().filter(id => `${accountLabel(props.controller, id)} ${id}`.toLowerCase().includes(search().trim().toLowerCase())));
-  const selected = createMemo(() => props.selected && accounts().includes(props.selected) && props.controller.row(props.selected) ? props.selected : null);
-  createEffect(() => { if (props.selected && !state().loading && !accounts().includes(props.selected)) props.select(null); });
-  function select(id: string) {
-    props.select(id);
-    if (view.compact) queueMicrotask(() => document.getElementById("connection-detail-heading")?.focus({ preventScroll: true }));
-  }
-  function browse() {
-    const id = props.selected;
-    props.select(null);
-    queueMicrotask(() => (document.getElementById(`connection-account-${id}`) ?? document.getElementById("connection-search"))?.focus({ preventScroll: true }));
-  }
   const accountNote = () => state().accounts?.error || (state().accounts?.status === "signed_out" ? "No cached account. Run az login on the abr server."
     : state().accounts?.status === "no_user" ? "No selectable user account. Sign in with your Teams account." : "");
-  return <>
-    <div class="connections-sidebar-shell">
-      <InventorySidebar id="connection-list-panel" class="connections-sidebar" aria-label="Connection browser" loading={state().loading}>
+  return <div id="connection-list-panel" class="connection-browser" aria-busy={state().loading}>
         <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}
           value={search()} onInput={event => setSearch(event.currentTarget.value)}>
           <Button class="button icon-button" aria-label="Reload connections" disabled={state().loading}
             aria-busy={state().loading}
             onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
         </InventoryToolbar>
-        <div class="registry-scroll">
+        <div class="registry-scroll" ref={inventoryScrollEdges}>
           <section class="connection-group" aria-labelledby="teams-connector-heading">
             <h2 id="teams-connector-heading" class="connection-group-heading">Teams</h2>
             <div class="connection-list">
               <For each={visible()}>{id => <InventoryRow id={`connection-account-${id}`} class="connection-select" data-account-id={id}
-                aria-label={`Open Teams connection ${accountLabel(props.controller, id)}`} title={accountLabel(props.controller, id)}
-                selected={props.selected === id} onClick={() => select(id)}
+                aria-label={`Open Teams connection ${props.controller.accountLabel(id)}`} title={props.controller.accountLabel(id)}
+                selected={view.page === "connections" && view.selectedAccount === id} onClick={() => props.select(id)}
                 avatar={<Icon name="plug" />} indicator={{
                   state: props.controller.status(id)?.status === "connected" ? "working"
                     : props.controller.status(id)?.status === "connecting" ? "waiting" : props.controller.status(id)?.status === "error" ? "attention" : "offline",
@@ -89,18 +80,9 @@ function ConnectionPanel(props: {
           <Show when={state().error}><p class="connection-error" role="alert">{state().error}</p></Show>
           <Show when={accountNote()}><p class="field-help" role="status">{accountNote()}</p></Show>
         </div>
-      </InventorySidebar>
-      <PaneResize label="Resize connection list" controls="connection-list-panel connection-detail" width={props.size.width()}
-        min={props.size.min} max={props.size.max()} preferred={props.preferred} change={props.resize} disabled={view.compact} />
-    </div>
-    <section id="connection-detail" class="connection-detail" aria-label="Connection details">
-      <Show when={selected()} keyed fallback={<EmptyState class="connection-empty" message="Select a connection" />}>
-        {id => <TeamsAccount controller={props.controller} id={id} browse={browse} />}
-      </Show>
-    </section>
-  </>;
+    </div>;
 }
-function TeamsAccount(props: { controller: ConnectionsController; id: string; browse(): void }) {
+function TeamsAccount(props: { controller: ConnectionsController; id: string }) {
   const state = () => props.controller.view, row = () => props.controller.row(props.id), status = () => props.controller.status(props.id);
   const account = () => state().accounts?.accounts.find(account => account.id === props.id);
   const active = () => ["connecting", "connected"].includes(status()?.status ?? "");
@@ -120,10 +102,9 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; br
   const sameTarget = () => Boolean(boundKey()) && selectionKey() === boundKey();
   const disabled = () => state().loading || !row() || row().busy || changed();
   const error = () => row()?.error || (changed() ? "Connection changed. Reload connections before continuing." : status()?.error);
-  const label = () => accountLabel(props.controller, props.id);
+  const label = () => props.controller.accountLabel(props.id);
   return <article class="connection-content" aria-label={`Teams ${label()}`} data-account-id={props.id}>
     <header class="panel-header connection-account-heading">
-      <Button class="button icon-button connection-back" aria-label="Browse connections" onClick={props.browse}><Icon name="back" /></Button>
       <h2 id="connection-detail-heading" tabIndex={-1} ref={textHint}>{label()}</h2>
       <span class="connection-state" data-state={status()?.status ?? "disconnected"} role="status">
         <span class="connection-state-dot" aria-hidden="true" />

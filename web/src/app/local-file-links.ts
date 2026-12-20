@@ -10,8 +10,14 @@ export function createLocalFileLinks(state: RuntimeState, notify: (message: stri
     const { generation, cwd, machineId } = session;
     return () => {
       const current = state.sessions.find(item => item.id === id);
-      if (!state.authenticated || current?.generation !== generation || current.cwd !== cwd || current.machineId !== machineId) return;
-      if (!state.inventory.machineById.has(machineId)) return;
+      if (!state.authenticated || !current || current.generation !== generation || current.cwd !== cwd || current.machineId !== machineId) {
+        notify("Session changed. Reopen the file link.");
+        return;
+      }
+      if (!state.inventory.machineById.has(machineId)) {
+        notify("Machine unavailable. Reopen the file link when it reconnects.");
+        return;
+      }
       selectSession(id);
       openFile(target);
     };

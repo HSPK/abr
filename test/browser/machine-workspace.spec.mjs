@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, OTHER_MACHINE, PAYMENTS } from "./fixtures.mjs";
-import { openMachine, openWorkspaceControls, newMachineTab } from "./panels.mjs";
+import { openMachine, openWorkspaceControls, newMachineTab, showMachineList } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -27,9 +27,32 @@ async function terminalText(panel, text) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("returning to a machine reveals the active tab and freeing a slot clears the tab limit", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await login(page);
+  await openMachine(page, MACHINE);
+  for (let i = 0; i < 8; i++) await newMachineTab(page, "files");
+  const active = page.locator(".machine-tab-item[data-active=true]");
+  const id = await active.getAttribute("data-tab-id");
+  await openMachine(page, OTHER_MACHINE);
+  await expect(page.locator("#machine-overview")).toBeVisible();
+  await openMachine(page, MACHINE);
+  await expect(active).toHaveAttribute("data-tab-id", id);
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".machine-tabs")).toHaveCSS("overscroll-behavior-x", "none");
+  await newMachineTab(page, "files");
+  const limit = page.getByText("Close an existing tab before opening another.", { exact: true }).filter({ visible: true });
+  await expect(limit).toBeVisible();
+  await active.locator(".machine-tab-close").click();
+  await expect(limit).toBeHidden();
+  await newMachineTab(page, "files");
+  await expect(page.locator(".machine-tab-item")).toHaveCount(8);
+  await expect(limit).toBeHidden();
+});
+
 test("a failed terminal close keeps the terminal and dismissal never retries it", async ({ page }) => {
   await login(page);
-  await page.locator("#machines-tab").click();
+  await showMachineList(page);
   await openMachine(page, MACHINE);
   await newMachineTab(page, "terminal");
   const terminal = page.locator(".machine-terminal");
@@ -72,7 +95,7 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       const height = await page.locator(".session-card").first().evaluate(element => element.getBoundingClientRect().height);
       await page.locator("#message").fill("Preserved conversation draft");
-      await page.locator("#machines-tab").click();
+      await showMachineList(page);
       const row = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
       expect(await row.evaluate(element => element.getBoundingClientRect().height)).toBe(height);
       await expect(row.locator(".inventory-row")).toHaveCount(1);
@@ -84,6 +107,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeEnabled();
       await page.screenshot({ path: info.outputPath("machine-overview.png"), fullPage: true });
       await newMachineTab(page, "files");
+      await expect(page.getByRole("button", { name: "Close Files", exact: true })).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toBeVisible();
       await expect(page.getByRole("treeitem", { name: ".hidden", exact: true })).toBeVisible();
       await openFile(page, "README.txt", width < 820);
@@ -104,8 +128,12 @@ for (const width of [1440, 390, 320]) {
       await openFile(page, "src");
       await expect(page.getByRole("treeitem", { name: "README.txt", exact: true })).toBeVisible();
       expect(terminalLoads).toHaveLength(0);
-      await page.getByRole("button", { name: "Close Files", exact: true }).click();
-      await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
+      if (width < 820) await newMachineTab(page, "files");
+      await page.locator('.machine-tab-item[data-active="true"] .machine-tab-close').click();
+      const overview = page.getByRole("tab", { name: "Overview", exact: true });
+      await expect(overview).toHaveAttribute("aria-selected", "true");
+      await expect(overview).toBeFocused();
+      await expect(overview).toBeInViewport({ ratio: 1 });
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
       await page.keyboard.press("Escape");
@@ -135,7 +163,6 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
     if (socket.url().endsWith("/bridge/machine-terminal")) socket.on("framereceived", () => { outputFrames++; });
   });
   await login(page);
-  await page.locator("#machines-tab").click();
   await openMachine(page, MACHINE);
   await newMachineTab(page, "terminal");
   const panel = page.locator(".machine-terminal");
@@ -207,7 +234,7 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
   await openMachine(page, MACHINE);
   await page.reload();
   await expect(page.locator("#app")).toBeVisible();
-  await expect(page.locator("#machines-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#machines-page")).toBeVisible();
   await openMachine(page, MACHINE);
   await page.getByRole("button", { name: `Open terminal ${terminalId.slice(0, 8)}`, exact: true }).click();
   await expect(panel).toHaveAttribute("data-terminal-ready", "true");

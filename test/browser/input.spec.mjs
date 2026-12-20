@@ -147,16 +147,15 @@ test("a lost HTTP response recovers the existing receipt without resending or wa
   expect(submissions).toBe(1);
 });
 
-test("Enter sends, Shift+Enter adds a newline, and Send stays visible but disabled without a draft", async ({ page, request }, info) => {
+test("Enter sends, Shift+Enter adds a newline, and Send disappears without a draft", async ({ page, request }, info) => {
   await control(request, "reset");
   await login(page);
   const send = page.locator("#send");
-  await expect(send).toBeVisible();
-  await expect(send).toHaveJSProperty("disabled", true);
+  await expect(send).toHaveCount(0);
   await expect(page.locator("#slash-toggle")).toHaveCount(0);
   await expect(page.locator("#message-form")).not.toContainText("/ Commands");
   const input = page.locator("#message");
-  await expect(input).toHaveAttribute("placeholder", "Message Copilot...");
+  await expect(input).toHaveAttribute("placeholder", "Message...");
   await expect(input).toHaveAttribute("enterkeyhint", "send");
   await expect(page.locator("#send-message")).toHaveCount(0);
   await input.fill("First line");
@@ -169,8 +168,7 @@ test("Enter sends, Shift+Enter adds a newline, and Send stays visible but disabl
   await page.screenshot({ path: info.outputPath("keyboard-send-composer.png"), animations: "disabled" });
   await input.press("Enter");
   await expect(input).toHaveValue("");
-  await expect(send).toBeVisible();
-  await expect(send).toBeDisabled();
+  await expect(send).toHaveCount(0);
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
   expect(commands).toHaveLength(1);
@@ -208,8 +206,8 @@ test("visible model selection and usage use reported metadata without replacing 
   await expect(page.locator("#composer-model")).toBeVisible();
   await page.locator("#model-settings").click();
   await expect(page.locator("#usage-toggle .usage-label")).toHaveText("32%");
-  await expect(page.locator("#composer-details .composer-context-size")).toHaveText("100K");
   await page.locator("#usage-toggle").click();
+  await expect(page.locator("#composer-details .composer-context-size")).toHaveText("100K");
   await expect(page.locator("#composer-details")).toContainText("32,000 / 100,000");
   await expect(page.locator("#composer-details .usage-counts dd")).toHaveText(["— · —", "800 in / 0 out"]);
   await expect(page.locator(".modal, .dialog-backdrop")).toHaveCount(0);
@@ -293,6 +291,7 @@ test("normal sends stay immediate while Working and only explicit Queue enqueues
     if (mode === "enqueue") await page.locator("#send").click();
     else await page.locator("#message").press("Enter");
     await expect(page.locator("#message")).toHaveValue("");
+    await expect(page.locator("#message")).toBeFocused();
   }
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(3);
   const { commands } = await control(request, "commands");
@@ -484,9 +483,9 @@ test.describe("touch input", () => {
     await page.locator("#message").press("Enter");
     await expect(page.locator("#message")).toHaveValue("");
     await expect(page.locator("#command-feedback")).toBeHidden();
-    const { commands } = await control(request, "commands");
-    expect(commands).toHaveLength(2);
-    expect(commands[0].kind).toBe("slash");
-    expect(commands[1].mode).toBe("enqueue");
+    await expect.poll(async () => (await control(request, "commands")).commands).toMatchObject([
+      { kind: "slash", text: "/every 5m check status", sessionId: PAYMENTS },
+      { kind: "prompt", text: "Explicit queued input", mode: "enqueue", sessionId: PAYMENTS },
+    ]);
   });
 });

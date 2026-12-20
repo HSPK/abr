@@ -137,11 +137,18 @@ test("an old reply read finishing after submission cannot replace the new outgoi
     await expect.poll(() => entered).toBe(true);
     const text = "New input must survive the old reply finishing";
     await send(page, request, text);
+    const outgoing = message(page, text);
+    await expect(outgoing).toBeInViewport();
+    const before = await outgoing.boundingBox();
     await watch(page, [text]);
     release();
+    await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
     await frames(page, 60);
     await stable(page, [text]);
-    await expect(page.locator("#events")).not.toContainText("Recovered worktree reply end.");
+    await expect(outgoing).toBeInViewport();
+    expect(Math.abs((await outgoing.boundingBox()).y - before.y)).toBeLessThan(2);
+    expect(await outgoing.evaluate(node => [...document.querySelectorAll("#events .event.assistant")].some(reply =>
+      reply.textContent.includes("Recovered worktree reply end.") && Boolean(reply.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))).toBe(true);
     expect((await control(request, "commands")).commands).toHaveLength(1);
   } finally { release(); }
 });

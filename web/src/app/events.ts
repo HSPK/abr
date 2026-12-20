@@ -1,8 +1,8 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
-import { view, setView, isConversationPage } from "./state.ts";
+import { view, setView } from "./state.ts";
 import { focusNavigationTrigger } from "./sidebar-preview.ts";
 import { bindSidebarGesture } from "./sidebar-gesture.ts";
-import type { RuntimeState, Page, ComposerCommand } from "./runtime-state.ts";
+import type { RuntimeState, ComposerCommand } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
@@ -23,7 +23,6 @@ interface EventContext {
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   requestSync: (change?: SyncChange, delay?: number) => void;
-  setPage: (page: Page, focus?: boolean) => void;
   setSidebar: (open: boolean) => void;
   showSessions: () => void;
   sendCommand: (kind: ComposerCommand["kind"]) => Promise<void>;
@@ -35,7 +34,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setPage, setSidebar, showSessions, sendCommand, connection, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setSidebar, showSessions, sendCommand, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
   let wasSuspended = document.visibilityState !== "visible";
@@ -69,9 +68,6 @@ export function bindEvents(context: EventContext) {
   browserConnection.setActive(document.visibilityState === "visible");
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" ? activate() : suspend());
   window.addEventListener("focus", activate);
-  window.addEventListener("hashchange", () => {
-    if (state.authenticated && location.hash.startsWith("#space=")) setPage("spaces", false);
-  });
   function updateFilters() { state.visibleSessions = SESSION_PAGE_SIZE; renderSessions(); }
   ui["auth-form"].addEventListener("submit", (event) => {
     event.preventDefault();
@@ -105,9 +101,14 @@ export function bindEvents(context: EventContext) {
   }
   ui["starred-filter"].addEventListener("click", () => { state.starredOnly = !state.starredOnly; updateFilters(); });
   function clearFilters(machine = "all") {
-    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = ""; state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; updateFilters();
+    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = "";
+    state.status = "all";
+    state.starredOnly = false; state.sessionAge = "all"; updateFilters();
   }
-  ui["reset-filters"].addEventListener("click", () => clearFilters());
+  ui["reset-filters"].addEventListener("click", () => {
+    clearFilters();
+    ui["status-filters"].querySelector<HTMLButtonElement>('[data-status="all"]')?.focus({ preventScroll: true });
+  });
   for (const [name, clear] of Object.entries({
     status: () => { state.status = "all"; },
     machine: () => { state.machineFilter = "all"; },
@@ -137,46 +138,24 @@ export function bindEvents(context: EventContext) {
     context.setMachineStatus("all");
     ui["machine-search"].focus({ preventScroll: true });
   });
-  const pageTabs = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>("[data-page]")];
   const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
   let lastPointerType = "";
-  function navigate(page: Page, focus = false, togglePreview = false) {
-    if (isConversationPage(page) && mobile.matches) {
-      setPage(page, false);
-      setSidebar(true);
-      ui["session-panel"].focus({ preventScroll: true });
-    } else {
-      setPage(page, focus);
-      if (page === "machines") setView("machinePreview", !mobile.matches && togglePreview && !view.machinePinned && !view.machinePreview);
-      if (isConversationPage(page)) {
-        setView("sidebarPreview", togglePreview && state.sidebarCollapsed && !view.sidebarPreview);
-        setSidebar(false);
-      }
-    }
-    if (focus) {
-      ui[`${page}-tab`].focus({ preventScroll: true });
-      if (mobile.matches) ui[`${page}-tab`].scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }
-  for (const tab of pageTabs) tab.addEventListener("click", (event) => {
-    const targetPage = pageFor(tab);
-    if (isConversationPage(targetPage) && mobile.matches && state.page === targetPage && state.sidebarOpen) setSidebar(false);
-    else navigate(targetPage, false, event.detail === 0 || lastPointerType === "touch" || lastPointerType === "pen" || !hoverFine.matches);
-  });
   ui["workspace-tabs"].addEventListener("keydown", (event) => {
-    if (!(event.target instanceof HTMLElement)) return;
-    const index = pageTabs.indexOf(event.target);
+    const headings = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>(".group-toggle")];
+    const index = headings.findIndex(item => item === event.target);
     if (index < 0) return;
-    const next = ["ArrowDown", "ArrowRight"].includes(event.key) ? (index + 1) % pageTabs.length : ["ArrowUp", "ArrowLeft"].includes(event.key) ? (index + pageTabs.length - 1) % pageTabs.length
-      : event.key === "Home" ? 0 : event.key === "End" ? pageTabs.length - 1 : null;
+    const next = event.key === "ArrowDown" ? (index + 1) % headings.length : event.key === "ArrowUp" ? (index + headings.length - 1) % headings.length
+      : event.key === "Home" ? 0 : event.key === "End" ? headings.length - 1 : null;
     if (next === null) return;
     event.preventDefault();
-    navigate(pageFor(pageTabs[next]), true);
+    headings[next].focus();
   });
   ui["message-form"].addEventListener("submit", (event) => {
     event.preventDefault();
-    if (state.canSend) void sendCommand("prompt");
-    else input.update();
+    if (!state.canSend) { input.update(); return; }
+    // Send disappears as soon as submission starts. Keep focus in the active editor.
+    ui.message.focus({ preventScroll: true });
+    void sendCommand("prompt");
   });
   ui.message.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
@@ -188,27 +167,32 @@ export function bindEvents(context: EventContext) {
   ui.interrupt.addEventListener("click", () => {
     if (!ui.interrupt.hidden && !ui.interrupt.disabled) void sendCommand("interrupt");
   });
-  ui["workspace-menu-toggle"].addEventListener("click", () => setPage("settings"));
   ui.app.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;
     if (event.target.closest(".header-connection-dot")) { reconnectNow(); return; }
-    if (mobile.matches && state.sidebarOpen && !event.target.closest("#session-panel,#navigation-rail,.mobile-nav-toggle")) setSidebar(false);
+    if (mobile.matches && state.sidebarOpen && !event.target.closest("#session-panel,.mobile-nav-toggle")) setSidebar(false);
   });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
   bindSidebarGesture(ui, setSidebar);
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
-    if (event.key === "Escape" && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {
+    if (event.key === "Escape" && !view.sidebar && !view.sidebarPreview && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {
       event.preventDefault(); context.closeSettings(); return;
     }
     if (event.key === "Escape" && state.sidebarOpen && mobile.matches) {
+      if (event.target instanceof Element && event.target.closest(".modal")) return;
+      if (event.target instanceof HTMLInputElement && event.target.matches(".workspace-navigation .search-field input")) {
+        if (event.target.value) return;
+        event.preventDefault();
+        event.target.closest(".navigation-group")?.querySelector<HTMLButtonElement>(".group-toggle")?.focus();
+        return;
+      }
       setSidebar(false);
-      focusNavigationTrigger(ui, state.page);
+      focusNavigationTrigger(ui);
     }
     if (event.key === "Tab" && state.sidebarOpen && mobile.matches) {
-      const containers = ui.app.classList.contains("mobile-merged-header") ? [ui["navigation-rail"], ui["session-panel"]] : [ui["session-panel"]];
-      const focusable = containers.flatMap(container => [...container.querySelectorAll<HTMLElement>("button,input,select,summary")])
-        .filter((element) => !("disabled" in element && element.disabled) && element.getClientRects().length);
+      const focusable = [...ui["session-panel"].querySelectorAll<HTMLElement>("button,input,select,summary")]
+        .filter(element => !element.closest("[inert]") && !element.matches(":disabled") && element.getClientRects().length);
       if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
       else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
     }
@@ -216,14 +200,15 @@ export function bindEvents(context: EventContext) {
         event.target instanceof Element && !event.target.closest("input,textarea,select,[contenteditable]")) {
       event.preventDefault();
       showSessions();
-      ui["session-search"].focus({ preventScroll: true });
+      ui["session-search"].focus();
     }
   });
   function renderTheme() {
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
     setView("theme", dark ? "dark" : "light");
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#171717" : "#ededed");
-    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black" : "default");
+    const canvas = getComputedStyle(document.documentElement).backgroundColor;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", canvas);
+    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black-translucent" : "default");
     const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (touchIcon) {
       touchIcon.sizes.value = dark ? "180x180" : "512x512";
@@ -289,10 +274,4 @@ export function bindEvents(context: EventContext) {
   }, true);
 
   return { clearFilters, setSessionFilter, renderTheme };
-}
-
-  function pageFor(element: HTMLElement): Page {
-  const page = element.dataset.page;
-  if (page === "sessions" || page === "focus" || page === "spaces" || page === "machines" || page === "connections") return page;
-  throw new Error("Invalid navigation page");
 }

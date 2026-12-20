@@ -45,13 +45,10 @@ export default defineConfig({
     target: "es2022",
     assetsInlineLimit: 0,
     rolldownOptions: {
-      input: {
-        index: fileURLToPath(new URL("./web/index.html", import.meta.url)),
-        "source-view": fileURLToPath(new URL("./web/src/features/machines/source-view.ts", import.meta.url)),
-      },
+      input: { index: fileURLToPath(new URL("./web/index.html", import.meta.url)) },
       preserveEntrySignatures: "exports-only",
       output: {
-        entryFileNames: chunk => chunk.name === "source-view" ? "assets/source-view.js" : "assets/app.js",
+        entryFileNames: "assets/app.js",
         chunkFileNames: "assets/[name].js",
         assetFileNames: "assets/[name][extname]",
         codeSplitting: true,

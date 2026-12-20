@@ -130,8 +130,9 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const startupOnly = !this.hasEarlier && this.mainTail && projected.every(item =>
     ["session.start", "session.model_change", "session.title_changed"].includes(item.event.type));
   const published = startupOnly ? [] : publishCount < projected.length ? projected.slice(0, publishCount) : projected;
-  const liveTail = !this.sourcePending && !this.sourceUnavailable && this.window.newest !== null &&
+  const latestWindow = this.window.newest !== null &&
     (this.live.newest === null || this.window.newest >= this.live.newest);
+  const liveTail = latestWindow && !this.sourcePending && !this.sourceUnavailable;
   const rawTail = published.at(-1);
   const items = presentTimeline(published, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
@@ -141,16 +142,14 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const outgoing = this.outbox.project(this.session, outgoingWindow);
   const session = this.session;
   let runningKey: string | null = null;
+  let runBinding: string | null = null;
   let awaitingLocal: TimelineItem | undefined;
   // Expanding a disclosure or scrolling disables auto-follow, not the live turn in an
   // otherwise contiguous window. Never project live state onto a historical jump.
   const atTail = this.mainTail || this.windowReady && !this.loading && !this.historyNavigation &&
-    this.historyAfter?.newest === this.window.newest && this.historyAfter.cursor >= this.liveCursor && liveTail;
-  const runBinding = session?.connected && session.activity === "running"
-    ? JSON.stringify([session.generation, this.historyEpoch, session.usage?.turn?.startedAt, session.lastResponse?.id, session.lastResponse?.completed]) : null;
-  // A restored window may continue a previously confirmed run, but cannot start one before sync.
-  const resumeRun = runBinding !== null && this.runningTurnBinding === runBinding;
-  if (session?.connected && atTail && (!this.cached || resumeRun) && !this.moreEvents && !this.sourcePending && !this.sourceUnavailable) {
+    this.historyAfter?.newest === this.window.newest && this.historyAfter.cursor >= this.liveCursor && latestWindow;
+  const fresh = session?.connected && !this.cached && !this.moreEvents && !this.sourcePending && !this.sourceUnavailable;
+  if (session && atTail && !this.sourceMissing && (fresh || this.runningTurnBinding)) {
     const local = outgoing.findLast(item => !item.preservesTurn);
     // A native user row held for receipt reconciliation hasn't taken over the visible turn yet.
     const gated = projected[publishCount];
@@ -159,17 +158,20 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     // Native history identifies the journal by epoch, not by the extension's connection generation.
     const bound = last && (last.event.generation === session.generation ||
       session.adapter === "extension" && this.historyEpoch && last.event.generation === `native:${this.historyEpoch}`);
-    if (!this.cached && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
+    if (fresh && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
       awaitingLocal = local;
-    } else if (!local && liveTail && bound) {
+    } else if (!local && latestWindow && bound) {
       const turn = activeTurnStart(turnEntries);
-      if (this.render.isRunning?.() && turn) {
+      // During catch-up only the exact previously published turn can keep its progress.
+      runBinding = turn ? JSON.stringify([session.id, session.generation, this.historyEpoch, turn.startedAt,
+        session.usage?.turn?.startedAt, session.lastResponse?.id, session.lastResponse?.completed]) : null;
+      if (this.render.isRunning?.() && turn && (fresh || this.runningTurnBinding === runBinding)) {
         const start = turn.startedAt;
         const idle = turnEntries.findLast(entry => entry.event.type === "session.idle" && !entry.event.data.agentId && !entry.event.data.parentToolCallId);
         runningKey = attachRunProgress(items, { ...turn, progress: currentTurnToolProgress(turnEntries) }, () =>
           assistantSpeakerHeader({ ...last, key: `turn:${start}`, revision: start,
             event: { ...last.event, timestamp: start, data: {} }, speakerModel: session.model }, session), undefined, idle?.sequence);
-      } else if (!this.cached && rawTail?.isUserMessage && turn?.startedAt === rawTail.event.timestamp) {
+      } else if (fresh && rawTail?.isUserMessage && turn?.startedAt === rawTail.event.timestamp) {
         items.push({ ...assistantSpeakerHeader(rawTail, session), waitingForReply: true });
       }
     }

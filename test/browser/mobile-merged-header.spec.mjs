@@ -26,15 +26,19 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(layout).toHaveClass(/mobile-merged-header/);
   await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
+  for (const selector of ["#conversation-nav-toggle", "#session-actions-toggle"]) {
+    await expect(page.locator(`${selector} svg`)).toHaveCSS("width", "16px");
+    await expect(page.locator(selector)).toHaveCSS("height", "44px");
+  }
 
   // Single header sits at the very top of the canvas without a navigation row above it.
   const heading = await page.locator(".conversation-heading").boundingBox();
   expect(heading.y).toBeLessThanOrEqual(12);
-  expect(heading.height).toBeLessThanOrEqual(58);
+  expect(heading.height).toBe(48);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`merged-closed-${width}.png`), animations: "disabled" });
 
-  // Tapping the menu button slides in both #navigation-rail and #session-panel as one unified drawer without shifting the conversation behind it.
+  // The brand is inside the drawer, which overlays the conversation.
   const historyBefore = await page.locator(".history-panel").boundingBox();
   await page.locator("#conversation-nav-toggle").click();
   await expect(layout).toHaveClass(/sidebar-open/);
@@ -47,12 +51,14 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   })).toBe(true);
   const railBox = await page.locator("#navigation-rail").boundingBox();
   const panelBox = await page.locator("#session-panel").boundingBox();
-  expect(railBox.height).toBe(48);
-  await expect(page.locator("#session-panel .project-toggle").first()).toHaveCSS("height", "38px");
+  expect(railBox.height).toBe(heading.height);
+  await expect(page.locator("#session-panel .project-toggle").first()).toHaveCSS("height", "32px");
   expect(Math.abs(railBox.x - panelBox.x)).toBeLessThan(1);
   expect(Math.abs(railBox.width - panelBox.width)).toBeLessThan(1);
-  expect(panelBox.y).toBe(railBox.y + railBox.height);
+  expect(panelBox.y).toBe(railBox.y);
   expect(panelBox.y + panelBox.height).toBe(844);
+  const selected = await page.locator('.session-card[aria-pressed="true"]').boundingBox();
+  expect(selected.x - panelBox.x).toBeCloseTo(panelBox.x + panelBox.width - selected.x - selected.width, 0);
   expect(await page.locator(".history-panel").boundingBox()).toEqual(historyBefore);
   await page.screenshot({ path: info.outputPath(`merged-drawer-${width}.png`), animations: "disabled" });
 
@@ -66,21 +72,23 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await page.locator("#message-panel-choice").click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   await expect(page.locator("#session-tools-nav-toggle")).toBeVisible();
+  await expect(page.locator("#session-tools-nav-toggle svg")).toHaveCSS("width", "16px");
   await expect(page.locator("#navigation-rail")).toBeHidden();
   const toolsHeading = await page.locator(".session-tools-heading").boundingBox();
+  expect(toolsHeading.height).toBe(heading.height);
   expect(toolsHeading.y).toBeLessThanOrEqual(12);
   await page.screenshot({ path: info.outputPath(`merged-tools-${width}.png`), animations: "disabled" });
 
-  // Opening the drawer from session tools and switching to Machines restores the top #navigation-rail.
+  // Expanding Machines keeps the tools open until a machine is selected.
   await page.locator("#session-tools-nav-toggle").click();
   await expect(page.locator("#machines-tab")).toBeVisible();
   await page.locator("#machines-tab").click();
-  await expect(layout).not.toHaveClass(/mobile-merged-header/);
-  await expect(page.locator("#navigation-rail")).toBeVisible();
+  await expect(page.locator("#session-tools-panel")).toBeVisible();
+  await page.locator(".machine-select").first().click();
+  await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#machines-page")).toBeVisible();
 
-  // Navigating back to Sessions opens the drawer; selecting DOCS returns cleanly to merged single header.
-  await page.locator("#sessions-tab").click();
+  await page.locator("#sidebar-trigger").click();
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(layout).toHaveClass(/mobile-merged-header/);
@@ -88,10 +96,10 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Documentation build");
 });
 
-test("desktop layout keeps the left vertical navigation rail and hides mobile menu toggles", async ({ page }) => {
+test("desktop layout keeps the brand inside the sidebar and hides mobile menu toggles", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
   await expect(page.locator(".app-layout")).not.toHaveClass(/mobile-merged-header/);
-  await expect(page.locator("#navigation-rail")).toBeVisible();
+  await expect(page.locator("#session-panel #navigation-rail")).toBeVisible();
   await expect(page.locator("#conversation-nav-toggle")).toBeHidden();
 });

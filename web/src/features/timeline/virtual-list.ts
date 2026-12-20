@@ -1,6 +1,6 @@
 import { lowerBound, mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
-import { resizedBlocks } from "./virtual-list-measurements.ts";
+import { measureRows, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
 import { retainsSuffix, visiblePrependAnchor } from "./virtual-list-prepend.ts";
 
 import type { CachedItem, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
@@ -10,6 +10,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   viewport: HTMLElement;
   empty?: HTMLElement;
   renderItem: VirtualListOptions<T>["render"];
+  private readonly prepareItem?: VirtualListOptions<T>["prepare"];
   disposeItem: NonNullable<VirtualListOptions<T>["dispose"]>;
   estimate: NonNullable<VirtualListOptions<T>["estimate"]>;
   onScroll: NonNullable<VirtualListOptions<T>["onScroll"]>;
@@ -51,13 +52,13 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   bottom: HTMLDivElement;
   observer: ResizeObserver;
   declare layoutWidth: number;
-  declare layoutHeight: number;
+  layoutHeight = 0;
   declare availableWidth: number;
   declare rowInsets: RowInsets;
   lastScrollTop?: number;
   private lastNativeScrollTop = 0;
   private lastScrollMaximum = 0;
-  private drawn?: { rows: PackedRow[]; first: number; last: number };
+  private drawn?: { rows: PackedRow[]; first: number; last: number; prepared?: Direction };
   private startSlack = 0;
   private endSlack = 0;
   scrollDirection?: Direction | null;
@@ -71,11 +72,12 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   private touchAxis: "horizontal" | "vertical" | null = null;
   private pendingItems: { items: T[]; follow: boolean; anchor?: ReadingAnchor | null } | null = null;
   private readonly pendingMounts = new Map<string, T>();
-  constructor({ viewport, empty, render, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onItemActive, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start", canResumeFollowing = () => true }: VirtualListOptions<T>) {
+  constructor({ viewport, empty, render, prepare, dispose = () => {}, estimate = () => 64, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onItemActive, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start", canResumeFollowing = () => true }: VirtualListOptions<T>) {
     if (!Number.isFinite(endPadding) || endPadding < 0) throw new TypeError("Invalid virtual list end padding");
     this.viewport = viewport;
     this.empty = empty;
     this.renderItem = render;
+    this.prepareItem = prepare;
     this.disposeItem = dispose;
     this.estimate = estimate;
     this.onScroll = onScroll;
@@ -267,9 +269,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       if (!this.canLayout()) return;
       const userScroll = performance.now() > this.suppressedUntil;
       const direction = this.scrollDirection;
-      this.draw(this.scrollTop, 0, false, undefined, "keep");
+      const inputTop = this.scrollTop;
+      this.draw(inputTop, 0, false, undefined, "keep");
       if (userScroll) this.onScroll({
-        top: this.scrollTop, bottom: this.distanceFromEnd,
+        inputTop, top: this.scrollTop, bottom: this.distanceFromEnd,
         following: this.following, direction,
       });
       else this.onLayout();
@@ -305,7 +308,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     else if (!force && this.canLayout()) this.onLayout();
   }
   private get contentHeight() { return (this.prefix.at(-1) ?? 0) + (this.items.length ? this.endPadding : 0); }
-  private get leadingSpace() { return this.origin === "end" && this.items.length ? Math.max(0, this.viewport.clientHeight - this.contentHeight) + this.startSlack : 0; }
+  private get leadingSpace() { return this.origin === "end" && this.items.length ? Math.max(0, this.layoutHeight - this.contentHeight) + this.startSlack : 0; }
   get totalHeight() { return this.contentHeight + this.leadingSpace; }
   private get changedExtent() {
     return this.origin === "end" && Math.abs(this.scrollMaximum() - this.lastScrollMaximum) > 1;
@@ -492,9 +495,9 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       desired -= this.startSlack;
       this.startSlack = Math.max(0, -desired);
     }
-    return Math.max(0, desired);
+    return Math.max(0, !follow && anchor?.clampToEnd ? Math.min(desired, this.totalHeight - this.viewport.clientHeight) : desired);
   }
-  scrollToSequence(sequence: number) {
+  scrollToSequence(sequence: number, clampToEnd = false) {
     if (!this.canLayout()) return false;
     this.finishInteraction(true);
     if (this.pendingAnchor !== undefined) this.refreshLayout();
@@ -504,7 +507,8 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.following = false;
     this.suppressedUntil = performance.now() + 150;
     const row = this.itemRows[index];
-    this.draw(this.leadingSpace + this.prefix[row] + this.layoutRows[row].gap, 0, false, { key: this.items[index].key, offset: 0 }, "explicit");
+    const anchor = { key: this.items[index].key, offset: -this.layoutRows[row].gap, clampToEnd };
+    this.draw(this.offset(anchor, false), 0, false, anchor, "explicit");
     return true;
   }
   scrollToStart() {
@@ -513,7 +517,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (this.pendingAnchor !== undefined) this.refreshLayout();
     this.following = false;
     this.suppressedUntil = performance.now() + 80;
-    this.draw(0, 0, false, this.items.length ? { key: this.items[0].key, offset: 0 } : null);
+    this.draw(0, 0, false, this.items.length ? { key: this.items[0].key, offset: -this.layoutRows[0].gap } : null);
   }
   reveal(key: string, { interrupt = true } = {}) {
     if (!this.canLayout() || !interrupt && this.interacting) return;
@@ -584,6 +588,17 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       this.lastAnchor = anchor;
       this.lastNativeScrollTop = this.viewport.scrollTop;
       this.lastScrollTop = scrollTop;
+      // Only prepare one upcoming item on a frame that didn't have to mount rows.
+      const direction = this.scrollDirection;
+      if (this.prepareItem && direction && previous.prepared !== direction) {
+        previous.prepared = direction;
+        const older = direction === "older";
+        let index = older ? this.layoutRows[firstRow].start - 1 : this.layoutRows[lastRow - 1].end;
+        for (let i = 0; i < this.overscan; i++, index += older ? -1 : 1) {
+          const item = this.items[index];
+          if (!item || (!this.cache.has(item.key) && this.prepareItem(item))) break;
+        }
+      }
       return;
     }
     const first = this.layoutRows[firstRow].start;
@@ -604,7 +619,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       }
     }
     let cursor = this.rows.firstElementChild;
-    const measure: { cached: CachedItem; item: T; key: string; row: number }[] = [];
+    const measure: RowMeasurement<T>[] = [];
     visible.forEach((item, index) => {
       let cached = this.cache.get(item.key);
       if (!cached) {
@@ -672,34 +687,19 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     const data = this.viewport.dataset;
     if (data.renderedItems !== String(keep.size)) data.renderedItems = String(keep.size);
     if (data.renderedRows !== String(lastRow - firstRow)) data.renderedRows = String(lastRow - firstRow);
+    // Commit rows and spacers together before the first geometry read.
     this.updateSpacers(firstRow, lastRow, scrollTop, slackMode);
-    let firstChanged = this.layoutRows.length;
-    // Inside a zoomed Space, DOMRects are screen pixels but scroll offsets and spacers are layout pixels.
-    const ratio = measure.length ? this.rows.getBoundingClientRect().height / parseFloat(getComputedStyle(this.rows).height) || 1 : 1;
-    const scaleY = Math.abs(ratio - 1) < 0.00001 ? 1 : ratio;
-    for (const { cached, item, key, row } of measure) {
-      const rect = cached.wrapper.getBoundingClientRect();
-      const height = rect.height / scaleY - (cached.gap ?? 0) - (cached.after ?? 0);
-      if (height <= 0) continue;
-      if (this.anchorElement && cached.element) {
-        const point = this.anchorElement(item, cached.element);
-        cached.anchorInset = point ? (point.getBoundingClientRect().top - rect.top) / scaleY - (cached.gap ?? 0) : 0;
-      }
-      cached.measuredWidth = this.availableWidth;
-      this.heights.set(key, height);
-      const rowHeight = height + this.layoutRows[row].gap + this.layoutRows[row].after;
-      if (Math.abs(this.layoutRows[row].height - rowHeight) > .1) {
-        this.layoutRows[row].height = rowHeight;
-        firstChanged = Math.min(firstChanged, row);
-      }
-    }
+    const firstChanged = measureRows(this.rows, measure, this.layoutRows, this.heights, this.availableWidth, this.anchorElement);
     if (firstChanged < this.layoutRows.length) {
       updateRowOffsets(this.layoutRows, this.prefix, firstChanged);
-      if (pass < 2) { this.draw(this.offset(anchor, this.following), pass + 1, false, anchor, slackMode); return; }
       scrollTop = this.offset(anchor, this.following);
-      this.requestLayout();
-    }
-    if (anchor?.inset !== undefined && !this.following) scrollTop = this.offset(anchor, false);
+      const range = mountedRowRange(this.layoutRows, this.prefix, scrollTop - this.leadingSpace,
+        this.layoutHeight, this.overscan, this.maximum);
+      if (range.first !== firstRow || range.last !== lastRow) {
+        if (pass < 2) { this.draw(scrollTop, pass + 1, false, anchor, slackMode); return; }
+        this.requestLayout();
+      }
+    } else if (anchor?.inset !== undefined && !this.following) scrollTop = this.offset(anchor, false);
     this.endSlack = this.updateSpacers(firstRow, lastRow, scrollTop, slackMode);
     // Commit spacers before adjusting the anchor; redundant scrollTop writes interrupt touch momentum.
     const nativeTop = this.origin === "end" ? (this.following ? -this.followGap : scrollTop - this.scrollMaximum()) : scrollTop;

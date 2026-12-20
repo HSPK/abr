@@ -44,9 +44,9 @@ test("local search and selection reuse inventory projections while fresh snapsho
       ? { ...session, title: "Updated title", generation: "g2", tags: ["updated"], projectAlias: "New alias" } : session);
     state.inventory = new SessionInventory(state.sessions, [{ ...machine, hostname: "Renamed workstation", connected: false }, otherMachine]);
     renderer.render(context);
-    const updated = { title: view.spaces.sessions.at(-1).title, generation: view.spaces.sessions.at(-1).generation,
+    const updated = { title: view.inventorySessions.at(-1).title, generation: view.inventorySessions.at(-1).generation,
       machine: view.registry.machines[0].label,
-      connected: view.spaces.sessions.at(-1).machineConnected,
+      connected: view.inventorySessions.at(-1).machineConnected,
       tags: [...view.registry.tags], revision: view.inventoryRevision - revision };
     ui["session-search"].value = "New alias";
     renderer.render(context);
@@ -54,13 +54,13 @@ test("local search and selection reuse inventory projections while fresh snapsho
     renderer.clear();
     resetView();
     renderer.render(context);
-    return { publication, local, updated, pinsAfterReset: view.spaces.sessions.length };
+    return { publication, local, updated, sessionsAfterReset: view.inventorySessions.length };
   });
-  expect(result.publication).toEqual({ activityReads: 4, machineLabelReads: 252 });
+  expect(result.publication).toEqual({ activityReads: 3, machineLabelReads: 252 });
   expect(result.local).toEqual({ offscreenReads: 0, revision: 0, matches: 150, selected: "session-002", draft: "draft", machine: "all" });
   expect(result.updated).toEqual({ title: "Updated title", generation: "g2", alias: "New alias", machine: "Renamed workstation",
     connected: false, tags: ["updated"], revision: 1 });
-  expect(result.pinsAfterReset).toBe(150);
+  expect(result.sessionsAfterReset).toBe(150);
 });
 
 test("session pulses pause during scrolling and resume only on visible rows", async ({ page, request }) => {
@@ -107,7 +107,7 @@ test("session pulses pause during scrolling and resume only on visible rows", as
 });
 
 test("distant projects keep their scroll positions when the drawer closes and reopens", async ({ page, request }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 640 });
   const reset = await request.post(`${CONTROL_URL}/reset`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 150, projectGroups: 20 },
   });
@@ -121,6 +121,11 @@ test("distant projects keep their scroll positions when the drawer closes and re
   await page.locator("#conversation-nav-toggle").click();
   await search.fill("Build worker");
   const viewport = page.locator("#session-browser .registry-scroll");
+  await expect(page.locator("#connections-tab")).toBeInViewport({ ratio: 1 });
+  const [first, second] = await viewport.locator(".project-group").first().locator(".session-card")
+    .evaluateAll(rows => rows.slice(0, 2).map(row => row.getBoundingClientRect()));
+  const step = second.top - first.top;
+  expect(((await viewport.boundingBox()).height + step - first.height) % step).toBe(0);
   await page.locator("#more-sessions").click();
   await expect(viewport.locator(".session-card")).toHaveCount(150);
   const last = viewport.locator(".session-card").last();
@@ -131,11 +136,18 @@ test("distant projects keep their scroll positions when the drawer closes and re
   });
   await expect(last).toBeInViewport();
   await page.locator("#sessions-tab").click();
+  await expect(page.locator("#sessions-group")).toBeHidden();
+  await page.locator("#sessions-tab").click();
+  await expect(last).toBeInViewport();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#conversation-nav-toggle").click();
   await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
   await expect(last).toBeInViewport();
   expect(await viewport.evaluate(el => el.scrollHeight)).toBe(extent);
+  await page.locator("#machines-tab").click();
+  await expect(page.locator(".machine-select").first()).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
 });
 
 test("large inventories keep filtering and composer input responsive", async ({ page, request }, info) => {

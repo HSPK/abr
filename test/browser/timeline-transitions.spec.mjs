@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { openSidebar, openUserIndex } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -22,6 +22,7 @@ async function login(page, content = "Retry strategy") {
 async function select(page, id) {
   const card = page.locator(`.session-card[data-session-id="${id}"]`);
   await card.waitFor({ state: "attached" });
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") {
     await page.locator("#sessions-tab").click();
   }

@@ -17,13 +17,12 @@ import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type Fa
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
-import { SPACE_SCHEMA, SPACE_TABLES, SpaceStore } from "./space-store.js";
-import { FOCUS_SCHEMA, FOCUS_TABLES, FocusStore } from "./focus-store.js";
+import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "../protocol/projects.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", "project_colors", ...SPACE_TABLES, ...FOCUS_TABLES] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -157,8 +156,7 @@ export interface BrowserSession {
 }
 export type StoreChange =
   | { type: "sessions" }
-  | { type: "spaces" }
-  | { type: "focus" }
+  | { type: "projects" }
   | { type: "events"; sessionId: string }
   | { type: "commands" };
 interface ProjectionWriter {
@@ -169,8 +167,6 @@ type SearchRow = ReturnType<StatementSync["all"]>[number];
 
 export class BridgeStore {
   private readonly db: DatabaseSync;
-  readonly space: SpaceStore;
-  readonly focus: FocusStore;
   private readonly projectionVersion = "9";
   private readonly changeListeners = new Set<(change: StoreChange) => void>();
   private readonly connectedMachines = new Map<string, { lastSeenAt: string; persistedAt: number }>();
@@ -244,8 +240,6 @@ export class BridgeStore {
 
   constructor(path: string, private readonly options: { history?: boolean; readOnly?: boolean } = {}) {
     this.db = new DatabaseSync(path, { readOnly: options.readOnly ?? false });
-    this.space = new SpaceStore(this.db, id => this.getSession(id), () => this.changed({ type: "spaces" }));
-    this.focus = new FocusStore(this.db, id => this.getSession(id), () => this.changed({ type: "focus" }));
     if (options.readOnly) {
       this.db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY");
       return;
@@ -267,8 +261,9 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS inventory_aliases (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS project_colors (machine_id TEXT NOT NULL, cwd TEXT NOT NULL, color TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(machine_id, cwd));
-      ${SPACE_SCHEMA}
-      ${FOCUS_SCHEMA}
+      CREATE TABLE IF NOT EXISTS projects (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
+      DROP TABLE IF EXISTS focus_receipts;
+      DROP TABLE IF EXISTS focus_state;
     `);
     if (options.history !== false) this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
@@ -433,6 +428,24 @@ export class BridgeStore {
   aliases(): InventoryAlias[] {
     return inventoryAliasesSchema.parse(this.db.prepare("SELECT body FROM inventory_aliases ORDER BY key").all()
       .map(row => JSON.parse(String(row.body))));
+  }
+
+  getProject(target: ProjectTarget): Project {
+    const { machineId, cwd } = projectTargetSchema.parse(target);
+    const row = this.statement("SELECT body FROM projects WHERE key=?").get(projectKey(machineId, cwd));
+    return row ? projectSchema.parse(JSON.parse(String(row.body)))
+      : { machineId, cwd, revision: 0, status: "Planned", progress: 0, documents: [] };
+  }
+
+  setProject(input: Project): Project | undefined {
+    const next = projectSchema.parse({ ...input, revision: input.revision + 1 });
+    const key = projectKey(next.machineId, next.cwd);
+    const result = input.revision === 0
+      ? this.run("INSERT INTO projects(key,body,revision) VALUES (?,?,1) ON CONFLICT DO NOTHING", key, JSON.stringify(next))
+      : this.run("UPDATE projects SET body=?,revision=? WHERE key=? AND revision=?", JSON.stringify(next), next.revision, key, input.revision);
+    if (!result.changes) return undefined;
+    this.changed({ type: "projects" });
+    return next;
   }
 
   projectColors() {

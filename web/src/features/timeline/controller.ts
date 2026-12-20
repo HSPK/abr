@@ -16,7 +16,7 @@ import { SessionCache } from "./session-cache.ts";
 import { Outbox } from "./outbox.ts";
 import { TimelinePublication } from "./publication.ts";
 import { paint, publishAgentsSnapshot } from "./presentation.ts";
-import { UserNavigation } from "./user-navigation.ts";
+import { UserNavigation, USER_ROW_HEIGHT } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
 import { TimelineScrollState } from "./scroll-state.ts";
@@ -24,7 +24,6 @@ import { installScrollDiagnostics, type ScrollDiagnostics } from "./scroll-diagn
 import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail } from "./types.ts";
 
 const HISTORY_TIMEOUT_MS = 35000;
-const USER_ROW_HEIGHT = 78;
 const MiB = 1024 * 1024;
 const encode = encodeURIComponent;
 
@@ -122,8 +121,6 @@ export class TimelineController {
   paint = paint;
   readonly sessions = new SessionCache();
   readonly outbox: Outbox;
-  readonly navigationEnabled: boolean;
-  private readonly ownsOutbox: boolean;
   private readonly listeners = new AbortController();
   readonly messageRecovery = new MessageRecovery(this);
   readonly messageArrival = new MessageArrival();
@@ -150,33 +147,28 @@ export class TimelineController {
   needsHistory = needsHistory;
   fillViewport = fillViewport;
   cancelHistory = cancelHistory;
-  readonly onLoadingChange?: () => void;
-  constructor({ ui, request, render, notify, onError, onChange, onLoadingChange, onHistoryReset, onAgentsChange, onLiveCursorChange, navigation = true, compact = false, outbox }: TimelineOptions) {
-    this.navigationEnabled = navigation;
-    this.outbox = outbox ?? new Outbox();
-    this.ownsOutbox = !outbox;
+  constructor({ ui, request, render, notify, onError, onChange, onHistoryReset, onAgentsChange, onLiveCursorChange }: TimelineOptions) {
+    this.outbox = new Outbox();
     this.ui = ui;
     this.request = (path, options) => request(path, { timeoutMs: HISTORY_TIMEOUT_MS, ...options });
     this.render = render;
     this.notify = notify;
     this.onError = onError;
     this.onChange = onChange;
-    this.onLoadingChange = onLoadingChange;
     this.onHistoryReset = onHistoryReset;
     this.onAgentsChange = onAgentsChange;
     this.onLiveCursorChange = onLiveCursorChange;
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
-    this.window = new OrderedWindow<TimelineEntry>(navigation ? 10000 : 1500, { maxWeight: (navigation ? 24 : 4) * MiB, weigh: estimatedBytes });
-    this.live = new OrderedWindow<TimelineEntry>(navigation ? 1000 : 500, { maxWeight: (navigation ? 4 : 2) * MiB, weigh: estimatedBytes });
+    this.window = new OrderedWindow<TimelineEntry>(10000, { maxWeight: 24 * MiB, weigh: estimatedBytes });
+    this.live = new OrderedWindow<TimelineEntry>(1000, { maxWeight: 4 * MiB, weigh: estimatedBytes });
     this.users = new OrderedWindow<UserMessageItem>(2048, { maxWeight: 2 * MiB, weigh: estimatedBytes });
     this.lifecycle = new OrderedWindow<TimelineEntry>(12, { maxWeight: 256 * 1024, weigh: estimatedBytes });
-    this.fullEvents = new BoundedCache<string, MessageDetail>(navigation ? 512 : 64, { maxWeight: (navigation ? 16 : 4) * MiB, weigh: estimatedBytes });
-    this.historyPages = new BoundedCache<string, TimelinePage>(navigation ? 12 : 4, { maxWeight: (navigation ? 8 : 2) * MiB, weigh: estimatedBytes });
+    this.fullEvents = new BoundedCache<string, MessageDetail>(512, { maxWeight: 16 * MiB, weigh: estimatedBytes });
+    this.historyPages = new BoundedCache<string, TimelinePage>(12, { maxWeight: 8 * MiB, weigh: estimatedBytes });
     this.toolDetails = new BoundedCache(300);
     this.agents = new AgentDirectory(this.window.limit + this.live.limit);
     this.detailEvents = new OrderedWindow<TimelineEntry>(4);
-    ui.events.classList.toggle("compact-timeline", compact);
-    const tailInset = () => compact ? 8 : this.mobile.matches ? 12 : 24;
+    const tailInset = () => this.mobile.matches ? 12 : 24;
     this.list = new VirtualList<TimelineItem>({
       viewport: ui.events, empty: ui["history-empty"],
       origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
@@ -184,29 +176,37 @@ export class TimelineController {
         if (!this.list.openItems.delete(key)) this.list.openItems.add(key);
         this.paint(false);
       }),
+      prepare: render.prepareMarkdown,
       dispose: render.disposeEvent,
       estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
-      rowGap: (item, previous) => conversationGap(item, previous, compact),
-      rowAfter: (item, next) => conversationAfter(item, next, compact),
+      rowGap: conversationGap,
+      rowAfter: conversationAfter,
       endPadding: tailInset(),
       canAnchor: (item) => !item.speakerHeader && !item.toolGroup?.expanded,
       anchorElement: render.anchorElement,
       overscan: 6, maximum: 400, cacheLimit: 2400, cacheCost: (item) => item.tool || item.agentTask || item.speakerHeader ? 1 : 8,
       onMount: (item) => { if (this.visible) this.messageRecovery.visible(item); },
       onItemActive: (element, active) => render.setEventActive?.(element, active),
-      onLayout: () => { this.reading.flush(); this.messageArrival.play(this.list); this.updateViewportState(); this.messageRecovery.refresh(); this.fillViewport(); },
+      onLayout: () => {
+        this.reading.flush();
+        this.messageArrival.play(this.list);
+        this.scrollState.scroll(this.list.following);
+        this.updateViewportState();
+        this.messageRecovery.refresh();
+        this.fillViewport();
+      },
       onScrollIntent: () => {
         this.reading.changed();
         this.sampleScroll(this.list.scrollTop, this.list.scrollDirection);
         if (this.historySequence !== undefined) this.cancelHistory();
         if (!this.list.following) this.messageArrival.stop();
       },
-      onScroll: ({ top, bottom, following, direction }) => {
+      onScroll: ({ inputTop, top, bottom, following, direction }) => {
         if (!this.visible) return;
         this.reading.changed();
         if (this.historySequence !== undefined) this.cancelHistory();
         if (!following) this.messageArrival.stop();
-        this.sampleScroll(top, direction);
+        this.sampleScroll(inputTop, direction, top);
         this.updateViewportState();
         this.messageRecovery.refresh();
         if (!this.session) return;
@@ -224,8 +224,8 @@ export class TimelineController {
       preserveFocus: true,
       render: (item, existing) => this.navigation.renderMarker(item, existing),
       dispose: render.disposeEvent,
-      onScroll: position => { if (navigation) { this.hidePreview(); this.navigation?.scroll(position); } },
-      onLayout: () => { if (navigation) this.navigation?.listLayout(); },
+      onScroll: position => { this.hidePreview(); this.navigation?.scroll(position); },
+      onLayout: () => { this.navigation?.listLayout(); },
     });
     this.navigation = new UserNavigation(this);
     this.scrollState = new TimelineScrollState(this);
@@ -256,6 +256,14 @@ export class TimelineController {
       if (event.key === "Tab" && this.indexOpen) {
         const buttons = [...ui["user-index-panel"].querySelectorAll<HTMLElement>("button,input,[tabindex]")]
           .filter(button => button.tabIndex >= 0 && !button.hasAttribute("disabled") && button.getClientRects().length);
+        const viewport = ui["user-message-markers"];
+        const next = buttons[buttons.indexOf(document.activeElement as HTMLElement) + 1];
+        if (!event.shiftKey && next && viewport.contains(next) && !viewport.contains(document.activeElement)) {
+          // The first mounted marker may be several overscan rows above the visible range.
+          const top = viewport.getBoundingClientRect().top;
+          const first = buttons.find(button => viewport.contains(button) && button.getBoundingClientRect().bottom > top + 1);
+          if (first) { event.preventDefault(); first.focus({ preventScroll: true }); return; }
+        }
         if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons.at(-1)?.focus(); }
         else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus(); }
       }
@@ -321,7 +329,10 @@ export class TimelineController {
     const version = this.version;
     this.sourceRetryTimer = setTimeout(() => { if (this.active(version)) this.onHistoryReset?.(); }, delay);
     this.projectionDirty = true;
-    this.render.setRunningEntry(null);
+    if (this.sourceMissing) {
+      this.runningTurnBinding = null;
+      this.render.setRunningEntry(null);
+    }
     this.cancelHistory();
     this.cancelOlderUsers();
     this.loading = false;
@@ -362,7 +373,7 @@ export class TimelineController {
     this.ui["history-footer"].hidden = true;
     this.onChange?.();
   }
-  sampleScroll(top: number, direction?: Direction | null) {
+  sampleScroll(top: number, direction?: Direction | null, settledTop = top) {
     const now = performance.now();
     const previous = this.scrollSample;
     if (previous && previous.top !== top) {
@@ -370,7 +381,9 @@ export class TimelineController {
       this.scrollVelocity = direction === previous.direction && elapsed > 0 && elapsed < 250
         ? Math.min(50, Math.abs(top - previous.top) / elapsed) : 0;
     }
-    if (!previous || previous.top !== top) this.scrollSample = { top, direction, at: now };
+    // A row measurement can shift the origin without changing the reader's velocity.
+    if (!previous || previous.top !== top) this.scrollSample = { top: settledTop, direction, at: now };
+    else previous.top = settledTop;
   }
   prefetchDistance() {
     const height = this.ui.events.clientHeight;
@@ -425,7 +438,7 @@ export class TimelineController {
     finally {
       this.list.refreshLayout();
       this.userList.refreshLayout();
-      if (this.navigationEnabled) this.navigation.position();
+      this.navigation.position();
     }
   }
   closeInteractions() {
@@ -504,10 +517,10 @@ export class TimelineController {
     this.sourceRetryAt = this.sourceFailures = 0;
     this.historyBefore = this.historyAfter = null;
     this.rangedHistory = false;
-    if (this.navigationEnabled) this.navigation.clear(keepSessions);
+    this.navigation.clear(keepSessions);
     this.projectionDirty = true;
     this.publication.reset();
-    if (!keepSessions) { this.sessions.clear(); if (this.ownsOutbox) this.outbox.clear(); }
+    if (!keepSessions) { this.sessions.clear(); this.outbox.clear(); }
     this.render.setRunningEntry(null);
     this.hidePreview();
     this.render.closeToolDialog(false);
@@ -612,7 +625,8 @@ export class TimelineController {
     const restoreSequence = this.activeSequence;
     this.activate(sequence);
     if (this.sourcePending || !this.booted) { this.onHistoryReset?.(); return; }
-    if (sequence >= (this.window.oldest ?? Infinity) && sequence <= this.window.newest && this.list.scrollToSequence(sequence)) {
+    const atTail = this.window.newest >= this.live.newest && !this.moreEvents;
+    if (sequence >= (this.window.oldest ?? Infinity) && sequence <= this.window.newest && this.list.scrollToSequence(sequence, atTail)) {
       this.reading.read();
       this.stateChanged();
       return;
@@ -664,15 +678,15 @@ export class TimelineController {
     this.list.dispose();
     this.userList.dispose();
   }
-  paintUsers() { if (this.navigationEnabled) this.navigation.refresh(); }
+  paintUsers() { this.navigation.refresh(); }
   private updateViewportState() {
     if (!this.visible || !this.list.canLayout()) return;
-    if (this.navigationEnabled) this.scrollState.updateFade();
+    this.scrollState.updateFade();
     const anchor = this.list.anchor();
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const sequence = (this.historyNavigation ? this.historySequence : undefined) ??
       this.pendingJump ?? (anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence);
-    if (this.navigationEnabled) this.navigation.setCurrent(sequence);
+    this.navigation.setCurrent(sequence);
     const users = this.users.entries;
     let low = 0, high = users.length;
     while (low < high) {
@@ -691,15 +705,14 @@ export class TimelineController {
     } else delete this.ui["user-message-rail"].dataset.currentUserSequence;
   }
   setIndexOpen(open: boolean, { focus = true, paint = true } = {}) {
-    if (!this.navigationEnabled) return;
     this.navigation.setOpen(open, focus);
     if (paint && open) this.navigation.refresh();
   }
-  scheduleOlderUsers() { if (this.navigationEnabled) this.navigation.scheduleOverview(); }
-  cancelOlderUsers() { if (this.navigationEnabled) this.navigation.suspend(); }
+  scheduleOlderUsers() { this.navigation.scheduleOverview(); }
+  cancelOlderUsers() { this.navigation.suspend(); }
 
   publishAgents(entries?: readonly TimelineEntry[], projected?: readonly TimelineItem[]) {
     publishAgentsSnapshot(this, entries, projected);
   }
-  hidePreview() { if (this.navigationEnabled) this.navigation.hidePreview(); }
+  hidePreview() { this.navigation.hidePreview(); }
 }

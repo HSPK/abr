@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openWorkspaceControls } from "./panels.mjs";
+import { openSidebar, openWorkspaceControls } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -10,7 +10,7 @@ async function control(request, action, data = {}) {
 }
 
 async function select(page, id) {
-  if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${id}"]`).click();
 }
 
@@ -42,7 +42,7 @@ for (const width of [1440, 390, 320]) {
       await select(page, PAYMENTS);
       await expect(page.locator("#message")).toHaveValue(payText);
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
-      if (width <= 820) await page.locator("#sessions-tab").click();
+      await openSidebar(page);
       await expect(page.locator('.session-indicator[data-state="draft"]:visible')).toHaveCount(2);
       await expect(page.locator("#session-list")).not.toContainText(payText);
       await expect(page.locator("#session-list")).not.toContainText(docsText);
@@ -51,7 +51,7 @@ for (const width of [1440, 390, 320]) {
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
       await page.keyboard.press("Escape");
-      if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
+      await openSidebar(page);
       await page.screenshot({ path: info.outputPath("drafts-dark.png") });
       await select(page, DOCS);
       await expect(page.locator("#message")).toHaveValue(docsText);
@@ -79,7 +79,27 @@ test("typing within a nonempty draft updates no session-card content", async ({ 
   await expect(page.locator('.session-indicator[data-state="draft"]')).toHaveCount(0);
 });
 
-test("draft markers respect generation locks and never migrate inactive draft text", async ({ page, request }, info) => {
+test("a delayed delivery leaves the phone composer focused and usable after Send", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await login(page);
+  await page.route("**/api/commands", route => route.abort("connectionfailed"));
+  const input = page.locator("#message");
+  await input.fill("First draft");
+  await page.locator("#send").click();
+  const toast = page.locator("#toast");
+  await expect(toast).toBeVisible();
+  await expect(toast).toContainText("Delivery confirmation is delayed");
+  await expect(input).toBeFocused();
+  await page.keyboard.insertText("Next draft");
+  await expect(input).toHaveValue("Next draft");
+  const bounds = await toast.boundingBox();
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual((await page.locator("#message-form").boundingBox()).y);
+  await page.locator("#input-mode").click();
+  await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
+test("draft markers stay with their own sessions across active and inactive rebinds", async ({ page, request }, info) => {
   await login(page);
   await page.locator("#message").fill("Old Payments generation draft.");
   await select(page, DOCS);
@@ -87,18 +107,19 @@ test("draft markers respect generation locks and never migrate inactive draft te
   await select(page, PAYMENTS);
   await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
   const paymentMarker = page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`);
-  await expect(paymentMarker).toHaveAttribute("data-state", "attention");
-  await expect(paymentMarker).toHaveAttribute("aria-label", /Locked draft/);
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", "generation-2");
+  await expect(paymentMarker).toHaveAttribute("data-state", "draft");
+  await expect(paymentMarker).toHaveAttribute("aria-label", "Draft");
   await expect(page.locator("#message")).toHaveValue("Old Payments generation draft.");
-  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
-  await page.screenshot({ path: info.outputPath("locked-draft.png") });
-  await page.locator("#confirm-generation").click();
-  await expect(page.locator("#message")).toHaveValue("");
-  await expect(paymentMarker).toHaveAttribute("data-state", "working");
   await control(request, "session", { id: DOCS, patch: { generation: "generation-2" } });
-  await expect(page.locator(`.session-card[data-session-id="${DOCS}"] .session-indicator`)).not.toHaveAttribute("data-state", "draft");
+  await expect(page.locator(`.session-card[data-session-id="${DOCS}"]`)).toHaveAttribute("data-generation", "generation-2");
+  await expect(page.locator('.session-indicator[data-state="draft"]')).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("rebound-drafts.png") });
   await select(page, DOCS);
-  await expect(page.locator("#message")).toHaveValue("");
+  await expect(page.locator("#message")).toHaveValue("Old Documentation generation draft.");
+  await page.locator("#message").fill("");
+  await expect(page.locator('.session-indicator[data-state="draft"]')).toHaveCount(1);
+  await expect(paymentMarker).toHaveAttribute("data-state", "draft");
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
@@ -111,6 +132,7 @@ test("submission receipts clear draft markers and definitive rejection restores 
   await expect(marker).toHaveAttribute("data-state", "draft");
   await page.locator("#message").press("Enter");
   await expect(page.locator("#message")).toHaveValue("");
+  await expect(page.locator("#message")).toBeFocused();
   await expect(marker).toHaveAttribute("data-state", "working");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const command = (await control(request, "commands")).commands[0];

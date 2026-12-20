@@ -1,0 +1,50 @@
+.conversation-identity:not(:has(.session-panel-choice)) h1:has(.session-title) { flex: 1; }
+.session-title {
+  position: relative;
+  display: block;
+  min-width: 24px;
+  height: 32px;
+}
+/* Size the heading from the saved name so typing never moves the panel button. */
+.session-title-size {
+  visibility: hidden;
+  white-space: pre;
+  padding-inline-end: 2px;
+}
+.session-title > input {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  appearance: none;
+}
+.session-title > input:focus { background: transparent; text-overflow: clip; }
+.session-title > input:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+[data-single-panel="true"] .session-title { height: 44px; }
+/* Keep iOS from zooming on focus without changing the title or its hit area. */
+@media (pointer: coarse) {
+  .session-title > input {
+    --title-scale: calc(var(--panel-title-px) / 16);
+    font-size: 16px;
+    line-height: normal;
+    width: calc(100% / var(--title-scale));
+    height: calc(100% / var(--title-scale));
+    transform: scale(var(--title-scale));
+    transform-origin: top left;
+  }
+}
+.conversation-identity > .session-panel-choice {
+  flex: 0 0 32px;
+  justify-content: center;
+  /* Leave room for the working indicator's 3.5px pulse. */
+  margin-inline: -4px 2px;
+}

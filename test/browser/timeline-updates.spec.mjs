@@ -49,7 +49,7 @@ test("notifications received during a slow sync are drained once without losing 
 test("a temporary history failure preserves connection, draft and picture while retrying reads", async ({ page, request }) => {
   await login(page);
   await page.locator("#message").fill("Keep this unsent draft");
-  let failures = 1, reads = 0;
+  let failures = 2, reads = 0;
   await page.route(`**/api/sessions/${encodeURIComponent(PAYMENTS)}/sync?**`, route => {
     reads++;
     return failures-- > 0 ? route.fulfill({ status: 503, json: { error: "Temporary native read failure" } }) : route.continue();
@@ -61,7 +61,7 @@ test("a temporary history failure preserves connection, draft and picture while 
   await expect(page.locator("#message")).toHaveValue("Keep this unsent draft");
   await expect(page.locator("#events")).toContainText("Recovered live update");
   await expect(page.locator("#history-source-notice")).toBeHidden();
-  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(reads).toBeGreaterThanOrEqual(3);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 

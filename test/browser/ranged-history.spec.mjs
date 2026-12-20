@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { openMachine, openUserIndex } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -229,12 +229,13 @@ for (const hide of [false, true]) test(`unfinished overview resumes without anot
     await login(page);
     await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
     if (hide) {
-      await page.locator("#machines-tab").click();
+      await openMachine(page, MACHINE);
+      await expect(page.locator("#events")).toBeHidden();
       release();
       const paused = reads;
       await page.waitForTimeout(500);
       expect(reads).toBe(paused);
-      await page.locator("#sessions-tab").click();
+      await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     } else {
       await page.getByRole("slider", { name: "Conversation overview", exact: true }).press("Enter");
       await expect(page.locator("#user-index-panel")).toBeVisible();

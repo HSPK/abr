@@ -1,7 +1,38 @@
-import { createMemo, splitProps, Show, type JSX } from "solid-js";
+import { createMemo, onCleanup, onMount, splitProps, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 import { LoadingPlaceholder } from "./loading.tsx";
 import { textHint } from "../shared/text-hint.ts";
+
+export function inventoryScrollEdges(viewport: HTMLElement) {
+  onMount(() => {
+    let extent = 0, fade = 0;
+    let previousTop = 0, previousBottom = 0;
+    const update = () => {
+      const offset = viewport.scrollTop;
+      const top = Math.min(fade, Math.max(0, offset));
+      const bottom = Math.min(fade, Math.max(0, extent - offset));
+      if (top === previousTop && bottom === previousBottom) return;
+      previousTop = top;
+      previousBottom = bottom;
+      viewport.style.maskImage = top || bottom
+        ? `linear-gradient(transparent, black ${top}px, black calc(100% - ${bottom}px), transparent)` : "";
+    };
+    const resize = new ResizeObserver(() => {
+      const height = viewport.clientHeight;
+      extent = viewport.scrollHeight - height;
+      fade = Math.min(20, height / 2, extent);
+      update();
+    });
+    resize.observe(viewport);
+    // Observe the list containers, not individual rows, when filtering or expanding groups.
+    for (const child of viewport.children) resize.observe(child);
+    viewport.addEventListener("scroll", update, { passive: true });
+    onCleanup(() => {
+      resize.disconnect();
+      viewport.removeEventListener("scroll", update);
+    });
+  });
+}
 
 interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "title" | "children"> {
   title: string;
@@ -39,10 +70,10 @@ export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement> & { load
   </aside>;
 }
 
-export function InventoryToolbar(props: { searchId: string; label: string; icon: JSX.Element; children?: JSX.Element; value?: string; hidden?: boolean; onInput?: JSX.EventHandler<HTMLInputElement, InputEvent> }) {
+export function InventoryToolbar(props: { searchId: string; label: string; heading?: string; icon: JSX.Element; children?: JSX.Element; value?: string; hidden?: boolean; onInput?: JSX.EventHandler<HTMLInputElement, InputEvent> }) {
   return <div class="panel-header sidebar-toolbar" hidden={props.hidden}>
     <label class="visually-hidden" for={props.searchId}>{props.label}</label>
-    <div class="search-field">{props.icon}<input id={props.searchId} type="search" placeholder="Search"
+    <div class="search-field" data-heading={props.heading}>{props.icon}<input id={props.searchId} type="search" placeholder="Search"
       autocomplete="off" spellcheck={false} value={props.value ?? ""} onInput={props.onInput} /></div>
     {props.children}
   </div>;

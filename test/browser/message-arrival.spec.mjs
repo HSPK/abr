@@ -142,14 +142,18 @@ test("body hydration and session reopening do not replay the entrance", async ({
   } finally { release(); }
 });
 
-test("reduced motion shows new messages immediately with no entrance effect", async ({ page, request }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+test("reducing motion cancels the current fade and shows new messages immediately", async ({ page, request }) => {
   await open(page);
-  await control(request, "events", { data: { content: "Readable immediately without motion" } });
-  const message = page.locator(".event.assistant").filter({ hasText: "Readable immediately without motion" });
+  await page.evaluate(() => { window.__holdArrivals = true; });
+  await control(request, "events", { data: { content: "First reply" } });
+  await expect.poll(async () => (await arrivals(page)).length).toBe(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => page.evaluate(() => window.__arrivals[0].animation.playState)).toBe("idle");
+  await control(request, "events", { data: { content: "New reply" } });
+  const message = page.locator(".event.assistant").filter({ hasText: "New reply" });
   await expect(message).toBeInViewport();
-  expect(await arrivals(page)).toEqual([]);
-  expect(await message.evaluate(element => getComputedStyle(element.parentElement).opacity)).toBe("1");
+  expect(await arrivals(page)).toHaveLength(1);
+  await expect(message.locator("..")).toHaveCSS("opacity", "1");
 });
 
 test("entrance motion skips invalid shared tokens without losing messages", async ({ page, request }) => {

@@ -1,7 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
-import { openUserIndex, refreshWorkspace } from "./panels.mjs";
+import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE, expandSessionProjects } from "./fixtures.mjs";
+import { openMachine, openSidebar, openUserIndex, openWorkspaceControls } from "./panels.mjs";
 
 async function login(page) {
   await page.goto("/");
@@ -12,7 +11,7 @@ async function login(page) {
   await page.locator("#message").fill("Keep this draft until logout is confirmed.");
 }
 async function signout(page) {
-  if (!await page.locator("#disconnect").isVisible()) await page.locator("#workspace-menu-toggle").click();
+  await openWorkspaceControls(page);
   await page.locator("#disconnect").click();
 }
 test.beforeEach(async ({ request }) => {
@@ -38,10 +37,12 @@ for (const width of [1440, 390]) {
           await route.continue();
         });
         try {
-          await page.locator(`#${workspace}-tab`).click();
+          if (workspace === "machines") await openMachine(page, MACHINE);
           await signout(page);
           const notice = page.locator("#signout-notice");
           await expect(notice).toBeVisible();
+          await page.getByLabel("Close settings").click();
+          await expect(page.locator(`#${workspace}-page`)).toBeVisible();
           await expect(notice).toContainText("may still be signed in");
           await expect(page.locator("#auth-screen")).toBeHidden();
           await expect(page.locator("#message")).toHaveValue("Keep this draft until logout is confirmed.");
@@ -74,11 +75,11 @@ for (const width of [1440, 390]) {
 test("reconnecting stays in the dot while a failed sign-out remains explicit", async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await login(page);
-  await page.route("**/api/sessions", route => route.abort("failed"));
-  await page.locator("#workspace-menu-toggle").click();
-  await refreshWorkspace(page);
+  await openSidebar(page);
+  await page.route("**/api/sessions*", route => route.abort("failed"));
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await expect(page.locator("#connection-status")).toHaveClass(/reconnecting/);
-  await page.locator("#machines-tab").click();
+  await openMachine(page, MACHINE);
   await page.route("**/api/auth/logout", route => route.abort("failed"));
   await signout(page);
   await expect(page.locator("#signout-notice")).toBeVisible();
@@ -86,7 +87,7 @@ test("reconnecting stays in the dot while a failed sign-out remains explicit", a
   await expect(page.locator("#signout-retry")).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("stacked-account-connection-warnings.png"), fullPage: true });
-  await page.unroute("**/api/sessions");
+  await page.unroute("**/api/sessions*");
 });
 
 test("late failed logout cannot restore a warning after another tab revokes the session", async ({ page, context }) => {
@@ -100,7 +101,7 @@ test("late failed logout cannot restore a warning after another tab revokes the 
     await route.fulfill({ status: 503, json: { error: "Late synthetic failure" } });
   });
   try {
-    await page.locator("#machines-tab").click();
+    await openMachine(page, MACHINE);
     await signout(page);
     await started;
     await expect(page.locator("#disconnect")).toHaveText("Signing out\u2026");
@@ -127,18 +128,18 @@ for (const width of [1440, 390, 320]) {
     await signout(page);
     await expect(page.locator("#signout-notice")).toBeVisible();
     if (width > 820) {
-      await page.locator("#workspace-menu-toggle").click();
-      await page.locator("#connection-origin").click();
+      await page.locator("#search-time-zone").click();
+      await expect(page.getByRole("listbox")).toBeVisible();
       await page.screenshot({ path: info.outputPath("menu-above-notice.png"), fullPage: true });
       await page.keyboard.press("Escape");
     } else {
-      await page.locator("#sessions-tab").click();
+      await page.getByLabel("Close settings").click();
+      await openSidebar(page);
       await page.locator("#filter-toggle").click();
       await page.locator('[data-status="working"]').click();
       await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
       await page.screenshot({ path: info.outputPath("filters-above-notice.png"), fullPage: true });
-      await page.keyboard.press("Escape");
-      await page.locator("#sessions-tab").click();
+      await page.locator("#session-pin").click();
       await openUserIndex(page);
       await page.locator("#user-index-close").click();
       await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);

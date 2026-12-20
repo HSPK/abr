@@ -30,7 +30,6 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 | Capability | What you get |
 | --- | --- |
 | **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view and browse sessions by project, machine, or status. |
-| **Spaces** | Arrange notes, work items, references, and live sessions on a shared canvas. Group them into frames and hand selected context to a specific agent. |
 | **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
 | **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
 | **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local videos directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
@@ -48,19 +47,11 @@ reading position. **Diff** shows only the file's Git patch against `HEAD`
 (staged and unstaged changes) when Git is available. The footer shows line count
 and language.
 
-### Working in a Space
+### Projects
 
-**Focus** tracks tasks across projects and machines. Create a task, set its parent, status, next step and Markdown context, then choose **Save task**. Use **Link session**, or right-click a session and choose **Add to Focus task…**. Opening a link takes you to its session; it does not send a prompt. Global discussion and task comments are separate.
+Under **Projects**, click a project name to open its overview or use the arrow to expand its sessions in place. Choosing a status or adjusting the percentage saves the change immediately. Select the summary or pencil to edit it, then use the checkmark to save. Use **Add document** (**+ Document** on phones) to write and preview Markdown. Open a saved document to edit it or delete it from the **…** menu. The server stores documents by machine and working directory, not in the project files. Each project supports 32 documents, up to 65,536 characters each and 256 KB combined.
 
-The optional **Focus Coordinator** can read the entire Focus workbench and bounded public user-message excerpts from other sessions. Bind an idle, connected session with native Focus tools (extension 0.1.37+), or start a dedicated background session. Owner edits are batched; `@agent` requests advice promptly. **Sync now** requests an incremental review. The coordinator can suggest changes and decisions, not apply them. Review the evidence and accept, reject or choose an answer. Disable or rebind to revoke its access; after an extension reload, bind the new generation explicitly. Disabling does not stop the native process.
-
-In **Spaces**, the **New space** icon opens a numbered canvas in one click. Use **Space options** (⋯) to fit the canvas, copy its link, or create a session wall. Right-click empty canvas (long-press on touch) and choose an item type to place a card there. Type over its default title and press Enter; Escape keeps the original title. **Undo** removes a newly created card while no other edits have intervened. You can also focus the canvas and press **Shift+F10**, or use **+**. Pinning a session never sends it a prompt. All expanded sessions in view can be read together; folded and offscreen cards do not load history.
-
-Drag empty canvas to pan or use a card's header handle to move it. Shift-click handles to select several cards; Escape cancels a drag. Click a title, body, work-item field, or reference URL to edit it without resizing the card. Leave a field to save, or press **Ctrl+Enter** (**Cmd+Enter** on Mac); **Escape** discards the draft. Work-item status buttons apply immediately. Focusing a session card marks that session as read without leaving Spaces. Use the gear on a card (or right-click its handle) for position and size, links, framing, handoff, or removal. With several cards selected, open the gear on any selected card to act on the group. Click empty canvas to clear the selection.
-
-Choosing **Session** places a draft card at that spot. Filter by project, search for a session, then choose **Pin session** to save it; **Cancel** discards the draft without changing the Space. Item fields and decisions are edited on the card. To involve an agent, select the relevant items, choose **Hand off**, pick a connected session, and confirm **Send context**. The updated Copilot extension exposes `abr_space_read` and `abr_space_apply` to that exact session generation. The tools see the selected items and anything created through that handoff, not the Space title or unselected cards. A replacement session needs a new handoff. No saved conversation is copied into the canvas.
-
-Answer decisions directly on their work cards. Recording an answer updates the card without sending a command to a session. Space content is shared; your pan and zoom are local to the browser. The **Session wall** template creates a frame of session pins for monitoring.
+The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. On desktop, switch to the **Sessions** view to show just the list. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
 
 ## Agents & Roadmap
 
@@ -75,7 +66,7 @@ Answer decisions directly on their work cards. Recording an answer updates the c
 
 ### Why Copilot CLI Extension Mode Has Extra Advantages
 
-ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same Spaces, mobile UI, CLI, and Teams bridge.
+ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same mobile UI, CLI, and Teams bridge.
 
 For **GitHub Copilot CLI**, `abr` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
 - **Live coexistence with your terminal:** Attach to interactive Copilot sessions you already started in your own terminal—switch seamlessly between terminal and browser/CLI without restarting or taking over the session.
@@ -134,7 +125,7 @@ Project labels use the folder name unless renamed. Folders with the same name st
 separate by machine and path, without adding path prefixes to the labels.
 Manually expanded folders persist across reloads in the same browser tab.
 Search and filters temporarily reveal matching sessions without changing saved expansion.
-Hover or keyboard-focus a project to reveal its collapse/expand chevron. Leading status dots distinguish
+Use the chevron beside a project to expand or collapse it. Leading status dots distinguish
 solid-gray idle sessions, hollow-gray offline sessions with muted titles, and
 green working sessions with a subtle pulse (static with reduced motion).
 Use **Star** or **Unstar** in the session menu. Only starred sessions show a

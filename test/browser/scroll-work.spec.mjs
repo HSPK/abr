@@ -1,15 +1,18 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 
-async function fixture(page) {
+async function fixture(page, origin = "start") {
   await page.goto("/");
-  await page.evaluate(async () => {
+  await page.evaluate(async origin => {
     const { VirtualList } = await import("/test-harness.js");
     const viewport = document.createElement("div");
     viewport.style.cssText = "position:fixed;inset:30px auto auto 30px;width:500px;height:400px;overflow:auto;background:white;z-index:1000";
+    if (origin === "end") viewport.style.contain = "layout";
     document.body.append(viewport);
-    const mounted = [], scrolls = [], intents = [];
-    const list = new VirtualList({ viewport, estimate: () => 40, overscan: 4,
+    const mounted = [], scrolls = [], intents = [], prepared = [];
+    const list = new VirtualList({ viewport, origin, estimate: () => 40, overscan: 4,
+      rowGap: origin === "end" ? () => 0 : undefined,
+      prepare: item => { prepared.push(item.key); return true; },
       render: item => {
         const row = document.createElement("div");
         row.style.height = "40px";
@@ -22,9 +25,36 @@ async function fixture(page) {
       onScrollIntent: () => intents.push({ top: list.scrollTop, direction: list.scrollDirection }),
     });
     const items = Array.from({ length: 1000 }, (_, index) => ({ key: `row-${index}`, sequence: index + 1, revision: "1" }));
-    window.scrollWork = { list, viewport, items, mounted, scrolls, intents };
-  });
+    window.scrollWork = { list, viewport, items, mounted, scrolls, intents, prepared };
+  }, origin);
 }
+
+test("bottom-origin messages commit each range and its spacers in a single layout", async ({ page }) => {
+  await fixture(page, "end");
+  await page.evaluate(() => window.scrollWork.list.setItems(window.scrollWork.items, { follow: true }));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  const layouts = async () => (await cdp.send("Performance.getMetrics")).metrics.find(m => m.name === "LayoutCount").value;
+  const before = await layouts();
+  const result = await page.evaluate(async () => {
+    const { list, viewport, prepared } = window.scrollWork;
+    for (let i = 100; i <= 500; i += 50) list.scrollToSequence(i);
+    const initial = [...list.mounted];
+    const left = list.positions.get(initial[0]), right = list.positions.get(initial.at(-1));
+    const eager = prepared.length;
+    for (const deltaY of [-1, -1, 1]) {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
+      viewport.scrollTop += deltaY;
+      await new Promise(requestAnimationFrame);
+    }
+    return { eager, prepared, expected: [list.items[left - 1].key, list.items[right + 1].key],
+      initial, final: [...list.mounted] };
+  });
+  expect(await layouts() - before).toBeLessThanOrEqual(11);
+  expect(result.eager).toBe(0);
+  expect(result.prepared).toEqual(result.expected);
+  expect(result.final).toEqual(result.initial);
+});
 
 test("mount notifications read a fully committed virtual range without per-row layout flushes", async ({ page }, info) => {
   await fixture(page);

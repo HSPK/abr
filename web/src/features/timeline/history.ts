@@ -4,7 +4,7 @@ import type { Direction } from "./state.ts";
 import type { SyncPage, TimelinePage } from "./types.ts";
 import { pageCursor } from "./state.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
-import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
+import { HISTORY_PAGE, JUMP_PAGE, messageJumpAnchor } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
 import { canFillHistory, historyEdgeDistance, needsHistoryHeadroom } from "./history-viewport.ts";
@@ -74,7 +74,6 @@ export function updateLoading(this: TimelineController) {
   if (status.hidden !== hidden) status.hidden = hidden;
   const indicator = this.ui["history-syncing"], hideSync = !syncing || !hidden;
   if (indicator.hidden !== hideSync) indicator.hidden = hideSync;
-  this.onLoadingChange?.();
 }
 
 export async function sync(this: TimelineController, session: Session, externalSignal?: AbortSignal) {
@@ -201,9 +200,11 @@ export async function loadHistory(this: TimelineController, direction: Direction
         if (recoverReply && (this.session?.lastResponse?.id !== replyId || !this.mainTail || !this.list.following ||
             sequence < this.latestUserSequence || this.outbox.blocksReply(sequence, this.historyEpoch, this.session))) return;
         const ready = recoverReply ? retainReadingWindow(this, next, this.historyEpoch, keepFollowing) ?? next : next;
+        // The committed window can render live progress again if it reaches the tail.
+        this.historyNavigation = false;
         this.reading.commit(ready, { follow: recoverReply || keepFollowing, tail: keepFollowing,
           activeSequence: selected, anchorSequence: sequence,
-          anchor: recoverReply ? undefined : readingAnchor ?? { key: `event:${target.event.id}`, offset: 0 } });
+          anchor: recoverReply ? undefined : readingAnchor ?? messageJumpAnchor(target, ready) });
         this.stateChanged();
       };
       this.reading.publish(commit, { version, revision: intent, automatic: recoverReply });
@@ -262,9 +263,11 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
   const fromTarget = (page: Pick<TimelinePage, "highWatermark" | "hasEarlier" | "hasMore"> & { events: readonly TimelineEntry[] }): TimelinePage | undefined => {
     const index = page.events.findIndex((item) => item.sequence === sequence);
     if (index < 0) return;
-    const events = page.events.slice(index, index + JUMP_PAGE);
+    // At the live end, fill the rest of the jump page with preceding context.
+    const start = page.hasMore ? index : Math.max(0, Math.min(index, page.events.length - JUMP_PAGE));
+    const events = page.events.slice(start, start + JUMP_PAGE);
     return { ...page, events, oldestCursor: events[0].sequence, cursor: events.at(-1)!.sequence,
-      hasEarlier: page.hasEarlier || index > 0, hasMore: page.hasMore || index + events.length < page.events.length };
+      hasEarlier: page.hasEarlier || start > 0, hasMore: page.hasMore || start + events.length < page.events.length };
   };
   const live = fromTarget({ events: this.live.entries, highWatermark: this.liveCursor,
     hasEarlier: this.liveEarlier, hasMore: this.moreEvents });

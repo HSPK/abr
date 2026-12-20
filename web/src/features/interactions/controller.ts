@@ -62,7 +62,7 @@ const receiptSchema = z.object({
 });
 interface Target { sessionId: string; generation: string }
 interface Receipt extends Target { id: string; key: string; requestId: string; fingerprint: string; status: DeliveryStatus }
-interface Options { request: Request; onError: (error: unknown) => void; onChange?: () => void; state?: ReturnType<typeof createInteractionState> }
+interface Options { request: Request; onError: (error: unknown) => void; state?: ReturnType<typeof createInteractionState> }
 const MAX_RECEIPTS = 32;
 const receiptScopes = new Map<string, Map<string, Receipt>>();
 const MAX_RECEIPT_SCOPES = 128;
@@ -121,7 +121,6 @@ export class InteractionController {
     this.target = null;
     this.receipts = new Map();
     this.update(reconcile(initial(this.view.resetKey + 1)));
-    this.options.onChange?.();
   }
 
   private invalidateRead() {
@@ -180,10 +179,7 @@ export class InteractionController {
           updateInteractionView({ authoritative: false, error: failureMessage(error) });
           this.forwardAuth(error);
         } finally {
-          if (current()) {
-            updateInteractionView("loading", false);
-            this.options.onChange?.();
-          }
+          if (current()) updateInteractionView("loading", false);
         }
       } while (this.rerun && current() && !combined.aborted && interactionView.enabled);
     })();
@@ -202,7 +198,6 @@ export class InteractionController {
 
   private delivery(key: string, status: DeliveryStatus, message: string) {
     this.update("deliveries", key, { status, message });
-    this.options.onChange?.();
   }
 
   private applyResult(receipt: Receipt, raw: unknown) {

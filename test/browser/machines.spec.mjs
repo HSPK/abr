@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS, REVIEW, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls, openMachine, chooseSessionFilter, refreshWorkspace } from "./panels.mjs";
+import { openWorkspaceControls, openMachine, openSidebar, sidebarAction, chooseSessionFilter } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -31,14 +31,12 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       await page.locator("#message").fill("Keep this Payments draft.");
       await page.locator("#input-mode").click();
-      if (width <= 820) await page.locator("#sessions-tab").tap();
+      await openSidebar(page);
+      await sidebarAction(page, "sessions", "Search sessions");
       await page.locator("#session-search").fill("payments");
-      await page.locator("#filter-toggle").click();
-      await page.locator('[data-status="working"]').click();
       await chooseSessionFilter(page, "machine", MACHINE);
-      await page.keyboard.press("Escape");
-      await page.locator("#machines-tab").click();
-      const row = page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"]`);
+      await page.locator('[data-status="working"]').click();
+      await expect(page.locator("#registry-options")).toBeHidden();
       await openMachine(page, OTHER_MACHINE);
       const browse = page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true });
       await expect(page.locator(".machine-count")).toHaveCount(0);
@@ -50,7 +48,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("machines-light.png") });
       if (width <= 820) await browse.tap();
       else await browse.click();
-      await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#session-browser")).toBeVisible();
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
       await expect(page.locator("#machine-scope")).toHaveAttribute("title", OTHER_MACHINE);
@@ -67,7 +65,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#machine-scope")).toBeHidden();
       await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("aria-pressed", "true");
 
-      await page.locator("#machines-tab").click();
+      await openMachine(page, OTHER_MACHINE);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
       await page.keyboard.press("Escape");
@@ -159,25 +157,19 @@ test("removing machine scope preserves other filters and sign-out clears the sco
   await expect(page.locator("#machine-scope")).toBeHidden();
 });
 
-test("a removed machine clears stale scope and active-filter indicators", async ({ page }) => {
-  let removeOther = false;
-  await page.route("**/api/sessions", async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    if (removeOther) {
-      data.sessions = data.sessions.filter((session) => session.machineId !== OTHER_MACHINE);
-      data.machines = data.machines.filter((machine) => machine.id !== OTHER_MACHINE);
-    }
-    await route.fulfill({ response, json: data });
-  });
+test("a removed machine clears stale scope and active-filter indicators", async ({ page, request }) => {
   await login(page);
-  await page.locator("#machines-tab").click();
   await openMachine(page, OTHER_MACHINE);
   await page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true }).click();
   await expect(page.locator("#machine-scope")).toBeVisible();
-  removeOther = true;
-  await refreshWorkspace(page);
-  await page.keyboard.press("Escape");
+  await page.route(url => url.pathname === "/api/sessions", async route => {
+    const response = await route.fetch({ url: new URL("/api/sessions", route.request().url()).href });
+    const data = await response.json();
+    data.sessions = data.sessions.filter(session => session.machineId !== OTHER_MACHINE);
+    data.machines = data.machines.filter(machine => machine.id !== OTHER_MACHINE);
+    await route.fulfill({ response, json: data });
+  });
+  await control(request, "session", { id: DOCS, patch: { title: "Documentation updated" } });
   await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#machine-scope")).toBeHidden();
   await expect(page.locator("#machine-scope-label")).toBeEmpty();

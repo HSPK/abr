@@ -19,13 +19,13 @@ async function setup(page, request, deferred = false) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.getByRole("button", { name: "Add images", exact: true })).toBeEnabled();
 }
-async function png(page, size = 100) {
-  return Buffer.from(await page.evaluate(size => {
-    const canvas = document.createElement("canvas"); canvas.width = canvas.height = size;
-    const context = canvas.getContext("2d"); context.fillStyle = "#b34827"; context.fillRect(0, 0, size, size);
+async function png(page, width = 100, height = width) {
+  return Buffer.from(await page.evaluate(({ width, height }) => {
+    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+    const context = canvas.getContext("2d"); context.fillStyle = "#b34827"; context.fillRect(0, 0, width, height);
     context.fillStyle = "#fff"; context.font = "30px sans-serif"; context.fillText("Image", 5, 40);
     return canvas.toDataURL("image/png").split(",")[1];
-  }, size), "base64");
+  }, { width, height }), "base64");
 }
 async function choose(page, buffer) {
   const chooser = page.waitForEvent("filechooser");
@@ -34,6 +34,25 @@ async function choose(page, buffer) {
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
 }
+
+test("message images fit the reading column without enlarging small images or their links", async ({ page, request }, info) => {
+  await setup(page, request);
+  const attachments = await Promise.all([[960, 320], [400, 800], [100, 60]].map(async ([width, height]) => ({
+    type: "blob", displayName: `${width}.png`, mimeType: "image/png", data: (await png(page, width, height)).toString("base64"),
+  })));
+  await control(request, "events", { type: "user.message", data: {
+    content: attachments.map(image => imageToken(image.displayName)).join("\n"), messageId: "image-sizes", attachments,
+  } });
+  const images = page.locator(".message-picture img");
+  await expect(images).toHaveCount(3);
+  const sizes = () => images.evaluateAll(items => items.map(el => [el.clientWidth, el.clientHeight, el.parentElement.clientWidth]));
+  await expect.poll(sizes).toEqual([[480, 160, 480], [140, 280, 140], [100, 60, 100]]);
+  await page.screenshot({ path: info.outputPath("image-limits.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 900 });
+  const available = await page.locator(".message-picture").first().evaluate(el => el.clientWidth);
+  expect(available).toBeLessThan(390);
+  await expect.poll(sizes).toEqual([[available, Math.round(available / 3), available], [140, 280, 140], [100, 60, 100]]);
+});
 
 for (const width of [1440, 390]) test(`queued image receipt polling never downloads the input payload at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
@@ -174,9 +193,12 @@ test("pasted images remain session-bound, cannot attach to slash commands and re
   await page.keyboard.press("Backspace");
   await page.locator("#message").fill("Describe this");
   await choose(page, buffer);
-  await page.locator("#message-rich").press("Enter");
+  await page.locator("#send").click();
+  await expect(page.locator("#message")).toBeFocused();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
+  expect(commands[0].text).toContain("Describe this");
+  expect(commands[0].attachments).toHaveLength(1);
   await control(request, "command-result", { commandId: commands[0].id, status: "rejected", error: "Not delivered" });
   await expect(page.locator("#message-rich")).toContainText("Describe this");
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
@@ -363,6 +385,7 @@ test.describe("mobile image input", () => {
       await expect(camera).toBeDisabled();
       expect(await camera.boundingBox()).toEqual(cameraBox);
       await expect(input).toBeVisible();
+      await expect(input).toBeFocused();
       await input.tap();
       await expect(input).toBeFocused();
       await expect(input).toBeEditable();
@@ -392,7 +415,7 @@ test("mobile camera stays aligned beside Add while drafting and sending", async 
     const input = page.locator('input[type="file"][aria-label="Capture photo"]');
     await expect(input).toHaveAttribute("accept", "image/*");
     await expect(input).toHaveAttribute("capture", "environment");
-    expect(await page.locator("#message-form").evaluate(form => form.scrollWidth <= form.clientWidth)).toBe(true);
+    await expect.poll(() => page.locator("#message-form").evaluate(form => form.scrollWidth <= form.clientWidth)).toBe(true);
 
     const [plus, photo, queue] = await page.locator(".composer-controls :is(.icon-plus, .icon-camera, .icon-queue)")
       .evaluateAll(icons => icons.map(icon => icon.getBoundingClientRect()));

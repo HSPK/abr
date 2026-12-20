@@ -1,18 +1,15 @@
 .inventory-row-shell { position: relative; min-width: 0; }
 .inventory-action-space { flex: 0 0 24px; }
-.favorite-toggle { display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; flex: 0 0 28px; padding: 5px; border: 0; border-radius: var(--radius); background: transparent; color: var(--star-color); }
-.inventory-row-shell > .favorite-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
-.session-card .inventory-action-space { flex-basis: 28px; }
-.favorite-toggle .ui-icon { width: 15px; height: 15px; }
+.session-list { --favorite-size: var(--sidebar-row-height); }
+.favorite-toggle { display: grid; place-items: center; width: var(--favorite-size); height: var(--favorite-size); padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--star-color); }
+.inventory-row-shell > .favorite-toggle { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+/* The row's gap and end padding already reserve 16px beside the title. */
+.session-card .inventory-action-space { flex-basis: calc(var(--favorite-size) - 12px); }
+.favorite-toggle .ui-icon { width: 12px; height: 12px; }
 .favorite-toggle[aria-pressed="true"] .ui-icon { fill: currentColor; }
-.favorite-toggle:focus-visible { color: var(--text); background: var(--surface); }
+.favorite-toggle:focus-visible { background: var(--hover); }
 @media (hover: hover) and (pointer: fine) { .favorite-toggle:hover { color: var(--text); background: var(--surface); } }
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
 .starred-scope .icon-star { fill: currentColor; }
 .favorite-toggle:disabled { cursor: progress; }
-@media (hover: none), (pointer: coarse) {
-  .favorite-toggle { width: 36px; height: 36px; min-height: 36px; flex-basis: 36px; }
-  .inventory-action-space { flex-basis: 32px; }
-  .session-card .inventory-action-space { flex-basis: 36px; }
-}
-.app-shell, .session-filters { --star-color: light-dark(#b58900, #facc15); }
+.app-shell, .session-filters { --star-color: light-dark(#966d18, #d4ae52); }

@@ -212,7 +212,16 @@ export class RichInput {
     }
     fragment.append(document.createTextNode(""));
     this.editor.replaceChildren(fragment);
+    this.alignFirstImage();
     this.lastValue = text;
+  }
+  private alignFirstImage() {
+    // :first-child ignores text typed before an inline image.
+    const image = this.editor.firstElementChild;
+    if (!(image instanceof HTMLElement) || !image.dataset.draftImage) return;
+    let first = this.editor.firstChild;
+    while (first instanceof Text && !first.length) first = first.nextSibling;
+    image.toggleAttribute("data-leading", first === image);
   }
   private text(node: Node): string {
     if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
@@ -281,6 +290,7 @@ export class RichInput {
     if (this.composing && this.pendingRender) return;
     this.preview.hide();
     this.normalizeBreaks();
+    this.alignFirstImage();
     const value = this.text(this.editor);
     if (value.length > 65536) { this.render(this.lastValue); return; }
     this.writing = true;

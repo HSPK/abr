@@ -125,8 +125,9 @@ test("context menus retarget in place and fast sweeps have one stable highlight 
   await expect(menu).toHaveCount(0);
   for (const card of await cards.all()) {
     await card.hover();
-    expect(await card.evaluate(element => element.getAnimations().length)).toBe(0);
-    await page.locator("#session-search").hover();
+    expect(await card.evaluate(element => element.getAnimations().every(animation =>
+      animation instanceof CSSTransition && ["color", "background-color"].includes(animation.transitionProperty)))).toBe(true);
+    await page.locator("#sessions-tab").hover();
     expect(await card.evaluate(element => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
   }
 });

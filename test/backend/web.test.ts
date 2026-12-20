@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const html = readFileSync(resolve("web/index.html"), "utf8");
 const read = (path: string) => readFileSync(resolve(`web/src/${path}`), "utf8");
-const shell = ["app/App.tsx", "features/sessions/dialogs.tsx", "features/timeline/navigation-panel.tsx"].map(read).join("\n");
+const shell = ["app/App.tsx", "app/navigation.tsx", "features/sessions/dialogs.tsx", "features/timeline/navigation-panel.tsx"].map(read).join("\n");
 const components = ["components/icon.tsx", "components/modal.tsx", "components/notice.tsx", "features/sessions/list.tsx"].map(read).join("\n");
 const app = ["app/controller.ts", "app/auth.ts", "app/events.ts", "app/commands.ts", "app/session-actions.ts", "shared/request.ts"].map(read).join("\n");
 const renderer = read("features/timeline/renderer.tsx");
@@ -42,11 +42,11 @@ test("bearer tokens are not persisted by JavaScript; authentication uses HttpOnl
   assert.doesNotMatch(html, /name="token"/);
 });
 
-test("console declares keyboard-accessible navigation and reduced-motion support", () => {
+test("console declares keyboard-accessible workspace navigation", () => {
   for (const id of ["token", "message"]) assert.ok(shell.includes(`for="${id}"`));
-  assert.match(shell, /InventoryToolbar searchId="session-search" label="Search sessions"/);
+  assert.match(shell, /InventoryToolbar searchId="session-search"[^>]*label="Search sessions"/);
   assert.match(read("components/inventory.tsx"), /<label[^>]+for=\{props.searchId\}/);
-  assert.match(shell, /id="workspace-tabs"[^>]*role="tablist"/);
+  assert.match(shell, /<nav id="workspace-tabs"[^>]*aria-label="Workspace"/);
   assert.doesNotMatch(html, /id="event-tabs"|id="event-search"|id="search-results"|id="target-title"|id="sessions-heading"/);
   assert.doesNotMatch(html + app, /timeline-options/);
   assert.doesNotMatch(html, /id="previous-user"|id="next-user"|id="pause-events"|id="crypto-warning"|id="history-window"/);
@@ -54,7 +54,6 @@ test("console declares keyboard-accessible navigation and reduced-motion support
   assert.match(shell, /role="log"/);
   assert.match(shell, /id="interrupt"[^>]*aria-label="Interrupt session"/);
   assert.doesNotMatch(components + app + shell, /Sent messages|refreshDeliveryPanel|updateReceipts/);
-  assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /:focus-visible/);
   assert.match(app, /TimelineController/);
   assert.match(css, /scrollbar-width:\s*thin/);

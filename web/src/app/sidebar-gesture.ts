@@ -1,25 +1,18 @@
 import { createEffect, onCleanup } from "solid-js";
 import type { UIElements } from "../shared/dom.ts";
-import { isConversationPage, view } from "./state.ts";
+import { view } from "./state.ts";
 
 const EDGE = 32;
 const SLOP = 9;
 const FLICK = .5;
 
 export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) => void) {
-  const app = ui.app, panel = ui["session-panel"], rail = ui["navigation-rail"], backdrop = ui["sidebar-backdrop"];
+  const app = ui.app, panel = ui["session-panel"], backdrop = ui["sidebar-backdrop"];
   const grip = ui["sidebar-resize"];
-  let start: PointerEvent | undefined, open = false, merged = false;
+  let start: PointerEvent | undefined, open = false;
   let travel = 0, origin = 0, position = 0;
   let lastX = 0, lastTime = 0, velocity = 0;
   let suppressClick = false;
-
-  function paint() {
-    const transform = `translate3d(${position - travel}px, 0, 0)`;
-    panel.style.transform = transform;
-    if (merged) rail.style.transform = transform;
-    backdrop.style.opacity = String(position / travel);
-  }
 
   function finish(commit?: boolean) {
     if (!start) return;
@@ -34,13 +27,13 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
       document.dispatchEvent(new Event("abr:page-state"));
     }
     delete app.dataset.drawerDrag;
-    panel.style.transform = rail.style.transform = backdrop.style.opacity = "";
+    panel.style.transform = "";
   }
 
   function down(event: PointerEvent) {
     suppressClick = false;
     if (start) { finish(); return; }
-    if (event.pointerType !== "touch" || !event.isPrimary || !view.compact || !isConversationPage(view.page) ||
+    if (event.pointerType !== "touch" || !event.isPrimary || !view.compact ||
         view.contextOpen || view.filtersOpen || Object.values(view.dialogs).some(Boolean)) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -48,12 +41,11 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
       // Touch hit testing can snap to the resize grip while the drawer is sliding.
       if (!panel.getAnimations().some(animation => animation instanceof CSSTransition && animation.transitionProperty === "transform")) return;
       event.stopPropagation();
-    } else if (target.closest("input, textarea, [contenteditable], [role=separator], [role=slider], pre, table, .workspace-tabs")) return;
+    } else if (target.closest("input, textarea, [contenteditable], [role=separator], [role=slider], pre, table, [role=tablist]")) return;
     open = view.sidebar;
-    merged = app.classList.contains("mobile-merged-header");
     if (open) {
       if (!panel.contains(target) && target !== backdrop) return;
-    } else if (!merged || !target.closest(".history-panel, .session-tools-heading") ||
+    } else if (!target.closest("#workspace-pages, #sidebar-trigger") ||
         event.clientX > EDGE + panel.offsetLeft) return;
     start = event;
     lastX = event.clientX;
@@ -81,7 +73,7 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
     // Apply the first offset in the same event that disables the in-flight transition.
     if (first || next !== position) {
       position = next;
-      paint();
+      panel.style.transform = `translate3d(${position - travel}px, 0, 0)`;
     }
     const dt = event.timeStamp - lastTime;
     if (dt > 0) {

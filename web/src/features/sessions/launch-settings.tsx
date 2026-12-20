@@ -9,18 +9,24 @@ import "./launch-settings.css";
 export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxTarget): void; disabled?: boolean }) {
   const id = createUniqueId();
   const shared = () => { const value = props.value; return value.mode === "shared" ? value : undefined; };
-  return <div class="tmux-target-fields">
-    <label for={`${id}-mode`}>tmux target</label>
-    <SelectControl id={`${id}-mode`} label="tmux target" value={props.value.mode} disabled={props.disabled}
-      options={[{ value: "isolated", label: "New isolated session" }, { value: "shared", label: "Shared tmux session" }]}
-      onChange={value => props.change(value === "shared" ? { mode: "shared", socket: "default", session: "abr" } : { mode: "isolated" })} />
+  return <div class="tmux-target-fields new-session-grid">
+    <div class="new-session-field new-session-wide">
+      <label for={`${id}-mode`}>tmux target</label>
+      <SelectControl id={`${id}-mode`} label="tmux target" value={props.value.mode} disabled={props.disabled}
+        options={[{ value: "isolated", label: "New isolated session" }, { value: "shared", label: "Shared tmux session" }]}
+        onChange={value => props.change(value === "shared" ? { mode: "shared", socket: "default", session: "abr" } : { mode: "isolated" })} />
+    </div>
     <Show when={shared()}>{target => <>
-      <label for={`${id}-socket`}>Socket name</label>
-      <input id={`${id}-socket`} value={target().socket} maxlength={64} disabled={props.disabled} spellcheck={false}
-        onInput={event => props.change({ ...target(), socket: event.currentTarget.value })} />
-      <label for={`${id}-session`}>Target session</label>
-      <input id={`${id}-session`} value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
-        onInput={event => props.change({ ...target(), session: event.currentTarget.value })} />
+      <div class="new-session-field">
+        <label for={`${id}-socket`}>Socket name</label>
+        <input id={`${id}-socket`} value={target().socket} maxlength={64} disabled={props.disabled} spellcheck={false}
+          onInput={event => props.change({ ...target(), socket: event.currentTarget.value })} />
+      </div>
+      <div class="new-session-field">
+        <label for={`${id}-session`}>Target session</label>
+        <input id={`${id}-session`} value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
+          onInput={event => props.change({ ...target(), session: event.currentTarget.value })} />
+      </div>
     </>}</Show>
   </div>;
 }

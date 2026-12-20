@@ -63,10 +63,17 @@ test("install action uses the browser prompt", async ({ page }) => {
   await expect(page.locator("#install-app")).toBeDisabled();
 });
 
-test("dark mode uses a white home-screen mark on an opaque dark tile and white composer icons", async ({ page }) => {
+test("dark mode uses a white home-screen mark and composer controls stay muted in both themes", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page);
+  const checkChrome = async () => {
+    const header = await page.locator(".history-panel").evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(page.locator("html")).toHaveCSS("background-color", header);
+    await expect(page.locator("body")).toHaveCSS("background-color", header);
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", header);
+  };
+  await checkChrome();
   const icon = page.locator('link[rel="apple-touch-icon"]');
   const dark = await icon.getAttribute("href");
   const pixels = await icon.evaluate(async link => {
@@ -82,12 +89,21 @@ test("dark mode uses a white home-screen mark on an opaque dark tile and white c
   });
   expect(pixels.corner).toEqual([23, 23, 23, 255]);
   expect(pixels.mark).toEqual([255, 255, 255, 255]);
-  for (const selector of [".icon-plus", ".icon-camera", ".icon-queue"]) {
-    await expect(page.locator(`.composer-controls ${selector}`)).toHaveCSS("stroke", "rgb(255, 255, 255)");
-  }
+  const checkToolbar = async () => {
+    const muted = await page.locator("#message").evaluate(el => getComputedStyle(el, "::placeholder").color);
+    await expect(page.locator("#composer-model")).toHaveCSS("color", muted);
+    await expect(page.locator("#composer-model")).toHaveCSS("font-weight", "400");
+    for (const selector of [".icon-plus", ".icon-camera", ".icon-queue", ".icon-chevron"]) {
+      const icon = page.locator(`.composer-controls ${selector}`);
+      await expect(icon).toHaveCSS("stroke", muted);
+      await expect(icon).toHaveCSS("width", "16px");
+    }
+  };
+  await checkToolbar();
   await page.emulateMedia({ colorScheme: "light" });
   await expect(icon).not.toHaveAttribute("href", dark);
-  await expect(page.locator(".image-add .icon-plus")).toHaveCSS("stroke", "rgb(23, 23, 23)");
+  await checkChrome();
+  await checkToolbar();
 });
 
 test("the installed app shows a public offline fallback without conversation content", async ({ page, context, request }) => {
@@ -211,6 +227,13 @@ test("a saved hide-tools preference no longer suppresses tool calls or running m
   await expect(runningRow.locator(".running-tokens")).toHaveText("\u219124.8k \u21933.1k");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("running-row-with-tools-mobile.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(runningRow).toHaveText(/↑24\.8k ↓3\.1k·Reconnecting$/);
+  expect(await runningRow.evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("running-row-reconnecting.png"), animations: "disabled" });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(runningRow).not.toContainText("Reconnecting");
   await control(request, "events", { type: "user.message", prefix: "Begin a new reply" });
   await expect(page.locator("#events")).toContainText("Begin a new reply");
   await expect(runningRow).toBeVisible();

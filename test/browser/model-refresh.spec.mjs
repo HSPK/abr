@@ -14,6 +14,11 @@ async function login(page) {
 async function models(request, id, rows) {
   await control(request, "inspection", { id, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
 }
+async function reopen(page) {
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#composer-details")).toHaveCount(0);
+  await page.locator("#model-settings").click();
+}
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 test("unchanged model settings cannot send a redundant model command", async ({ page, request }) => {
@@ -46,7 +51,7 @@ for (const width of [1440, 390, 320]) test(`missing catalogs load on opening and
     await page.getByRole("button", { name: "Fresh model", exact: true }).click();
     await page.getByRole("radio", { name: "high", exact: true }).check();
     await models(request, PAYMENTS, [{ id: "next-model", name: "Next model" }]);
-    await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+    await reopen(page);
     await expect(page.getByRole("button", { name: "Next model", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Fresh model", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeDisabled();
@@ -59,19 +64,63 @@ for (const width of [1440, 390, 320]) test(`missing catalogs load on opening and
     expect((await control(request, "commands")).commands[0].text).toBe("/model next-model");
   } finally { release(); }
 });
-test("empty or failed catalogs stay explicit and manual refresh recovers", async ({ page, request }) => {
+test("opening with cached models keeps the picker interactive and stable until the new catalog arrives", async ({ page, request }) => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    id: i ? `model-${i}` : "gpt-fixture", name: `Model ${i}`, supportedReasoningEfforts: ["low", "high"],
+    contextTiers: [{ id: "default", contextWindowTokens: 400000 }, { id: "long_context", contextWindowTokens: 1050000 }],
+  }));
+  await control(request, "session", { id: PAYMENTS, patch: { models: rows } });
+  await models(request, PAYMENTS, [...rows, { id: "added", name: "Model added" }]);
+  await login(page);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/inspect?**", async route => {
+    if (new URL(route.request().url()).searchParams.get("kind") === "models") await gate;
+    await route.continue();
+  });
+  try {
+    await page.locator("#model-settings").click();
+    const panel = page.locator("#composer-details"), list = panel.locator(".model-options");
+    await expect(list).toHaveAttribute("aria-busy", "true");
+    await expect(panel.getByRole("button", { name: "Refresh models" })).toHaveCount(0);
+    await expect(panel.locator(".list-loading")).toHaveCount(0);
+    const search = panel.getByRole("searchbox");
+    await search.fill("Model");
+    const row = panel.getByRole("button", { name: "Model 9", exact: true });
+    await row.click();
+    await panel.getByRole("radio", { name: "high", exact: true }).check();
+    await panel.getByRole("radio", { name: "1.05M", exact: true }).check();
+    await row.focus();
+    const apply = panel.getByRole("button", { name: "Use model" });
+    await expect(apply).toBeDisabled();
+    const before = await panel.boundingBox(), scroll = await list.evaluate(el => el.scrollTop);
+    expect(scroll).toBeGreaterThan(0);
+    release();
+    await expect(list).toHaveAttribute("aria-busy", "false");
+    await expect(list).toContainText("Model added");
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveValue("Model");
+    await expect(panel.getByRole("radio", { name: "high", exact: true })).toBeChecked();
+    await expect(panel.getByRole("radio", { name: "1.05M", exact: true })).toBeChecked();
+    await expect(apply).toBeEnabled();
+    expect(await panel.boundingBox()).toEqual(before);
+    expect(await list.evaluate(el => el.scrollTop)).toBe(scroll);
+  } finally { release(); }
+});
+test("empty or failed catalogs stay explicit and reopening recovers", async ({ page, request }) => {
   await models(request, PAYMENTS, []); await login(page);
   await page.locator("#model-settings").click();
   await expect(page.locator("#composer-details")).toContainText("No models returned");
   await expect(page.locator("#model-id")).toHaveCount(0);
   await page.route("**/inspect?**", route => new URL(route.request().url()).searchParams.get("kind") === "models"
     ? route.fulfill({ status: 502, json: { error: "Unavailable" } }) : route.continue());
-  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await reopen(page);
   await expect(page.locator("#composer-details")).toContainText("Could not load models");
-  await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toBeEnabled();
+  await expect(page.locator("#composer-details")).toContainText("Reopen the picker");
   await page.unroute("**/inspect?**");
   await models(request, PAYMENTS, [{ id: "recovered", name: "Recovered model" }]);
-  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await reopen(page);
   await expect(page.getByRole("button", { name: "Recovered model", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await models(request, PAYMENTS, [{ id: "reopened", name: "Reopened model" }]);
@@ -119,14 +168,11 @@ test("models remain on-demand while session tools poll, and reopening reads agai
   await page.clock.fastForward(6000);
   await expect.poll(async () => (await control(request, "commands")).inspectionReads.filter(read => read.kind === "todos").length).toBeGreaterThan(1);
   expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(1);
-  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toBeEnabled();
-  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(2);
   await page.keyboard.press("Escape");
   await models(request, PAYMENTS, [{ id: "reopened", name: "Reopened model" }]);
   await page.locator("#model-settings").click();
   await expect(page.getByRole("button", { name: "Reopened model", exact: true })).toBeVisible();
-  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(3);
+  expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "models")).toHaveLength(2);
 });
 
 test("losing model inspection cancels a pending refresh and restoring it reloads the catalog", async ({ page, request }) => {
@@ -143,12 +189,12 @@ test("losing model inspection cancels a pending refresh and restoring it reloads
     await route.fulfill({ response });
   });
   try {
-    await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+    await reopen(page);
     await expect.poll(() => typeof release).toBe("function");
     await control(request, "session", { id: PAYMENTS, patch: { capabilities: { ...session.capabilities,
       inspection: session.capabilities.inspection.filter(kind => kind !== "models") } } });
     await expect(page.locator("#composer-details")).toContainText("Reload the updated abr extension");
-    await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator(".model-options")).toHaveAttribute("aria-busy", "false");
     release(); release = undefined;
     await page.unrouteAll({ behavior: "wait" });
     await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
@@ -170,9 +216,9 @@ test("duplicate model IDs are rejected without replacing the last valid catalog"
     data.snapshot.total = 2;
     await route.fulfill({ json: data });
   });
-  await page.getByRole("button", { name: "Refresh models", exact: true }).click();
+  await reopen(page);
   await expect(page.locator("#composer-details")).toContainText("Could not load models");
   await expect(page.getByRole("button", { name: "Fixture model", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Duplicate / })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Refresh models", exact: true })).toBeEnabled();
+  await expect(page.locator(".model-options")).toHaveAttribute("aria-busy", "false");
 });

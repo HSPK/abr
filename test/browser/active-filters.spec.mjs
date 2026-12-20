@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE } from "./fixtures.mjs";
-import { openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
+import { openSidebar, openWorkspaceControls, chooseSessionFilter, sidebarAction } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -19,17 +19,21 @@ async function login(page) {
 }
 
 async function combinedFilters(page) {
-  if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
+  await sidebarAction(page, "sessions", "Search sessions");
+  await expect(page.locator("#session-search")).toBeFocused();
   await page.locator("#session-search").fill("workspace");
   await page.locator("#filter-toggle").click();
   await page.locator('[data-status="working"]').click();
-  await page.locator("#source-filter").selectOption("extension");
+  await expect(page.locator("#registry-options")).toBeHidden();
+  await chooseSessionFilter(page, "age", "recent");
   await chooseSessionFilter(page, "machine", MACHINE);
-  await page.locator("#secondary-sources").check();
+  await page.locator("#starred-filter").click();
   await page.keyboard.press("Escape");
+  await expect(page.locator("#registry-options")).toBeHidden();
 }
 
-test.beforeEach(async ({ request }) => { await control(request, "reset", { duplicateSources: true }); });
+test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 for (const width of [1440, 390, 320]) {
   test.describe(`active session filters at ${width}px`, () => {
@@ -43,30 +47,30 @@ for (const width of [1440, 390, 320]) {
       const chips = page.locator("#active-filters .active-filter-chip:visible");
       await expect(chips).toHaveCount(4);
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
-      await expect(page.locator("#source-scope-label")).toHaveText("Copilot SDK");
+      await expect(page.locator("#age-scope-label")).toHaveText("Last 7 days");
       await expect(page.locator("#machine-scope")).toHaveAttribute("title", MACHINE);
-      await expect(page.locator("#secondary-scope-label")).toHaveText("Secondary observations");
+      await expect(page.locator("#starred-scope-label")).toHaveText("Starred");
       await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (4 active)");
-      await expect(page.locator(".session-card")).toHaveCount(1);
+      await expect(page.locator("#no-sessions")).toBeVisible();
+      await expect(page.locator("#active-filters")).toHaveCSS("overscroll-behavior-y", "none");
       expect(await page.locator("#active-filters").evaluate((element) => element.getBoundingClientRect().height)).toBeLessThanOrEqual(210);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (width <= 820) {
         for (const chip of await chips.all()) expect((await chip.boundingBox()).height).toBeGreaterThanOrEqual(44);
       }
       await page.screenshot({ path: info.outputPath("active-filters-light.png") });
-      await page.locator("#clear-source-filter").click();
-      await expect(page.locator(".session-card")).toHaveCount(3);
-      await expect(page.locator("#secondary-sources")).toBeChecked();
+      await page.locator("#clear-age-filter").click();
+      await expect(page.locator("#starred-filter")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", MACHINE);
       await expect(chips).toHaveCount(3);
-      await page.locator("#clear-secondary-filter").click();
+      await page.locator("#clear-starred-filter").click();
       await expect(page.locator(".session-card")).toHaveCount(1);
       await expect(chips).toHaveCount(2);
       await page.locator("#clear-status-filter").click();
-      await expect(page.locator(".session-card")).toHaveCount(3);
+      await expect(page.locator(".session-card")).toHaveCount(2);
       await expect(chips).toHaveCount(1);
       await page.locator("#clear-machine-filter").click();
-      await expect(page.locator(".session-card")).toHaveCount(5);
+      await expect(page.locator(".session-card")).toHaveCount(3);
       await expect(page.locator("#active-filters")).toBeHidden();
       await expect(page.locator("#session-search")).toHaveValue("workspace");
       await expect(page.locator("#message")).toHaveValue("Keep the current Payments draft.");
@@ -76,8 +80,8 @@ for (const width of [1440, 390, 320]) {
       await combinedFilters(page);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
-      await page.keyboard.press("Escape");
-      if (await page.locator("#session-browser").isHidden()) await page.locator("#sessions-tab").click();
+      await page.getByLabel("Close settings").click();
+      await openSidebar(page);
       await expect(chips).toHaveCount(4);
       await page.screenshot({ path: info.outputPath("active-filters-dark.png") });
       expect((await control(request, "commands")).commands).toHaveLength(0);
@@ -85,20 +89,21 @@ for (const width of [1440, 390, 320]) {
   });
 }
 
-test("clearing the secondary chip respects an explicitly selected source", async ({ page }) => {
+test("clearing the starred chip respects the selected age and sort order", async ({ page }) => {
   await login(page);
   await page.locator("#filter-toggle").click();
-  await page.locator("#source-filter").selectOption("process");
-  await page.locator("#secondary-sources").check();
+  await page.locator("#session-sort").click();
+  await page.getByRole("option", { name: "Last updated" }).click();
+  await chooseSessionFilter(page, "age", "older");
+  await page.locator("#starred-filter").click();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".session-card")).toHaveCount(2);
-  await page.locator("#clear-secondary-filter").click();
-  await expect(page.locator("#secondary-sources")).not.toBeChecked();
-  await expect(page.locator("#source-filter")).toHaveValue("process");
-  await expect(page.locator("#source-scope-label")).toHaveText("Process");
-  await expect(page.locator(".session-card")).toHaveCount(2);
-  await page.locator("#clear-source-filter").click();
-  await expect(page.locator(".session-card")).toHaveCount(5);
+  await expect(page.locator("#registry-options")).toBeHidden();
+  await page.locator("#clear-starred-filter").click();
+  await expect(page.locator("#starred-filter")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#age-scope-label")).toHaveText("Older than 7 days");
+  await page.locator("#clear-age-filter").click();
+  await expect(page.locator("#session-sort")).toHaveAttribute("data-value", "updated");
+  await expect(page.locator(".session-card")).toHaveCount(3);
   await expect(page.locator("#active-filters")).toBeHidden();
 });
 
@@ -112,17 +117,18 @@ test("chips reflect criteria through live result changes, reset and sign-out", a
   await expect(page.locator("#no-sessions")).toBeVisible();
   await expect(page.locator("#status-scope")).toBeVisible();
   await page.locator("#clear-status-filter").click();
-  await expect(page.locator(".session-card")).toHaveCount(5);
+  await expect(page.locator(".session-card")).toHaveCount(3);
   await combinedFilters(page);
   await page.locator("#filter-toggle").click();
   await page.locator("#reset-filters").click();
   await expect(page.locator("#active-filters")).toBeHidden();
   await page.keyboard.press("Escape");
   await combinedFilters(page);
+  await openWorkspaceControls(page);
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#active-filters")).toBeHidden();
-  for (const name of ["status", "source", "machine", "secondary"]) {
+  for (const name of ["status", "age", "machine", "starred"]) {
     await expect(page.locator(`#${name}-scope-label`)).toBeEmpty();
   }
 });

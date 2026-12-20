@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
-import { openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
+import { openSidebar, openWorkspaceControls, chooseSessionFilter } from "./panels.mjs";
 
 const OTHER_SESSION = `${OTHER_MACHINE}:extension:archive`;
 async function control(request, action, data = {}) {
@@ -17,7 +17,7 @@ async function login(page) {
   await expandSessionProjects(page);
 }
 test.beforeEach(async ({ request }) => {
-  await control(request, "reset", { duplicateSources: true });
+  await control(request, "reset");
   await control(request, "session", { id: OTHER_SESSION, patch: {
     title: "Payments API", cwd: "/workspace/services/payments-api", connected: true, activity: "running",
   } });
@@ -30,8 +30,9 @@ for (const width of [1440, 390, 320]) {
       await login(page);
       await page.locator("#session-search").fill("Payments API");
       await expect(page.locator(".session-card")).toHaveCount(2);
-      await expect(page.locator(".card-machine-name")).toHaveText([MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME]);
-      await expect(page.locator(".card-machine-id")).toHaveText(["11111111\u20261111", "22222222\u20262222"]);
+      await expect(page.locator(".project-open .card-machine-name")).toHaveText([MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME]);
+      await expect(page.locator(".project-toggle").last()).toHaveAccessibleName(`Collapse payments-api on ${OTHER_MACHINE_HOSTNAME}`);
+      await expect(page.locator(".session-card .card-machine-name")).toHaveText([MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME]);
       await page.screenshot({ path: info.outputPath("same-name-machine-context.png"), fullPage: true });
       const other = page.locator(".session-card").filter({ has: page.locator(".card-machine-name", { hasText: OTHER_MACHINE_HOSTNAME }) });
       await other.click();
@@ -39,27 +40,32 @@ for (const width of [1440, 390, 320]) {
       await expect(other).toHaveAttribute("aria-pressed", "true");
       await page.locator("#message").fill("Keep this draft on the review machine.");
       await page.locator("#input-mode").click();
-      if (width <= 820) await page.locator("#sessions-tab").click();
+      await openSidebar(page);
       await page.locator("#session-search").fill(OTHER_MACHINE_HOSTNAME.toUpperCase());
-      await expect(page.locator(".session-card")).toHaveCount(2);
-      await expect(page.locator(".card-machine-name")).toHaveText([OTHER_MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME]);
+      await expect(page.locator(".session-card")).toHaveCount(1);
+      await expect(page.locator(".card-machine")).toHaveCount(0);
       await page.locator("#session-search").fill(MACHINE_HOSTNAME);
-      await expect(page.locator(".session-card")).toHaveCount(3);
+      await expect(page.locator(".session-card")).toHaveCount(2);
       await expect(page.locator("#message")).toHaveValue("Keep this draft on the review machine.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await page.locator("#session-search").fill("");
       await page.locator("#filter-toggle").click();
       await chooseSessionFilter(page, "machine", OTHER_MACHINE);
+      await expect(page.locator(".session-filter-select-menu")).toHaveCount(0);
+      await expect(page.locator("#machine-filter")).toBeFocused();
       await page.keyboard.press("Escape");
+      await expect(page.locator("#registry-options")).toBeHidden();
       await expect(page.locator("#machine-scope-label")).toContainText(OTHER_MACHINE_HOSTNAME);
       await expect(page.locator(".card-machine")).toHaveCount(0);
       await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", OTHER_SESSION);
       await page.locator("#clear-machine-filter").click();
-      await expect(page.locator(".card-machine")).toHaveCount(5);
+      await expect(page.locator(".session-card .card-machine")).toHaveCount(2);
+      await expect(page.locator(".project-open .card-machine")).toHaveCount(2);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
-      await page.keyboard.press("Escape");
-      await page.screenshot({ path: info.outputPath("machine-context-dark.png"), fullPage: true });
+      await page.getByLabel("Close settings").click();
+      await openSidebar(page);
+      await page.screenshot({ path: info.outputPath("machine-context-dark.png"), fullPage: true, animations: "disabled" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect((await control(request, "commands")).commands).toHaveLength(0);
     });
@@ -77,24 +83,37 @@ test("hostname changes update card labels and cached search without replacing th
   expect(await card.evaluate(element => element === window.selectedMachineCard)).toBe(true);
   await expect(card.locator(".session-indicator")).toHaveAttribute("data-state", "draft");
   await page.locator("#session-search").fill("renamed-development-host");
-  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator(".session-card")).toHaveCount(2);
   await page.locator("#session-search").fill(MACHINE_HOSTNAME);
   await expect(page.locator(".session-card")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("Keep draft through hostname updates.");
 });
 
+test("session and project ambiguities resolve independently as names change", async ({ page, request }) => {
+  await login(page);
+  await control(request, "session", { id: OTHER_SESSION, patch: { title: "Different session" } });
+  await expect(page.locator(".session-card .card-machine")).toHaveCount(0);
+  await expect(page.locator(".project-open .card-machine")).toHaveCount(2);
+  await control(request, "session", { id: OTHER_SESSION, patch: { title: "Payments API", cwd: "/workspace/review" } });
+  await expect(page.locator(".project-open .card-machine")).toHaveCount(0);
+  await page.locator("#session-search").fill("Payments API");
+  await expect(page.locator(".session-card .card-machine")).toHaveCount(2);
+});
+
 test("empty additional machines do not add redundant identity lines to a single-machine session list", async ({ page }) => {
-  await page.route("**/api/sessions", async route => {
+  await page.route(/\/api\/sessions(?:\?.*)?$/, async route => {
     const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
     const data = await response.json();
+    if (!data.sessions) return route.fulfill({ response });
     data.sessions = data.sessions.filter(session => session.machineId === MACHINE);
     await route.fulfill({ response, json: data });
   });
   await login(page);
-  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator(".session-card")).toHaveCount(2);
   await expect(page.locator(".card-machine")).toHaveCount(0);
   await page.locator("#session-search").fill(MACHINE_HOSTNAME);
-  await expect(page.locator(".session-card")).toHaveCount(3);
+  await expect(page.locator(".session-card")).toHaveCount(2);
 });
 
 test("long identical hostnames retain distinct visible IDs on a narrow screen", async ({ page, request }) => {
@@ -103,15 +122,17 @@ test("long identical hostnames retain distinct visible IDs on a narrow screen", 
   for (const id of [MACHINE, OTHER_MACHINE]) await control(request, "machine", { id, hostname, connected: true });
   await login(page);
   await page.locator("#session-search").fill("Payments API");
-  await expect(page.locator(".card-machine-name")).toHaveText([hostname, hostname]);
+  const ids = ["11111111\u20261111", "22222222\u20262222"];
+  await expect(page.locator(".project-open .card-machine-id")).toHaveText(ids);
+  await expect(page.locator(".session-card .card-machine-id")).toHaveText(ids);
   for (const id of await page.locator(".card-machine-id").all()) {
     await expect(id).toBeVisible();
     const geometry = await id.evaluate(element => ({
       right: element.getBoundingClientRect().right,
-      cardRight: element.closest(".session-card").getBoundingClientRect().right,
+      cardRight: element.closest(".inventory-row").getBoundingClientRect().right,
       width: element.clientWidth, scrollWidth: element.scrollWidth,
     }));
-    expect(geometry.right).toBeLessThan(geometry.cardRight);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.cardRight);
     expect(geometry.scrollWidth).toBe(geometry.width);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

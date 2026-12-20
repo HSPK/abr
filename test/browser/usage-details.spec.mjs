@@ -23,8 +23,8 @@ test("unknown effort is not inferred from catalogue defaults and zero duration h
   } });
   await login(page);
   await page.locator("#model-settings").click();
-  await expect(page.locator(".composer-effort")).toHaveAttribute("aria-label", "Reasoning effort not reported");
   await page.locator("#usage-toggle").click();
+  await expect(page.locator(".composer-effort")).toHaveAttribute("aria-label", "Reasoning effort not reported");
   await expect(page.locator('[aria-label="Request duration"]')).toHaveText("0 ms");
   await expect(page.locator('[aria-label="Average output speed"]')).toHaveText("—");
 });
@@ -40,9 +40,9 @@ for (const width of [1440, 390, 320]) {
     await login(page);
     await expect(page.locator("#model-settings .icon-chevron")).toBeVisible();
     await page.locator("#model-settings").click();
-    await expect(page.locator(".composer-effort")).toHaveText("high");
     await expect(page.locator("#interrupt .ui-icon")).toHaveCSS("width", "15px");
     await page.locator("#usage-toggle").click();
+    await expect(page.locator(".composer-effort")).toHaveText("high");
     const tip = page.locator(".composer-popover");
     await expect(tip).toContainText("20.0 s");
     await expect(tip).toContainText("50.0 token/s");
@@ -87,8 +87,8 @@ for (const width of [1440, 390, 320]) {
     await expect(page.locator("#message")).toHaveValue("");
     await expect.poll(async () => (await control(request, "commands")).commands.at(-1)?.text).toBe("/model gpt-fixture --reasoning medium");
     await expect(page.locator("#command-feedback")).toBeHidden();
-    await page.locator("#model-settings").click();
-    await expect(page.locator(".composer-effort")).toHaveText("high");
+    await page.getByRole("button", { name: "Change model", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "high", exact: true })).toBeChecked();
   });
 }
 

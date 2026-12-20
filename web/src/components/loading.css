@@ -5,7 +5,7 @@
 }
 .list-loading[data-loading-variant="sidebar"] {
   position: absolute;
-  inset: var(--panel-header-height, 48px) 0 0;
+  inset: var(--panel-header-height, 44px) 0 0;
   z-index: 1;
 }
 .list-loading[data-loading-variant="overlay"] {
@@ -30,6 +30,7 @@
     linear-gradient(var(--line), var(--line)) left top / 58% 6px no-repeat,
     linear-gradient(var(--line), var(--line)) left center / 100% 6px no-repeat,
     linear-gradient(var(--line), var(--line)) left bottom / 78% 6px no-repeat;
+  opacity: .5;
   animation: history-placeholder 1.4s ease-in-out 120ms infinite backwards;
 }
 .list-loading::before {
@@ -43,11 +44,4 @@
 @keyframes history-placeholder {
   0%, 100% { opacity: .35; }
   50% { opacity: .7; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .list-loading::before,
-  .events[aria-busy="true"] #history-empty::before {
-    animation: none;
-    opacity: .5;
-  }
 }

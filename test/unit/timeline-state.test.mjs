@@ -45,7 +45,7 @@ test("message sync indicator follows active reads without covering cached histor
 test("first-message presentation distinguishes new journals from unavailable recorded history", () => {
   const session = { connected: true, adapter: "extension", capabilities: { prompt: true } };
   const timeline = { session, visible: true, mainTail: true, sourceMissing: true, sourceUnavailable: true,
-    historyEpoch: null, windowReady: false, loading: false, list: { items: [] }, messageRecovery: { pending: false },
+    historyEpoch: null, window: { entries: [] }, windowReady: false, loading: false, list: { items: [] }, messageRecovery: { pending: false },
     publication: { active: false }, reading: { pending: false },
     ui: { events: { dataset: {}, scrollTop: 0, setAttribute() {} },
       "history-loading": { dataset: {}, firstElementChild: {} }, "history-syncing": {} } };
@@ -54,7 +54,8 @@ test("first-message presentation distinguishes new journals from unavailable rec
     [{ list: { items: [{}] } }, false],
     [{ session: { ...session, lastResponse: { id: "recorded", completed: true } } }, false],
     [{ session: { ...session, connected: false } }, false],
-    [{ historyEpoch: "previously-read" }, false],
+    [{ historyEpoch: "previously-read", liveCursor: 1 }, false],
+    [{ window: { entries: [{ sequence: 1 }] } }, false],
     [{ sourceMissing: false }, false],
     [{ sourceMissing: false, sourceUnavailable: false, windowReady: true }, true],
     [{ sourceMissing: false, sourceUnavailable: false, windowReady: true, loading: true }, false],
@@ -166,9 +167,9 @@ test("message rhythm adds one gap per physical row, including wrapped capsule ro
   const tool = { tool: {}, event: { type: "tool.execution_start", data: {} }, width: 70, height: 28 };
   const items = [user, assistant, tool, tool, tool, assistant, { ...assistant, height: 50 }, user];
   const layout = packRows(items, 150, (item) => item.width, (item) => item.height, 6, conversationGap, { start: 0, end: 0 }, conversationAfter);
-  assert.deepEqual(layout.rows.map((row) => row.gap), [0, 0, 0, 2, 0, 0, 0]);
-  assert.deepEqual(layout.rows.map((row) => row.after), [0, 0, 0, 0, 0, 12, 0]);
-  assert.deepEqual(layout.prefix, [0, 60, 160, 188, 218, 318, 380, 440]);
+  assert.deepEqual(layout.rows.map((row) => row.gap), [12, 0, 0, 2, 0, 0, 12]);
+  assert.deepEqual(layout.rows.map((row) => row.after), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(layout.prefix, [0, 72, 172, 200, 230, 330, 380, 452]);
   assert.deepEqual(layout.rows.map((row) => [row.start, row.end]), [[0, 1], [1, 2], [2, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
 });
 
@@ -184,22 +185,15 @@ test("tool runs stay compact within a turn and reserve space before the next hum
   const tool = { tool: {} };
   const continuation = { event: { type: "assistant.message" }, showAssistantHeader: false };
   assert.equal(conversationGap(tool, continuation), 0);
-  assert.equal(conversationAfter(tool, continuation), 4);
+  assert.equal(conversationAfter(tool, continuation), conversationGap(tool, { speakerHeader: true }));
   assert.equal(conversationAfter(tool, { ...continuation, showAssistantHeader: true }), 0);
   assert.equal(conversationAfter(tool, { ...continuation, speakerHeader: true }), 0);
   assert.equal(conversationAfter(tool, { event: { type: "user.message" }, showAssistantHeader: false }), 0);
-  assert.equal(conversationAfter(tool, { isUserMessage: true, event: { type: "user.message" } }), 12);
-  assert.equal(conversationAfter(continuation, { isUserMessage: true, event: { type: "user.message" } }), 12);
+  const user = { isUserMessage: true, event: { type: "user.message" } };
+  assert.equal(conversationAfter(tool, user) + conversationGap(user, tool), 12);
+  assert.equal(conversationAfter(continuation, user) + conversationGap(user, continuation), 12);
   assert.equal(conversationAfter(tool, undefined), 4);
   assert.equal(conversationAfter(tool, tool), 0);
-});
-
-test("compact panels keep expanded tool hit boxes adjacent without merging text or turn boundaries", () => {
-  const tool = { tool: {} }, human = { isUserMessage: true }, header = { speakerHeader: true };
-  const reply = { event: { type: "assistant.message" }, showAssistantHeader: false };
-  const { rows } = packRows([header, tool, tool, reply, human, header, tool], 320, () => null, () => 28, 6,
-    (item, previous) => conversationGap(item, previous, true), undefined, (item, next) => conversationAfter(item, next, true));
-  assert.deepEqual(rows.map(({ gap, after }) => [gap, after]), [[0, 0], [4, 0], [0, 2], [0, 6], [0, 0], [0, 0], [4, 0]]);
 });
 
 test("ordered windows merge monotonically, deduplicate and preserve independent views", () => {

@@ -37,15 +37,24 @@ for (const [name, viewport, colorScheme, hasTouch] of [
   test.use({ viewport, colorScheme, hasTouch });
   test("search stays restrained, stable and usable across scopes", async ({ page, request }, info) => {
     await seed(request);
+    await page.clock.setFixedTime(new Date("2026-03-02T00:00:00Z"));
     await login(page);
     await page.evaluate(() => document.fonts.ready);
     const dialog = page.locator("#global-search-dialog"), input = page.locator("#global-search-input");
     const results = page.locator(".global-search-result");
     await expect(results.first().locator(".global-search-result-title")).toHaveText("ABR interface polish");
     await expect(results.first().locator(".global-search-project")).toHaveText("payments-api");
-    await expect(results.first().locator("time")).toHaveText("2026-03-02 06:17");
-    const sidebarHeight = await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).evaluate(el => getComputedStyle(el).height);
-    await expect(results.first()).toHaveCSS("height", sidebarHeight);
+    await expect(results.first().locator("time")).toHaveText("06:17");
+    await expect(results.first().locator("time")).toHaveAttribute("title", "2026-03-02 06:17");
+    await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    const firstProject = await results.first().locator(".global-search-project").boundingBox();
+    const secondProject = await results.nth(1).locator(".global-search-project").boundingBox();
+    expect(firstProject.x).toBe(secondProject.x);
+    if (hasTouch) {
+      const title = await results.first().locator(".global-search-result-title").boundingBox();
+      expect(firstProject.y).toBeGreaterThanOrEqual(title.y + title.height);
+      expect((await results.first().boundingBox()).height).toBeGreaterThanOrEqual(44);
+    }
     expect(await results.first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(results.first().locator(":scope > :first-child")).toHaveAccessibleName("Working");
     await expect(results.locator("svg")).toHaveCount(0);
@@ -60,7 +69,6 @@ for (const [name, viewport, colorScheme, hasTouch] of [
         expect(await results.first().locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       }
     }
-    await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     const box = await dialog.boundingBox();
     expect(box.width).toBeLessThanOrEqual(600);
     expect(box.height).toBeLessThanOrEqual(448);
@@ -87,7 +95,8 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     expect(await dialog.boundingBox()).toEqual(box);
     await page.screenshot({ path: info.outputPath("message-search.png"), animations: "disabled" });
 
-    await expect(dialog.getByRole("tab")).toHaveCount(2);
+    await expect(dialog.getByRole("tab")).toHaveText(["Sessions", "Messages", "Machines", "Connections"]);
+    await expect(dialog.getByRole("tab").last()).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole("tab", { name: "Commands" })).toHaveCount(0);
     await input.press("Escape");
     await expect(dialog).toBeHidden();
@@ -96,8 +105,40 @@ for (const [name, viewport, colorScheme, hasTouch] of [
   });
 });
 
+test("Enter cannot open a previous message result while a new search is pending", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  await page.getByRole("tab", { name: "Messages", exact: true }).click();
+  const input = page.locator("#global-search-input");
+  await input.fill("retry");
+  await expect(page.locator(".global-search-result").first()).toBeVisible();
+  await input.fill("no-such-message");
+  await input.press("Enter");
+  await expect(page.locator(".global-search-empty")).toContainText("No results");
+  await expect(input).toBeFocused();
+});
+
+test("global search opens a machine and a Teams account without expanding their groups", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  const input = page.locator("#global-search-input");
+  await page.locator("#global-search-tab-machines").click();
+  await input.fill("review-node");
+  await input.press("Enter");
+  await expect(page.getByLabel("Machine summary", { exact: true })).toContainText("review-node");
+  await page.keyboard.press("Control+k");
+  await page.locator("#global-search-tab-connections").click();
+  await input.fill("fixture-user");
+  await page.getByRole("option", { name: "fixture-user@example.com" }).click();
+  await expect(page.locator("#connection-detail-heading")).toHaveText("fixture-user@example.com");
+  for (const group of ["machines", "connections"]) {
+    await expect(page.locator(`#${group}-tab`)).toHaveAttribute("aria-expanded", "false");
+  }
+});
+
 test("search result time zone applies immediately and survives reload", async ({ page, request }) => {
   await seed(request);
+  await page.clock.setFixedTime(new Date("2026-03-02T20:00:00Z"));
   await login(page);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -109,7 +150,8 @@ test("search result time zone applies immediately and survives reload", async ({
     await page.keyboard.press("Meta+k");
     const time = page.getByRole("option", { name: /ABR interface polish/ }).locator("time");
     await expect(time).toHaveAttribute("datetime", "2026-03-01T22:17:00.000Z");
-    await expect(time).toHaveText("2026-03-02 04:02");
+    await expect(time).toHaveText("03-02");
+    await expect(time).toHaveAttribute("title", "2026-03-02 04:02");
     await page.keyboard.press("Escape");
   }
 });
@@ -126,6 +168,10 @@ test("keyboard selection scrolls into view, tabs retain focus and composition do
   await expect(results.last()).toBeInViewport();
   expect(await page.locator("#global-search-results").evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   await expect(input).toBeFocused();
+  await input.fill("e");
+  await expect(results.first()).toBeInViewport({ ratio: 1 });
+  await input.clear();
+  await input.press("ArrowUp");
   await input.press("ArrowDown");
   await expect(results.first()).toBeInViewport();
   await input.press("Tab");

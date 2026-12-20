@@ -1,0 +1,101 @@
+.project-document {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  outline: none;
+}
+.project-page .document-header { gap: 6px; }
+.project-page .document-header > .icon-button { margin-left: 0; }
+.document-header .document-back {
+  max-width: 38%;
+  padding-inline: 6px;
+  color: var(--muted);
+  gap: 6px;
+}
+.document-back .icon-back { display: none; }
+.document-header > .icon-forward { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.document-back span, #document-crumb span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#document-crumb {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  padding-left: 5px;
+  font-weight: 500;
+}
+#document-crumb .ui-icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.document-status { margin-left: auto; padding-inline: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.document-confirm { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 6px 16px; background: var(--surface); }
+.document-confirm span { margin-right: auto; overflow-wrap: anywhere; }
+.context-menu .document-delete { width: 100%; border: none; color: inherit; background: transparent; }
+.document-scroll.registry-scroll { padding: 0; scrollbar-color: var(--line) transparent; }
+.document-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: min(100%, 808px);
+  margin-inline: auto;
+  padding: clamp(40px, 7cqw, 80px) 40px 32px;
+}
+.project-document .document-content textarea {
+  display: block;
+  width: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  resize: none;
+  field-sizing: content;
+  outline: none;
+  box-shadow: none;
+  overscroll-behavior: none;
+}
+.document-content #document-title {
+  min-height: 38px;
+  margin-bottom: 18px;
+  font: 600 29px/1.3 "Inventory Han", var(--ui-font);
+  letter-spacing: -.03em;
+}
+.document-content .document-text, .project-markdown {
+  flex: 1 0 auto;
+  min-height: 4lh;
+  font: 16px/1.65 "Inventory Han", var(--ui-font);
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.project-markdown > * { margin: 0; }
+.project-markdown.ProseMirror { outline: none; }
+.project-markdown.ProseMirror[data-empty="true"] > p::before {
+  content: "Start writing…";
+  color: var(--muted);
+  pointer-events: none;
+  position: absolute;
+}
+.project-markdown li > p { margin: 0; }
+.project-markdown li::marker { color: var(--muted); }
+.project-markdown > * + * { margin-top: .8em; }
+.project-markdown :is(h1,h2,h3,h4) { font-weight: 600; line-height: 1.4; letter-spacing: -.02em; margin-top: 1.3em; }
+.project-markdown h1 { font-size: 1.45em; }
+.project-markdown h2 { font-size: 1.25em; }
+.project-markdown h3 { font-size: 1.1em; }
+.project-markdown > :first-child { margin-top: 0; }
+.project-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
+.project-markdown a { text-decoration: underline; text-underline-offset: 3px; }
+.project-markdown code { font-size: .9em; background: var(--surface); padding: 2px 4px; border-radius: 4px; }
+.project-markdown pre { overflow: auto; overscroll-behavior: none; padding: 12px; background: var(--surface); border-radius: var(--radius); }
+.project-markdown pre code { padding: 0; }
+.project-markdown blockquote { margin-inline: 0; padding-inline-start: 14px; border-left: 3px solid var(--line); color: var(--muted); }
+.project-markdown table { display: block; overflow: auto; overscroll-behavior: none; border-collapse: collapse; }
+.project-markdown :is(td,th) { border: 1px solid var(--line); padding: 4px 8px; }
+@container project (max-width: 600px) {
+  .document-content { padding: 24px 20px 18px; }
+  .document-content #document-title { min-height: 32px; font-size: 24px; margin-bottom: 12px; }
+  .document-header .document-back { max-width: 52%; min-height: var(--panel-header-action-size); padding-left: 0; color: var(--text); }
+  .document-back .icon-back { display: block; }
+  .document-back .project-mark, .document-header > .icon-forward, #document-crumb { display: none; }
+  .document-status { font-size: 11px; }
+}

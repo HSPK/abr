@@ -1,6 +1,6 @@
 ---
 name: abr
-description: Use abr (Agent Bridge) to discover agent sessions across machines, communicate between sessions, send instructions and native controls, inspect progress and history, create and fork sessions, and use remote files, terminals, Teams, and Space handoffs.
+description: Use abr (Agent Bridge) to discover agent sessions across machines, communicate between sessions, send instructions and native controls, inspect progress and history, create and fork sessions, and use remote files, terminals, and Teams.
 ---
 
 # abr — Agent Bridge
@@ -204,7 +204,7 @@ loaded version through session info after reconnect; a reload changes generation
 Do not use process/tmux discovery or patch Copilot to bypass the official
 extension. Service restarts are not a routine workaround for session failures.
 
-### Teams and scoped Space handoffs
+### Teams
 
 ```sh
 abr conn teams status --json
@@ -214,13 +214,6 @@ abr conn teams check --json
 
 Teams is server-side and exact-session/account-bound. Connecting, disconnecting,
 or sending Teams messages is an explicit action, not part of discovery.
-
-When the owner hands this session a Space selection, use the native
-`abr_space_read` and `abr_space_apply` tools with that supplied handoff ID.
-Read first, then apply against its revision with a fresh request UUID.
-If a write reply is lost, inspect current state before doing anything else.
-These scoped tools are not CLI subcommands and cannot discover arbitrary Spaces
-or other sessions. Owner decisions remain owner-only.
 
 For setup and the full command surface, see
 [README](../../../README.md#cli-reference) and

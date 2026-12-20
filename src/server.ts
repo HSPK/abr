@@ -5,11 +5,6 @@ import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
-import { spaceAgentReply } from "./sessions/space-agent-relay.js";
-import { executeSpaceTool } from "./sessions/space-agent-service.js";
-import { executeFocusTool } from "./sessions/focus-agent-service.js";
-import { focusAgentReply } from "./sessions/focus-agent-relay.js";
-import { FocusCoordinator } from "./sessions/focus-coordinator.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -56,20 +51,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const launchInfoDaemons = new WeakSet<WebSocket>();
   const terminalDaemons = new WeakSet<WebSocket>();
   const receiptDaemons = new WeakSet<WebSocket>();
-  const spaceDaemons = new WeakSet<WebSocket>();
-  const focusDaemons = new WeakSet<WebSocket>();
-  const focusAvailable = (s: Session) => {
-    const daemon = daemons.get(s.machineId);
-    return s.connected && s.adapter === "extension" && s.capabilities.focusTools === true && s.capabilities.prompt &&
-      daemon?.readyState === WebSocket.OPEN && focusDaemons.has(daemon);
-  };
-  const focusCoordinator = new FocusCoordinator(store, submit, focusAvailable);
-  let activeSpaceCalls = 0;
-  const spaceAgentAvailable = (session: Session) => {
-    const daemon = daemons.get(session.machineId);
-    return session.connected && session.adapter === "extension" && session.capabilities.spaceTools === true &&
-      daemon?.readyState === WebSocket.OPEN && spaceDaemons.has(daemon);
-  };
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
@@ -103,7 +84,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
   const server = createHttpService({
-    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(), spaceAgentAvailable, focusCoordinator,
+    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
@@ -138,7 +119,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     }), name: "abr-server", web: true,
   });
 
-  async function submit(command: Command, beforeDispatch?: () => void): Promise<CommandResult> {
+  async function submit(command: Command): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
@@ -149,7 +130,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     if (!claim.created) return claim.result;
     try {
       const current = validateTarget(store, command);
-      beforeDispatch?.();
       if (daemons.get(current.machineId) !== daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine binding changed before dispatch; nothing was sent.");
     } catch (error) {
       const rejected = commandResult(command, "rejected", errorMessage(error));
@@ -160,7 +140,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried");
-          if (await store.setResult(unknown)) await focusCoordinator.delivery(unknown);
+          await store.setResult(unknown);
         }
       })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
     }, 30000);
@@ -246,12 +226,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           store.registerMachine(machineId, message.hostname);
           store.offline(machineId);
           for (const session of message.sessions) store.putSession(session);
-          if (message.spaceTools) {
-            spaceDaemons.add(socket);
-            sendWire(socket, { type: "space-agent-ready" });
-          } else spaceDaemons.delete(socket);
-          if (message.focusTools) { focusDaemons.add(socket); sendWire(socket, { type: "focus-agent-ready" }); }
-          else focusDaemons.delete(socket);
           if (message.receiptAcknowledgements) {
             receiptDaemons.add(socket);
             sendWire(socket, { type: "result-ack", commandIds: [] });
@@ -260,38 +234,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "focus-agent-request") {
-          const current = store.getSession(message.sessionId);
-          if (!current || current.machineId !== machineId || current.generation !== message.generation || !focusAvailable(current) || activeSpaceCalls >= 32) {
-            sendWire(socket, focusAgentReply(message, false, "Focus binding unavailable or bridge busy.")); return;
-          }
-          activeSpaceCalls++;
-          try {
-            const reply = await executeFocusTool(store, message, historyRead, focusCoordinator);
-            const latest = store.getSession(message.sessionId);
-            if (daemons.get(machineId) === socket && latest?.generation === message.generation && focusAvailable(latest)) sendWire(socket, reply);
-          } finally { activeSpaceCalls--; }
-          return;
-        } else if (message.type === "space-agent-request") {
-          const current = store.getSession(message.sessionId);
-          if (!current || current.machineId !== machineId || current.generation !== message.generation || !spaceAgentAvailable(current)) {
-            sendWire(socket, spaceAgentReply(message, false, "Space tool binding changed. No work was submitted."));
-            return;
-          }
-          if (activeSpaceCalls >= 32) {
-            sendWire(socket, spaceAgentReply(message, false, "Space bridge is busy. No work was submitted."));
-            return;
-          }
-          activeSpaceCalls++;
-          try {
-            const reply = await executeSpaceTool(store, message);
-            const latest = store.getSession(message.sessionId);
-            if (daemons.get(machineId) === socket && latest?.generation === message.generation && spaceAgentAvailable(latest)) {
-              sendWire(socket, reply);
-            }
-          } finally { activeSpaceCalls--; }
-          return;
-        } else if (message.type === "machine-terminal-output") {
+        if (message.type === "machine-terminal-output") {
           machineTerminals.receive(socket, message);
           return;
         } else if (message.type === "machine-workspace-result") {
@@ -343,7 +286,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           if (session?.machineId !== machineId ||
               saved.command.sessionId !== message.result.sessionId ||
               saved.command.generation !== message.result.generation) throw new Error("Command result target mismatch");
-          if (await store.setResult(message.result)) await focusCoordinator.delivery(message.result);
+          await store.setResult(message.result);
           if (receiptDaemons.has(socket) && daemons.get(machineId) === socket) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
         } else if (message.type === "heartbeat") {
           sendWire(socket, message);
@@ -391,10 +334,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     store.offline();
     await store.flush();
     await teams.restore();
-    await focusCoordinator.restore();
     await listen(server, options.host, options.port);
   } catch (error) {
-    focusCoordinator.close();
     teamsAccounts.close();
     await teams.close();
     clearInterval(heartbeat);
@@ -416,7 +357,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   return {
     server, store,
     async close() {
-      focusCoordinator.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

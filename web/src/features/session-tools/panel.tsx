@@ -30,7 +30,7 @@ function hasObservedAgents() {
   return !sessionId || snapshot.sessionId === sessionId;
 }
 export function SessionToolsToggle(props: { actions: () => ApplicationActions }) {
-  return <Button id="session-tools-toggle" class="button composer-meta-control session-tools-button" aria-label="Session tools" title="Session tools"
+  return <Button id="session-tools-toggle" class="button icon-button session-tools-button" aria-label="Session tools" title="Session tools"
     hidden={sessionToolsView.singlePanel} disabled={!view.selected} data-active={Boolean(view.sessionPanel)} aria-expanded={Boolean(view.sessionPanel)}
     aria-controls="session-tools-panel" onClick={() => {
       props.actions().closeComposerPanel();
@@ -38,8 +38,11 @@ export function SessionToolsToggle(props: { actions: () => ApplicationActions })
     }}><Icon name="ellipsis" /></Button>;
 }
 export function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
-  return <DropdownMenu placement="bottom-start" modal={false}>
-    <DropdownMenu.Trigger id={props.id} class="session-panel-choice" aria-label="Choose session panel"><span ref={textHint}>{panelTitle()}</span><Icon name="chevron" /></DropdownMenu.Trigger>
+  return <DropdownMenu placement="bottom-start" gutter={10} modal={false}>
+    <DropdownMenu.Trigger id={props.id} class="session-panel-choice" aria-label="Choose session panel">
+      <Show when={props.id === "session-tools-choice"}><span ref={textHint}>{panelTitle()}</span></Show>
+      <Icon name="chevron" />
+    </DropdownMenu.Trigger>
     <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Session panels"
       onEscapeKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => {
       event.preventDefault();
@@ -98,7 +101,6 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
   };
   const notice = () => { const data = slot()?.data; return data?.kind === "lsp" ? data.notice : undefined; };
   createEffect(() => { view.sessionPanel; sessionToolsView.binding; setQuery(""); setSearchOpen(false); });
-  createEffect(() => { if (agentDetailOpen()) { setQuery(""); setSearchOpen(false); } });
   function toggleSearch() {
     const open = !searchOpen();
     setSearchOpen(open);
@@ -159,8 +161,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         if (document.querySelector(".subagent-details-popover") || (event.target instanceof Element
           && event.target.closest('[aria-haspopup="menu"][aria-expanded="true"]'))) return;
         event.preventDefault(); event.stopPropagation();
-        if (searchOpen()) toggleSearch();
-        else if (agentDetailOpen()) {
+        if (!agentDetailOpen()) toggleSearch();
+        else {
           props.actions().sessionTools.selectAgent(null);
           queueMicrotask(() => {
             const panel = document.getElementById("session-tools-panel");
@@ -185,9 +187,9 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault(); props.actions().sessionTools.setSide(event.key === "ArrowLeft" ? "left" : "right");
         }}>
-        <Button id="session-tools-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!view.compact || !sessionToolsView.singlePanel}
-          aria-label={view.page === "focus" ? "Browse tasks" : "Browse sessions"} aria-expanded={view.sidebar} aria-controls="session-panel"
-          onClick={() => props.actions().showSessions()}><Icon name="menu" /></Button>
+        <Button id="session-tools-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!view.compact || !sessionToolsView.singlePanel || view.page !== "sessions"}
+          aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
+          onClick={() => props.actions().showSidebar()}><Icon name="menu" /></Button>
         <h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
         <div class="session-tools-actions">
           <Show when={view.compact && sessionToolsView.singlePanel && (!view.connection.connected || view.connection.degraded)}>

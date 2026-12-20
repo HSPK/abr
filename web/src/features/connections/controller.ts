@@ -32,6 +32,15 @@ export class ConnectionsController {
   }
   status(id: string) { return this.view.statuses.find(status => status.accountId === id); }
   row(id: string) { return this.view.rows[id]!; }
+  accountLabel(id: string) {
+    return this.view.accounts?.accounts.find(account => account.id === id)?.name ?? `Account ${id.slice(0, 8)}`;
+  }
+  accountIds(query = "") {
+    const ids = this.view.accounts?.accounts.filter(account => account.type === "user" && account.id).map(account => account.id!) ?? [];
+    const known = new Set([...ids, ...this.view.statuses.map(status => status.accountId).filter((id): id is string => Boolean(id))]);
+    const term = query.trim().toLowerCase();
+    return [...known].filter(id => !term || `${this.accountLabel(id)} ${id}`.toLowerCase().includes(term));
+  }
   receiveStatus(status: TeamsStatus) {
     if (!status.accountId) return;
     const current = this.status(status.accountId);

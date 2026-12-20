@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function openForm(page, request) {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
@@ -8,6 +9,7 @@ async function openForm(page, request) {
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Do not change this draft");
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   await page.locator("#session-add").click();
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
@@ -63,7 +65,7 @@ for (const width of [1440, 390, 320]) {
     await page.getByRole("button", { name: "Create session", exact: true }).click();
     expect((await posted).postDataJSON().herdr).toEqual({ session: "", space: { mode: "new", name: "Feature work" }, tab: "Copilot review" });
     await expect(dialog).toBeHidden();
-    if (width < 820) await page.locator("#sessions-tab").click();
+    await openSidebar(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#message")).toHaveValue("Do not change this draft");
   });
@@ -146,8 +148,9 @@ for (const width of [1440, 320]) test(`new Herdr session names are explicit and 
   await page.locator("#herdr-session-name").fill("saved");
   await expect(page.locator(".herdr-target-fields")).toContainText("already exists");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
-  await page.locator("#herdr-session-name").fill("feature-new");
   await page.locator("#herdr-space-name").fill("Feature");
+  await page.locator("#herdr-session-name").fill("feature-new");
+  await expect(page.locator("#herdr-space-name")).toHaveValue("Feature");
   await page.locator("#herdr-tab").fill("Review");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.screenshot({ path: info.outputPath("herdr-create-named.png"), animations: "disabled" });

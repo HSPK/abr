@@ -2,6 +2,11 @@ import { batch } from "solid-js";
 import { createStore } from "solid-js/store";
 import type { TimelineController } from "./controller.ts";
 
+function edgeFade(distance: number, range: number) {
+  // VirtualList tolerates a pixel of rounding when restoring a scroll anchor.
+  return distance <= 1 ? 0 : Math.min(1, distance / range);
+}
+
 export const [timelineScroll, setTimelineScroll] = createStore({
   awayFromBottom: false,
   startFade: 0,
@@ -28,7 +33,7 @@ export class TimelineScrollState {
 
   constructor(timeline: TimelineController) {
     this.timeline = timeline;
-    if (timeline.navigationEnabled) registerJumpToLatest(() => {
+    registerJumpToLatest(() => {
       if (!timeline.session) return;
       timeline.pendingJump = null;
       timeline.hidePreview();
@@ -42,11 +47,10 @@ export class TimelineScrollState {
   }
 
   updateFade() {
-    // Grow with the last line as it moves through the tail inset, before the jump button appears.
     const list = this.timeline.list;
-    const startFade = list.items.length ? Math.min(1, Math.max(0, list.scrollTop) / 12) : 0;
+    const startFade = list.items.length ? edgeFade(list.scrollTop, 12) : 0;
     if (startFade !== timelineScroll.startFade) setTimelineScroll("startFade", startFade);
-    const fade = list.items.length ? Math.min(1, Math.max(0, list.distanceFromEnd) / Math.max(1, list.endPadding)) : 0;
+    const fade = list.items.length ? edgeFade(list.distanceFromEnd, 72) : 0;
     if (fade !== timelineScroll.fade) setTimelineScroll("fade", fade);
   }
 
@@ -55,13 +59,12 @@ export class TimelineScrollState {
     const behindLive = Boolean(t.booted && t.windowReady && t.window.newest < t.live.newest);
     const distance = t.list.nearEndDistance * (timelineScroll.awayFromBottom ? 1 : 2);
     const away = Boolean(t.session && (behindLive || !following && t.list.distanceFromEnd > distance));
-    if (t.navigationEnabled) setTimelineScrollAway(away);
+    setTimelineScrollAway(away);
     return away;
   }
 
   update() {
     const t = this.timeline;
-    if (!t.navigationEnabled) return;
     batch(() => {
       const away = this.scroll(t.list.following);
       setTimelineScroll("hasItems", t.list.items.length > 0);
@@ -79,10 +82,10 @@ export class TimelineScrollState {
     this.epoch = null;
     this.newest = 0;
     this.ready = false;
-    if (this.timeline.navigationEnabled) setTimelineScroll({ awayFromBottom: false, startFade: 0, fade: 0, hasNewActivity: false, hasItems: false });
+    setTimelineScroll({ awayFromBottom: false, startFade: 0, fade: 0, hasNewActivity: false, hasItems: false });
   }
 
   dispose() {
-    if (this.timeline.navigationEnabled) registerJumpToLatest(null);
+    registerJumpToLatest(null);
   }
 }

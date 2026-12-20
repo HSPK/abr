@@ -28,7 +28,7 @@ test("file navigation rejects non-local links and unresolved relative session di
 });
 
 test("cached file links never retarget after session changes, removal or sign-out", () => {
-  for (const change of ["generation", "cwd", "machineId", "removed", "signed-out"]) {
+  for (const change of ["generation", "cwd", "machineId", "removed", "signed-out", "machine-removed"]) {
     const session = { id: "session", generation: "one", cwd: "/workspace", machineId: "owner" };
     const state = { authenticated: true, sessions: [session], inventory: { machineById: new Map([["owner", {}]]) } };
     const notices = [];
@@ -36,11 +36,13 @@ test("cached file links never retarget after session changes, removal or sign-ou
     const links = createLocalFileLinks(state, message => notices.push(message), () => opened++, () => opened++);
     const open = links("session", "./report.html");
     if (change === "removed") state.sessions = [];
+    else if (change === "machine-removed") state.inventory.machineById.clear();
     else if (change === "signed-out") state.authenticated = false;
     else session[change] = "changed";
     open();
     assert.equal(opened, 0, change);
-    assert.deepEqual(notices, ["Session changed. Reopen the file link."], change);
+    assert.deepEqual(notices, [change === "machine-removed" ? "Machine unavailable. Reopen the file link when it reconnects."
+      : "Session changed. Reopen the file link."], change);
   }
 });
 

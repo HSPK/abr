@@ -78,7 +78,7 @@ for (const width of [1440, 390, 320]) {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.screenshot({ path: info.outputPath("redesign-dark.png") });
       if (width < 820) await page.locator("#conversation-nav-toggle").click();
-      const project = page.locator(".project-toggle").first();
+      const project = page.locator(".project-heading").first();
       await project.hover();
       if (width >= 820) await expect(project).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       else await expect(project).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -114,7 +114,7 @@ for (const width of [1440, 390]) {
     });
     expect(rhythm.paragraphGap).toBeGreaterThanOrEqual(4);
     expect(rhythm.paragraphGap).toBeLessThanOrEqual(8);
-    expect(rhythm.messageGap).toBeGreaterThanOrEqual(28);
+    expect(rhythm.messageGap).toBeCloseTo(24, 1);
     const form = page.locator("#message-form");
     await expect(form).toHaveCSS("border-radius", "18px");
     await expect(form).toHaveCSS("border-left-width", "1px");
@@ -151,7 +151,7 @@ for (const width of [1440, 390, 320]) {
     await expandSessionProjects(page);
     await expect(page.locator("#session-list .session-card")).toHaveCount(3);
     const heights = await page.locator(".session-card").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().height));
-    expect([...new Set(heights)]).toEqual([width === 1440 ? 34 : 38]);
+    expect([...new Set(heights)]).toEqual([width === 1440 ? 28 : 32]);
     await expect(page.locator(".sidebar-heading, .auth-heading, .machines-heading")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
@@ -178,9 +178,10 @@ test("folding preserves sidebar width, filters, draft, target and reading positi
   await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await expect(page.locator("#session-panel")).toHaveAttribute("inert", "");
-  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#sidebar-trigger")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
   expect(await page.locator("#workspace").evaluate(element => element.getBoundingClientRect().left)).toBeLessThan(workspaceLeft);
-  await page.locator("#sessions-tab").hover();
+  await page.locator("#sidebar-trigger").hover();
   await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeVisible();
   expect(await page.locator("#session-panel").evaluate(element => element.getBoundingClientRect().width)).toBe(width);
@@ -190,9 +191,8 @@ test("folding preserves sidebar width, filters, draft, target and reading positi
   await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", PAYMENTS);
   await expect.poll(() => page.locator(`[data-entry-key="${anchor.key}"]`).evaluate(element =>
     element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top)).toBeCloseTo(anchor.offset, 0);
-  await page.locator("#session-pin").click();
-  await page.locator("#machines-tab").click();
   await page.locator("#sessions-tab").click();
+  await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.keyboard.press("/");
   await expect(page.locator("#session-search")).toBeFocused();
@@ -204,13 +204,13 @@ test("desktop folding and the mobile drawer remain independent and never leave t
   await login(page);
   await page.locator("#session-pin").click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator("#workspace")).not.toHaveAttribute("inert");
-  await page.locator("#sessions-tab").click();
+  await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert");
+  await page.locator("#conversation-nav-toggle").click();
   await expect(page.locator("#session-panel")).toBeVisible();
-  await expect(page.locator("#workspace")).toHaveAttribute("inert", "");
+  await expect(page.locator("#workspace-pages")).toHaveAttribute("inert", "");
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#session-panel")).not.toBeVisible();
-  await expect(page.locator("#workspace")).not.toHaveAttribute("inert");
+  await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#message").fill("Still editable after resizing.");

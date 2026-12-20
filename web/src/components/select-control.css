@@ -7,7 +7,7 @@
 .select-control-trigger[data-expanded] .icon-chevron { transform: rotate(180deg); }
 @media (hover: hover) and (pointer: fine) { .select-control-trigger:hover { background: var(--hover); text-decoration: none; } }
 .select-control-trigger[aria-invalid="true"] { border-color: light-dark(#856319, #d2b369); }
-.select-control-options { margin: 0; padding: 0; list-style: none; max-height: min(260px, calc(var(--kb-popper-content-available-height, 100dvh) - 10px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.select-control-options { margin: 0; padding: 0; list-style: none; max-height: min(260px, calc(var(--kb-popper-content-available-height, 100dvh) - 10px)); overflow: auto; overscroll-behavior: none; scrollbar-width: thin; }
 .select-control-option { justify-content: space-between; }
 .select-control-option > span:first-child { min-width: 0; }
 .select-control-option[data-selected]:not([data-highlighted]) { background: var(--surface); }

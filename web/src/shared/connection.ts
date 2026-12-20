@@ -7,7 +7,7 @@ export interface ConnectionStatus {
   measuredAt?: number;
   quality?: "good" | "degraded" | "offline";
 }
-export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean; spaces?: boolean; focus?: boolean; sessionIds?: string[] }
+export interface SyncChange { sessions?: boolean; events?: boolean; commands?: boolean; projects?: boolean; }
 interface ConnectionOptions {
   onStatus: (status: ConnectionStatus) => void;
   onExpired: () => void;
@@ -17,12 +17,7 @@ interface ConnectionOptions {
 }
 
 export class BrowserConnection {
-  private watched = new Set<string>();
-  private subscriptionTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSubscription: string | undefined;
-  private batchSequence = 0;
-  private batch: { id: string; ids: Set<string> } | undefined;
-  private acknowledged = new Set<string>();
   private connectTimer: ReturnType<typeof setTimeout> | undefined;
   private probeDeadline: ReturnType<typeof setTimeout> | undefined;
   private lastActivityAt = 0;
@@ -60,46 +55,11 @@ export class BrowserConnection {
 
   subscribe(sessionId: string | null) {
     this.sessionId = sessionId;
-    this.sendSubscription();
-  }
-  watch(sessionIds: string[]) {
-    const watched = new Set(sessionIds);
-    if (watched.size === this.watched.size && [...watched].every(id => this.watched.has(id))) return;
-    this.watched = watched;
-    if (!this.subscriptionTimer) this.subscriptionTimer = setTimeout(() => this.sendSubscription(), 20);
-  }
-  private subscriptionIds() {
-    const ids = new Set(this.watched);
-    if (this.sessionId) ids.add(this.sessionId);
-    return ids;
-  }
-  private sendSubscription() {
-    clearTimeout(this.subscriptionTimer);
-    this.subscriptionTimer = undefined;
     if (this.socket?.readyState !== WebSocket.OPEN) return;
-    const ids = this.subscriptionIds();
-    const frame = JSON.stringify(this.watched.size
-      ? { type: "subscribe-many", sessionIds: [...ids] }
-      : { type: "subscribe", sessionId: this.sessionId });
+    const frame = JSON.stringify({ type: "subscribe", sessionId });
     if (frame === this.lastSubscription) return;
-    this.batch = undefined;
-    for (const id of this.acknowledged) if (!ids.has(id)) this.acknowledged.delete(id);
-    if (this.watched.size && (ids.size > 64 || new TextEncoder().encode(frame).length > 32 * 1024)) {
-      const id = String(++this.batchSequence), targets = [...ids];
-      this.batch = { id, ids };
-      // Eight 512-character IDs fit in a frame even with maximum JSON escaping.
-      for (let i = 0; i < targets.length; i += 8)
-        this.socket.send(JSON.stringify({ type: "subscribe-part", sessionIds: targets.slice(i, i + 8) }));
-      this.socket.send(JSON.stringify({ type: "subscribe-commit", id }));
-    } else this.socket.send(frame);
+    this.socket.send(frame);
     this.lastSubscription = frame;
-  }
-  private acknowledge(ids: Set<string>) {
-    const current = this.subscriptionIds();
-    if (!this.watched.size || ids.size !== current.size || ![...ids].every(id => current.has(id))) return;
-    const added = [...ids].filter(id => !this.acknowledged.has(id));
-    this.acknowledged = ids;
-    if (added.length) this.onChange({ events: true, sessionIds: added });
   }
 
   start() {
@@ -188,11 +148,7 @@ export class BrowserConnection {
     clearTimeout(this.probeDeadline);
     this.connectTimer = this.probeDeadline = undefined;
     clearInterval(this.interval);
-    clearTimeout(this.subscriptionTimer);
-    this.subscriptionTimer = undefined;
     this.lastSubscription = undefined;
-    this.batch = undefined;
-    this.acknowledged.clear();
     const socket = this.socket;
     this.socket = null;
     this.pending = null;
@@ -232,8 +188,6 @@ export class BrowserConnection {
     this.pending = null;
     this.lastPongAt = undefined;
     this.lastSubscription = undefined;
-    this.batch = undefined;
-    this.acknowledged.clear();
     const url = new URL("/bridge/browser", this.origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(url);
@@ -268,9 +222,8 @@ export class BrowserConnection {
         this.onReady();
         return;
       }
-      if (message?.type === "subscribed" && message.sessionId === this.sessionId && !this.watched.size) {
+      if (message?.type === "subscribed" && message.sessionId === this.sessionId) {
         this.activity();
-        this.acknowledged = new Set(this.sessionId ? [this.sessionId] : []);
         this.onChange({ events: true, sessions: false, commands: false });
         return;
       }
@@ -278,23 +231,10 @@ export class BrowserConnection {
         this.activity();
         return;
       }
-      if (message.type === "subscribed-many" && Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string")) {
-        this.activity();
-        const ids = new Set<string>(message.sessionIds);
-        if (!this.batch && ids.size === message.sessionIds.length) this.acknowledge(ids);
-        return;
-      }
-      if (message.type === "subscribed-commit" && typeof message.id === "string") {
-        this.activity();
-        if (this.batch?.id === message.id) this.acknowledge(this.batch.ids);
-        return;
-      }
       if (message.type === "changed" && typeof message.sessions === "boolean" && typeof message.events === "boolean" && typeof message.commands === "boolean") {
         this.activity();
         this.onChange({ sessions: message.sessions, events: message.events, commands: message.commands,
-          ...(message.spaces === true ? { spaces: true } : {}),
-          ...(message.focus === true ? { focus: true } : {}),
-          ...(Array.isArray(message.sessionIds) && message.sessionIds.every(id => typeof id === "string") ? { sessionIds: message.sessionIds } : {}) });
+          ...(message.projects === true ? { projects: true } : {}) });
         return;
       }
       const pingId = Number(message?.id);

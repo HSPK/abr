@@ -1116,8 +1116,7 @@ for (const scenario of [
     await writeFile(join(sdk, "extension.mjs"), `
     ${namespace === "@microsoft" && scenario.failure === "dependency" ? 'import "./missing-sdk-dependency.mjs";' : ""}
     export async function joinSession(options) {
-      if (!["abr_space_read", "abr_space_apply", "abr_focus_read", "abr_focus_evidence", "abr_focus_propose"].every(name =>
-        options?.tools?.some(tool => tool.name === name && typeof tool.handler === "function"))) throw new Error("Missing abr tool");
+      if (options?.tools?.length) throw new Error("Unexpected session tools");
       ${namespace === "@microsoft" && scenario.failure === "join" ? `
         const error = new Error("Cannot find package '@microsoft/copilot-sdk' inside joinSession");
         error.code = "ERR_MODULE_NOT_FOUND";

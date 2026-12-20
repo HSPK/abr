@@ -2,7 +2,7 @@ import type { TimelineController } from "./controller.ts";
 import type { Session } from "../../domain/model.ts";
 import type { MessageDetail, TimelinePage, UserPage } from "./types.ts";
 import type { ReadingPosition } from "./reading-view.ts";
-import { HISTORY_PAGE, JUMP_PAGE } from "./reading-view.ts";
+import { HISTORY_PAGE, JUMP_PAGE, messageJumpAnchor } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { historyEpoch, timelinePage, userPage, messageDetail, validObject } from "./history-validation.ts";
 import { readBootstrap, seedBootstrap } from "./bootstrap-data.ts";
@@ -42,7 +42,6 @@ export function reloadSource(t: TimelineController) {
   t.cached = t.windowReady;
   t.loading = !t.windowReady;
   t.moreSync = false;
-  t.render.setRunningEntry(null);
   t.render.closeToolDialog(false);
   t.closeTool();
   t.ui["history-source-notice"].hidden = true;
@@ -54,7 +53,7 @@ function resetSourceData(t: TimelineController, epoch: string | null) {
   t.cancelHistory();
   t.historyBefore = t.historyAfter = null;
   if (epoch !== t.historyEpoch) {
-    if (t.navigationEnabled) t.navigation.clear(true, { preserveView: true });
+    t.navigation.clear(true, { preserveView: true });
     t.historyPages.clear();
     t.lifecycle.clear();
     t.fullEvents.clear();
@@ -123,7 +122,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
     if (!current()) return null;
     if (detail.sequence !== sequence) throw Object.assign(new Error("Native reading position changed"), { code: "history_changed" });
   }
-  const anchor = position.anchor ?? { key: `event:${entry.event.id}`, offset: 0 };
+  const anchor = position.anchor ?? messageJumpAnchor(entry, page);
   const selected = position.selectedId ? page.events.find(item => item.event.id === position.selectedId) : undefined;
   return { page, position: { ...position, anchor, sequence }, activeSequence: selected?.sequence ?? null, detail };
 }
@@ -162,6 +161,7 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
       if (prepared.detail?.event) t.fullEvents.set(prepared.detail.event.id, prepared.detail);
       t.reading.commit(prepared.page, { follow: prepared.position.follow, anchor: prepared.position.anchor,
         anchorSequence: prepared.position.sequence, activeSequence: prepared.activeSequence });
+      if (prepared.missing) t.notify("Your reading position is no longer available. Showing the latest messages.");
       t.paintUsers();
       t.stateChanged();
       t.scheduleOlderUsers();

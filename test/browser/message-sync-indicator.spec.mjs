@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { openMachine, openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -47,10 +48,11 @@ for (const width of [1440, 390]) test(`header indicates initial and live message
     await expect(page.locator("#events")).toContainText("Retry strategy");
     await expect(page.locator("#message")).toHaveValue("Preserved during synchronization");
     expect(await page.locator(".history-panel").boundingBox()).toEqual(before);
-    await page.locator("#machines-tab").click();
+    await openMachine(page, MACHINE);
+    await expect(page.locator("#machines-page")).toBeVisible();
     await expect(indicator).toBeHidden();
-    await page.locator("#sessions-tab").click();
-    if (width < 820) await page.locator("#sessions-tab").click();
+    await openSidebar(page);
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(indicator).toBeVisible();
     await expect(page.locator("#app")).not.toHaveClass(/sidebar-collapsed/);
     await page.screenshot({ path: info.outputPath("live-sync.png"), animations: "disabled" });
@@ -118,25 +120,56 @@ test("a failed message read keeps its sync indicator visible until the retry suc
   } finally { release(); releaseRetry(); }
 });
 
-test("inventory-only updates show pending message sync while inventory is delayed", async ({ page, request }) => {
+test("a transient sync failure keeps the same running row until history recovers", async ({ page, request }) => {
+  await login(page);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  const progress = page.locator("#events .running-row");
+  await expect(progress).toBeVisible();
+  await expect(page.locator("#history-syncing")).toBeHidden();
+  const original = await progress.elementHandle();
+  const start = await progress.getAttribute("data-started-at");
+  let unavailable = true;
+  await page.route("**/api/sessions/**/sync?**", route => unavailable
+    ? route.fulfill({ status: 409, json: { code: "history_unavailable", error: "Temporary failure" } })
+    : route.continue());
+  await control(request, "session", { id: PAYMENTS, patch: { title: "Still working" } });
+  await expect(progress).toContainText("Reconnecting");
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
+  unavailable = false;
+  await expect(page.locator("#history-source-notice")).toBeHidden();
+  await expect(progress).not.toContainText("Reconnecting");
+  await expect(progress).toHaveAttribute("data-started-at", start);
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
+});
+
+test("inventory-only updates show pending message sync independently of a delayed inventory", async ({ page, request }) => {
   await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   const indicator = page.locator("#history-syncing");
   await expect(indicator).toBeHidden();
-  let release, entered = false;
-  const pending = new Promise(resolve => { release = resolve; });
-  await page.route("**/api/sessions", async route => {
-    entered = true; await pending; await route.continue();
+  const inventory = Promise.withResolvers(), history = Promise.withResolvers();
+  const syncPath = `**/api/sessions/${encodeURIComponent(PAYMENTS)}/sync?**`;
+  await page.route(url => url.pathname === "/api/sessions", async route => {
+    await inventory.promise; await route.continue();
+  });
+  await page.route(syncPath, async route => {
+    await history.promise; await route.continue();
   });
   try {
-    await control(request, "session", { id: PAYMENTS, patch: { title: "Updated payments title" } });
-    await expect.poll(() => entered).toBe(true);
+    await Promise.all([
+      page.waitForRequest(item => new URL(item.url()).pathname === "/api/sessions"),
+      page.waitForRequest(syncPath),
+      control(request, "session", { id: PAYMENTS, patch: { title: "Updated payments title" } }),
+    ]);
     await expect(indicator).toBeVisible();
     await expect(page.locator("#events")).toContainText("Retry strategy");
-    release();
+    history.resolve();
+    await expect(indicator).toBeHidden();
+    await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+    inventory.resolve();
     await expect(page.locator(".conversation-heading h1")).toHaveText("Updated payments title");
     await expect(indicator).toBeHidden();
-  } finally { release(); }
+  } finally { inventory.resolve(); history.resolve(); }
 });
 
 test("slow interaction reads do not hold up new messages", async ({ page, request }) => {

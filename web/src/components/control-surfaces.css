@@ -3,7 +3,6 @@
   --field-padding: 10px;
   --field-text: 13px;
   --field-edge: color-mix(in srgb, var(--text) 20%, var(--panel));
-  --control-focus: light-dark(#626262, #b3b3b3);
   --menu-row-height: 34px;
   --menu-text: 13px;
   --menu-shadow: 0 2px 5px light-dark(#0000000a, #0003), 0 8px 24px light-dark(#00000012, #0005);
@@ -20,7 +19,7 @@
 .context-menu {
   min-width: min(184px, calc(100vw - 16px));
   max-height: min(var(--kb-popper-content-available-height, 100dvh), calc(var(--viewport-height, 100dvh) - 16px));
-  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  overflow: auto; overscroll-behavior: none; scrollbar-width: thin;
 }
 .context-item, .select-control-option {
   display: flex; align-items: center; gap: 8px; min-height: var(--menu-row-height); padding: 6px 9px;
@@ -32,17 +31,17 @@
 .context-item > .ui-icon { width: 15px; height: 15px; color: var(--muted); }
 .context-separator { height: 1px; margin: 4px 5px; border: 0; background: var(--line); }
 
-.select-control-trigger, .select-search-control, :is(.space-form, .modal-form) :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea) {
+.select-control-trigger, .select-search-control, .modal-form :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea) {
   min-width: 0; width: 100%; min-height: var(--field-height); border: 1px solid var(--field-edge);
   border-radius: var(--radius); background: var(--panel); color: var(--text);
   font-size: var(--field-text); font-weight: 400; line-height: 1.4;
 }
-:is(.space-form, .modal-form) :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea), .select-control-trigger { padding: 6px var(--field-padding); }
-.select-control-trigger:focus-visible, .select-search-control:focus-within, :is(.space-form, .modal-form) :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea):focus-visible {
-  outline: 2px solid var(--control-focus); outline-offset: -2px; text-decoration: none; background: var(--panel);
+.modal-form :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea), .select-control-trigger { padding: 6px var(--field-padding); }
+.select-control-trigger:focus-visible, .select-search-control:focus-within, .modal-form :is(input:not([type="radio"],[type="checkbox"],[role="combobox"]), textarea):focus-visible {
+  text-decoration: none; background: var(--surface);
 }
-.select-control-trigger[data-expanded], .select-search-control:has([aria-expanded="true"]) { border-color: var(--control-focus); }
+.select-control-trigger[data-expanded], .select-search-control:has([aria-expanded="true"]) { background: var(--surface); }
 @media (forced-colors: active) {
   :is(.context-item, .select-control-option)[data-highlighted] { outline: 1px solid Highlight; outline-offset: -1px; }
-  .select-control-trigger:focus-visible, .select-search-control:focus-within, :is(.space-form, .modal-form) :focus-visible { outline-color: Highlight; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }

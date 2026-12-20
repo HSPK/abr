@@ -1,7 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
-import { refreshWorkspace } from "./panels.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
@@ -17,14 +16,43 @@ async function login(page, request, options = {}) {
   await expect(page.locator("#message")).toBeEditable();
 }
 async function open(page, name) {
-  if (!await page.locator("#session-tools-panel").isVisible() && await page.locator("#session-tools-toggle").isVisible()) {
-    await page.getByRole("button", { name: "Session tools", exact: true }).click();
-    await expect(page.locator("#session-tools-panel")).toBeVisible();
-  }
   await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
   await expect(page.locator('[role="menu"][aria-label="Session panels"]')).toHaveCount(0);
 }
+async function useWorkspace(page, request, sessions = [PAYMENTS]) {
+  const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
+  })).json();
+  for (const id of sessions) await control(request, "session", { id, patch: { cwd: root } });
+  await expect(page.getByRole("button", { name: root.split("/").at(-1), exact: true })).toBeVisible();
+}
+for (const width of [1440, 390]) test(`returning from agent details preserves the selected row at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 760 });
+  await login(page, request);
+  const rows = Array.from({ length: 48 }, (_, i) => ({
+    id: `agent-${i}`, type: "agent", displayName: `Reviewer ${i}`, status: "completed", description: "Review recorded metadata.",
+  }));
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", total: rows.length, truncated: false, rows } });
+  await open(page, "Agents");
+  const list = page.locator(".agents-list");
+  await expect(list.locator(".agent-list-row")).toHaveCount(rows.length);
+  const row = list.locator(".agent-list-row").last();
+  await row.scrollIntoViewIfNeeded();
+  const top = await list.evaluate(el => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  for (const method of ["keyboard", "click"]) {
+    if (method === "keyboard") await row.press("Enter");
+    else await row.click();
+    const back = page.getByRole("button", { name: "Back to all agents" });
+    await expect(back).toBeFocused();
+    if (method === "keyboard") await page.keyboard.press("Escape");
+    else await back.click();
+    await expect(row).toBeFocused();
+    expect(await list.evaluate(el => el.scrollTop)).toBe(top);
+  }
+});
+
 test("session panels read on demand, separate agents and tasks, preserve drafts and resize conversation width", async ({ page, request }, info) => {
   await login(page, request);
   expect((await control(request, "commands")).inspectionReads).toHaveLength(0);
@@ -152,7 +180,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
     const [toolsHeader, convHeader, sidebarHeader] = await Promise.all([
       header.boundingBox(),
       page.locator(".conversation-heading").boundingBox(),
-      page.locator("#session-panel .sidebar-toolbar").boundingBox(),
+      page.locator("#session-panel .sidebar-brand").boundingBox(),
     ]);
     expect(Math.abs(toolsHeader.height - convHeader.height)).toBeLessThan(1);
     expect(Math.abs(toolsHeader.height - sidebarHeader.height)).toBeLessThan(1);
@@ -199,6 +227,24 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
+test("the desktop title opens a panel directly and leaves one panel picker", async ({ page, request }, info) => {
+  await login(page, request);
+  await page.locator("#message").fill("Keep this draft");
+  const picker = page.getByRole("button", { name: "Choose session panel", exact: true });
+  await expect(picker).toHaveAttribute("id", "message-panel-choice");
+  const title = await page.locator(".conversation-heading input").boundingBox();
+  expect((await picker.boundingBox()).x - title.x - title.width).toBeCloseTo(4, 1);
+  await page.screenshot({ path: info.outputPath("desktop-header.png") });
+  await picker.press("Enter");
+  await page.getByRole("menuitem", { name: "TODO", exact: true }).press("Enter");
+  await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
+  await expect(picker).toHaveAttribute("id", "session-tools-choice");
+  await expect(picker).toBeFocused();
+  await page.getByRole("button", { name: "Close session tools" }).click();
+  await expect(picker).toHaveAttribute("id", "message-panel-choice");
+  await expect(page.locator("#message")).toHaveValue("Keep this draft");
+});
+
 test("the session title highlight leaves room above and below without shrinking its menu trigger", async ({ page, request }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, request);
@@ -238,7 +284,8 @@ for (const width of [390, 320]) test(`tools share the message panel and keep the
   await expect(page.getByRole("button", { name: "Choose session panel", exact: true })).toBeInViewport();
   await open(page, "Agents");
   await expect(page.locator("#session-tools-panel")).toContainText("Reviewer payments");
-  expect(await page.locator("#session-tools-panel").boundingBox()).toEqual(history);
+  const gap = await page.locator("#message-form").evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue("--composer-inset")));
+  expect(await page.locator("#session-tools-panel").boundingBox()).toEqual({ ...history, height: history.height - gap });
   expect(await page.locator("#message-form").boundingBox()).toEqual(composer);
   await expect(page.locator(".history-panel")).toBeHidden();
   await expect(page.locator("#session-tools-choice")).toBeFocused();
@@ -280,11 +327,10 @@ test("mobile panel switches retain the reading anchor and pause hidden history r
   await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
   const historyRequests = [];
   page.on("request", request => { if (/\/(?:bootstrap|sync|events|user-messages|user-overview)(?:\/|$)/.test(new URL(request.url()).pathname)) historyRequests.push(request.url()); });
-  await page.locator("#sessions-tab").click();
-  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/sessions" && response.ok());
-  await refreshWorkspace(page);
-  await refreshed;
-  await page.locator("#sessions-tab").click();
+  await page.locator("#session-tools-nav-toggle").click();
+  await control(request, "session", { id: PAYMENTS, patch: { title: "Updated payments" } });
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveText("Updated payments");
+  await page.locator("#session-pin").click();
   expect(historyRequests).toEqual([]);
   await open(page, "Messages");
   await expect.poll(() => events.evaluate((element, saved) => {
@@ -367,7 +413,8 @@ test("environment refresh preserves expanded rows and the selected panel survive
   await expect(panel.locator("details")).toHaveAttribute("open", "");
   await expect(panel.locator(".session-tool-dot")).toHaveAccessibleName("disabled");
   await expect(panel).toContainText("Updated skill description");
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("abr.page-state.v1"))?.sessionPanel)).toBe("skills");
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem("abr.reading-state.v1"))
+    ?.sessionPanelStates?.find(([key]) => key === id)?.[1].panel, PAYMENTS)).toBe("skills");
   await page.reload();
   await expect(panel).toHaveAccessibleName("Skills");
   await expect(panel).toContainText("review-code");
@@ -446,6 +493,7 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
     releaseInspect();
   }
 
+  await useWorkspace(page, request);
   let releaseWorkspace = () => {};
   let holdOp = "";
   let workspaceHeld = null;
@@ -469,12 +517,16 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
     await expect(changesLoading).toHaveCount(0);
 
     await panel.getByRole("button", { name: "Repository", exact: true }).click();
+    const folder = panel.getByRole("treeitem", { name: "src", exact: true });
+    await expect(folder).toBeVisible();
     holdWorkspace("directory");
     await panel.getByRole("button", { name: "Session working folder", exact: true }).click();
     const treeLoading = panel.locator(".file-tree-host .list-loading[role='status']");
     await expect(panel.getByRole("tree")).toHaveAttribute("aria-busy", "true");
+    await expect(folder).toBeVisible();
     await expect(treeLoading).toHaveCount(0);
     releaseWorkspace();
+    await expect(panel.getByRole("tree")).toHaveAttribute("aria-busy", "false");
     await expect(treeLoading).toHaveCount(0);
   } finally {
     releaseWorkspace();
@@ -512,11 +564,7 @@ test("empty list panels share the centered EmptyState layout", async ({ page, re
 test("session files repository preserves expanded folders across refresh and page reload", async ({ page, request }) => {
   await page.clock.install();
   await login(page, request);
-  const info = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
-  })).json();
-  await control(request, "session", { id: PAYMENTS, patch: { cwd: info.root } });
-  await expect(page.getByRole("button", { name: info.root.split("/").at(-1), exact: true })).toBeVisible();
+  await useWorkspace(page, request);
   await open(page, "Files");
   const panel = page.locator("#session-tools-panel");
   await panel.getByRole("button", { name: "Repository", exact: true }).click();
@@ -548,11 +596,7 @@ test("session files repository preserves expanded folders across refresh and pag
 
 test("switching sessions in one folder reuses file reads but keeps tabs and expansion per session", async ({ page, request }) => {
   await login(page, request);
-  const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, {
-    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
-  })).json();
-  for (const id of [PAYMENTS, DOCS]) await control(request, "session", { id, patch: { cwd: root } });
-  await expect(page.getByRole("button", { name: root.split("/").at(-1), exact: true })).toBeVisible();
+  await useWorkspace(page, request, [PAYMENTS, DOCS]);
   await expandSessionProjects(page);
   const reads = [];
   page.on("request", req => {
@@ -567,15 +611,30 @@ test("switching sessions in one folder reuses file reads but keeps tabs and expa
   await panel.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   const source = panel.getByRole("textbox", { name: "File source" });
   await expect(source).toContainText("Nested file preview");
+  const grid = page.locator(".operation-grid");
+  await panel.getByRole("group", { name: "Session panel header" }).press("ArrowLeft");
+  await page.getByRole("separator", { name: "Resize session tools" }).press("ArrowRight");
+  const width = (await panel.boundingBox()).width;
   reads.length = 0;
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(panel).toBeHidden();
+  await page.locator("#session-tools-toggle").click();
+  await expect(grid).toHaveAttribute("data-panel-side", "right");
+  expect((await panel.boundingBox()).width).toBeLessThan(width);
   await panel.getByRole("button", { name: "Repository", exact: true }).click();
   await expect(src).toHaveAttribute("aria-expanded", "false");
   await expect(panel.getByRole("tab", { name: "note.txt" })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Close session tools" }).click();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(grid).toHaveAttribute("data-panel-side", "left");
+  expect((await panel.boundingBox()).width).toBe(width);
   await expect(src).toHaveAttribute("aria-expanded", "true");
   await expect(source).toContainText("Nested file preview");
   expect(reads).toEqual([]);
+  await page.reload();
+  await expect(source).toContainText("Nested file preview");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(panel).toBeHidden();
 });
 
 test("stale session files stay visible during revalidation without showing another folder's data", async ({ page, request }) => {
@@ -615,6 +674,8 @@ test("stale session files stay visible during revalidation without showing anoth
     await panel.getByRole("treeitem", { name: /payments\.txt/ }).click();
     await expect(source).toContainText("original text");
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+    await expect(panel).toBeHidden();
+    await page.locator("#session-tools-toggle").click();
     await expect(panel.getByRole("button", { name: /docs\.txt/ })).toBeVisible();
     await expect(panel.getByText("payments.txt", { exact: true })).toHaveCount(0);
     await page.clock.fastForward(60100);

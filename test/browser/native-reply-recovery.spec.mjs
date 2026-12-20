@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 const mutationRequests = new WeakMap();
 async function control(request, action, data = {}) {
@@ -20,7 +21,10 @@ test.beforeEach(async ({ request, page }) => {
   const requests = [];
   mutationRequests.set(page, requests);
   page.on("request", request => {
-    if (request.method() !== "GET" && new URL(request.url()).pathname !== "/api/auth/login") requests.push(request.url());
+    const method = request.method(), path = new URL(request.url()).pathname;
+    if (method === "GET" || method === "POST" && path === "/api/auth/login" ||
+        method === "PUT" && path === "/api/session-read-marker") return;
+    requests.push(`${method} ${path}`);
   });
 });
 test.afterEach(async ({ page }) => { expect(mutationRequests.get(page)).toEqual([]); });
@@ -97,9 +101,9 @@ for (const width of [1440, 390]) test(`receipt-only startup, refresh and reopen 
   await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
   await page.reload();
   await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
-  if (width === 390) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
-  if (width === 390) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -191,9 +195,13 @@ test("a temporarily missing recorded event is not a permanent placeholder", asyn
 
 test("confirmed missing history on an ended session is distinct from temporary read failure and can recover when restored", async ({ page, request }) => {
   await control(request, "reply-recovery");
-  await control(request, "session", { id: PAYMENTS, patch: { connected: false, nativeDirectory: "missing", processState: "missing" } });
   await control(request, "native-history", { unavailable: true });
   await open(page);
+  await expect(page.locator("#history-source-notice")).toContainText("unavailable");
+  // Ended sessions leave the sidebar, but the selected conversation is restored on reload.
+  await control(request, "session", { id: PAYMENTS, patch: { connected: false, nativeDirectory: "missing", processState: "missing" } });
+  await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveCount(0);
+  await page.reload();
   await expect(page.locator("#history-source-notice")).toContainText("Restore that history to recover the recorded reply");
   await expect(page.locator("#history-source-notice")).not.toContainText("request was not sent");
   await control(request, "native-history", { unavailable: false, notify: false });

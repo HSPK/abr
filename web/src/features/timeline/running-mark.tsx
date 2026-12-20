@@ -27,6 +27,7 @@ export function RunningRow(props: {
   startedAt: string;
   ownerKey: string;
   active: () => boolean;
+  reconnecting?: boolean;
   progress?: TurnProgress;
 }) {
   const now = useSecondClock(props.active);
@@ -42,6 +43,10 @@ export function RunningRow(props: {
     <Show when={tokens().text}>
       <span class="running-sep" aria-hidden="true">&middot;</span>
       <span class="running-tokens" title={tokens().aria} aria-label={tokens().aria}>{tokens().text}</span>
+    </Show>
+    <Show when={props.reconnecting}>
+      <span class="running-sep" aria-hidden="true">&middot;</span>
+      <span>Reconnecting</span>
     </Show>
   </div>;
 }

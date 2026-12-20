@@ -31,8 +31,8 @@ test("incomplete slash input has suggestions but no redundant hint or footer mes
   await expect(page.locator("#composer-feedback")).toBeHidden();
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await page.locator("#message").press("Control+Enter");
-  await page.locator("#message").fill("/mo");
-  await expect(page.getByRole("option", { name: /\/model/ })).toBeVisible();
+  await page.locator("#message").fill("/comp");
+  await expect(page.getByRole("option", { name: /\/compact/ })).toBeVisible();
   await expect(page.locator("#input-help")).toBeHidden();
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await expect(page.locator("#message-form .field-help, #message-form .notice, #composer-help, #slash-empty")).toHaveCount(0);
@@ -115,7 +115,7 @@ test("sidebar keyboard bounds, drag cancellation and narrow screens never overfl
   await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
   await grip.press("End");
   await page.setViewportSize({ width: 900, height: 800 });
-  await expect.poll(() => sidebarWidth(page)).toBe(900 - 52 - 480);
+  await expect.poll(() => page.locator("#workspace").evaluate(element => element.clientWidth)).toBe(480);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect.poll(() => sidebarWidth(page)).toBe(480);
@@ -124,7 +124,11 @@ test("sidebar keyboard bounds, drag cancellation and narrow screens never overfl
   await grip.focus();
   await grip.press("Home");
   await expect.poll(() => sidebarWidth(page)).toBe(200);
+  const magnifier = page.locator("#navigation-rail .icon-search");
+  await expect(magnifier).toBeVisible();
+  await expect(page.locator("#session-add")).toBeInViewport();
   await grip.press("End");
   await expect.poll(() => sidebarWidth(page)).toBe(390);
+  await expect(magnifier).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

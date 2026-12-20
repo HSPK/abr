@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -166,7 +167,7 @@ for (const width of [1440, 390]) test(`initial loading and an aged session resto
   await expandSessionProjects(page);
   const select = async id => {
     const card = page.locator(`.session-card[data-session-id="${id}"]`);
-    if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+    await openSidebar(page);
     await card.click();
   };
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();

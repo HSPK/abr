@@ -9,7 +9,7 @@ export const modelCatalogView = {
   get binding() { return sessionToolsView.binding; },
   get rows() { return modelSnapshot()?.rows ?? view.controls.models; },
   get loading() { return sessionToolsView.slots.models.loading; },
-  get error() { return sessionToolsView.slots.models.error ? "Could not load models. Refresh to try again." : ""; },
+  get error() { return sessionToolsView.slots.models.error; },
   get supported() { return sessionToolsView.available.includes("models"); },
   get online() { return sessionToolsView.online; },
   get loaded() { return Boolean(modelSnapshot()); },

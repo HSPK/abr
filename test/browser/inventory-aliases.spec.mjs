@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openMachine } from "./panels.mjs";
+import { openMachine, openSidebar, showMachineList } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -73,12 +73,11 @@ test("long project names stay on one row without machine names on desktop and mo
   await login(page);
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
-    if (width <= 820 && !await page.locator("#session-panel").evaluate(element => element.classList.contains("is-open"))) {
-      await page.locator("#sessions-tab").click();
-    }
+    await expect(page.locator("html")).toHaveAttribute("data-compact", String(width <= 820));
+    await openSidebar(page);
     await expect(page.locator(".project-heading").first()).toBeInViewport({ ratio: 1 });
     await expect(page.locator("#session-list")).not.toContainText("machine-with-an-extremely-long-hostname-1401");
-    const rows = await page.locator(".project-toggle").evaluateAll(items => items.map(item => {
+    const rows = await page.locator(".project-open").evaluateAll(items => items.map(item => {
       const name = item.querySelector(".project-name");
       return { nameStyle: getComputedStyle(name).whiteSpace, height: name.offsetHeight, width: name.offsetWidth,
         rowHeight: item.offsetHeight, overflow: item.scrollWidth > item.clientWidth };
@@ -117,7 +116,7 @@ test("project and machine aliases persist across browsers without retargeting dr
   const machine = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
   await edit(page, machine.locator(".machine-select"), "Set machine alias");
   await save(page, "Desk");
-  await page.locator("#sessions-tab").click();
+  await page.locator("#machines-tab").click();
   await expect(page.locator("#session-list")).not.toContainText("Desk");
   await expect(page.locator("#message")).toHaveValue("Keep this Payments draft.");
   const otherContext = await browser.newContext();
@@ -125,7 +124,7 @@ test("project and machine aliases persist across browsers without retargeting dr
     const other = await otherContext.newPage();
     await login(other);
     await expect(project(other, MACHINE, "/workspace/docs").locator(".project-name")).toHaveText("Docs <review>");
-    await expect(project(other, MACHINE, "/workspace/docs").locator(".project-toggle")).not.toContainText("Desk");
+    await expect(project(other, MACHINE, "/workspace/docs").locator(".project-open")).not.toContainText("Desk");
   } finally { await otherContext.close(); }
   for (const [query, count] of [["Docs <review>", 1], ["Desk", 2], [MACHINE_HOSTNAME, 2]]) {
     await page.locator("#session-search").fill(query);
@@ -143,7 +142,7 @@ test("project and machine aliases persist across browsers without retargeting dr
   await save(page, "");
   await page.locator("#machine-search").fill("");
   await expect(machine.locator(".machine-name")).toHaveText(MACHINE_HOSTNAME);
-  await page.locator("#sessions-tab").click();
+  await page.locator("#machines-tab").click();
   await edit(page, docs.locator(".project-toggle"), "Set project alias");
   await save(page, "");
   await expect(docs.locator(".project-name")).toHaveText("docs");
@@ -191,6 +190,8 @@ for (const width of [1440, 390]) test.describe(`machine alias at ${width}px`, ()
     await expect(summary.filter({ hasText: MACHINE_HOSTNAME })).toHaveCount(1);
     await page.screenshot({ path: testInfo.outputPath("machine-alias-hostname.png"), animations: "disabled" });
     await page.reload();
+    await expect(page.locator("#machines-page")).toBeVisible();
+    await showMachineList(page);
     await expect(machine.locator(".machine-name")).toHaveText("Desk");
     await edit(page, machine.locator(".machine-select"), "Set machine alias");
     await expect(page.locator("#inventory-alias-name")).toHaveValue("Desk");
@@ -231,7 +232,7 @@ test.describe("touch alias editing", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
   test("long-press project menu edits an alias without changing the open conversation", async ({ page }) => {
     await login(page);
-    const toggle = project(page, MACHINE, "/workspace/docs").locator(".project-toggle");
+    const toggle = project(page, MACHINE, "/workspace/docs").locator(".project-open");
     await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
     await toggle.tap({ trial: true });
     const box = await toggle.boundingBox();

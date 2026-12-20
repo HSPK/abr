@@ -26,12 +26,8 @@ import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
-import { spaceRoute } from "./space-routes.js";
-import { focusRoute } from "./focus-routes.js";
-import { FocusError } from "../storage/focus-domain.js";
-import type { FocusCoordinator } from "../sessions/focus-coordinator.js";
+import { projectSchema, projectTargetSchema } from "../protocol/projects.js";
 import { sendFileDownload } from "./file-download.js";
-import { SpaceError } from "../storage/space-domain.js";
 
 const assets: Record<string, { file: string; type: string }> = {
   "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
@@ -148,8 +144,6 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
-  focusCoordinator?: FocusCoordinator;
-  spaceAgentAvailable?: (session: import("../protocol.js").Session) => boolean;
   teams?: TeamsService;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
@@ -176,7 +170,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);
       else if (error instanceof PersistenceError && error.status === 503) json(response, error.status, { error: error.message, code: "storage_unavailable" }, redact);
-      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError || error instanceof SpaceError || error instanceof FocusError) json(response, error.status, { error: error.message }, redact);
+      else if (error instanceof HttpError || error instanceof WebAuthError || error instanceof AvatarError || error instanceof PersistenceError) json(response, error.status, { error: error.message }, redact);
       else {
         console.error(`[${options.name}] request failed: ${errorMessage(error)}`);
         json(response, 500, { error: "Internal bridge error; consult the service log" }, redact);
@@ -274,13 +268,16 @@ export function createHttpService(options: HttpOptions): Server {
       if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
       webAuth.authenticate(request, { requireOrigin: unsafe });
     }
-    if (options.web && (url.pathname === "/api/focus" || url.pathname.startsWith("/api/focus/"))) {
-      const result = await focusRoute(request.method, url, options.store, limit => body(request, limit), options.focusCoordinator, options.workspaceCall);
-      return json(response, 200, result, redact, request);
-    }
-    if (options.web && (url.pathname === "/api/spaces" || url.pathname.startsWith("/api/spaces/"))) {
-      const result = await spaceRoute(request.method, url, options.store, limit => body(request, limit), options.spaceAgentAvailable);
-      return json(response, 200, result, redact, request);
+    if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
+      const input = request.method === "GET" ? Object.fromEntries(url.searchParams) : await body(request, 320 * 1024);
+      const parsed = request.method === "GET" ? projectTargetSchema.safeParse(input) : projectSchema.safeParse(input);
+      if (!parsed.success) throw new HttpError(400, "Invalid project or document");
+      const { machineId, cwd } = parsed.data;
+      if (!options.store.hasProject(machineId, cwd)) throw new HttpError(404, "Project is no longer available");
+      const project = request.method === "GET" ? await options.store.getProject({ machineId, cwd })
+        : await options.store.setProject(projectSchema.parse(parsed.data));
+      if (!project) throw new HttpError(409, "Project changed. Reload it before saving.");
+      return json(response, 200, project, redact, request);
     }
     if (request.method === "GET" && url.pathname === "/api/sessions") {
       const clientVersion = optionalBounded(url.searchParams.get("version"), 64, "version");

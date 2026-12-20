@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 test.beforeEach(async ({ request }) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
@@ -21,7 +22,7 @@ for (const width of [1440, 390, 320]) {
       await expandSessionProjects(page);
       await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
       await page.locator("#message").fill("Keep this draft");
-      if (width < 820) await page.locator("#sessions-tab").click();
+      await openSidebar(page);
       const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
       async function yellow(marker) {
         const rgb = (await marker.evaluate(element => getComputedStyle(element).color)).match(/\d+/g).map(Number);
@@ -38,6 +39,8 @@ for (const width of [1440, 390, 320]) {
       }));
       expect(rows[0].y).toBe(rows[1].y); expect(rows[2].y).toBe(rows[3].y);
       expect(rows[2].y).toBeGreaterThan(rows[0].y);
+      expect(await popup.locator(".filter-status-label").evaluateAll(labels =>
+        labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
       expect((await popup.locator("#status-filters").boundingBox()).height).toBeLessThanOrEqual(80);
       expect((await popup.boundingBox()).height).toBeLessThanOrEqual(260);
       await popup.locator("#starred-filter").click();

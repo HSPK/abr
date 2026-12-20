@@ -89,6 +89,8 @@ for (const width of [1440, 390, 320]) test(`delivery labels stay beside the time
   await control(request, "session", { id: PAYMENTS, patch: { user: { login: "fixture-user", displayName: "A deliberately long sender name for a narrow screen" } } });
   await login(page);
   await page.evaluate(() => document.fonts.ready);
+  const previousRun = page.locator("#events .event.assistant .running-row");
+  await expect(previousRun).toBeVisible();
   let release, entered = false;
   const gate = new Promise(resolve => { release = resolve; });
   await page.route("**/api/commands", async route => {
@@ -121,6 +123,7 @@ for (const width of [1440, 390, 320]) test(`delivery labels stay beside the time
     const initial = await geometry();
     release();
     await expect(status).toHaveText("Pending");
+    await expect(previousRun).toHaveCount(0);
     await besideTime();
     expect(await geometry()).toEqual(initial);
     await page.screenshot({ path: info.outputPath("inline-pending-status.png"), animations: "disabled" });
@@ -338,9 +341,11 @@ for (const action of ["select", "signout"]) test(`a late receipt cannot repaint 
       await expect(page.locator("#token")).toBeVisible();
     }
     await expect(page.locator("#events")).not.toContainText(text);
-    release(); release = undefined;
-    if (action === "select") await expect(page.locator("#events")).toContainText("Documentation build");
-    else await expect(page.locator("#token")).toBeVisible();
-    await expect(page.locator("#events")).not.toContainText(text);
-  } finally { release?.(); }
+  } finally {
+    release?.();
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  if (action === "select") await expect(page.locator("#events")).toContainText("Documentation build");
+  else await expect(page.locator("#token")).toBeVisible();
+  await expect(page.locator("#events")).not.toContainText(text);
 });

@@ -221,10 +221,12 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
       top: style.paddingTop, bottom: style.paddingBottom };
   };
   const plain = await page.locator("#message").evaluate(metrics);
+  const start = (await page.locator("#message").boundingBox()).x;
   await page.locator("#message").focus();
   await choose(page);
   await expect(page.locator("#message-rich")).toBeFocused();
   expect(await page.locator("#message-rich").evaluate(metrics)).toEqual(plain);
+  expect((await page.locator("#message-rich .rich-image-frame").boundingBox()).x).toBeCloseTo(start, 1);
   await page.keyboard.insertText("有一个布局的问题");
   const name = await page.locator("#message-rich .rich-image").getAttribute("data-image-name");
   await expect(page.locator("#message")).toHaveValue(`${imageToken(name)}有一个布局的问题`);
@@ -232,11 +234,13 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
     const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent);
     const range = document.createRange(); range.selectNodeContents(text);
     const box = range.getBoundingClientRect(), chip = editor.querySelector(".rich-image-frame").getBoundingClientRect();
+    const slot = editor.querySelector(".rich-image").getBoundingClientRect();
     const selection = getSelection().getRangeAt(0), caret = selection.getBoundingClientRect();
-    return { center: Math.abs(chip.top + chip.height / 2 - box.top - box.height / 2),
+    return { center: Math.abs(slot.top + slot.height / 2 - box.top - box.height / 2), lift: slot.top - chip.top,
       height: caret.height, textHeight: box.height, caret: caret.left, end: box.right, gap: box.left - chip.right };
   });
   expect(geometry.center).toBeLessThanOrEqual(1);
+  expect(geometry.lift).toBeCloseTo(1.5, 1);
   expect(geometry.gap).toBeCloseTo(4, 0);
   expect(Math.abs(geometry.height - geometry.textHeight)).toBeLessThanOrEqual(1);
   expect(Math.abs(geometry.caret - geometry.end)).toBeLessThanOrEqual(1);
@@ -244,6 +248,7 @@ for (const width of [1440, 390, 320]) test(`image-only and Chinese drafts keep t
   await page.locator("#message-rich").press("Control+Home");
   await page.keyboard.insertText("前");
   await expect(page.locator("#message")).toHaveValue(`前${imageToken(name)}有一个布局的问题`);
+  await expect(page.locator("#message-rich .rich-image")).toHaveCSS("padding-inline-start", "4px");
   await page.locator("#message-rich").press("ArrowRight");
   await page.keyboard.insertText("后");
   await expect(page.locator("#message")).toHaveValue(`前${imageToken(name)}后有一个布局的问题`);

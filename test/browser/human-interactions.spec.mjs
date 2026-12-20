@@ -152,6 +152,26 @@ test("full, oversized, and redacted permission requests can all be allowed once 
   } finally { adapter.close(); }
 });
 
+test("switching long requests starts at the top and submission reveals the first invalid field", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  const fields = Array.from({ length: 10 }, (_, i) => ({ name: `field${i}`, title: `Field ${i}`, type: "string", required: true }));
+  await control(request, "interactions", { requests: [
+    { ...permission, details: "Review file\n".repeat(80) },
+    { requestId: "form", fingerprint: "c".repeat(64), title: "Settings", message: "Configure settings", kind: "form", canRespond: true, fields },
+  ] });
+  await login(page);
+  const panel = page.getByTestId("interaction-panel"), body = panel.locator(".interaction-body");
+  const end = () => body.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+  expect(await end()).toBeGreaterThan(0);
+  await panel.getByRole("button", { name: "Settings" }).click();
+  expect(await body.evaluate(el => el.scrollTop)).toBe(0);
+  expect(await end()).toBeGreaterThan(0);
+  await panel.getByRole("button", { name: "Send response" }).click();
+  const first = panel.getByRole("textbox").first();
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport({ ratio: 1 });
+});
+
 test("completed requests disappear without dropping another pending answer", async ({ page, request }) => {
   await control(request, "reset", { deferCommands: true });
   const second = { ...question, requestId: "second-question", fingerprint: "e".repeat(64), title: "Another question" };

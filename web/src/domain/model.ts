@@ -205,19 +205,22 @@ export function mergeToolView(tool: ToolView, details?: ToolView): ToolView {
   return merged;
 }
 
-export function conversationGap(item: ConversationItem, previous?: ConversationItem, compact = false) {
+export const USER_MESSAGE_GAP = 12;
+const TOOL_TEXT_GAP = 8;
+
+export function conversationGap(item: ConversationItem, previous?: ConversationItem) {
+  if (item.isUserMessage) return USER_MESSAGE_GAP;
   if (!(item.tool || item.agentTask)) return 0;
-  if (previous?.speakerHeader && !previous.runProgress) return compact ? 4 : 8;
-  return !compact && (previous?.tool || previous?.agentTask || previous?.speakerHeader) ? 2 : 0;
+  if (previous?.speakerHeader && !previous.runProgress) return TOOL_TEXT_GAP;
+  return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 2 : 0;
 }
 
-export function conversationAfter(item: ConversationItem, next?: ConversationItem, compact = false) {
-  if (next?.isUserMessage && !item.isUserMessage) return compact ? 6 : 12;
+export function conversationAfter(item: ConversationItem, next?: ConversationItem) {
   if (!(item.tool || item.agentTask)) return 0;
-  if (!next) return compact ? 0 : 4;
+  if (!next) return 4;
   if (next.tool || next.agentTask) return 0;
   const continuation = !next.speakerHeader && next.event?.type === "assistant.message" && next.showAssistantHeader === false;
-  return continuation ? (compact ? 2 : 4) : 0;
+  return continuation ? TOOL_TEXT_GAP : 0;
 }
 
 export function messageReadState(entry: TimelineItem, displayedLength: number) {

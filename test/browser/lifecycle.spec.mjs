@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -101,6 +102,8 @@ for (const width of [1440, 390]) test(`session errors share the compact connecti
     await notice.locator("summary").click();
     await expect(notice.locator("pre")).toContainText(detail);
     await expect(notice.locator("time")).toBeVisible();
+    await notice.locator("pre").evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(notice.locator("summary")).toBeInViewport({ ratio: 1 });
     expect(await notice.locator("pre").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await expect(notice.locator("aside")).toHaveCount(0);
     await expect(notice).not.toContainText("Do not render private metadata");
@@ -111,10 +114,10 @@ for (const width of [1440, 390]) test(`session errors share the compact connecti
   await page.screenshot({ path: info.outputPath("compact-session-notifications.png"), animations: "disabled" });
   const error = errors.nth(1);
   await error.locator("summary").click();
-  if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#events")).toContainText("Documentation build");
-  if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(error.locator("pre")).toBeVisible();
   await expect(error.locator("pre")).toContainText(failure);

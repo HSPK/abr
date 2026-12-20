@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
+import { openMachine } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -34,7 +35,7 @@ for (const width of [1440, 844, 390, 320]) {
         expect(workspace.width).toBe(width);
         expect(workspace.y).toBe(0);
         await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
-        await expect(page.locator("#workspace-tabs")).toHaveAttribute("aria-orientation", "horizontal");
+        await expect(page.locator("#workspace-tabs")).toBeHidden();
       }
       const queue = page.getByRole("button", { name: "Queue next prompt", exact: true });
       await expect(queue).toHaveAttribute("aria-pressed", "false");
@@ -104,8 +105,8 @@ for (const width of [1440, 844, 390, 320]) {
           panelBottom: panel.bottom, formTop: form.top };
       });
       expect(Math.abs(gutter.center - gutter.expected)).toBeLessThanOrEqual(1);
-      expect(gutter.lineTop).toBeGreaterThan(gutter.panelBottom);
-      expect(gutter.lineBottom).toBeLessThan(gutter.formTop);
+      expect(gutter.formTop).toBeCloseTo(gutter.panelBottom, 0);
+      expect((gutter.lineTop + gutter.lineBottom) / 2).toBeCloseTo(gutter.formTop, 0);
       expect(await grip.evaluate(element => {
         const form = element.parentElement.getBoundingClientRect(), box = element.getBoundingClientRect();
         const line = getComputedStyle(element, "::before"), radius = parseFloat(getComputedStyle(element.parentElement).borderRadius);
@@ -146,15 +147,25 @@ test("the running mark follows only the live tail and real session activity", as
   await page.screenshot({ path: info.outputPath("running-tool-dark.png") });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(row).toHaveCSS("animation-name", "none");
+  await control(request, "session", { id: PAYMENTS, patch: { connected: false, activity: "unknown" } });
+  await expect(row).toContainText("Reconnecting");
+  await expect(row).toHaveAttribute("data-started-at", initialStartedAt);
+  await control(request, "session", { id: PAYMENTS, patch: { connected: true, activity: "running" } });
+  await expect(row).not.toContainText("Reconnecting");
+  await expect(row).toHaveAttribute("data-started-at", initialStartedAt);
   for (const patch of [{ activity: "idle" }, { activity: "waiting_permission" }, { activity: "running", connected: false }]) {
     await control(request, "session", { id: PAYMENTS, patch });
     await expect(page.locator(".running-row")).toHaveCount(0);
     await expect(page.locator(".running-mark")).toHaveCount(0);
   }
   await control(request, "session", { id: PAYMENTS, patch: { activity: "running", connected: true } });
-  await expect(page.locator(".running-row")).toHaveCount(1);
-  await page.locator("#machines-tab").click();
-  await expect(page.locator(".running-row")).toHaveCount(0);
+  await expect(row).toBeVisible();
+  const startedAt = await row.getAttribute("data-started-at");
+  await openMachine(page, MACHINE);
+  await expect(row).toBeHidden();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute("data-started-at", startedAt);
 });
 
 test("sidebar resize hover stays inside the panel corner curves", async ({ page }, info) => {
@@ -174,14 +185,14 @@ test("automatic input height stops at five lines without disturbing the live inp
   await login(page);
   const input = page.locator("#message");
   await input.fill("1\n2\n3\n4\n5");
-  const five = (await input.boundingBox()).height;
-  expect(await input.evaluate(element => {
+  await expect.poll(() => input.evaluate(element => {
     const style = getComputedStyle(element);
-    return Math.abs(element.clientHeight - (5 * parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom))) <= 1;
-  })).toBe(true);
+    return Math.abs(element.clientHeight - (5 * parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)));
+  })).toBeLessThanOrEqual(1);
+  const five = (await input.boundingBox()).height;
   await input.fill("1\n2\n3\n4\n5\n6\n7");
-  expect(Math.abs((await input.boundingBox()).height - five)).toBeLessThanOrEqual(1);
   await expect(input).toHaveCSS("overflow-y", "auto");
+  expect(Math.abs((await input.boundingBox()).height - five)).toBeLessThanOrEqual(1);
   await input.fill("1");
-  expect((await input.boundingBox()).height).toBeLessThan(five);
+  await expect.poll(async () => (await input.boundingBox()).height).toBeLessThan(five);
 });

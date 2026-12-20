@@ -37,6 +37,7 @@ export function createReadMarkers(context: {
       if (pending.get(id) !== entry) return;
       if (error instanceof RequestFailure && error.kind === "auth") { context.disconnect(failureMessage(error)); return; }
       failed.set(id, JSON.stringify([entry.desired.generation, entry.desired.responseId, revision]));
+      context.notify("Read status could not be synced. Try again from the session menu.");
       context.sync();
     } finally {
       if (pending.get(id) === entry) { pending.delete(id); context.render(); }

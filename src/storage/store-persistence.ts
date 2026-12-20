@@ -25,8 +25,8 @@ interface CallJob extends BaseJob {
 }
 type Job = MetadataJob | CallJob;
 interface Flight { id: number; jobs: Job[]; startedAt: number }
-const writeCall = (call: StoreCall) => call.method !== "flush" && call.method !== "spaceList" && call.method !== "spaceGet" &&
-  call.method !== "spaceAgentRead" && call.method !== "focusGet" && call.method !== "focusReplay" && call.method !== "focusAgentRead" && !isReceiptRead(call.method);
+const writeCall = (call: StoreCall) => call.method !== "flush" &&
+  call.method !== "getProject" && !isReceiptRead(call.method);
 
 export class StorePersistence {
   private readonly worker: Worker;
@@ -53,8 +53,6 @@ export class StorePersistence {
   private closeReply: (() => void) | undefined;
   pendingBytes = 0;
   onCommandsChanged: (() => void) | undefined;
-  onSpacesChanged: (() => void) | undefined;
-  onFocusChanged: (() => void) | undefined;
 
   constructor(private readonly path: string, private readonly options: PersistenceOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 5000;
@@ -69,14 +67,12 @@ export class StorePersistence {
       workerData: { path, ...(options.writeGate ? { writeGate: options.writeGate } : {}) },
     });
     this.worker.on("message", (message: {
-      type: string; id?: number; snapshot?: RealtimeSnapshot; result?: unknown; pendingBytes?: number; focusChanged?: boolean;
-      error?: { status: PersistenceError["status"]; message: string }; expired?: boolean; reason?: string; commandsChanged?: boolean; spacesChanged?: boolean; results?: ResultWriteOutcome[];
+      type: string; id?: number; snapshot?: RealtimeSnapshot; result?: unknown; pendingBytes?: number;
+      error?: { status: PersistenceError["status"]; message: string }; expired?: boolean; reason?: string; commandsChanged?: boolean; results?: ResultWriteOutcome[];
     }) => {
       if (this.failure && message.type !== "closed") return;
       if (typeof message.pendingBytes === "number") this.pendingBytes = message.pendingBytes;
       if (message.commandsChanged) this.onCommandsChanged?.();
-      if (message.spacesChanged) this.onSpacesChanged?.();
-      if (message.focusChanged) this.onFocusChanged?.();
       if (message.type === "ready" && message.snapshot) {
         clearTimeout(timer); this.pendingBytes = message.snapshot.pendingBytes; this.ready(message.snapshot);
       } else if (message.type === "result" && this.flight && this.flight.id === message.id) {

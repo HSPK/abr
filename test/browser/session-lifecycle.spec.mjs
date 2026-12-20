@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME, SAVED_SESSION, INPUT_CAPABILITIES } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -23,6 +24,7 @@ async function setup(page, request, { confirmClose = false } = {}) {
   await page.locator("#message").fill("Keep my conversation draft");
 }
 async function sidebar(page) {
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
 }
 async function menu(page, id = DOCS) {

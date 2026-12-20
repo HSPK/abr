@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 import { writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 
@@ -19,9 +20,7 @@ async function login(page) {
 }
 async function select(page, id) {
   const card = page.locator(`.session-card[data-session-id="${id}"]`);
-  if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) {
-    await page.locator("#sessions-tab").click();
-  }
+  await openSidebar(page);
   await card.click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
@@ -29,7 +28,10 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 test("compressed startup assets and inventory render the conversation with smaller transfers", async ({ page }, info) => {
   await login(page);
   const transfers = await page.evaluate(paths => paths.map(path => {
-    const entry = performance.getEntriesByType("resource").findLast(entry => new URL(entry.name).pathname === path);
+    const entry = performance.getEntriesByType("resource").find(entry => {
+      const url = new URL(entry.name);
+      return url.pathname === path && !url.searchParams.has("version");
+    });
     return { path, encodedBytes: entry?.encodedBodySize ?? 0, decodedBytes: entry?.decodedBodySize ?? 0 };
   }), ["/assets/app.js", "/assets/index.css", "/api/sessions"]);
   for (const transfer of transfers) {

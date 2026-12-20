@@ -1,13 +1,17 @@
 import { createStore, produce, reconcile } from "solid-js/store";
 import type { Session } from "../domain/model.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
-import type { SpaceSession } from "../features/spaces/session.ts";
 import type { ProjectColor } from "../../../src/protocol/project-colors.ts";
 import type { AgentMode } from "../../../src/protocol.ts";
 
-export type WorkspacePage = "sessions" | "focus" | "spaces" | "machines" | "connections" | "settings";
+export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings";
+export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project">;
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string }
+type InventorySession = Pick<Session, "id" | "generation" | "cwd" | "machineId" | "connected" | "updatedAt" | "historyUpdatedAt"> & {
+  title: string; projectAlias: string; machineName: string; machineConnected: boolean;
+  status: string; statusTone: string;
+};
 export interface SessionRow {
   id: string;
   generation: string;
@@ -55,7 +59,9 @@ export interface TargetView {
 }
 export interface ControlsView {
   running?: boolean;
+  runReconnecting?: boolean;
   models: ModelOption[];
+  hasDraft?: boolean;
   canSend?: boolean;
   sending?: boolean;
   agentMode?: AgentMode;
@@ -93,16 +99,16 @@ export interface RegistryView {
 export interface UIState {
   compact: boolean;
   page: WorkspacePage;
-  focusAttach: string;
-  focusTaskId: string;
-  focusTab: "overview" | "session";
+  projectId: string;
+  projectRefresh: number;
+  projectSessions: SessionRow[];
   sidebar: boolean;
   sidebarCollapsed: boolean;
+  sidebarGroups: Record<SidebarGroup, boolean>;
+  selectedMachine: string | null;
+  selectedAccount: string | null;
   sidebarExpanded: boolean;
   sidebarPreview: boolean;
-  machinePinned: boolean;
-  machinePanelWidth: number | null;
-  machinePreview: boolean;
   machineRefresh: number;
   inventoryRevision: number;
   creations: CreatingSessionRow[];
@@ -134,9 +140,9 @@ export interface UIState {
   controls: ControlsView;
   usage: NonNullable<Session["usage"]> | null;
   registry: RegistryView;
-  spaces: { sessions: SpaceSession[]; scope: string };
+  inventorySessions: InventorySession[];
   machine: { rows: MachineRow[]; all: MachineRow[];
-    total: number; online: number; matches: number; filtered: boolean; status: "all" | "online" | "offline" };
+    total: number; online: number; matches: number; filtered: boolean; filtersOpen: boolean; status: "all" | "online" | "offline" };
   dialogs: Record<string, boolean>;
   toast: string;
 }
@@ -146,11 +152,11 @@ function initialView(): UIState { return {
   page: "sessions",
   sidebar: false,
   sidebarCollapsed: false,
+  sidebarGroups: { sessions: true, machines: false, connections: false },
+  selectedMachine: null,
+  selectedAccount: null,
   sidebarExpanded: true,
   sidebarPreview: false,
-  machinePinned: true,
-  machinePanelWidth: null,
-  machinePreview: false,
   machineRefresh: 0,
   inventoryRevision: 0,
   creations: [],
@@ -182,11 +188,11 @@ function initialView(): UIState { return {
   controls: { models: [] },
   usage: null,
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all", age: "all", sort: "manual" },
-  spaces: { sessions: [], scope: "" },
-  focusAttach: "",
-  focusTaskId: "",
-  focusTab: "overview",
-  machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, status: "all" },
+  inventorySessions: [],
+  projectId: "",
+  projectRefresh: 0,
+  projectSessions: [],
+  machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
   dialogs: {},
   toast: "",
 }; }
@@ -233,5 +239,5 @@ export function closeDialog(id: string) {
   closeHandlers.get(id)?.();
 }
 
-export function isConversationPage(page: string) { return page === "sessions" || page === "focus"; }
+export function isConversationPage(page: string) { return page === "sessions"; }
 export function dialogOpen(id: string) { return view.dialogs[id] === true; }

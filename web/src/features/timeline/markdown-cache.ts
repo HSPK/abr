@@ -25,7 +25,7 @@ export function retainPreviewBlocks(preview: ChildNode[], full: ChildNode[]) {
 export class MarkdownCache {
   readonly entries = new BoundedCache<string, Template>(512, { maxWeight: 16 * 1024 * 1024, weigh: template => template.weight });
   clear() { this.entries.clear(); }
-  read(text: string) {
+  prepare(text: string) {
     let template = this.entries.get(text);
     if (!template) {
       const tables = new Map<string, string>(), formulas = new Map<string, Formula>();
@@ -49,6 +49,10 @@ export class MarkdownCache {
       template = { fragment, tables, formulas, weight };
       if (weight <= this.entries.maxWeight) this.entries.set(text, template);
     }
+    return template;
+  }
+  read(text: string) {
+    const template = this.prepare(text);
     // Keep only inert markup; citations, file links, controls and Solid owners belong to each clone.
     return { fragment: document.importNode(template.fragment, true), tables: template.tables, formulas: template.formulas };
   }

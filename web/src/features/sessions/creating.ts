@@ -53,6 +53,7 @@ export class SessionCreations {
   begin(id: string, machineId: string, cwd: string) {
     if (this.attempts.size >= MAX_PENDING_COMMANDS || this.attempts.has(id)) return false;
     this.attempts.set(id, {});
+    setView("sidebarGroups", "sessions", true);
     this.expandProject(machineId, cwd);
     setView("creations", rows => [{ id, machineId, cwd, projectAlias: this.context.projectAlias(machineId, cwd) }, ...rows]);
     this.select(id);

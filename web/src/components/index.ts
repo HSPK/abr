@@ -4,3 +4,4 @@ export { BrandMark, Icon, type IconProps } from "./icon.tsx";
 export { LoadingPlaceholder, type LoadingPlaceholderProps } from "./loading.tsx";
 export { Modal, type ModalProps } from "./modal.tsx";
 export { Notice, type NoticeProps } from "./notice.tsx";
+export { PopoverTrigger } from "./popover-trigger.tsx";

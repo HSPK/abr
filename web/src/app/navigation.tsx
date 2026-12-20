@@ -1,0 +1,60 @@
+import { createEffect, on, Show, type JSX } from "solid-js";
+import { BrandMark, Button, Icon } from "../components/index.ts";
+import { inventoryScrollEdges } from "../components/inventory.tsx";
+import { openNewSessionDialog } from "../features/sessions/create.tsx";
+import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
+import type { ApplicationActions } from "./contracts.ts";
+
+export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element }) {
+  const expanded = () => view.sidebarGroups[props.name];
+  let group!: HTMLElement;
+  createEffect(on(expanded, open => {
+    if (open) group.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  }, { defer: true }));
+  return <section ref={group} class="navigation-group">
+    <Button id={`${props.name}-tab`} class="button group-toggle" aria-expanded={expanded()}
+      aria-controls={`${props.name}-group`} onClick={() => {
+        // Releasing a long press can also dispatch a click on the group.
+        if (!view.contextOpen) setView("sidebarGroups", props.name, !expanded());
+      }}>
+      <span>{props.label}</span><Icon name="chevron" />
+    </Button>
+    <Show when={props.name === "sessions"}>
+      <Button id="session-add" class="button icon-button group-action" aria-label="New session" title="New session"
+        onClick={openNewSessionDialog}><Icon name="plus" /></Button>
+    </Show>
+    <div id={`${props.name}-group`} class="group-body" inert={!expanded()}>
+      <div>{props.children}</div>
+    </div>
+  </section>;
+}
+
+export function SidebarPin(props: { actions: () => ApplicationActions }) {
+  const label = () => view.compact ? "Close sidebar" : view.sidebarCollapsed ? "Pin sidebar" : "Collapse sidebar";
+  return <Button id="session-pin" class="button icon-button" aria-label={label()} title={label()} aria-controls="session-panel"
+    onClick={() => props.actions().toggleSessionPin()}><Icon name="sidebar" /></Button>;
+}
+
+export function Navigation(props: { actions: () => ApplicationActions; children: JSX.Element }) {
+  return <>
+    <div id="navigation-rail" class="panel-header sidebar-brand">
+      <Show when={view.compact || view.sidebarCollapsed} fallback={<BrandMark />}>
+        <SidebarPin actions={props.actions} />
+      </Show>
+      <span>abr</span>
+      <button type="button" id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
+        hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
+        title={view.connection.degraded ? view.connection.reason : view.connection.label}
+        aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
+      <Button class="button icon-button" aria-label="Global search" title="Global search" aria-keyshortcuts="Meta+k Control+k"
+        onClick={() => openDialog("global-search-dialog")}><Icon name="search" /></Button>
+    </div>
+    <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={inventoryScrollEdges}>
+      {props.children}
+    </nav>
+    <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" aria-pressed={view.page === "settings"}
+      aria-controls="settings-page" onClick={() => props.actions().openWorkspace("settings")}>
+      <Icon name="settings" />Settings
+    </Button>
+  </>;
+}

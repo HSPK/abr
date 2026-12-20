@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
-import { chooseSessionFilter } from "./panels.mjs";
+import { chooseSessionFilter, openSidebar } from "./panels.mjs";
 
 async function annotate(request, id, tags, revision = 0) {
   const response = await request.put(`/api/sessions/${encodeURIComponent(id)}/annotations`, {
@@ -15,6 +15,7 @@ async function login(page) {
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this draft while filtering");
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
 }
 test.beforeEach(async ({ request }) => {
@@ -31,6 +32,24 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#filter-toggle").click();
       const parent = page.getByRole("dialog", { name: "Session filters", exact: true });
       await expect(page.locator("select#machine-filter, select#tag-filter")).toHaveCount(0);
+      if (width < 820) {
+        const sidebar = await page.locator("#session-panel").boundingBox();
+        const popup = await parent.boundingBox();
+        expect(popup.x - sidebar.x).toBeCloseTo(sidebar.x + sidebar.width - popup.x - popup.width, 0);
+      }
+      const rows = await parent.locator(".select-control-trigger").evaluateAll(buttons => buttons.map(button => {
+        const value = button.firstElementChild;
+        const rect = button.getBoundingClientRect();
+        return { y: rect.y, height: rect.height, clipped: value.scrollWidth > value.clientWidth };
+      }));
+      expect(rows).toHaveLength(4);
+      for (const [index, row] of rows.entries()) {
+        expect(row.clipped).toBe(false);
+        expect(row.height).toBe(rows[0].height);
+        if (index) expect(row.y).toBeGreaterThanOrEqual(rows[index - 1].y + row.height);
+      }
+      await expect(parent.locator("#reset-filters")).toBeHidden();
+      await page.screenshot({ path: info.outputPath("session-filter-rows.png"), animations: "disabled" });
       await page.locator("#machine-filter").click();
       const machineList = page.getByRole("listbox", { name: "Filter by machine" });
       await expect(machineList).toBeVisible();
@@ -38,6 +57,7 @@ for (const width of [1440, 390, 320]) {
       await expect(machineList.locator(`[data-value="${OTHER_MACHINE}"]`)).toHaveText(OTHER_MACHINE_HOSTNAME);
       const menu = page.locator(".session-filter-select-menu");
       const bounds = await menu.boundingBox();
+      expect(bounds.width).toBeCloseTo((await page.locator("#machine-filter").boundingBox()).width, 0);
       expect(bounds.x).toBeGreaterThanOrEqual(0);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
       await expect(menu).toHaveCSS("border-radius", "8px");
@@ -77,11 +97,12 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#tag-filter")).toHaveAttribute("data-value", "release");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await page.locator("#filter-toggle").click(); await page.locator("#reset-filters").click();
+      await expect(parent.locator('[data-status="all"]')).toBeFocused();
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
       await expect(page.locator("#tag-filter")).toHaveAttribute("data-value", "");
       await expect(page.locator(".session-card")).toHaveCount(3);
       await page.locator("#machine-filter").click();
-      await page.locator("#session-search").click();
+      await page.locator("#navigation-rail > span").last().click();
       await expect(parent).toBeHidden(); await expect(machineList).toBeHidden();
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
     });
@@ -103,7 +124,7 @@ test("removed tags clear their filter and remove the custom selector without lea
 test("dropdown option clicks do not close an unpinned sidebar preview", async ({ page }) => {
   await login(page); await page.locator("#session-pin").click();
   await expect(page.locator("#app")).toHaveClass(/sidebar-collapsed/);
-  await page.locator("#message").hover(); await page.locator("#sessions-tab").hover();
+  await page.locator("#message").hover(); await page.locator("#sidebar-trigger").hover();
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);
   await page.locator("#filter-toggle").click(); await page.locator("#tag-filter").click();
   await page.getByRole("option", { name: "work", exact: true }).click();

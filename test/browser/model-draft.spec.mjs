@@ -118,7 +118,7 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   await setup(page, request, true, true);
   await page.locator("#message").fill("Keep my unsent draft");
   await choose(page);
-  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toHaveText("256K");
+  await expect(page.locator(".model-summary")).toBeHidden();
   const choices = page.getByRole("radiogroup", { name: "Context length", exact: true });
   await expect(page.locator(".model-context-options")).not.toContainText("Apply to change context.");
   await expect(page.locator(".model-context-options")).not.toContainText("Pricing may vary");
@@ -130,13 +130,28 @@ for (const width of [1440, 390, 320]) test(`context selection preserves draft an
   const chipRows = await choices.locator("label").evaluateAll(items => items.map(item => item.getBoundingClientRect().y));
   expect(new Set(chipRows).size).toBe(1);
   const contextBox = await choices.boundingBox();
+  const contextLabel = await page.getByRole("heading", { name: "Context length", exact: true }).boundingBox();
+  expect(contextLabel.y + contextLabel.height / 2).toBeCloseTo(contextBox.y + contextBox.height / 2, 0);
+  const search = await page.getByRole("searchbox", { name: "Search models" }).boundingBox();
+  const effortLabel = await page.getByRole("heading", { name: "Effort", exact: true }).boundingBox();
+  expect(search.y + search.height / 2).toBeCloseTo(effortLabel.y + effortLabel.height / 2, 0);
   const applyBox = await page.getByRole("button", { name: "Use model", exact: true }).boundingBox();
-  expect(applyBox.x).toBeGreaterThanOrEqual(contextBox.x + contextBox.width);
-  expect(Math.abs(applyBox.y + applyBox.height / 2 - contextBox.y - contextBox.height / 2)).toBeLessThan(1);
+  const usage = page.locator("#usage-toggle");
+  const usageBox = await usage.boundingBox();
+  expect(usageBox.y).toBeGreaterThan(contextBox.y + contextBox.height);
+  expect(applyBox.x).toBeGreaterThan(usageBox.x + usageBox.width);
+  expect(usageBox.y + usageBox.height / 2).toBeCloseTo(applyBox.y + applyBox.height / 2, 0);
   const box = await page.locator(".model-popover").boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(width);
   await page.screenshot({ path: info.outputPath("context-length-picker.png"), animations: "disabled" });
+  await usage.press("Enter");
+  await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
+  const back = page.getByRole("button", { name: "Back to model selection" });
+  await expect(back).toBeFocused();
+  await back.press("Enter");
+  await expect(usage).toBeFocused();
+  await expect(selector).toBeChecked();
   await page.getByRole("button", { name: "Use model", exact: true }).click();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
@@ -170,6 +185,7 @@ test("context confirmation rejection retains the old capacity and never resends 
     error: "Model switch needs confirmation in the local Copilot terminal. No approval was supplied by abr." });
   await expect(page.locator("#command-feedback")).toContainText("No approval was supplied by abr.");
   await page.locator("#model-settings").click();
+  await page.locator("#usage-toggle").click();
   await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();
   await page.reload();
   expect((await control(request, "commands")).commands).toHaveLength(1);
@@ -228,13 +244,55 @@ async function largeCatalog(request) {
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
 }
 
+test("opening reveals the current model in the refreshed catalog without stealing search focus", async ({ page, request }) => {
+  await setup(page, request);
+  const rows = Array.from({ length: 24 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }));
+  rows[18] = { id: "gpt-fixture", name: "Fixture model" };
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
+  await page.locator("#model-settings").click();
+  const list = page.locator(".model-options");
+  await expect(list.getByRole("button")).toHaveCount(rows.length);
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  await expect(list.getByRole("button", { name: "Fixture model", pressed: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("searchbox", { name: "Search models" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Use model" })).toBeDisabled();
+});
+
+test("returning from Usage keeps the model list at the user's reading position", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, request);
+  await largeCatalog(request);
+  await page.locator("#model-settings").click();
+  const list = page.locator(".model-options");
+  await expect(list.getByRole("button")).toHaveCount(32);
+  await expect(list).toHaveAttribute("aria-busy", "false");
+  await expect(list).toHaveCSS("overscroll-behavior-y", "none");
+  const bottom = await list.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  expect(bottom).toBeGreaterThan(0);
+  await page.locator("#usage-toggle").click();
+  await expect(list).toBeHidden();
+  await page.locator("#usage-back").click();
+  await expect(page.locator("#usage-toggle")).toBeFocused();
+  await list.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await list.evaluate(el => el.scrollTop)).toBe(bottom);
+});
+
 for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]]) {
   test(`only models scroll while all effort settings remain visible at ${width}x${height}`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height });
     await setup(page, request);
     await largeCatalog(request);
     await page.locator("#model-settings").click();
-    await page.getByRole("button", { name: "Reasoning model", exact: true }).click();
+    await expect(page.locator(".model-option")).toHaveCount(32);
+    await expect(page.locator(".model-options")).toHaveAttribute("aria-busy", "false");
+    const reasoning = page.getByRole("button", { name: "Reasoning model", exact: true });
+    await reasoning.click({ trial: true });
+    const initial = await page.locator(".model-popover").boundingBox();
+    await reasoning.click();
+    expect(await page.locator(".model-popover").boundingBox()).toEqual(initial);
     const options = page.locator(".model-options"), efforts = page.getByRole("radiogroup", { name: "Reasoning effort", exact: true });
     await expect(efforts.getByRole("radio")).toHaveCount(6);
     const before = await efforts.boundingBox();
@@ -247,11 +305,8 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]])
     expect(rows).toHaveLength(6);
     expect(rows[0].top).toBeCloseTo(firstEffort.y, 0);
     expect(rows.at(-1).bottom).toBeCloseTo(before.y + before.height, 0);
-    const geometry = await page.locator(".reasoning-choices").evaluate(element => ({
-      height: element.clientHeight, content: element.scrollHeight, overflow: getComputedStyle(element).overflowY,
-    }));
-    expect(geometry.content).toBeLessThanOrEqual(geometry.height + 1);
-    expect(["auto", "scroll"]).not.toContain(geometry.overflow);
+    const overflow = await page.locator(".reasoning-choices").evaluate(element => element.scrollHeight - element.clientHeight);
+    expect(overflow).toBeLessThanOrEqual(1);
     for (const radio of await efforts.getByRole("radio").all()) await expect(radio).toBeInViewport({ ratio: 1 });
     await options.hover();
     await page.mouse.wheel(0, 500);
@@ -276,8 +331,11 @@ test("model search matches names and IDs without changing selection, effort, con
   await page.locator("#model-settings").click();
   const search = page.getByRole("searchbox", { name: "Search models" });
   await expect(search).toBeFocused();
+  await expect(page.locator(".model-option")).toHaveCount(32);
+  const listHeight = await page.locator(".model-options").evaluate(el => el.clientHeight);
   await search.fill(" REASONING-TARGET ");
   await expect(page.locator(".model-options .model-option")).toHaveCount(1);
+  await expect(page.locator(".model-options")).toHaveJSProperty("clientHeight", listHeight);
   await search.press("Enter");
   await expect(page.getByRole("button", { name: "Reasoning model", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("radio", { name: "max", exact: true }).check();
@@ -289,6 +347,7 @@ test("model search matches names and IDs without changing selection, effort, con
   await expect(page.getByRole("radio", { name: "1M", exact: true })).toBeChecked();
   await search.fill("no-such-model");
   await expect(page.locator(".model-options")).toContainText("No matching models");
+  await expect(page.locator(".model-options")).toHaveJSProperty("clientHeight", listHeight);
   await search.press("Enter");
   expect((await control(request, "commands")).commands).toHaveLength(0);
   await search.fill("");

@@ -148,19 +148,27 @@ for (const type of ["pointercancel", "blur", "keydown"]) {
   });
 }
 
-for (const pointerType of ["mouse", "pen"]) {
-  test(`${pointerType} keeps its immediate four-pixel activation without touch listeners`, context => {
-    const f = fixture(context, { pointerType });
-    f.send("pointermove", { clientY: 121 });
-    assert.deepEqual(f.dragging, []);
-    f.send("pointermove", { clientY: 122 });
-    assert.deepEqual(f.dragging, ["a"]);
-    assert.equal(f.listeners.has("touchmove"), false);
-    assert.deepEqual(f.haptics, []);
-    f.send("pointerup");
-    assert.equal(f.listeners.size, 0);
-  });
-}
+test("mouse keeps its immediate four-pixel activation without touch listeners", context => {
+  const f = fixture(context, { pointerType: "mouse" });
+  f.send("pointermove", { clientY: 121 });
+  assert.deepEqual(f.dragging, []);
+  f.send("pointermove", { clientY: 122 });
+  assert.deepEqual(f.dragging, ["a"]);
+  assert.equal(f.listeners.has("touchmove"), false);
+  assert.deepEqual(f.haptics, []);
+  f.send("pointerup");
+  assert.equal(f.listeners.size, 0);
+});
+
+test("a pen requires a deliberate hold before reordering", context => {
+  const f = fixture(context, { pointerType: "pen" });
+  f.send("pointermove", { clientY: 122 });
+  assert.deepEqual(f.dragging, []);
+  f.tick(320);
+  assert.deepEqual(f.dragging, ["a"]);
+  f.send("pointerup");
+  assert.equal(f.listeners.size, 0);
+});
 
 test("project headers use the same touch hold and can move across the entire project list", context => {
   const f = fixture(context, { project: true });

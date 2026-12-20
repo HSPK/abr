@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar, sidebarAction } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -27,8 +28,10 @@ async function select(row, id) {
   await row.page().locator(`.select-control-option[data-value='${JSON.stringify([id, "generation-1"])}']`).click();
 }
 async function open(page, name) {
+  await page.locator("#app").waitFor();
+  await openSidebar(page);
+  if (await page.locator("#connections-tab").getAttribute("aria-expanded") !== "true") await page.locator("#connections-tab").click();
   await expect(item(page, name)).toHaveCount(1);
-  if (!await item(page, name).isVisible()) await page.getByRole("button", { name: "Browse connections", exact: true }).click();
   await item(page, name).click();
   await expect(card(page, name)).toBeVisible();
   return card(page, name);
@@ -40,28 +43,28 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await login(page, request);
   await page.locator("#message").fill("Preserve the original draft");
   if (width <= 820) await page.locator("#conversation-nav-toggle").click();
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
+  await page.locator("#connections-tab").click();
   const first = card(page, "active@example.com"), second = card(page, "other@example.com");
   await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
   await expect(item(page, "active@example.com")).toBeVisible();
   await expect(item(page, "other@example.com")).toBeVisible();
   await expect(page.locator("#connection-search")).toHaveValue("");
   await expect(page.locator(".connector-setup")).toHaveCount(0);
+  await expect(page.locator("#workspace")).toBeVisible();
+  await open(page, "active@example.com");
   if (width > 820) {
     const panels = await page.locator("#connections-page").evaluate(element => {
-      const list = element.querySelector("#connection-list-panel").getBoundingClientRect();
+      const list = document.querySelector("#session-panel").getBoundingClientRect();
       const detail = element.querySelector("#connection-detail").getBoundingClientRect();
       return { gap: detail.left - list.right, top: detail.top - list.top, height: detail.height - list.height };
     });
     expect(panels.gap).toBe(0);
-    await expect(page.locator("#connection-list-panel")).toHaveCSS("border-right-width", "1px");
+    await expect(page.locator("#session-panel #connection-list-panel")).toHaveCount(1);
     await expect(page.locator("#connection-detail")).toHaveCSS("border-width", "0px");
     expect(Math.abs(panels.top)).toBeLessThan(1);
     expect(Math.abs(panels.height)).toBeLessThan(1);
   }
-  await open(page, "active@example.com");
   await expect(page.locator(".connection-content")).toHaveCount(1);
-  if (width > 820) await expect(page.getByRole("button", { name: "Browse connections", includeHidden: true })).toBeHidden();
   await select(first, DOCS);
   await first.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(first.locator(".connection-state")).toHaveText("Connected");
@@ -86,12 +89,13 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await page.locator(".connections-content").evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: info.outputPath("connections.png"), fullPage: true, animations: "disabled" });
   if (width <= 820) {
-    await page.getByRole("button", { name: "Browse connections", exact: true }).click();
-    await expect(item(page, "active@example.com")).toBeFocused();
+    await openSidebar(page);
+    await expect(item(page, "active@example.com")).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: info.outputPath("connection-list.png"), fullPage: true, animations: "disabled" });
   }
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Connections", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#connections-page")).toBeVisible();
+  await expect(first).toBeVisible();
   await expect(status(page, "active@example.com")).toHaveAttribute("aria-label", "Connected");
   await expect(status(page, "other@example.com")).toHaveAttribute("aria-label", "Connected");
   await open(page, "active@example.com");
@@ -109,19 +113,9 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await expect(first.locator(".connection-state")).toHaveText("Disconnected");
   await expect(status(page, "other@example.com")).toHaveAttribute("aria-label", "Connected");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const rail = await page.locator("#navigation-rail").evaluate(element => {
-    const tabs = [...element.querySelectorAll("[role=tab]")].map(tab => tab.getBoundingClientRect());
-    const bounds = element.getBoundingClientRect();
-    return { top: tabs.map(tab => tab.top), tabsRight: tabs.at(-1).right,
-      systemLeft: element.querySelector(".system-bar").getBoundingClientRect().left,
-      right: Math.max(...[...element.querySelectorAll("button")].map(button => button.getBoundingClientRect().right)), edge: bounds.right };
-  });
-  expect(rail.right).toBeLessThanOrEqual(rail.edge + 1);
-  if (width < 600) {
-    expect(new Set(rail.top).size).toBe(1);
-    expect(rail.tabsRight).toBeLessThanOrEqual(rail.systemLeft);
-  }
-  await page.getByRole("tab", { name: "Sessions", exact: true }).click();
+  await openSidebar(page);
+  expect(await page.locator("#workspace-tabs").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("Preserve the original draft");
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
@@ -131,27 +125,28 @@ test("compact Connections navigation supports touch and keyboard without overlap
   const page = await context.newPage();
   try {
     await login(page, request);
-    await page.getByRole("tab", { name: "Connections", exact: true }).tap();
+    await page.locator("#conversation-nav-toggle").tap();
+    await page.locator("#connections-tab").tap();
     await expect(item(page, "active@example.com")).toBeVisible();
     await page.locator("#connection-search").fill("active@");
     await expect(page.locator(".connection-select")).toHaveCount(1);
     await item(page, "active@example.com").tap();
     await expect(page.locator("#connection-detail-heading")).toBeFocused();
     await expect(page.locator("#connection-list-panel")).toBeHidden();
-    await page.getByRole("button", { name: "Browse connections", exact: true }).tap();
-    await expect(item(page, "active@example.com")).toBeFocused();
+    await page.locator("#sidebar-trigger").tap();
+    await item(page, "active@example.com").focus();
     await page.keyboard.press("Enter");
     await expect(card(page, "active@example.com")).toBeVisible();
-    await page.getByRole("button", { name: "Browse connections", exact: true }).click();
+    await openSidebar(page);
     await page.locator("#connection-search").fill("");
     await expect(page.locator(".connection-select")).toHaveCount(2);
-    const gap = await page.locator("#navigation-rail").evaluate(element =>
-      element.querySelector(".system-bar").getBoundingClientRect().left - element.querySelector("#connections-tab").getBoundingClientRect().right);
+    const gap = await page.locator("#session-panel").evaluate(element =>
+      element.querySelector("#workspace-menu-toggle").getBoundingClientRect().top - element.querySelector("#workspace-tabs").getBoundingClientRect().bottom);
     expect(gap).toBeGreaterThanOrEqual(0);
     await page.locator("#connections-tab").focus();
-    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowUp");
     await expect(page.locator("#machines-tab")).toBeFocused();
-    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
     await expect(page.locator("#connections-tab")).toBeFocused();
     await expect(page.locator("#connections-page")).toBeVisible();
   } finally { await context.close(); }
@@ -159,9 +154,8 @@ test("compact Connections navigation supports touch and keyboard without overlap
 
 test("account-scoped conflicts and failures do not disable another account's controls", async ({ page, request }) => {
   await login(page, request);
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const first = card(page, "active@example.com"), second = card(page, "other@example.com");
-  const resizer = page.getByRole("separator", { name: "Resize connection list" });
+  const resizer = page.getByRole("separator", { name: "Resize sidebar" });
   const previousWidth = Number(await resizer.getAttribute("aria-valuenow"));
   await resizer.focus();
   await page.keyboard.press("ArrowRight");
@@ -177,7 +171,7 @@ test("account-scoped conflicts and failures do not disable another account's con
   await expect(first.getByRole("button", { name: "Switch session", exact: true })).toBeDisabled();
   await open(page, "other@example.com");
   await expect(second.getByRole("button", { name: "Check", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Reload connections", exact: true }).click();
+  await sidebarAction(page, "connections", "Reload connections");
   await open(page, "active@example.com");
   await expect(sessionControl(first)).toHaveAttribute("data-value", JSON.stringify([DOCS, "generation-1"]));
   await expect(first.getByRole("button", { name: "Switch session", exact: true })).toBeEnabled();
@@ -197,11 +191,10 @@ test("removing an unbound selected account clears its detail without exposing st
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await login(page, request);
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
   await open(page, "other@example.com");
   await select(card(page, "other@example.com"), DOCS);
   await control(request, "teams", { accounts: [{ name: "active@example.com", type: "user", current: true }] });
-  await page.getByRole("button", { name: "Reload connections", exact: true }).click();
+  await sidebarAction(page, "connections", "Reload connections");
   await expect(item(page, "other@example.com")).toHaveCount(0);
   await expect(page.locator(".connection-content")).toHaveCount(0);
   await expect(page.locator("#connection-detail")).toContainText("Select a connection");
@@ -213,7 +206,6 @@ test("removing an unbound selected account clears its detail without exposing st
 for (const width of [1440, 390]) test(`Teams restores through server restart and refresh without replaying commands at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const row = await open(page, "active@example.com");
   await select(row, DOCS);
   await row.getByRole("button", { name: "Connect", exact: true }).click();
@@ -225,7 +217,7 @@ for (const width of [1440, 390]) test(`Teams restores through server restart and
   await control(request, "restart-server");
   await control(request, "teams", { accountId, message: { cursor: "002", text: "DURING_DOWNTIME" } });
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Connections", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#connections-page")).toBeVisible();
   await open(page, "active@example.com");
   await expect(row.locator(".connection-state")).toHaveText("Connecting…");
   await expect(row.getByRole("alert")).toContainText("Waiting for the original session");
@@ -262,7 +254,6 @@ for (const width of [1440, 390]) test(`Teams restores through server restart and
 
 test("the shared session select keeps a stale generation explicit instead of retargeting the connection", async ({ page, request }) => {
   await login(page, request);
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const row = await open(page, "active@example.com");
   await select(row, DOCS);
   await control(request, "session", { id: DOCS, patch: { generation: "generation-2" } });
@@ -283,8 +274,6 @@ for (const width of [1440, 390, 320]) test(`connection settings use the shared s
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await login(page, request);
-  if (width <= 820) await page.locator("#conversation-nav-toggle").click();
-  await page.getByRole("tab", { name: "Connections", exact: true }).click();
   const row = await open(page, "active@example.com"), trigger = sessionControl(row);
   await expect(row.locator("select")).toHaveCount(0);
   await expect(trigger).toHaveAttribute("aria-haspopup", "listbox");

@@ -4,7 +4,6 @@ import { conversationAfter, conversationGap, messageText, type TimelineItem } fr
 import { VirtualList } from "../timeline/virtual-list.ts";
 import { historyEdgeDistance, needsHistoryHeadroom } from "../timeline/history-viewport.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
-import "../timeline/panel.css";
 import { subagentConversationHost } from "./subagent-store.ts";
 
 export function SubagentConversation(props: {
@@ -95,7 +94,7 @@ export function SubagentConversation(props: {
   }, { defer: true }));
 
   return (
-    <div class="panel-history subagent-history">
+    <div class="subagent-history">
       <Show when={props.loadingEarlier}>
         <div class="panel-history-notice" role="status">Loading earlier messages…</div>
       </Show>

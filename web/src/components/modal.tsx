@@ -11,6 +11,7 @@ export interface ModalProps {
   closeId?: string;
   closeLabel?: string;
   hideCloseButton?: boolean;
+  onRequestClose?: () => void;
   initialFocus?: string;
   toolCallId?: string;
   agentId?: string;
@@ -22,8 +23,10 @@ export function Modal(props: ModalProps) {
   let opener: HTMLElement | null = null;
   let backdropPressed = false;
   const header = children(() => props.header);
+  const titleId = () => props.titleId ?? `${props.id}-title`;
+  const requestClose = () => props.onRequestClose ? props.onRequestClose() : closeDialog(props.id);
   return <Dialog open={view.dialogs[props.id] === true} preventScroll={false}
-    onOpenChange={open => open ? openDialog(props.id) : closeDialog(props.id)}>
+    onOpenChange={open => open ? openDialog(props.id) : requestClose()}>
     <Dialog.Portal>
       <Dialog.Overlay class="dialog-backdrop"
         onPointerDown={event => { backdropPressed = event.target === event.currentTarget; }}
@@ -31,11 +34,15 @@ export function Modal(props: ModalProps) {
         onClick={event => {
           const dismiss = backdropPressed && event.target === event.currentTarget;
           backdropPressed = false;
-          if (dismiss) closeDialog(props.id);
+          if (dismiss) requestClose();
         }} />
-      <Dialog.Content as="section" id={props.id}
+      <Dialog.Content as="section" id={props.id} aria-labelledby={titleId()}
         class={`modal ${props.class ?? ""}`}
         data-tool-call-id={props.toolCallId} data-agent-id={props.agentId}
+        onPointerDownOutside={event => {
+          // The overlay click must be the only close request when dismissal can be vetoed.
+          if (props.onRequestClose) event.preventDefault();
+        }}
         onOpenAutoFocus={event => {
           backdropPressed = false;
           opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -52,7 +59,7 @@ export function Modal(props: ModalProps) {
           if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
         }}>
         <div class="modal-heading">
-          <Dialog.Title id={props.titleId} as="h2" class={header() ? "visually-hidden" : undefined}>{props.title}</Dialog.Title>
+          <Dialog.Title id={titleId()} as="h2" class={header() ? "visually-hidden" : undefined}>{props.title}</Dialog.Title>
           {header()}
           {props.actions}
           <Show when={!props.hideCloseButton}>

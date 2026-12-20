@@ -1,4 +1,4 @@
-.modal-form { display: grid; gap: 12px; padding: 12px; overflow: auto; min-height: 0; }
+.modal-form { display: grid; gap: 12px; padding: 12px; overflow: auto; overscroll-behavior: none; min-height: 0; }
 .modal-form label { font-size: 12px; font-weight: 500; }
 .modal-form .field-help { margin: 0; font-size: 11px; }
 .modal-form > .button { justify-self: end; }

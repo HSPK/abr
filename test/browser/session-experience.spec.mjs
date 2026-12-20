@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { expectDividerCentered } from "./panels.mjs";
+import { expectDividerCentered, openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -17,9 +17,8 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 async function select(page, id) {
-  const card = page.locator(`.session-card[data-session-id="${id}"]`);
-  if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
-  await card.click();
+  await openSidebar(page);
+  await page.locator(`.session-card[data-session-id="${id}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
@@ -358,7 +357,7 @@ for (const width of [1440, 390]) test(`sessions within a project keep ID order t
   await expect.poll(order).toEqual([DOCS, PAYMENTS]);
   await expect(page.locator("#message")).toHaveValue("Keep my selected session draft");
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("aria-pressed", "true");
-  if (width < 600) await page.locator("#sessions-tab").click();
+  await openSidebar(page);
   await expect(cards.first()).toBeVisible();
   await expect(page.locator("#session-panel")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: info.outputPath("stable-session-id-order.png"), animations: "disabled" });

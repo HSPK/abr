@@ -1,0 +1,251 @@
+/* Resolve Han glyphs before Chromium caches a missing system-ui glyph on cold load. */
+@font-face {
+  font-family: "Inventory Han";
+  src: local("PingFang SC"), local("Microsoft YaHei"), local("Noto Sans CJK SC"),
+    url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff2") format("woff2");
+  unicode-range: U+3400-4DBF, U+4E00-9FFF;
+  font-display: swap;
+}
+.workspace-navigation .inventory-title, .project-name, .project-title, .project-crumb-title,
+.project-body, .project-document {
+  font-family: "Inventory Han", var(--ui-font);
+}
+.session-panel {
+  --sidebar-font-px: 13;
+  --sidebar-text-size: calc(var(--sidebar-font-px) * 1px);
+  --action-icon-size: var(--chrome-icon-size);
+  --nav-inset: 12px;
+  --row-gap: 4px;
+  --row-step: calc(var(--sidebar-row-height) + var(--row-gap));
+  --group-gap: 12px;
+}
+.session-panel :is(.sidebar-destination, .icon-button) > .ui-icon {
+  width: var(--action-icon-size);
+  height: var(--action-icon-size);
+}
+.sidebar-brand {
+  gap: 0;
+  padding-left: calc(var(--nav-inset) + 8px);
+  padding-right: var(--nav-inset);
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.sidebar-brand .brand-mark { width: 16px; height: 16px; margin-right: 8px; }
+.sidebar-brand #session-pin {
+  margin-inline: calc(8px - var(--panel-header-action-size) / 2) 6px;
+}
+.sidebar-brand > span:not(.brand-mark) { margin-right: auto; }
+.workspace-navigation {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  /* Scroll between groups without drawing a second track over their lists. */
+  scrollbar-width: none;
+  padding-block: 0;
+}
+.workspace-navigation::-webkit-scrollbar { display: none; }
+.sidebar-destination, .group-toggle {
+  justify-content: flex-start;
+  margin-inline: var(--nav-inset);
+  gap: 8px;
+  padding: 0 8px;
+  min-height: var(--sidebar-row-height);
+  border: none;
+  flex-shrink: 0;
+  font-weight: 500;
+  line-height: 20px;
+}
+.sidebar-destination, .workspace-navigation :is(.project-name, .inventory-title) {
+  font-size: var(--sidebar-text-size);
+  line-height: 20px;
+}
+.sidebar-destination, .workspace-navigation .inventory-row { color: var(--nav-label); }
+.workspace-navigation .project-name { font-weight: 500; }
+.workspace-navigation .inventory-title { font-weight: 400; }
+.sidebar-destination:not([aria-current="page"], [aria-pressed="true"]) .ui-icon,
+.inventory-row:not([aria-pressed="true"]) .inventory-avatar,
+.project-leading[data-folder-color="default"] { color: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover { color: var(--text); }
+  .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover:not([aria-pressed="true"], [aria-current="page"], :active) {
+    transition: background-color var(--motion-hover) var(--ease-out), color var(--motion-hover) var(--ease-out);
+  }
+}
+.session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):focus-visible { color: var(--text); }
+.session-panel .sidebar-destination:is([aria-current="page"], [aria-pressed="true"]),
+.workspace-navigation .inventory-row[aria-pressed="true"] { color: var(--text); background: var(--selected); }
+#workspace-menu-toggle { margin-block: var(--group-gap) 8px; }
+:root[data-compact="false"] #workspace-menu-toggle { margin-bottom: max(0px, 8px - var(--canvas-bottom)); }
+.navigation-group {
+  --toolbar-end: var(--nav-inset);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  margin-top: var(--group-gap);
+}
+.navigation-group:has(> .group-action) { --toolbar-end: calc(var(--nav-inset) + var(--panel-header-action-size)); }
+.navigation-group > .group-action { position: absolute; top: 0; right: var(--nav-inset); color: var(--muted); }
+.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add { --action-highlight-size: 28px; }
+.group-toggle {
+  color: var(--muted);
+  margin-right: var(--toolbar-end);
+  font-size: 12px;
+  gap: 4px;
+  min-height: var(--panel-header-action-size);
+}
+.group-toggle span { overflow: hidden; text-overflow: ellipsis; }
+.group-toggle[aria-expanded="true"] { margin-right: calc(var(--panel-header-action-size) + var(--toolbar-end)); }
+.group-toggle .ui-icon {
+  width: 12px;
+  height: 12px;
+  transition: transform var(--motion-hover) var(--ease-out);
+}
+.group-toggle[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }
+/* Keep a layout box for both scrollports so page restoration works while collapsed. */
+.group-body[inert] { height: 0; overflow: clip; visibility: hidden; }
+.group-body > div, .machine-browser, .connection-browser {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+.group-body > div {
+  --available: max(4 * var(--row-step) - var(--row-gap), 100cqh - 3 * (var(--panel-header-action-size) + var(--group-gap)));
+  max-height: var(--available);
+  max-height: calc(round(down, var(--available) + var(--row-gap), var(--row-step)) - var(--row-gap));
+}
+.group-body .session-browser, .group-body .registry-scroll { flex: 1 1 auto; }
+.group-body .registry-scroll { padding-block: 0; }
+.group-body :is(.machine-list, .connection-list) { gap: var(--row-gap); }
+.group-body .registry-scroll > .empty-state { min-height: 76px; padding: 8px; }
+.group-body :is(.registry-footer, #more-sessions) {
+  flex: none;
+  min-height: var(--sidebar-row-height);
+  margin-block: var(--row-gap) 0;
+  padding-block: 0;
+  display: flex;
+  align-items: center;
+}
+/* A query replaces the group label without moving the list below it. */
+.group-body .sidebar-toolbar {
+  --panel-header-height: var(--panel-header-action-size);
+  position: absolute;
+  inset: 0 var(--toolbar-end) auto auto;
+  width: var(--panel-header-action-size);
+  justify-content: flex-end;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  overflow: clip;
+  background: transparent;
+  & .icon-button { flex-basis: var(--panel-header-action-size); }
+  & .icon-button[aria-expanded="true"] { color: var(--text); }
+  & .search-field:has(input:placeholder-shown:not(:focus)) {
+    position: absolute;
+    inset-inline: 0;
+    clip-path: inset(50%);
+  }
+  & .search-field {
+    --search-scale: 1;
+    display: flex;
+    align-items: center;
+    height: 26px;
+    border-radius: var(--radius);
+  }
+  & .search-field > svg { width: 14px; height: 14px; }
+  & .search-field input {
+    flex: none;
+    padding: 0 calc(6px / var(--search-scale)) 0 calc(28px / var(--search-scale));
+    font-size: var(--sidebar-text-size);
+    background: transparent;
+    border: 0;
+    appearance: none;
+  }
+}
+.navigation-group .sidebar-toolbar .icon-button:not(#filter-toggle, :focus-visible, [aria-expanded="true"], [data-active="true"]) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .navigation-group:hover .sidebar-toolbar .icon-button:not(#filter-toggle) { opacity: 1; pointer-events: auto; }
+}
+.navigation-group:has(.group-body:not([inert]) .search-field input:is(:focus, :not(:placeholder-shown))) {
+  & .sidebar-toolbar { left: calc(var(--nav-inset) + var(--panel-header-action-size)); width: auto; }
+  & .search-field { background: var(--panel); }
+  & .group-toggle[aria-expanded="true"] { width: var(--panel-header-action-size); justify-content: center; gap: 0; }
+  & .group-toggle[aria-expanded="true"] span { width: 0; }
+}
+
+#sidebar-trigger, .app-layout > #session-pin {
+  --action-icon-size: var(--chrome-icon-size);
+  position: absolute;
+  z-index: 10;
+  left: calc(var(--canvas-left) + var(--panel-header-toolbar-x));
+  top: calc(var(--canvas-top) + (var(--panel-header-height) - var(--panel-header-action-size)) / 2);
+  width: var(--panel-header-action-size);
+  height: var(--panel-header-action-size);
+  min-height: var(--panel-header-action-size);
+  color: var(--muted);
+}
+:root[data-compact="false"] :is(#sidebar-trigger, .app-layout > #session-pin) {
+  grid-column: 2 / 3;
+  left: var(--panel-header-toolbar-x);
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(#sidebar-trigger, .app-layout > #session-pin):hover { color: var(--text); }
+}
+:is(#sidebar-trigger, .app-layout > #session-pin):focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+:is(#sidebar-trigger:not([hidden]), .app-layout > #session-pin) ~ .workspace-pages {
+  & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading),
+  & .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
+  & .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {
+    padding-left: calc(var(--panel-header-action-size) + var(--panel-header-toolbar-x) + 6px);
+  }
+}
+
+:root[data-compact="true"] {
+  & .session-panel {
+    inset-block: 0;
+    padding-block: var(--canvas-top) var(--canvas-bottom);
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: 1px;
+      background: var(--chrome-line);
+      pointer-events: none;
+    }
+  }
+}
+
+@media (max-width: 820px), (pointer: coarse) {
+  .session-panel { --panel-header-action-size: 36px; }
+  .sidebar-brand .icon-button { flex-basis: var(--panel-header-action-size); }
+  .group-body .registry-scroll { padding-inline: var(--nav-inset); scrollbar-gutter: auto; }
+  .session-browser > .registry-scroll {
+    margin-right: var(--sidebar-grip, 0px);
+    padding-right: calc(var(--nav-inset) - var(--sidebar-grip, 0px));
+  }
+}
+:root[data-compact="true"] .session-panel { --sidebar-font-px: 14; }
+/* Match the row text without triggering iOS focus zoom or shrinking the hit area. */
+@media (pointer: coarse) {
+  .group-body .sidebar-toolbar .search-field input {
+    --search-scale: calc(var(--sidebar-font-px) / 16);
+    font-size: 16px;
+    width: calc(100% / var(--search-scale));
+    height: calc(var(--panel-header-action-size) / var(--search-scale));
+    transform: scale(var(--search-scale));
+    transform-origin: left center;
+  }
+}

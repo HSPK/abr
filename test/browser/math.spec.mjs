@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 const formulas = [
   String.raw`p=\frac{#{i:r_i=1}}{n}, \qquad L_i=\sum_{\text{该 rollout 的所有轮次}}\text{输出 token 数}`,
@@ -94,7 +95,7 @@ for (const width of [1440, 390]) test(`renders the experiment formulas with loca
   await expectUnscrollableMath(page);
   for (const id of [DOCS, PAYMENTS]) {
     const card = page.locator(`.session-card[data-session-id="${id}"]`);
-    if (!await card.isVisible() || await card.evaluate(element => Boolean(element.closest("[inert]")))) await page.locator("#sessions-tab").click();
+    await openSidebar(page);
     await card.click();
   }
   await expect(page.locator(".math-content .katex")).toHaveCount(3);

@@ -31,12 +31,10 @@ import type { MessageControls } from "../messages/controller.ts";
 import { InlineMessageEditor } from "../messages/panel.tsx";
 
 export interface RendererOptions {
-  idPrefix?: string;
-  root?: HTMLElement;
-  inlineDetailHost?: HTMLElement;
   localLink?: (sessionId: string, href: string) => (() => void) | null;
   readImage?: ReadMessageImage;
   running?: () => boolean;
+  reconnecting?: () => boolean;
   liveProgress?: () => (TurnProgress & { startedAt: string; reportedAt: string }) | undefined;
   onAgentOpen?: (entry: TimelineItem) => void;
   onToolOpen?: (entry: TimelineItem, force?: boolean) => void;
@@ -58,10 +56,8 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
-export function createRenderer(notify: (message: string) => void, { idPrefix, root, inlineDetailHost, onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, readImage, localLink, running = () => false, liveProgress }: RendererOptions = {}) {
-  const domId = (id: string) => idPrefix ? `${idPrefix}-${id}` : id;
-  const detailId = domId(inlineDetailHost ? "tool-detail" : "tool-dialog");
-  const controlIcon = (name: string, fallback?: string) => inlineDetailHost ? <Icon name={name} /> : fallback;
+export function createRenderer(notify: (message: string) => void, { onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, readImage, localLink, running = () => false, reconnecting, liveProgress }: RendererOptions = {}) {
+  const detailId = "tool-dialog";
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const messageContents = new WeakMap<HTMLElement, { text: Accessor<string>; automatic: Accessor<AutomaticInput | undefined> }>();
   const markerRoots = new WeakMap<HTMLElement, RowRoot<UserMessageMarker>>();
@@ -76,7 +72,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   const [detail, setDetail] = createSignal<TimelineItem | null>(null);
   const [searchField, setSearchField] = createSignal<ToolField | null>(null);
   const [detailTab, setDetailTab] = createSignal("details");
-  const detailOpen = createMemo(() => inlineDetailHost ? detail() !== null : dialogOpen(detailId));
+  const detailOpen = createMemo(() => dialogOpen(detailId));
   const toolDataVisible = () => detailOpen() && detailTab() === "content";
   const [query, setQuery] = createSignal("");
   const [matchIndex, setMatchIndex] = createSignal(0);
@@ -107,6 +103,14 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   function plainMessage(text: string) {
     return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
   }
+  function prepareMarkdown(item: TimelineItem) {
+    if (item.speakerHeader || item.tool || item.agentTask || item.event.type !== "assistant.message") return false;
+    const text = item.messageText ?? messageText(item.event.data);
+    // Keep speculative parsing small; larger replies are handled when mounted.
+    if (text.length > 4096) return false;
+    markdownCache.prepare(safe(text));
+    return true;
+  }
   function markdown(value: unknown, citations?: unknown, sessionId?: string) {
     const text = safe(value);
     const { fragment, tables: tableSources, formulas: mathSources } = markdownCache.read(text);
@@ -123,7 +127,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
       pre.replaceWith(wrapper);
-      const toolbar = <div class="code-toolbar"><span>Code</span><button type="button" class="copy-button" onClick={() => copy(pre.textContent, "Code copied")}>{controlIcon("copy")}Copy code</button></div>;
+      const toolbar = <div class="code-toolbar"><span>Code</span><button type="button" class="copy-button" onClick={() => copy(pre.textContent, "Code copied")}>Copy code</button></div>;
       if (toolbar instanceof HTMLElement) wrapper.append(toolbar, pre);
     }
     for (const table of fragment.querySelectorAll("table")) {
@@ -199,6 +203,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     return <Show when={props.entry.runProgress}>{run =>
       <Show when={run().subagent || isRunningEntry(run().ownerKey)}>
         <RunningRow active={props.active} startedAt={run().startedAt} ownerKey={run().ownerKey}
+          reconnecting={reconnecting?.()}
           progress={replyUsage(run(), run().subagent ? undefined : liveProgress?.())} />
       </Show>
     }</Show>;
@@ -229,12 +234,12 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
       <Show when={messageControls()?.editing(props.entry.event)} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
         <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{rendered()}</pre>}>
-          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} compact={Boolean(inlineDetailHost)} />
+          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
         </Show>}><div class="markdown">{rendered()}</div></Show>}>
         {input => <Notice entry={props.entry} input={input()} />}
       </Show>}><InlineMessageEditor controller={messageControls()!} /></Show>
       <Show when={readState()?.state !== "loading" && readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
-        <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>{controlIcon("refresh")}Retry message</button></Show></>}</Show>
+        <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
     </article>;
   }
   function openToolDialog(item: TimelineItem, opener?: HTMLElement | null, originKey = item.key) {
@@ -243,9 +248,9 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     detailOriginKey = originKey;
     setSearchField(null); setDetailTab("details"); setQuery(""); setMatchIndex(0);
     setDetail(item);
-    if (!inlineDetailHost) openDialog(detailId);
+    openDialog(detailId);
     toolDialog = document.getElementById(detailId);
-    document.getElementById(domId("tool-dialog-close"))?.focus({ preventScroll: Boolean(inlineDetailHost) });
+    document.getElementById("tool-dialog-close")?.focus();
     onToolOpen?.(item);
   }
   function Task(props: EntryProps) {
@@ -256,7 +261,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
       data-tool-call-id={props.entry.tool?.toolCallId}
       data-tool-status={props.entry.tool?.status} data-tool-color="neutral">
       <button class="activity-row activity-action tool-badge" classList={{ "tool-group-member": props.entry.toolGroupMember }}
-        type="button" aria-haspopup={inlineDetailHost ? undefined : "dialog"} aria-controls={detailId} data-detail-trigger="true"
+        type="button" aria-haspopup="dialog" aria-controls={detailId} data-detail-trigger="true"
         aria-label={[label(), ...(label() === name() ? [] : [safe(name())]), safe(status()), safe(props.entry.ownerAgent?.label)].filter(Boolean).join(", ")}
         aria-expanded={detailOpen() && detailOriginKey === props.entry.key}
         onClick={event => openToolDialog(props.entry, event.currentTarget, props.entry.key)}>
@@ -307,8 +312,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
               <Show when={item().waitingForReply}><span class="reply-waiting">Waiting for reply…</span></Show>
             </article>
           : entry.agentTask
-            ? <SubagentRow active={active} entry={item()} inlineDetailId={inlineDetailHost ? detailId : undefined}
-                expanded={inlineDetailHost ? detailOpen() && detailOriginKey === item().key : undefined} onOpen={event => {
+            ? <SubagentRow active={active} entry={item()} onOpen={event => {
                 const current = item();
                 const enriched = current.agentTask && current.launchTool
                   ? { ...current.launchTool, agentTask: current.agentTask, launchTool: current.launchTool, revision: `${current.launchTool.revision}:task-${current.agentTask.version}` }
@@ -390,21 +394,21 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     if (!findMark?.isConnected || !findMark.parentElement) return;
     const pre = findMark.parentElement;
     const bounds = findMark.getBoundingClientRect(), field = pre.getBoundingClientRect();
-    const scale = inlineDetailHost && pre.offsetHeight ? field.height / pre.offsetHeight || 1 : 1;
-    pre.scrollTop += (bounds.top - field.top + bounds.height / 2) / scale - pre.clientHeight / 2;
-    const body = document.getElementById(domId("tool-dialog-body"));
+    pre.scrollTop += (bounds.top - field.top + bounds.height / 2) - pre.clientHeight / 2;
+    const body = document.getElementById("tool-dialog-body");
     if (body) {
       const visible = body.getBoundingClientRect(), selected = findMark.getBoundingClientRect();
-      if (selected.top < visible.top || selected.bottom > visible.bottom) body.scrollTop += (selected.top - visible.top - (visible.height - selected.height) / 2) / scale;
+      if (selected.top < visible.top || selected.bottom > visible.bottom) body.scrollTop += (selected.top - visible.top - (visible.height - selected.height) / 2);
     }
   }
   const searchedValue = () => { const field = searchField(); return field ? detail()?.tool?.[field] : undefined; };
   const searchText = createMemo(() => searchField() ? safe(searchedValue() ?? "") : "");
   const matches = createMemo(() => findLiteralMatches(searchText(), query()));
-  const selectedMatch = () => matches()[Math.min(matchIndex(), matches().length - 1)];
+  const currentMatchIndex = () => Math.min(matchIndex(), matches().length - 1);
+  const selectedMatch = () => matches()[currentMatchIndex()];
   function moveMatch(direction: number) {
     if (!matches().length) return;
-    setMatchIndex((matchIndex() + direction + matches().length) % matches().length);
+    setMatchIndex((currentMatchIndex() + direction + matches().length) % matches().length);
     revealMatch();
   }
   function Field(props: { field: ToolField; title: string }) {
@@ -448,9 +452,9 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
         <Button class="button text-button compact tool-field-find" aria-label={`Find in ${props.field}`} onClick={() => {
           setSearchField(props.field); setQuery(""); setMatchIndex(0);
           findInput?.focus({ preventScroll: true });
-        }}>{controlIcon("search", "Find")}</Button>
-        <Button class="button text-button compact tool-field-save" aria-label={`Save ${props.field} as text`} onClick={save}>{controlIcon("arrow-down", "Save")}</Button>
-        <Button class="button text-button compact tool-field-copy" aria-label={`Copy ${props.field}`} onClick={copyField}>{controlIcon("copy", "Copy")}</Button>
+        }}>Find</Button>
+        <Button class="button text-button compact tool-field-save" aria-label={`Save ${props.field} as text`} onClick={save}>Save</Button>
+        <Button class="button text-button compact tool-field-copy" aria-label={`Copy ${props.field}`} onClick={copyField}>Copy</Button>
       </div></div>
       <p class="field-help tool-copy-feedback" role="status" hidden={!feedback()}>{feedback()}</p>
       <pre ref={pre} tabIndex="0" aria-label={`${props.title} content`}><Show when={match()} fallback={content()}>{found =>
@@ -478,7 +482,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
     const warnings = [];
     if (tool.detailLoading) warnings.push("Loading recorded tool details…");
     else if (tool.detailError) warnings.push(tool.detailError);
-    else if (tool.detailsCaptured === false) warnings.push("Tool detail reading is disabled on this machine. Enable it with abr extension details on, then retry.");
+    else if (tool.detailsCaptured === false) warnings.push("Tool detail reading is disabled on this machine. Enable it with abr ext details on, then retry.");
     else if (tool.arguments === undefined && tool.output === undefined && tool.error === undefined) warnings.push("No input or output details were recorded for this call.");
     if (tool.detailsTruncated) warnings.push("Details were truncated at the capture limit.");
     if (tool.detailsRedacted) warnings.push("Sensitive values were redacted.");
@@ -509,54 +513,38 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   }
   function DetailTabs() {
     return <Tabs.List class="tool-tab-list" aria-label="Tool call sections">
-      <Tabs.Trigger class="button" value="details">{controlIcon("info")}Details</Tabs.Trigger>
-      <Tabs.Trigger class="button" value="content" disabled={!detail()?.tool}>{controlIcon("code")}Arguments &amp; Output</Tabs.Trigger>
+      <Tabs.Trigger class="button" value="details">Details</Tabs.Trigger>
+      <Tabs.Trigger class="button" value="content" disabled={!detail()?.tool}>Arguments &amp; Output</Tabs.Trigger>
     </Tabs.List>;
   }
   function DetailSurface(props: { children: JSX.Element }) {
     const title = () => safe(detail()?.agentTask?.label ?? detail()?.tool?.toolName ?? "Task details");
-    const titleId = domId("tool-dialog-title"), closeId = domId("tool-dialog-close");
-    if (!inlineDetailHost) return <Modal id={detailId} title={title()} titleId={titleId} closeId={closeId}
+    const titleId = "tool-dialog-title", closeId = "tool-dialog-close";
+    return <Modal id={detailId} title={title()} titleId={titleId} closeId={closeId}
       closeLabel="Close task details" initialFocus={closeId} class="tool-detail-dialog"
       toolCallId={detail()?.tool?.toolCallId} agentId={detail()?.agentTask?.id} header={<DetailTabs />}>
       {props.children}
     </Modal>;
-    return <Show when={detail() !== null}>
-      <section id={detailId} class="panel-tool-detail" aria-labelledby={titleId}
-        data-tool-call-id={detail()?.tool?.toolCallId} data-agent-id={detail()?.agentTask?.id}
-        on:keydown={event => {
-          if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
-          event.preventDefault(); event.stopPropagation();
-          if (!event.repeat) { if (searchField()) closeFind(); else closeToolDialog(); }
-        }}>
-        <header class="panel-detail-heading">
-          <h3 id={titleId}>{title()}</h3>
-          <Button id={closeId} class="button icon-button" aria-label="Close task details" onClick={() => closeToolDialog()}><Icon name="close" /></Button>
-        </header>
-        <DetailTabs />
-        {props.children}
-      </section>
-    </Show>;
   }
-  const host = inlineDetailHost ?? document.createElement("div");
-  if (!inlineDetailHost) document.body.append(host);
+  const host = document.createElement("div");
+  document.body.append(host);
   const disposeDialog = mount(() => <Tabs class="tool-tabs" value={detailTab()} onChange={value => {
     setDetailTab(value); setSearchField(null); setQuery(""); setMatchIndex(0);
     const entry = detail();
     if (value === "content" && entry) onToolRead?.(entry);
   }}>
     <DetailSurface>
-      <div id={domId("tool-dialog-find")} class="tool-dialog-find" hidden={!searchField()}>
-        <input ref={findInput} id={domId("tool-find-input")} class="tool-find-input" type="search" maxLength="256" autocomplete="off" spellcheck={false}
+      <div id="tool-dialog-find" class="tool-dialog-find" hidden={!searchField()}>
+        <input ref={findInput} id="tool-find-input" class="tool-find-input" type="search" maxLength="256" autocomplete="off" spellcheck={false}
           value={query()} placeholder={`Find in ${searchField()}`} aria-label={`Find in ${searchField()}`}
           onInput={event => { setQuery(event.currentTarget.value); setMatchIndex(0); revealMatch(); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!event.repeat) moveMatch(event.shiftKey ? -1 : 1); } }} />
-        <span id={domId("tool-find-count")} class="tool-find-count" role="status" hidden={!query() || !searchField() || searchedValue() === undefined}>{matches().length ? `${Math.min(matchIndex() + 1, matches().length)} / ${matches().length}` : "No matches"}</span>
-        <Button id={domId("tool-find-previous")} class="button icon-button tool-find-nav tool-find-previous" aria-label={`Previous match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(-1)}>{controlIcon("arrow-up", "↑")}</Button>
-        <Button id={domId("tool-find-next")} class="button icon-button tool-find-nav tool-find-next" aria-label={`Next match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(1)}>{controlIcon("arrow-down", "↓")}</Button>
-        <Button id={domId("tool-find-close")} class="button icon-button tool-find-close" aria-label="Close tool search" onClick={closeFind}><Icon name="close" /></Button>
+        <span id="tool-find-count" class="tool-find-count" role="status" hidden={!query() || !searchField() || searchedValue() === undefined}>{matches().length ? `${currentMatchIndex() + 1} / ${matches().length}` : "No matches"}</span>
+        <Button id="tool-find-previous" class="button icon-button tool-find-nav tool-find-previous" aria-label={`Previous match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(-1)}>↑</Button>
+        <Button id="tool-find-next" class="button icon-button tool-find-nav tool-find-next" aria-label={`Next match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(1)}>↓</Button>
+        <Button id="tool-find-close" class="button icon-button tool-find-close" aria-label="Close tool search" onClick={closeFind}><Icon name="close" /></Button>
       </div>
-      <div id={domId("tool-dialog-body")} class="tool-dialog-content">
+      <div id="tool-dialog-body" class="tool-dialog-content">
         <Show when={detail()}>
           <Tabs.Content value="details" class="tool-tab-panel">
           <Show when={detail()?.tool}><ToolOverview /></Show>
@@ -568,7 +556,7 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
             <p class="field-help tool-reading-note" role="status" hidden={!searchField() || searchedValue() !== undefined}>{tool().detailLoading ? `Loading recorded ${searchField()}…` : `No recorded ${searchField()} is available.`}</p>
             <div class="tool-fields"><For each={toolFields.filter(field => tool()[field] !== undefined)}>{field => <Field field={field} title={field[0].toUpperCase() + field.slice(1)} />}</For></div>
             <p class="tool-capture-note" hidden={!toolWarnings()}>{toolWarnings()}</p>
-            <Show when={(tool().detailError || tool().detailsCaptured === false) && onToolRead}><Button class="button text-button compact tool-detail-retry" onClick={() => { const entry = detail(); if (entry) onToolRead?.(entry, true); }}>{controlIcon("refresh")}Retry details</Button></Show>
+            <Show when={(tool().detailError || tool().detailsCaptured === false) && onToolRead}><Button class="button text-button compact tool-detail-retry" onClick={() => { const entry = detail(); if (entry) onToolRead?.(entry, true); }}>Retry details</Button></Show>
           </div>}</Show>
           </Tabs.Content>
         </Show>
@@ -577,19 +565,19 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   </Tabs>, host);
   function finishClose() {
     const key = detailOriginKey;
-    const target = key ? (root ?? document).querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] [data-detail-trigger]`) : null;
+    const target = key ? document.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] [data-detail-trigger]`) : null;
     setDetail(null); setSearchField(null); setQuery(""); setMatchIndex(0);
     detailOriginKey = null;
     onToolClose?.();
     if (restoreToolFocus) {
       if (detailOpener?.isConnected && detailOpener.getClientRects().length) detailOpener.focus({ preventScroll: true });
       else if (target?.getClientRects().length) target.focus({ preventScroll: true });
-      else (root ? root.querySelector<HTMLElement>(".events") : document.getElementById("events"))?.focus({ preventScroll: true });
+      else document.getElementById("events")?.focus({ preventScroll: true });
     }
     detailOpener = null;
     toolDialog = null;
   }
-  const removeCloseHandler = inlineDetailHost ? undefined : onDialogClose(detailId, finishClose);
+  const removeCloseHandler = onDialogClose(detailId, finishClose);
   function updateToolDialog(entry: TimelineItem) {
     const current = detail();
     if (!current || current.key !== entry.key || current.revision === entry.revision) return;
@@ -597,10 +585,9 @@ export function createRenderer(notify: (message: string) => void, { idPrefix, ro
   }
   function closeToolDialog(restoreFocus = true) {
     restoreToolFocus = restoreFocus;
-    if (!inlineDetailHost) closeDialog(detailId);
-    else if (detail()) finishClose();
+    closeDialog(detailId);
   }
   function anchorElement(_item: TimelineItem, element: HTMLElement | null) { return element?.querySelector<HTMLElement>(":scope > .event-content, :scope > .markdown, :scope > .automatic-input, :scope > .message-media-content"); }
-  function dispose() { closeToolDialog(false); removeCloseHandler?.(); disposeDialog(); if (!inlineDetailHost) host.remove(); clearMarkdown(); }
-  return { dispose, node, safe, copy, copyFormula, formulaFor, event, setEventActive, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, clearMarkdown, openToolDialog, updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, isRunning: () => running(), setRunningEntry, isRunningEntry, setMessageControls };
+  function dispose() { closeToolDialog(false); removeCloseHandler(); disposeDialog(); host.remove(); clearMarkdown(); }
+  return { dispose, node, safe, copy, copyFormula, formulaFor, event, prepareMarkdown, setEventActive, marker, createInputView, messageFor, messageTarget, disposeEvent, anchorElement, clearMarkdown, openToolDialog, updateToolDialog, closeToolDialog, selectedTool: detail, toolDataVisible, isRunning: () => running(), setRunningEntry, isRunningEntry, setMessageControls };
 }

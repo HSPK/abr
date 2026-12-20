@@ -1,10 +1,15 @@
 import type { TimelineController } from "./controller.ts";
 import type { TimelinePage } from "./types.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
+import { USER_MESSAGE_GAP, type TimelineEntry } from "../../domain/model.ts";
 import { pageCursor } from "./state.ts";
 
 export const HISTORY_PAGE = 500;
 export const JUMP_PAGE = 80;
+
+export function messageJumpAnchor({ event }: TimelineEntry, page: TimelinePage): ReadingAnchor {
+  return { key: `event:${event.id}`, offset: event.type === "user.message" ? -USER_MESSAGE_GAP : 0, clampToEnd: !page.hasMore };
+}
 
 export interface SavedReading {
   epoch: string;
@@ -63,7 +68,7 @@ export class ReadingView {
   navigate(sequence: number, eventId?: string) {
     this.read();
     this.desired = { revision: this.revision, follow: false, epoch: this.timeline.historyEpoch,
-      sequence, eventId, selectedId: eventId, anchor: eventId ? { key: `event:${eventId}`, offset: 0 } : null };
+      sequence, eventId, selectedId: eventId, anchor: null };
   }
   follow() { this.changed(); this.timeline.mainTail = true; }
   read() { this.changed(); this.timeline.mainTail = false; }

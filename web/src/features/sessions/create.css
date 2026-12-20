@@ -1,16 +1,78 @@
-.new-session-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
-.new-session-field { display: grid; min-width: 0; gap: 4px; }
-.new-session-wide { grid-column: 1 / -1; }
+.new-session-dialog {
+  --field-text: var(--panel-title-size);
+  --menu-text: var(--field-text);
+  --field-padding: 11px;
+  --form-inset: 16px;
+  --form-gap: 10px;
+}
+.new-session-dialog > .modal-heading { padding: 6px var(--form-inset) 0; border: 0; }
+.new-session-dialog > .modal-heading h2 { font-size: var(--field-text); line-height: var(--panel-title-line); }
+.new-session-dialog .modal-heading .icon-button { margin-inline-end: -8px; color: var(--muted); }
+.new-session-form.modal-form { padding: 6px var(--form-inset) var(--form-inset); gap: var(--form-gap); }
+.new-session-form.modal-form label { color: var(--muted); font-size: 12px; line-height: 18px; font-weight: 400; }
+.new-session-form .new-session-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--form-gap); align-items: start; }
+.new-session-form .new-session-field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; }
+.new-session-form .new-session-wide { grid-column: 1 / -1; }
+.new-session-form.modal-form :is(.select-control-trigger, .select-search-control, .new-session-field > input) {
+  border: 0;
+  background: var(--surface);
+}
+.new-session-form .select-control-trigger:disabled[data-placeholder-shown] { opacity: 1; }
+.new-session-form .select-control-trigger .ui-icon { color: var(--muted); }
+.new-session-form .select-search-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  grid-template-rows: var(--field-height);
+  overflow: clip;
+}
+.new-session-form .select-search-control input { width: 100%; min-height: 0; padding-inline: var(--field-padding); font-size: var(--field-text); }
+.new-session-form .select-search-control .ui-icon { stroke-width: 1.6; }
+.new-session-form.modal-form :is(.select-control-trigger[data-expanded], .select-control-trigger:focus-visible, .select-search-control:focus-within, .new-session-field > input:focus-visible) {
+  background: var(--selected);
+}
+.new-session-form > .button.primary {
+  min-height: var(--field-height);
+  padding-inline: 16px;
+  font-size: var(--field-text);
+  font-weight: 500;
+  color: var(--text);
+  background: var(--selected);
+}
+.new-session-form > .button.primary:disabled { color: var(--muted); background: var(--surface); opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .new-session-form :is(.select-control-trigger, .select-search-control, .new-session-field > input):hover:not(:disabled, :focus-within) { background: var(--hover); }
+  .new-session-form > .button.primary:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--text) 8%, var(--selected)); }
+}
 .herdr-space-label { position: relative; display: flex; align-items: center; min-height: 18px; padding-right: 28px; }
 .herdr-space-label .icon-button { position: absolute; right: 0; top: -1px; min-width: 24px; width: 24px; height: 20px; min-height: 20px; padding: 2px; }
 .herdr-space-label .ui-icon { width: 13px; height: 13px; }
-.new-session-form .tmux-target-fields { gap: 6px; padding: 0; }
-.new-session-form .tmux-target-fields .select-control { width: 100%; max-width: none; }
-.new-session-feedback { display: grid; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.new-session-feedback, .new-session-options-error {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px;
+  border-radius: var(--radius); background: var(--surface); color: var(--muted);
+  font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.new-session-options-error .button { flex: none; margin-inline-start: auto; font-size: inherit; }
+.new-session-feedback { display: grid; }
 .new-session-feedback .event-content { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--muted); }
 .new-session-startup { position: relative; min-height: 160px; }
 .selected-workspace[data-creating] :is(#history-state, #conversation-view, #history-footer, #composer-feedback, #interaction-slot, .composer-footer) { display: none; }
 .new-session-dialog > .field-help { margin: 12px 16px; }
 @media (max-width: 820px), (pointer: coarse) {
+  .new-session-dialog { --form-inset: 12px; }
+  .new-session-form > .button.primary { justify-self: stretch; }
   .herdr-space-label .icon-button { min-width: 28px; min-height: 28px; top: -5px; }
+}
+/* Keep the same visible type and hit area without triggering iOS focus zoom. */
+@media (pointer: coarse) {
+  .new-session-form .new-session-field:has(> input) { grid-template-rows: auto var(--field-height); overflow: clip; }
+  .new-session-form.modal-form .new-session-field input {
+    --input-scale: calc(var(--panel-title-px) / 16);
+    font-size: 16px;
+    width: calc(100% / var(--input-scale));
+    height: calc(var(--field-height) / var(--input-scale));
+    padding-inline: calc(var(--field-padding) / var(--input-scale));
+    transform: scale(var(--input-scale));
+    transform-origin: top left;
+  }
+  .new-session-form.modal-form .new-session-field > input { border-radius: calc(var(--radius) / var(--input-scale)); }
 }

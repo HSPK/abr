@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const reply = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -16,6 +16,7 @@ async function login(page, request) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
 }
 async function open(page, id = DOCS, connected = false) {
+  await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   await page.locator(`.session-card[data-session-id="${id}"]`).click({ button: "right" });
   await page.getByRole("menuitem", { name: connected ? "Disconnect Teams" : "Connect Teams", exact: true }).click();
@@ -314,7 +315,20 @@ test("another browser changing the Teams target invalidates an older confirmatio
   await expect(dialog.getByRole("button", { name: "Connect Teams", exact: true })).toBeEnabled();
 });
 
-test("late connecting response cannot overwrite a connected status notification", async ({ page, request }) => {
+test("closing Teams with the header or Escape restores the menu opener", async ({ page, request }) => {
+  await login(page, request);
+  await open(page);
+  await page.getByRole("button", { name: "Close Connect Teams", exact: true }).click();
+  await expect(page.locator(`.session-card[data-session-id="${DOCS}"]`)).toBeFocused();
+  const actions = page.locator("#session-actions-toggle");
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Connect Teams", exact: true }).click();
+  await expect(page.locator("#teams-close")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+});
+
+test("a pending Teams change blocks account refresh and keeps newer connected status", async ({ page, request }) => {
   await login(page, request);
   await open(page);
   let release;
@@ -325,9 +339,15 @@ test("late connecting response cannot overwrite a connected status notification"
     await route.fulfill({ response });
   });
   const dialog = page.locator("#teams-dialog");
-  await dialog.getByRole("button", { name: "Connect Teams", exact: true }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Connected");
-  release();
+  const refresh = dialog.getByRole("button", { name: "Refresh Azure accounts" });
+  try {
+    await dialog.getByRole("button", { name: "Connect Teams", exact: true }).click();
+    await expect.poll(() => typeof release).toBe("function");
+    await expect(dialog.getByRole("status")).toHaveText("Connected");
+    await expect(refresh).toBeDisabled();
+  } finally { release?.(); }
+  await expect(dialog.getByRole("button", { name: "Disconnect Teams", exact: true })).toBeEnabled();
+  await refresh.click();
   await expect(dialog.getByRole("button", { name: "Disconnect Teams", exact: true })).toBeEnabled();
   await expect(dialog.getByRole("status")).toHaveText("Connected");
   await expect(dialog.getByRole("alert")).toHaveCount(0);

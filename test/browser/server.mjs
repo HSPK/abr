@@ -313,16 +313,15 @@ function putSession(session) {
   journal.putSession(session);
 }
 
-async function connectMachine(machineId, hostname, inventory = [], spaceTools = false, focusTools = false) {
+async function connectMachine(machineId, hostname, inventory = []) {
   const socket = new WebSocket(`${fixtureOrigin.replace("http:", "ws:")}/bridge/daemon`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   await once(socket, "open");
   const registered = once(socket, "message");
   socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory,
-    workspace: true, workspaceVersion: 2, terminalStream: true, fileTools: true, gitDiff: true, fileRevisions: true,
-    ...(spaceTools ? { spaceTools: true } : {}), ...(focusTools ? { focusTools: true } : {}) }));
-  if (!spaceTools && !focusTools) socket.send(JSON.stringify({ type: "heartbeat" }));
+    workspace: true, workspaceVersion: 2, terminalStream: true, fileTools: true, gitDiff: true, fileRevisions: true }));
+  socket.send(JSON.stringify({ type: "heartbeat" }));
   const message = JSON.parse((await registered)[0].toString());
-  if (message.type !== (spaceTools ? "space-agent-ready" : focusTools ? "focus-agent-ready" : "heartbeat")) {
+  if (message.type !== "heartbeat") {
     socket.close();
     throw new Error(`Fixture machine registration failed: ${JSON.stringify(message)}`);
   }
@@ -453,8 +452,8 @@ async function reset(options = {}) {
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM session_read_markers; DELETE FROM favorites; DELETE FROM inventory_aliases;
-      DELETE FROM project_colors; DELETE FROM space_grant_items; DELETE FROM space_grants; DELETE FROM space_receipts; DELETE FROM spaces;
-      DELETE FROM focus_state; DELETE FROM focus_receipts;
+      DELETE FROM project_colors;
+      DELETE FROM projects;
       DELETE FROM sessions; DELETE FROM machines; COMMIT;`);
   } catch (error) {
     database.exec("ROLLBACK");
@@ -471,12 +470,10 @@ async function reset(options = {}) {
   historyEpoch = randomUUID();
   bindJournal();
   deferCommands = options.deferCommands === true;
-  await connectMachine(MACHINE, MACHINE_HOSTNAME, [], options.spaceTools === true, options.focusTools === true);
+  await connectMachine(MACHINE, MACHINE_HOSTNAME);
   await connectMachine(OTHER_MACHINE, OTHER_MACHINE_HOSTNAME);
   for (const session of sessions()) putSession({ ...session,
     ...(options.userProfile && session.adapter === "extension" ? { user: options.userProfile } : {}),
-    ...(options.spaceTools === true && session.id === PAYMENTS ? { capabilities: { ...session.capabilities, spaceTools: true } } : {}),
-    ...(options.focusTools === true && session.id === DOCS ? { capabilities: { ...session.capabilities, focusTools: true } } : {}),
   });
   if (options.duplicateSources) {
     const primary = sessions()[0];
@@ -629,26 +626,6 @@ const control = createServer((request, response) => {
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     if (request.url === "/reset") { inspectionSnapshots.clear(); inspectionReads.length = 0; imagePayloads.clear(); await reset(body); }
-    else if (request.url === "/space-tool" || request.url === "/focus-tool") {
-      const focus = request.url === "/focus-tool";
-      const { handoffId, sessionId, generation, batch } = body;
-      const socket = sockets.get(service.store.getSession(sessionId)?.machineId), callId = randomUUID();
-      if (!socket) throw new Error("Missing session fixture connection");
-      const result = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { socket.off("message", receive); reject(new Error("Fixture native tool timed out")); }, 5000);
-        function receive(raw) {
-          const frame = JSON.parse(raw.toString());
-          if (frame.type !== (focus ? "focus-agent-result" : "space-agent-result") || frame.callId !== callId) return;
-          clearTimeout(timer); socket.off("message", receive); resolve(frame);
-        }
-        socket.on("message", receive);
-        socket.send(JSON.stringify(focus ? { type: "focus-agent-request", callId, sessionId, generation, tool: "propose", payload: JSON.stringify(batch) } :
-          { type: "space-agent-request", callId, handoffId, sessionId, generation,
-          ...(batch ? { write: JSON.stringify(batch) } : {}) }));
-      });
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
-      return;
-    }
     else if (request.url === "/restart-server") {
       for (const id of [...sockets.keys()]) await disconnectMachine(id);
       await service.close();
