@@ -1,12 +1,10 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { Show, createEffect, createSignal, on, onMount } from "solid-js";
-import { marked } from "marked";
 import type { ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
 import type { DocumentDraft } from "./document-draft.ts";
-import { canEditFormatted, FormattedBody } from "./document-editor.tsx";
+import { canEditFormatted, FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
 import { ProjectMark } from "./properties.tsx";
 import "./document.css";
 
@@ -17,9 +15,7 @@ function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(call
   let body!: HTMLTextAreaElement;
   createEffect(() => {
     if (writing()) return;
-    const fragment = sanitizeMarkdownFragment(marked.parse(draft.value().markdown, { async: false, gfm: true, breaks: true }));
-    secureMarkdownLinks(fragment);
-    host.replaceChildren(fragment);
+    renderProjectMarkdown(host, draft.value().markdown);
   });
   function focus(at = draft.value().markdown.length) {
     setWriting(true);

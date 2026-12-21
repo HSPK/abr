@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Non-invasive Copilot session bridge",
   "type": "module",
   "private": true,

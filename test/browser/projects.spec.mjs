@@ -130,6 +130,39 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await expect(page.getByLabel("Document title")).toHaveValue("Renamed");
 });
 
+test("issue split resizes both panes, survives board and panel toggles and resets", async ({ page }) => {
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const grip = project.getByRole("separator", { name: "Resize project insights" });
+  const toggle = project.getByRole("button", { name: "Project insights", exact: true });
+  const widths = () => project.locator(".issue-browser, .issue-insights").evaluateAll(panes => panes.map(p => p.clientWidth));
+  await expect(grip).toBeVisible();
+  const divider = () => grip.evaluate(el => ["::before", "::after"].map(pseudo => getComputedStyle(el, pseudo).content));
+  expect(await divider()).toEqual(["none", "none"]);
+  const [right, left] = await widths();
+  const box = await grip.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  expect(await divider()).toEqual(['""', "none"]);
+  await page.mouse.down();
+  await page.mouse.move(x - 88, y, { steps: 5 });
+  await page.mouse.up();
+  expect(await widths()).toEqual([right + 88, left - 88]);
+  await page.mouse.move(0, 0);
+  expect(await divider()).toEqual(["none", "none"]);
+  await grip.press("ArrowRight");
+  await project.getByRole("button", { name: "Board", exact: true }).click();
+  await toggle.click();
+  await expect(grip).toBeHidden();
+  expect((await widths())[1]).toBeGreaterThan(left);
+  await toggle.click();
+  expect(await widths()).toEqual([right + 78, left - 78]);
+  await grip.press("End");
+  expect((await widths())[1]).toBeGreaterThanOrEqual(320);
+  await grip.dblclick();
+  expect(await widths()).toEqual([right, left]);
+});
+
 test("issue list and board scroll independently of the project insights panel", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 650 });
   const data = await (await request.get(projectUrl, { headers })).json();
@@ -345,6 +378,38 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(date).toHaveValue(value);
   }
 
+  test("milestone dates edit in place without opening, filtering or reordering", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestones = ["Preview", "Launch"].map(title => ({ id: crypto.randomUUID(), title }));
+    data.plan = { nextIssue: 1, milestones, issues: [], updates: [], resources: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const saved = async () => (await (await request.get(projectUrl, { headers })).json()).plan.milestones;
+    const overview = project.locator(".project-overview").getByLabel("Target date for Preview");
+    if (!phone) await project.getByLabel("Edit milestone Preview").hover();
+    await page.screenshot({ path: info.outputPath("set-target-date.png"), fullPage: true, animations: "disabled" });
+    await toggleDate(overview);
+    await overview.fill("2027-06-10");
+    await expect.poll(saved).toEqual([{ ...milestones[0], targetDate: "2027-06-10" }, milestones[1]]);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await project.getByRole("tab", { name: "Issues" }).click();
+    if (phone) {
+      await project.getByRole("button", { name: "Project insights" }).tap();
+      await expect(project.getByRole("separator", { name: "Resize project insights" })).toBeHidden();
+    }
+    const panel = project.locator(".issue-insights");
+    const date = panel.getByLabel("Target date for Preview");
+    await expect(date).toHaveValue("2027-06-10");
+    await toggleDate(date);
+    await date.fill("2027-07-12");
+    await expect.poll(saved).toEqual([{ ...milestones[0], targetDate: "2027-07-12" }, milestones[1]]);
+    await expect(panel.getByLabel("Filter by Preview")).toHaveAttribute("aria-pressed", "false");
+    expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.screenshot({ path: info.outputPath("issue-split.png"), fullPage: true, animations: "disabled" });
+    await date.fill("");
+    await expect.poll(saved).toEqual(milestones);
+  });
+
   test("project date toggles again after Escape and outside dismissal", async ({ page }) => {
     const project = await openProject(page);
     const date = project.getByLabel("Project target date");
@@ -485,7 +550,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const data = await (await request.get(projectUrl, { headers })).json();
     const milestones = [
       { id: crypto.randomUUID(), title: "基础 Agent 对话服务器/client 实现", targetDate: "2027-06-10" },
-      { id: crypto.randomUUID(), title: "前端优化" },
+      { id: crypto.randomUUID(), title: "前端优化", targetDate: "2027-06-08" },
     ];
     const issues = [milestones[0], ...Array(12).fill(milestones[1])].map(({ id, title }, index) => ({
       id: index + 1, title, milestoneId: id,
@@ -517,6 +582,12 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       const columns = await stats.evaluateAll(rows => rows.map(row =>
         [...row.children].map(cell => cell.getBoundingClientRect().right)));
       expect(columns[1]).toEqual(columns[0]);
+      const dates = await section.locator(".plan-milestone time").evaluateAll(rows => rows.map(row => {
+        const { left, right } = row.getBoundingClientRect();
+        return [left, right];
+      }));
+      expect(dates).toHaveLength(2);
+      expect(dates[1]).toEqual(dates[0]);
     };
     await checkStats(project.locator(".milestone-list"));
     expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -592,7 +663,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     else { await page.keyboard.press("Escape"); await page.mouse.up(); }
     await expect(choices).toHaveText(["Beta", "Launch", "Alpha"]);
     await expect(alpha).toHaveAttribute("aria-pressed", "true");
-    await expect(alpha).not.toHaveAttribute("data-dragging");
+    await expect(project.locator(".issue-insights [data-dragging]")).toHaveCount(0);
     await drag(alpha, beta);
     await drop();
     await expect(alpha).toHaveAttribute("aria-pressed", "true");
@@ -701,6 +772,61 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(dialog.locator(".issue-activity time")).toHaveCount(2);
     await page.reload();
     await expect(body.locator("li strong")).toHaveText("Ship");
+  });
+
+  test("project links open directly and updates render safe Markdown without changing the source", async ({ page, request, context }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const url = "https://example.invalid/review/32";
+    const link = `[PR #32](${url})`;
+    const blocked = "[Blocked](https://user@example.invalid/)";
+    data.description = `**Session notes**\n\n${link} is open. ${blocked}`;
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    await context.route(url, route => route.fulfill({ contentType: "text/html", body: "Review" }));
+    const project = await openProject(page);
+    async function follow(scope) {
+      const anchor = scope.getByRole("link", { name: "PR #32" });
+      await expect(anchor).toHaveAttribute("rel", "noopener noreferrer");
+      const opened = context.waitForEvent("page");
+      if (phone) await anchor.tap();
+      else await anchor.click();
+      const tab = await opened;
+      await expect(tab).toHaveURL(url);
+      expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ""]);
+      await tab.close();
+    }
+    const description = project.locator(".project-description");
+    await expect(description.getByRole("link")).toHaveCount(1);
+    if (!phone) {
+      const box = await description.getByRole("link").boundingBox();
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + 1, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, y, { steps: 5 });
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.getSelection().toString())).toBe("PR #32");
+      expect(context.pages()).toHaveLength(1);
+      await page.keyboard.press("ArrowRight");
+    }
+    await follow(description);
+    await project.getByRole("tab", { name: "Activity" }).click();
+    await project.getByLabel("New update").click();
+    const markdown = `**Dec 21** · ${link}\n\n- Reviewed \`main\`\n- ${blocked}\n\n![hidden](https://example.invalid/pixel)\n<script>bad()</script>`;
+    await page.getByLabel("Update text").fill(markdown);
+    await page.getByLabel("Save update").click();
+    const update = project.getByRole("tabpanel").locator(".plan-update");
+    await expect(update.locator("strong")).toHaveText("Dec 21");
+    await expect(update.locator("li")).toHaveCount(2);
+    await expect(update.locator("code")).toHaveText("main");
+    await expect(update.locator("img, script")).toHaveCount(0);
+    await expect(update.getByRole("link")).toHaveCount(1);
+    await follow(update);
+    await project.getByRole("tab", { name: "Overview" }).click();
+    await expect(update.locator("strong")).toHaveText("Dec 21");
+    await page.screenshot({ path: info.outputPath("update-markdown.png"), fullPage: true, animations: "disabled" });
+    await update.getByLabel("Edit update").click();
+    await expect(page.getByLabel("Update text")).toHaveValue(markdown);
+    const saved = await (await request.get(projectUrl, { headers })).json();
+    expect(saved.description).toBe(data.description);
   });
 
   test("update actions stay beside their headings in Activity and Overview", async ({ page }, info) => {

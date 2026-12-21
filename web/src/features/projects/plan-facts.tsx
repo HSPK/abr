@@ -123,12 +123,18 @@ function LinkEditor(props: PlanningProps & { index: number; close(): void }) {
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
-function targetDateText(value: string) {
-  return dateFormat.format(new Date(value));
+const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+
+function targetDateText(value: string, column?: "full" | "compact") {
+  const date = new Date(value);
+  if (!column) return dateFormat.format(date);
+  return (column === "compact" ? shortDate : dateFormat).formatToParts(date)
+    .map(({ type, value }) => (type === "month" || type === "day") && /^\d$/.test(value) ? `0${value}` : value).join("");
 }
 
 export function TargetDate(props: {
-  id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; menuItem?: boolean; change(value: string): void;
+  id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; menuItem?: boolean;
+  column?: "full" | "compact"; change(value: string): void;
 }) {
   // Chromium dismisses the native picker before pointerdown, then reopens it on click.
   // Remember the last frame's state only while the picker is open (Escape emits no input event).
@@ -144,7 +150,9 @@ export function TargetDate(props: {
   onCleanup(() => { if (pickerFrame !== undefined) cancelAnimationFrame(pickerFrame); });
 
   return <label class={`project-due ${props.menuItem ? "context-item" : "project-inline"}`} data-empty={!props.value} title={props.value}>
-    <Icon name="calendar" /><span>{props.value ? targetDateText(props.value) : props.placeholder ?? "Target date"}</span>
+    <Icon name="calendar" /><span>{props.value
+      ? <time dateTime={props.value}>{targetDateText(props.value, props.column)}</time>
+      : props.placeholder ?? "Target date"}</span>
     <input id={props.id} type="date" aria-label={props.label} autocomplete="off" disabled={props.disabled}
       value={props.value ?? ""} max="9999-12-31"
       onPointerDown={() => { dismissing = pickerFrame !== undefined; }}

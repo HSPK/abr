@@ -15,6 +15,7 @@ import { registerConnectionCommands } from "./cli/connection-cli.js";
 import { formatBytes, printFields, printJson } from "./cli/cli-output.js";
 import { plainTerminalText } from "./shared/terminal-text.js";
 import { registerMachineCommands } from "./cli/machine-cli.js";
+import { registerProjectCommands } from "./cli/project-cli.js";
 import { registerSessionLaunchCommands } from "./cli/session-launch-cli.js";
 import { registerSessionToolsCommands } from "./cli/session-tools-cli.js";
 import { registerSessionExtensionCommands } from "./cli/session-extension-cli.js";
@@ -151,6 +152,7 @@ registerSessionLaunchCommands(sessions, clientFor);
 registerSessionToolsCommands(sessions, clientFor);
 registerSessionExtensionCommands(sessions, clientFor);
 registerMachineCommands(program, clientFor);
+registerProjectCommands(program, clientFor);
 registerConnectionCommands(program, clientFor);
 
 program.command("web").description("Show or open Web UI")

@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import { Portal } from "solid-js/web";
 import { issueKey, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
 import { textHint } from "../../shared/text-hint.ts";
 import { IssueInsights, type IssueWorkspace } from "./issue-insights.tsx";
@@ -16,6 +17,9 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
   const [board, setBoard] = createSignal(false);
   const [panel, setPanel] = createSignal<boolean>();
   const showPanel = () => panel() ?? !view.compact;
+  const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
+  let container!: HTMLElement;
+  const size = paneWidth(() => container, preferredWidth, 320, 256, Infinity, 334);
   createEffect(on(() => view.compact, () => setPanel(undefined), { defer: true }));
   const [creating, setCreating] = createSignal<Pick<ProjectIssue, "status" | "parentId" | "milestoneId">>();
   const [collapsed, setCollapsed] = createSignal(new Set<number>());
@@ -144,7 +148,7 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
     </Show>;
   }
 
-  return <section class="project-issues" aria-label="Project issues">
+  return <section ref={container} class="project-issues" aria-label="Project issues">
     <Portal mount={props.toolbar}>
       <Button class="button icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
         disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
@@ -157,11 +161,11 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
           aria-expanded={showPanel()} aria-controls="issue-insights" onClick={() => setPanel(!showPanel())}><Icon name="sidebar" /></Button>
       </div></Show>
     </Portal>
-    <Show when={visited()}><div class="issue-workspace">
+    <Show when={visited()}><div class="issue-workspace" style={{ "--insights-width": `${size.width()}px` }}>
       <Show when={props.ready} fallback={<div class="issue-insights" hidden={!showPanel()} aria-hidden="true" />}>
         <IssueInsights {...props} hidden={!showPanel()} filtered={() => { if (view.compact) setPanel(false); }} />
       </Show>
-      <div class="issue-browser" ref={rows}>
+      <div class="issue-browser" id="issue-browser" ref={rows}>
         <Show when={props.ready}>
           <Show when={!board() && !tree().roots.length}>
             <p class="project-empty">{milestone() ? "No issues in this milestone" : "No issues yet"}</p>
@@ -171,6 +175,9 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
           </div>
         </Show>
       </div>
+      <PaneResize label="Resize project insights" controls="issue-browser issue-insights" direction="left"
+        width={size.width()} min={size.min} max={size.max()} preferred={preferredWidth()} change={setPreferredWidth}
+        disabled={!showPanel() || !props.active} />
     </div></Show>
     <Show keyed when={props.ready && !creating() && props.issueId}>{id =>
       <IssueDetail planning={props} id={id} close={close} full={full()} addChild={parent => create("Todo", parent)} />

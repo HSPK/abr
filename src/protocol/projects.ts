@@ -90,13 +90,46 @@ export function issueKey(project: ProjectTarget, id: number) {
   return `${prefix || "ISSUE"}-${id}`;
 }
 
+export function effectiveMilestone(issue: ProjectIssue, parent?: ProjectIssue) {
+  return issue.milestoneId ?? parent?.milestoneId;
+}
+
+export function recordActivity(issue: ProjectIssue, text: string, kind: "comment" | "change" = "change"): ProjectIssue {
+  const activity = [...issue.activity, { at: new Date().toISOString(), kind, text }];
+  if (activity.length > 100) {
+    const firstChange = activity.findIndex(entry => entry.kind === "change");
+    if (firstChange < 0) return issue;
+    activity.splice(firstChange, 1);
+  }
+  return { ...issue, activity };
+}
+
+export function removeIssue(plan: ProjectPlan, id: number, key: string): ProjectPlan {
+  const removed = plan.issues.find(item => item.id === id);
+  const issues = plan.issues.filter(item => item.id !== id).map(item => {
+    const relations = item.relations.filter(link => link.issueId !== id);
+    if (item.parentId !== id && relations.length === item.relations.length) return item;
+    return recordActivity({
+      ...item, relations,
+      ...(item.parentId === id && { parentId: undefined, milestoneId: item.milestoneId ?? removed?.milestoneId }),
+    }, `${key} was deleted`);
+  });
+  return { ...plan, issues };
+}
+
+export function removeMilestone(plan: ProjectPlan, id: string): ProjectPlan {
+  const milestones = plan.milestones.filter(item => item.id !== id);
+  const issues = plan.issues.map(issue => issue.milestoneId === id ? { ...issue, milestoneId: undefined } : issue);
+  return { ...plan, milestones, issues };
+}
+
 export function issueScope(plan: ProjectPlan, id?: string) {
   const parents = new Map(plan.issues.map(issue => [issue.id, issue]));
   const hasChildren = new Set(plan.issues.map(issue => issue.parentId));
   return plan.issues.filter(issue => {
     if (hasChildren.has(issue.id) || issue.status === "Canceled") return false;
     const parent = issue.parentId ? parents.get(issue.parentId) : undefined;
-    return !id || (issue.milestoneId ?? parent?.milestoneId) === id;
+    return !id || effectiveMilestone(issue, parent) === id;
   });
 }
 

@@ -81,7 +81,8 @@ test("issue launch waits for the receipt, keeps the draft unsent and merges only
   } finally { held.resolve(); }
   await expect(page.locator(".conversation-identity h1")).toHaveText("Issue session");
   const message = page.locator("#message");
-  await expect(message).toHaveValue(/PAYMENTS-1: Retry declined payments/);
+  await expect(message).toHaveValue(/Work on abr issue PAYMENTS-1: Retry declined payments/);
+  expect(await message.inputValue()).toContain(`Machine: ${MACHINE}\nProject: ${cwd}`);
   expect(await message.inputValue()).toContain(description);
   await expect.poll(() => project(request)).toMatchObject({ summary: "Changed elsewhere",
     plan: { issues: [{ title: "Edited while launching", sessionIds: [PAYMENTS, sessionId(launch)] }] } });

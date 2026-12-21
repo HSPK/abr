@@ -4,12 +4,14 @@ The inventory below covers `src/http/http.ts`, the workspace union, command unio
 inspection/interaction schemas, and browser/daemon transports. “Before” refers
 to the CLI before this change. All new commands offer human-readable output and
 `--json`; resource groups inherit `--server`, `--local`, `--token-file`.
-Teams is server-only and inherits `--server`, `--token-file`.
+Teams and project planning are server-only and inherit `--server`, `--token-file`.
 
 | Stable user capability / server API | Before | CLI now |
 | --- | --- | --- |
 | Session inventory: GET `/api/sessions` | list/info | `session list/info` (unchanged) |
 | Machine inventory, including zero-session hosts: same inventory | missing | `machine list` |
+| Project targets from session inventory | missing | `project list`; exact `--machine` and `--cwd` |
+| Project plan: GET/PUT `/api/project` | browser only | `project info/update/note/activity`, `milestone list/info/create/update/delete`, `issue list/info/create/update/comment/delete`; revision-checked writes |
 | Prompt, slash command, interrupt: POST `/api/commands` | send/interrupt | unchanged; `session send-images` adds PNG/JPEG prompts |
 | Command delivery state: GET `/api/commands/:id` | missing | `session receipt`; excludes pending payload/fingerprint |
 | Batch native extension reload: POST `/api/sessions/extensions/reload` | missing | `session extension reload <sessions...>` or `--all [--machine ...]`; exact generation, idle sessions only |
@@ -102,7 +104,7 @@ that bootstrap requirement.
 | `/api/sessions/:id/terminal` | Server explicitly rejects it (legacy captured terminals removed) |
 | Machine terminal WebSocket attach/input/resize/ack/detach | Interactive browser transport with flow-control/DOM lifecycle, not stable standalone HTTP actions; CLI exposes independent terminal inventory/open/close, not captured Copilot terminals |
 | Daemon registration, upstream workspace/history/inspection/interaction requests, extension reports, receipt replay/claims | Internal exact-binding RPC and durable delivery implementation; never raw CLI commands |
-| Project overview (`GET /api/project?machineId=…&cwd=…`, `PUT /api/project`) | Browser or authenticated owner HTTP. Save status, progress and Markdown documents with the current `revision`. No CLI subcommand. |
+| Project documents, resource links, images and appearance | Edit in the browser. CLI plan edits preserve existing documents, resources and images on retained issues. |
 | Static UI/PWA/font/terminal-surface assets | Presentation resources, not operations |
 
 Receipts do not mean task completion. A background launch returns request UUID,

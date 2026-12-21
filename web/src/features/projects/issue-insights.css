@@ -1,5 +1,22 @@
-.issue-workspace { display: flex; align-items: flex-start; gap: 14px; }
+.issue-workspace { display: flex; align-items: flex-start; }
 .issue-workspace .issue-browser { flex: 1; }
+.issue-workspace > .pane-resize {
+  position: relative;
+  inset: auto;
+  flex: 0 0 14px;
+  transform: none;
+  z-index: 1;
+}
+.issue-workspace > .pane-resize::after { content: none; }
+@media (hover: hover) {
+  .issue-workspace > .pane-resize:hover::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 50%;
+    width: 1px;
+    background: linear-gradient(transparent, var(--line) 20px calc(100% - 20px), transparent);
+  }
+}
 .issue-insights {
   --started: light-dark(#db9e13, #edc353);
   --completed: light-dark(#626bcd, #999efa);
@@ -7,7 +24,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  flex: 0 0 clamp(288px, 32%, 380px);
+  flex: 0 0 var(--insights-width);
   min-width: 0;
   font-size: 13px;
 }
@@ -20,8 +37,11 @@
 .issue-insights .plan-toggle { gap: 6px; }
 .issue-insights .plan-toggle .ui-icon { position: static; width: 12px; height: 12px; }
 .issue-insights .inventory-list { margin-inline: -8px; }
-.issue-insights .inventory-row[aria-pressed="true"] { background: var(--selected); }
-.issue-insights .inventory-row[aria-pressed="false"]:hover:not(:focus-visible, [data-dragging]) { background: transparent; }
+.milestone-filter { position: relative; padding-right: 8px; border-radius: var(--radius); }
+.milestone-filter:has([aria-pressed="true"]) { background: var(--selected); }
+.milestone-filter .inventory-row { flex: 1; padding-right: 0; }
+.milestone-filter .inventory-row::after { content: ""; position: absolute; inset: 0; }
+.milestone-filter .inventory-row:hover:not(:focus-visible) { background: transparent; }
 .issue-insights .ui-icon { flex: none; color: var(--muted); }
 .issue-insights .icon-close { width: 16px; height: 16px; }
 .issue-project-properties {
@@ -60,6 +80,7 @@
   .issue-insights::-webkit-scrollbar { display: none; }
 }
 @container project (max-width: 720px) {
-  .issue-workspace { flex-direction: column; align-items: stretch; padding-bottom: 24px; }
+  .issue-workspace { flex-direction: column; align-items: stretch; gap: 14px; padding-bottom: 24px; }
+  .issue-workspace > .pane-resize { display: none; }
   .issue-insights { order: 0; flex-basis: auto; }
 }

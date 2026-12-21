@@ -1,5 +1,5 @@
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
-import type { ProjectMilestone } from "../../../../src/protocol/projects.ts";
+import { removeMilestone, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
 import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
@@ -28,6 +28,14 @@ export function MilestoneStats(props: { progress: ReturnType<typeof issueProgres
   </span>;
 }
 
+export function MilestoneDate(props: {
+  item: ProjectMilestone; disabled: boolean; compact?: boolean; change(date: string | undefined): void;
+}) {
+  return <TargetDate label={`Target date for ${props.item.title}`} placeholder="Set target date"
+    value={props.item.targetDate} column={props.compact ? "compact" : "full"} disabled={props.disabled}
+    change={date => props.change(date || undefined)} />;
+}
+
 export function createMilestoneOrder(props: PlanningProps) {
   const items = createMemo(() => new Map(props.plan.milestones.map(item => [item.id, item])));
   const saved = createMemo(() => [...items().keys()], undefined, { equals: sameOrder });
@@ -48,7 +56,7 @@ export function createMilestoneOrder(props: PlanningProps) {
       "data-milestone-id": id,
       get "data-dragging"() { return dragging() === id || undefined; },
       onPointerDown(event: PointerEvent) {
-        if (event.button !== 0 || !event.isPrimary) return;
+        if (event.target instanceof HTMLInputElement || event.button !== 0 || !event.isPrimary) return;
         suppressClick = false;
         if (props.disabled || !items().has(id) || saved().length < 2) return;
         cancel?.();
@@ -65,7 +73,7 @@ export function createMilestoneOrder(props: PlanningProps) {
         });
       },
       onKeyDown(event: KeyboardEvent) {
-        if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key) || dragging() || props.disabled) return;
+        if (event.target instanceof HTMLInputElement || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key) || dragging() || props.disabled) return;
         event.preventDefault();
         const next = [...saved()];
         const index = next.indexOf(id);
@@ -197,9 +205,7 @@ function MilestoneRow(props: PlanningProps & {
     if (props.disabled || writing() || draft()) return;
     setRemoving(true);
     props.retain();
-    const milestones = props.plan.milestones.filter(item => item.id !== props.id);
-    const issues = props.plan.issues.map(issue => issue.milestoneId === props.id ? { ...issue, milestoneId: undefined } : issue);
-    const saved = await props.save({ ...props.plan, milestones, issues });
+    const saved = await props.save(removeMilestone(props.plan, props.id));
     setRemoving(false);
     props.release();
     if (saved) { props.editMilestone(); props.focusAdd(); }
@@ -220,7 +226,8 @@ function MilestoneRow(props: PlanningProps & {
         <InventoryRow class="milestone-open" title={value().title || "Untitled milestone"} aria-label={`Edit milestone ${value().title}`}
           onClick={event => { if (!props.order.suppress(event)) setEditing(true); }} meta={<Icon name="chevron" />}
           leading={<MilestoneMark percent={progress().percent} />} />
-        <Show when={value().targetDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
+        <MilestoneDate item={value()} compact={view.compact} disabled={props.disabled || !props.item || !!problem()}
+          change={targetDate => { edit({ targetDate }); queue(0); }} />
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
           title={`View issues for ${value().title}`} onClick={event => { if (!props.order.suppress(event)) props.filterMilestone(props.id); }}>
           <MilestoneStats progress={progress()} />

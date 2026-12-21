@@ -1,5 +1,6 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
 import MarkdownIt from "markdown-it";
+import { marked } from "marked";
 import { baseKeymap, chainCommands, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
@@ -11,6 +12,12 @@ import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import "prosemirror-view/style/prosemirror.css";
 import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
+
+export function renderProjectMarkdown(host: HTMLElement, source: string) {
+  const fragment = sanitizeMarkdownFragment(marked.parse(source, { async: false, gfm: true, breaks: true }));
+  secureMarkdownLinks(fragment);
+  host.replaceChildren(fragment);
+}
 
 const markdownMarks = {
   ...defaultMarkdownSerializer.marks,
@@ -129,7 +136,14 @@ export function FormattedBody(props: {
           anchor.setAttribute("href", mark.attrs.href);
           fragment.append(anchor);
           secureMarkdownLinks(fragment);
-          return { dom: fragment.contains(anchor) ? anchor : document.createElement("span") };
+          if (!fragment.contains(anchor)) return { dom: document.createElement("span") };
+          // Editable links don't follow a normal click. Leave drag selections alone.
+          anchor.addEventListener("click", event => {
+            if (!anchor.isContentEditable || event.defaultPrevented || event.button !== 0 || !window.getSelection()?.isCollapsed) return;
+            event.preventDefault();
+            window.open(anchor.href, "_blank", "noopener,noreferrer");
+          });
+          return { dom: anchor };
         },
       },
       transformPastedHTML(html) {

@@ -5,7 +5,7 @@ import { SelectControl } from "../../components/select-control.tsx";
 import { textHint } from "../../shared/text-hint.ts";
 import { priorities } from "./issues-fields.tsx";
 import { issueProgress } from "./issues-model.ts";
-import { createMilestoneOrder, MilestoneMark, MilestoneStats } from "./milestones.tsx";
+import { createMilestoneOrder, MilestoneDate, MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-insights.css";
@@ -35,19 +35,25 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
       <PlanSection title="Milestones">
         <div class="inventory-list milestone-list">
           <For each={order.ids()}>{id => {
-            const title = () => order.items().get(id)?.title;
+            const item = () => order.items().get(id)!;
             const stats = createMemo(() => issueProgress(props.plan, id));
             const active = () => props.milestoneId === id;
-            return <Button class="inventory-row" {...order.row(id)} aria-label={`Filter by ${title()}`} aria-pressed={active()}
-              onClick={event => {
-                if (order.suppress(event)) return;
-                props.filterMilestone(active() ? undefined : id);
-                props.filtered();
-              }}>
-              <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
-              <span class="inventory-title" ref={textHint}>{title()}</span>
+            return <div class="plan-milestone milestone-filter" {...order.row(id)}>
+              <Button class="inventory-row" aria-label={`Filter by ${item().title}`} aria-pressed={active()}
+                onClick={event => {
+                  if (order.suppress(event)) return;
+                  props.filterMilestone(active() ? undefined : id);
+                  props.filtered();
+                }}>
+                <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
+                <span class="inventory-title" ref={textHint}>{item().title}</span>
+              </Button>
+              <MilestoneDate item={item()} compact disabled={props.disabled} change={targetDate => {
+                const milestones = props.plan.milestones.map(row => row.id === id ? { ...row, targetDate } : row);
+                void props.save({ ...props.plan, milestones });
+              }} />
               <MilestoneStats progress={stats()} />
-            </Button>;
+            </div>;
           }}</For>
         </div>
       </PlanSection>

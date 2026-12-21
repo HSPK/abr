@@ -82,7 +82,7 @@
 .project-markdown h3 { font-size: 1.1em; }
 .project-markdown > :first-child { margin-top: 0; }
 .project-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
-.project-markdown a { text-decoration: underline; text-underline-offset: 3px; }
+.project-markdown a { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .project-markdown code { font-size: .9em; background: var(--surface); padding: 2px 4px; border-radius: 4px; }
 .project-markdown :is(pre, table) { overflow-x: auto; overscroll-behavior-x: none; }
 .project-markdown pre { padding: 12px; background: var(--surface); border-radius: var(--radius); }

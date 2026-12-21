@@ -1,10 +1,7 @@
-import { issueScope, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, issueScope, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
+export { recordActivity, removeIssue } from "../../../../src/protocol/projects.ts";
 
 const emptyProgress = { total: 0, done: 0, started: 0, percent: 0 };
-
-function effectiveMilestone(issue: ProjectIssue, parent?: ProjectIssue) {
-  return issue.milestoneId ?? parent?.milestoneId;
-}
 
 function indexProgress(plan: ProjectPlan) {
   const byId = new Map(plan.issues.map(issue => [issue.id, issue]));
@@ -41,31 +38,8 @@ export function issueProgress(plan: ProjectPlan, milestoneId?: string): Readonly
   return progress.get(milestoneId) ?? emptyProgress;
 }
 
-export function recordActivity(issue: ProjectIssue, text: string, kind: "comment" | "change" = "change"): ProjectIssue {
-  const activity = [...issue.activity, { at: new Date().toISOString(), kind, text }];
-  if (activity.length > 100) {
-    const firstChange = activity.findIndex(entry => entry.kind === "change");
-    if (firstChange < 0) return issue;
-    activity.splice(firstChange, 1);
-  }
-  return { ...issue, activity };
-}
-
 export function updateIssue(plan: ProjectPlan, issue: ProjectIssue): ProjectPlan {
   return { ...plan, issues: plan.issues.map(item => item.id === issue.id ? issue : item) };
-}
-
-export function removeIssue(plan: ProjectPlan, id: number, key: string): ProjectPlan {
-  const removed = plan.issues.find(item => item.id === id);
-  const issues = plan.issues.filter(item => item.id !== id).map(item => {
-    const relations = item.relations.filter(link => link.issueId !== id);
-    if (item.parentId !== id && relations.length === item.relations.length) return item;
-    return recordActivity({
-      ...item, relations,
-      ...(item.parentId === id && { parentId: undefined, milestoneId: item.milestoneId ?? removed?.milestoneId }),
-    }, `${key} was deleted`);
-  });
-  return { ...plan, issues };
 }
 
 // An issue cannot be blocked by anything that already depends on it, even indirectly.

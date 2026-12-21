@@ -14,7 +14,8 @@ export function startIssueSession(project: Project, issue: ProjectIssue) {
   const parent = plan?.issues.find(item => item.id === issue.parentId);
   const milestone = plan?.milestones.find(item => item.id === (issue.milestoneId ?? parent?.milestoneId));
   const draft = [
-    `Work on ${issueKey(project, issue.id)}: ${issue.title}`,
+    `Work on abr issue ${issueKey(project, issue.id)}: ${issue.title}`,
+    `Machine: ${machineId}`,
     `Project: ${cwd}`,
     `Status: ${issue.status} · Priority: ${issue.priority}`,
     issue.labels.length && `Labels: ${issue.labels.join(", ")}`,

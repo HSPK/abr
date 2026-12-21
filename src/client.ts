@@ -10,6 +10,7 @@ import type { StoredCommand } from "./storage/store.js";
 import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./protocol/teams-protocol.js";
 import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
+import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "./protocol/projects.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./protocol/machine-workspace-protocol.js";
 import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./protocol/session-inspection-protocol.js";
 import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./protocol/interaction-protocol.js";
@@ -94,6 +95,22 @@ export class AbrClient {
   async favorite(target: FavoriteTarget, starred: boolean) {
     return this.mutate("/api/favorites", z.object({ favorites: favoritesSchema }),
       favoriteMutationSchema.parse({ target, starred }), 15000, "PUT");
+  }
+
+  async project(target: ProjectTarget) {
+    const query = projectTargetSchema.parse(target);
+    const project = await this.request(`/api/project?${new URLSearchParams(query)}`, projectSchema);
+    if (project.machineId !== query.machineId || project.cwd !== query.cwd) throw new Error("Project target mismatch");
+    return project;
+  }
+
+  async saveProject(input: Project) {
+    const next = projectSchema.parse(input);
+    const saved = await this.mutate("/api/project", projectSchema, next, 15000, "PUT");
+    if (saved.machineId !== next.machineId || saved.cwd !== next.cwd || saved.revision !== next.revision + 1) {
+      throw new Error("Project save unconfirmed. Read the project again before retrying.");
+    }
+    return saved;
   }
 
   async inspect(session: Session, input: InspectionKind) {

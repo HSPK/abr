@@ -205,9 +205,50 @@ abr daemon run --server https://abr.example.com --token-file ~/.config/abr/serve
 
 ## CLI Reference
 
-For agent-to-agent workflows, see the [abr skill](docs/skills/abr/SKILL.md).
+Install the [abr skill](docs/skills/abr/SKILL.md) once from this checkout with
+`copilot skill add ./docs/skills/abr/SKILL.md`. It guides Copilot through abr
+project work and session handoffs across repositories. No per-project files
+are needed. It is not a background sync or a GitHub Issues integration.
 
-Every resource command supports `--json`, `--server <url>`, `--token-file <path>`, and `--local` (Teams is server-only). Sessions can be targeted by native ID or any unique ID match; ambiguous targets fail without dispatching.
+Resource commands support `--json`, `--server <url>` and `--token-file <path>`.
+`--local` targets the daemon for sessions and machines; project planning and Teams
+use the server. Sessions can be targeted by native ID or any unique ID match;
+ambiguous targets fail without dispatching.
+
+<details open>
+<summary><strong>Projects, milestones &amp; issues</strong></summary>
+
+```sh
+abr project list --json
+abr project info --json
+abr project update --summary "Prepare beta" --status "In progress" --priority High
+abr milestone create "Beta" --target-date 2027-03-01 --json
+abr milestone list
+abr milestone update <id> --position 1
+abr issue create "Check retries" --milestone <id> --labels api,tests --json
+abr issue list --milestone <id> --status Todo
+abr issue info <key> --json
+abr issue update <key> --status "In progress" --revision <revision>
+abr issue comment <key> "Verified retry behavior"
+abr issue update <key> --status Done
+abr project note "Beta checks passed" --health "On track"
+abr project activity
+```
+
+`project list` discovers recorded session directories across machines. Other
+commands default to the configured machine and exact current directory. Pass
+`--machine <id> --cwd <path>` to target another recorded project. The project
+must already have an abr extension session; no repository files are created.
+`project info --full` includes documents and attachment data.
+
+Use a milestone UUID and an issue number or its displayed key. `issue update`
+can link a full session ID (`--session`), parent (`--parent`) or dependency
+(`--blocked-by`). `--labels` replaces the list. An empty string clears a date,
+parent, milestone override or labels. `milestone delete` and `issue delete`
+require `--yes`. Writes read the latest project first; `--revision` also pins
+the snapshot you reviewed. Re-read after conflicts or unconfirmed writes.
+
+</details>
 
 <details open>
 <summary><strong>Sessions, messaging &amp; inspection</strong></summary>

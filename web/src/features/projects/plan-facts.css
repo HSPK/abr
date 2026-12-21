@@ -66,23 +66,40 @@
 .plan-editor-actions { justify-content: flex-end; }
 .plan-editor-actions > :is(:has(.icon-trash), [role="alert"]) { margin-right: auto; }
 .plan-editor-actions [role="alert"] { color: var(--muted); font-size: 13px; }
-.milestone-list { position: relative; overflow-anchor: none; }
+.milestone-list { position: relative; overflow-anchor: none; container: milestones / inline-size; }
 .project-overview .milestone-list { margin-top: var(--row-gap); }
-.milestone-list:has(> [data-milestone-id] ~ [data-milestone-id]) :is(.milestone-open, .inventory-row[data-milestone-id]) { cursor: grab; }
+.milestone-list:has(> [data-milestone-id] ~ [data-milestone-id]) :is(.milestone-open, .milestone-filter .inventory-row) { cursor: grab; }
 .milestone-list > [data-dragging="true"] {
   z-index: 2;
   background: var(--surface);
   border-radius: var(--radius);
   box-shadow: 0 0 0 1px var(--line), var(--menu-shadow);
 }
-.milestone-list:has(> [data-dragging="true"]) .inventory-row { pointer-events: none; }
+.milestone-list:has(> [data-dragging="true"]) :is(.inventory-row, .project-due) { pointer-events: none; }
 .plan-milestone { display: flex; gap: var(--row-gap); align-items: center; scroll-margin-block: 12px; }
 .milestone-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: light-dark(#cc8b0b, #edc353); stroke-width: 2; stroke-linejoin: round; }
 .milestone-mark[data-complete="true"] { stroke: light-dark(#288459, #62c497); }
 .milestone-open { flex: 1; }
 .plan-milestone .milestone-open .inventory-title { flex: 0 1 auto; }
 .milestone-open .ui-icon { width: 12px; height: 12px; color: var(--muted); transform: rotate(-90deg); }
-.plan-milestone time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.plan-milestone .project-inline.project-due {
+  flex: none;
+  min-height: var(--sidebar-row-height);
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.plan-milestone .project-due .ui-icon { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .plan-milestone:not(:hover, :focus-within) .project-due[data-empty="true"] { opacity: 0; }
+}
+@container milestones (max-width: 440px) {
+  .plan-milestone .project-due[data-empty="true"] { width: var(--sidebar-row-height); }
+  .plan-milestone .project-due[data-empty="true"] .ui-icon { display: block; }
+  .plan-milestone .project-due[data-empty="true"] span { display: none; }
+}
 .milestone-editor .project-due { margin-block: 14px; background: var(--surface); }
 .milestone-editor textarea {
   field-sizing: content;
@@ -114,7 +131,7 @@
 .inventory-row.plan-milestone-progress { width: auto; flex: none; }
 .milestone-stats {
   display: inline-grid;
-  grid-template-columns: auto 5.5ch auto 4.5ch;
+  grid-template-columns: 3ch 5.5ch auto 4.5ch;
   gap: 4px;
   flex: none;
   text-align: right;
@@ -128,8 +145,8 @@
 .plan-update header { flex-wrap: wrap; gap: 4px 10px; }
 .plan-update header .button { margin-left: auto; margin-right: -8px; width: 32px; height: 32px; }
 .plan-update header .ui-icon { width: 14px; height: 14px; }
-.plan-update p { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
-.latest-update .plan-update p { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.plan-update .update-text { margin-top: 4px; font-size: inherit; min-height: 0; line-height: 1.6; cursor: auto; }
+.latest-update .update-text { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .plan-update-options { justify-content: space-between; }
 .plan-update-options .button .ui-icon { width: 14px; height: 14px; }
 @media (hover: hover) and (pointer: fine) {

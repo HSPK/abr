@@ -1,8 +1,9 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { issueKey, issueStatuses, type ProjectPlan, type ProjectUpdate } from "../../../../src/protocol/projects.ts";
 import { view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { commandId } from "../../shared/command-id.ts";
+import { renderProjectMarkdown } from "./document-editor.tsx";
 import { HealthIcon, HealthPicker, PlanEditor } from "./plan-facts.tsx";
 import type { PlanningProps } from "./plan.ts";
 
@@ -48,7 +49,7 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
     dirty={text() !== (saved?.text ?? "") || chosenHealth() !== null}
     changed={saved && (props.item?.text !== saved.text || props.item?.health !== saved.health)}
     save={save} remove={saved && remove}>
-    <textarea ref={body} id="project-update-text" aria-label="Update text" placeholder="Write an update…" rows={4} maxLength={8192}
+    <textarea ref={body} id="project-update-text" aria-label="Update text" placeholder="Write an update in Markdown…" rows={4} maxLength={8192}
       required value={text()} onInput={event => setText(event.currentTarget.value)} />
     <div class="plan-update-options">
       <HealthPicker id="update-health" label="Update health" value={health()} disabled={props.disabled} change={setHealth} />
@@ -60,6 +61,13 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
       </Show>
     </div>
   </PlanEditor>;
+}
+
+function UpdateText(props: { text: string }) {
+  let body!: HTMLDivElement;
+  const source = createMemo(() => props.text);
+  createEffect(() => renderProjectMarkdown(body, source()));
+  return <div ref={body} class="project-markdown update-text" />;
 }
 
 export function Updates(props: PlanningProps & { latest?: boolean }) {
@@ -89,7 +97,7 @@ export function Updates(props: PlanningProps & { latest?: boolean }) {
                 <Button class="button icon-button text-button" aria-label="Edit update" disabled={props.disabled || !!editing()}
                   onClick={() => setEditing(id)}><Icon name="edit" /></Button>
               </header>
-              <p>{item().text}</p>
+              <UpdateText text={item().text} />
             </article>
           }</Show>
         }</For>
