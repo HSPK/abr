@@ -53,7 +53,9 @@ test("launch info reads only the committed exact-native receipt and rejects unav
 
 interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean }
 async function fixture(t: TestContext, mode: SessionLauncherKind = "tmux") {
-  const root = await mkdtemp(join(tmpdir(), `abr-${mode}-background-`));
+  // Herdr appends the session name to its XDG socket path, which must fit sockaddr_un.
+  const base = mode === "herdr" && process.platform !== "win32" ? "/tmp" : tmpdir();
+  const root = await mkdtemp(join(base, `abr-${mode}-background-`));
   const cwd = join(root, "project ' with $literal %name"), home = join(root, "abr"), nativeHome = join(root, "copilot");
   await mkdir(cwd);
   const executable = join(root, "fake-copilot");

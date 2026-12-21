@@ -38,7 +38,7 @@ test("bearer tokens are not persisted by JavaScript; authentication uses HttpOnl
   assert.match(app, /\/api\/auth\/session/);
   assert.match(app, /\/api\/auth\/logout/);
   assert.match(app, /state\.drafts\.clear\(\)/);
-  assert.doesNotMatch(app, /error\.message|notice\([^\n;]*result\.error/);
+  assert.doesNotMatch(app, /error\.message|notice\([^\n;]*(?<!\bsafe\()result\.error/);
   assert.doesNotMatch(html, /name="token"/);
 });
 
@@ -61,16 +61,20 @@ test("console declares keyboard-accessible workspace navigation", () => {
 
 test("tool pills use a neutral baseline and failure tint while chrome has no focus outlines", () => {
   assert.doesNotMatch(css, /data-tool-color=/);
-  assert.match(css, /\.tool-call\[data-tool-status="Failed"\],[^{]+\{[^}]*--tool-ink:/);
-  assert.match(css, /\.tool-call > \.tool-badge\s*\{[^}]*height: 28px/);
-  const chrome = `${/:root\s*\{[^}]*\}/.exec(css)?.[0] ?? ""}${/\.tool-call\s*\{[^}]*--tool-ink:[^}]*\}/.exec(css)?.[0] ?? ""}`;
-  assert.ok(chrome.includes("--tool-ink"));
+  assert.match(renderer, /class="activity-row activity-action tool-badge"/);
+  assert.match(css, /\.tool-call\[data-tool-status="Failed"\] \.tool-badge\s*\{[^}]*color: light-dark\(#a33a32, #e7a9a5\)/);
+  const action = /\.activity-action\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  assert.match(action, /min-height: 28px/);
+  assert.match(action, /color: var\(--muted\)/);
+  const chrome = `${/:root\s*\{[^}]*\}/.exec(css)?.[0] ?? ""}${action}`;
+  assert.match(chrome, /--muted:/);
   for (const [, value] of chrome.matchAll(/#([a-f\d]{3,8})(?![a-z\d_-])/gi)) {
     assert.ok(value);
     if (value.toLowerCase() === "2da44e") continue;
     const hex = value.length <= 4 ? value.slice(0, 3).split("").map((digit) => digit + digit).join("") : value.slice(0, 6);
-    assert.equal(hex.slice(0, 2), hex.slice(2, 4));
-    assert.equal(hex.slice(2, 4), hex.slice(4, 6));
+    const channels = [0, 2, 4].map(start => parseInt(hex.slice(start, start + 2), 16));
+    // The warm neutral palette has up to five levels of RGB channel separation.
+    assert.ok(Math.max(...channels) - Math.min(...channels) <= 5, `Expected neutral chrome, got #${value}`);
   }
   assert.doesNotMatch(chrome, /linear-gradient|radial-gradient|box-shadow\s*:\s*inset|border-left\s*:/);
   assert.match(css, /:focus-visible\s*\{\s*outline:\s*0/);

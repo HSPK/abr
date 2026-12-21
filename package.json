@@ -21,7 +21,7 @@
     "release:version": "npm version patch --no-git-tag-version",
     "release:pack": "node scripts/release.mjs",
     "release": "npm run check && npm run build && node scripts/release.mjs --publish",
-    "test": "npm run build && npm run build:test && node --experimental-strip-types --test dist/test/*.test.js test/unit/*.test.mjs",
+    "test": "npm run build && npm run build:test && node --experimental-strip-types --test --test-concurrency=4 dist/test/*.test.js test/unit/*.test.mjs",
     "test:browser": "playwright test",
     "start": "node dist/cli.js",
     "report": "node scripts/report.mjs",

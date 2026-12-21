@@ -345,7 +345,8 @@ test("a stalled durable Teams claim never becomes an outgoing message after reco
 for (const blocked of ["server", "daemon"] as const) test(`${blocked} disk stalls do not block API/heartbeats or dispatch timed-out commands later`, async t => {
   const home = await mkdtemp(join(tmpdir(), `abr-${blocked}-stall-`)), token = "a".repeat(64), daemonToken = "b".repeat(64);
   const gate = new Int32Array(new SharedArrayBuffer(4)), target = session();
-  await mkdir(join(home, "server")); await mkdir(join(home, "daemon"));
+  await mkdir(join(home, "server"), { mode: 0o700 });
+  await mkdir(join(home, "daemon"), { mode: 0o700 });
   const options = { timeoutMs: 150, writeGate: gate.buffer };
   const server = await startServer({ home: join(home, "server"), host: "127.0.0.1", port: 0, token,
     ...(blocked === "server" ? { persistence: options } : {}) });
@@ -460,14 +461,17 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   const disk = new BridgeStore(path, { history: false });
   try {
     const snapshot = disk.realtimeSnapshot();
-    assert.deepEqual(Object.keys(snapshot).sort(), ["aliases", "annotations", "browserSessions", "favorites", "machines", "pendingBytes", "readMarkers", "sessions"]);
+    assert.deepEqual(Object.keys(snapshot).sort(), [
+      "aliases", "annotations", "browserSessions", "favorites", "machines", "pendingBytes", "projectColors", "readMarkers", "sessions",
+    ]);
     assert.doesNotMatch(JSON.stringify(snapshot), /Not cached|commandId|fingerprint/);
   } finally { disk.close(); }
 });
 
 test("reconnecting replays multiple receipt pages without overwhelming asynchronous persistence", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-receipt-pages-")), token = "c".repeat(64), target = session();
-  await mkdir(join(home, "server")); await mkdir(join(home, "daemon"));
+  await mkdir(join(home, "server"), { mode: 0o700 });
+  await mkdir(join(home, "daemon"), { mode: 0o700 });
   const serverDisk = new BridgeStore(join(home, "server", "server.sqlite"), { history: false });
   const daemonDisk = new BridgeStore(join(home, "daemon", "daemon.sqlite"), { history: false });
   const ids: string[] = [];

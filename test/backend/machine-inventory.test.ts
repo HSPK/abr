@@ -17,6 +17,9 @@ import { BridgeStore, type StoreChange } from "../../dist/storage/store.js";
 import { teamsStatusSchema } from "../../dist/protocol/teams-protocol.js";
 
 const TOKEN = "machine-inventory-fixture-credential-".repeat(2);
+const emptyMetadata = {
+  annotations: {}, readMarkers: {}, favorites: { revision: 0, items: [] }, aliases: [], projectColors: [], teamsConnections: [],
+};
 
 interface Inventory {
   sessions: Session[];
@@ -177,8 +180,7 @@ test("server restart retains zero-session machines offline without inventing a n
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
   assert.match(String(version), /^[a-f0-9]{24}$/);
   assert.deepEqual(restored, {
-    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), annotations: {}, favorites: { revision: 0, items: [] },
-    aliases: [], teamsConnections: [],
+    sessions: [], machines: connected.machines.map((machine) => ({ ...machine, connected: false })), ...emptyMetadata,
   });
 });
 
@@ -328,7 +330,7 @@ test("machine inventory retains API authentication and redacts credentials in re
   const { teams, version, ...empty } = await inventory(base);
   assert.equal(teamsStatusSchema.parse(teams).status, "disconnected");
   assert.match(String(version), /^[a-f0-9]{24}$/);
-  assert.deepEqual(empty, { sessions: [], machines: [], annotations: {}, favorites: { revision: 0, items: [] }, aliases: [], teamsConnections: [] });
+  assert.deepEqual(empty, { sessions: [], machines: [], ...emptyMetadata });
 
   await daemon(context, base, machineId, [], `host-${TOKEN}`);
   const login = await fetch(`${base}/api/auth/login`, {
