@@ -57,8 +57,11 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await page.setViewportSize({ width, height: 900 });
   const data = await (await request.get(projectUrl, { headers })).json();
   const release = { id: crypto.randomUUID(), title: "Release" };
-  data.plan = { nextIssue: 2, milestones: [release], resources: [], updates: [], issues: [{
+  data.plan = { nextIssue: 3, milestones: [release], resources: [], updates: [], issues: [{
     id: 1, title: "Rollout", milestoneId: release.id, status: "Todo", priority: "None",
+    description: "", labels: [], sessionIds: [], relations: [], activity: [],
+  }, {
+    id: 2, title: "Unrelated", status: "Backlog", priority: "None",
     description: "", labels: [], sessionIds: [], relations: [], activity: [],
   }] };
   data.documents = [{ id: crypto.randomUUID(), title: "Checklist", markdown: "Steps" }];
@@ -80,12 +83,24 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await page.getByLabel("Close Milestone", { exact: true }).click();
   await project.getByLabel("View issues for Release").click();
   await expect(page).toHaveURL(`${milestone}/i`);
-  await project.getByLabel("Open issue Rollout").click();
+  const rows = project.locator(".issue-row");
+  const rollout = project.locator('.issue-row[data-issue-id="1"]');
+  await expect(rows).toHaveCount(1);
+  const before = await rollout.boundingBox();
+  await rollout.locator(".issue-open").click();
   await expect(page).toHaveURL(`${base}/i/1`);
+  await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  await expect(rows).toHaveCount(1);
+  expect(await rollout.boundingBox()).toEqual(before);
   await page.goBack();
   await expect(page.getByLabel("Clear milestone filter")).toContainText("Release");
   await page.goForward();
   await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  await expect(rows).toHaveCount(1);
+  await page.getByLabel("Back to issues").click();
+  await expect(page).toHaveURL(`${milestone}/i`);
+  await expect(rows).toHaveCount(1);
+  await rollout.locator(".issue-open").click();
   await page.getByLabel("Issue title").fill("Unsaved work");
   page.once("dialog", dialog => dialog.dismiss());
   await page.goBack();
@@ -94,6 +109,7 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await page.getByLabel("Issue title").fill("Rollout");
   await page.reload();
   await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  await expect(rows).toHaveCount(2);
   await page.getByLabel("Back to issues").click();
   await project.getByRole("tab", { name: "Overview" }).click();
   await project.getByText("Checklist").click();

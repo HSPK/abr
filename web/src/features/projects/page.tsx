@@ -264,8 +264,15 @@ function ProjectInfo(props: {
     : "This project changed elsewhere. Reload before editing.") : (draft()?.description?.length ?? 0) > 8192
       ? "Shorten the description to 8,192 Markdown characters to save." : error();
   const route = createMemo(() => view.projectRoute.split("/"));
-  const milestone = createMemo(() => route()[1] === "m"
-    ? resolveId(current()?.plan?.milestones.map(item => item.id) ?? [], route()[2]) : undefined);
+  // An issue permalink identifies the drawer, not a new list behind it.
+  const issueList = createMemo<string>(previous => {
+    if (props.tab !== "Issues") return "/i";
+    return view.projectRoute.endsWith("/i") ? view.projectRoute : previous;
+  }, "/i");
+  const milestone = createMemo(() => {
+    const parts = props.tab === "Issues" ? issueList().split("/") : route();
+    return parts[1] === "m" ? resolveId(current()?.plan?.milestones.map(item => item.id) ?? [], parts[2]) : undefined;
+  });
   const linkedDocument = createMemo(() => {
     if (route()[1] !== "d") return;
     const documents = project()?.documents ?? [];
@@ -280,11 +287,6 @@ function ProjectInfo(props: {
   });
   const [visitedIssues, setVisitedIssues] = createSignal(false);
   createEffect(() => { if (props.tab === "Issues") setVisitedIssues(true); });
-  let issueList = "/i";
-  createEffect(() => {
-    if (props.tab !== "Issues") issueList = "/i";
-    else if (view.projectRoute.endsWith("/i")) issueList = view.projectRoute;
-  });
   const empty = emptyProjectPlan();
   const planning: PlanningProps = {
     request: props.request,
@@ -293,10 +295,10 @@ function ProjectInfo(props: {
     get disabled() { return !current() || Boolean(problem()); },
     get saving() { return busy(); },
     get issueId() { return route()[1] === "i" && route()[2] ? Number(route()[2]) : undefined; },
-    openIssue: id => setView("projectRoute", id ? `/i/${id}` : issueList),
-    get milestoneId() { return route()[3] === "i" ? milestone() : undefined; },
+    openIssue: id => setView("projectRoute", id ? `/i/${id}` : issueList()),
+    get milestoneId() { return props.tab === "Issues" ? milestone() : undefined; },
     filterMilestone: id => setView("projectRoute", id ? `${milestoneRoute(id)}/i` : "/i"),
-    get editingMilestone() { return !route()[3] ? milestone() : undefined; },
+    get editingMilestone() { return props.tab === "Overview" ? milestone() : undefined; },
     editMilestone: id => setView("projectRoute", id ? milestoneRoute(id) : ""),
     save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
     selectSession: props.selectSession,
