@@ -1,7 +1,17 @@
 import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
-import type { ReadingAnchor } from "./virtual-list.ts";
+import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
+
+export function toggleToolGroup(list: VirtualList<TimelineItem>, key: string) {
+  if (!list.openItems.delete(key)) {
+    list.openItems.add(key);
+    return;
+  }
+  // Keep the reading line unless the removed calls would leave blank space below the tail.
+  const anchor = list.layoutAnchor();
+  return anchor && { ...anchor, clampToEnd: true };
+}
 
 export function publishAgentsSnapshot(
   t: TimelineController,

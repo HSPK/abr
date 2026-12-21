@@ -15,7 +15,7 @@ import { rebind, reloadSource } from "./source-handoff.ts";
 import { SessionCache } from "./session-cache.ts";
 import { Outbox } from "./outbox.ts";
 import { TimelinePublication } from "./publication.ts";
-import { paint, publishAgentsSnapshot } from "./presentation.ts";
+import { paint, publishAgentsSnapshot, toggleToolGroup } from "./presentation.ts";
 import { UserNavigation, USER_ROW_HEIGHT } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
@@ -173,8 +173,7 @@ export class TimelineController {
       viewport: ui.events, empty: ui["history-empty"],
       origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
       render: (item, existing) => render.event(item, existing, key => {
-        if (!this.list.openItems.delete(key)) this.list.openItems.add(key);
-        this.paint(false);
+        this.paint(false, toggleToolGroup(this.list, key));
       }),
       prepare: render.prepareMarkdown,
       dispose: render.disposeEvent,

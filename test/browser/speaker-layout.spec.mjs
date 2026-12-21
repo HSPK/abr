@@ -166,7 +166,7 @@ for (const width of [1440, 390]) test(`live turn shows its speaker before text a
   await expect(page.locator("#events .running-row, #events .tool-group-row")).toHaveCount(0);
 });
 
-for (const width of [1440, 390]) test(`tool activity at ${width}px uses all available width for the latest call and folds to a summary`, async ({ page, request }) => {
+for (const width of [1440, 390]) test(`tool activity at ${width}px fits the latest call and folds to a summary`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 1100 });
   const reads = [];
   page.on("request", r => { if (r.url().includes("/tool-calls/")) reads.push(r.url()); });
@@ -196,10 +196,11 @@ for (const width of [1440, 390]) test(`tool activity at ${width}px uses all avai
     return { width: button.offsetWidth, available: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
       height: button.offsetHeight, clipped: label.scrollWidth > label.clientWidth + 1, overflow: getComputedStyle(label).textOverflow };
   });
-  expect(labelLayout.width).toBeCloseTo(labelLayout.available, 0);
+  if (width === 390) expect(labelLayout.width).toBeCloseTo(labelLayout.available, 0);
+  else expect(labelLayout.width).toBeLessThan(labelLayout.available);
   expect(labelLayout.height).toBe(28);
   expect(labelLayout.overflow).toBe("ellipsis");
-  if (width === 390) expect(labelLayout.clipped).toBe(true);
+  expect(labelLayout.clipped).toBe(width === 390);
   await live.click();
   await expect(rows.locator(".tool-name")).toHaveText(["View source.ts", label]);
   await expect(runner).toBeVisible();

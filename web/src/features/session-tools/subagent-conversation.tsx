@@ -2,6 +2,7 @@ import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
 import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
+import { toggleToolGroup } from "../timeline/presentation.ts";
 import { historyEdgeDistance, needsHistoryHeadroom } from "../timeline/history-viewport.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
 import { subagentConversationHost } from "./subagent-store.ts";
@@ -46,8 +47,8 @@ export function SubagentConversation(props: {
       origin: "end",
       render: (item, existing) => host.renderEvent(item, existing, key => {
         if (!list) return;
-        if (!list.openItems.delete(key)) list.openItems.add(key);
-        list.setItems(groupToolActivities(props.items, list.openItems));
+        const anchor = toggleToolGroup(list, key);
+        list.setItems(groupToolActivities(props.items, list.openItems), { anchor });
       }),
       dispose: host.disposeEvent,
       estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress ? 64 : 40 : item.tool ? 28

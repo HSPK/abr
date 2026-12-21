@@ -469,6 +469,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 @keyframes runner-shimmer { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
 @keyframes subagent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .activity-action { width: 100%; min-width: 0; min-height: 28px; align-items: flex-start; padding-block: 4px; padding-inline-end: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 13px; line-height: 20px; text-align: left; }
+.tool-toggle { width: fit-content; max-width: 100%; }
 .tool-group-member { padding-inline-start: 16px; }
 :is(.tool-group-member, .tool-toggle[aria-expanded="true"]) { position: relative; }
 :is(.tool-group-member, .tool-toggle[aria-expanded="true"])::before {

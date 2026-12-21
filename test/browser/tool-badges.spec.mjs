@@ -25,6 +25,57 @@ async function login(page, count = names.length) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { toolBadges: names }); });
 
+for (const width of [1440, 390]) test.describe(`tool list at ${width}px`, () => {
+  const touch = width === 390;
+  test.use({ viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch });
+  test("the blank space beside a tool summary is not interactive", async ({ page, request }) => {
+    await control(request, "reset", { denseTools: 6, toolTail: true });
+    await login(page, 0);
+    await page.evaluate(() => document.fonts.ready);
+    const toggle = page.locator("#events .tool-toggle");
+    const label = toggle.locator(".tool-name");
+    const box = await label.boundingBox();
+    const x = box.x + box.width + 12, y = box.y + box.height / 2;
+    if (touch) await page.touchscreen.tap(x, y);
+    else {
+      await page.mouse.move(x, y);
+      await expect(label).toHaveCSS("text-decoration-line", "none");
+      await page.mouse.click(x, y);
+    }
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    if (touch) await label.tap();
+    else await label.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("collapsing after scrolling through tools restores the normal tail gap", async ({ page, request }, info) => {
+    await control(request, "reset", { denseTools: 6, toolTail: true });
+    await login(page, 0);
+    await page.evaluate(() => document.fonts.ready);
+    const viewport = page.locator("#events");
+    const toggle = viewport.locator(".tool-toggle");
+    const gap = () => toggle.evaluate(el => el.closest("#events").getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+    const initial = await gap();
+    for (let i = 0; i < 2; i++) {
+      if (touch) await toggle.tap();
+      else await toggle.click();
+      await expect(viewport.locator(".tool-badge")).toHaveCount(6);
+      if (touch) await viewport.press("End");
+      else {
+        await viewport.hover();
+        await page.mouse.wheel(0, 112);
+      }
+      await expect.poll(gap).toBeGreaterThan(initial + 100);
+      if (touch) await toggle.locator(".activity-marker").tap();
+      else await toggle.locator(".activity-marker").click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect.poll(gap).toBeCloseTo(initial, 0);
+      expect(await viewport.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    }
+    await page.screenshot({ path: info.outputPath("collapsed-tail.png"), fullPage: true });
+  });
+});
+
 test("keyboard focus underlines the tool group label without boxing the disclosure icon", async ({ page }) => {
   await login(page, 0);
   const toggle = page.locator("#events .tool-toggle");
