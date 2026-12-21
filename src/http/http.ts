@@ -5,6 +5,7 @@ import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult } from "../protocol.js";
 import { HttpError } from "../shared/service.js";
+import { isWorkspacePath } from "../shared/workspace-path.js";
 import { authorized } from "../shared/transport.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
 import { favoriteMutationSchema } from "../protocol/favorites.js";
@@ -209,11 +210,12 @@ export function createHttpService(options: HttpOptions): Server {
       json(response, 200, { status: "ok", service: options.name, version, persistence: options.store.persistenceStatus() }, redact);
       return;
     }
-    const asset = options.web && request.method === "GET" && Object.hasOwn(assets, url.pathname) ? assets[url.pathname] : undefined;
+    const assetPath = isWorkspacePath(url.pathname) ? "/" : url.pathname;
+    const asset = options.web && request.method === "GET" && Object.hasOwn(assets, assetPath) ? assets[assetPath] : undefined;
     if (asset) {
       const file = new URL(asset.file, new URL("../", import.meta.url));
       let cached: StaticAsset | undefined;
-      if (url.pathname !== "/") {
+      if (assetPath !== "/") {
         const info = await stat(file);
         cached = staticAssets.get(url.pathname);
         if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
@@ -223,7 +225,7 @@ export function createHttpService(options: HttpOptions): Server {
         }
       }
       let content = cached?.raw ?? await readFile(file);
-      const styleNonce = url.pathname === "/" ? randomBytes(18).toString("base64") : undefined;
+      const styleNonce = assetPath === "/" ? randomBytes(18).toString("base64") : undefined;
       if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
       const policy = url.pathname === "/terminal-surface"
         ? "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"

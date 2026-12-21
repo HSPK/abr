@@ -1,4 +1,4 @@
-import { draftKey, type RuntimeState, type Page, type Selection } from "./runtime-state.ts";
+import { draftKey, type Selection } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
@@ -8,26 +8,22 @@ import { view, setView } from "./state.ts";
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
+import { bindWorkspaceHistory, type WorkspaceNavigation } from "./workspace-history.ts";
 
-interface PageStateOptions {
-  state: RuntimeState;
+interface PageStateOptions extends WorkspaceNavigation {
   ui: UIElements;
   layout: WorkspaceLayout;
   input: InputComposer;
   timeline: TimelineController;
   sessionTools: SessionToolsController;
-  notify: (message: string) => void;
-  selectSession: (id: string, restored?: Selection) => void;
-  setPage: (page: Page, focus?: boolean) => void;
-  setSidebar: (open: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
-  renderSessions: () => void;
   renderMachines: () => void;
   renderTheme: () => void;
   savedDraftText?: (target: Selection, text: string) => string;
 }
 
 export class PageState {
+  private readonly navigation: ReturnType<typeof bindWorkspaceHistory>;
   private readonly storage: PageStateStorage;
   private readonly progressStorage: PageStateStorage<SavedReadingState>;
   private progress: SavedReadingState | null = null;
@@ -42,6 +38,7 @@ export class PageState {
 
   constructor(options: PageStateOptions) {
     this.options = options;
+    this.navigation = bindWorkspaceHistory(options, () => this.schedule());
     this.storage = new PageStateStorage(() => window.sessionStorage, options.notify, PAGE_STATE_KEY, pageStateSchema);
     this.progressStorage = new PageStateStorage(() => window.localStorage, options.notify, READING_STATE_KEY, readingStateSchema);
     for (const event of ["input", "change", "click", "keydown", "pointerup"]) document.addEventListener(event, () => this.schedule(), true);
@@ -110,19 +107,25 @@ export class PageState {
       layout.setSidebarWidth(saved.sidebarWidth);
     }
     const selection = saved ? saved.selection : this.progress?.selection;
-    if (selection && state.sessions.some(session => session.id === selection.id)) {
-      o.selectSession(selection.id, selection);
+    const linked = location.pathname !== "/";
+    const samePage = !linked || (saved && this.navigation.matches(saved));
+    if (selection && (!linked || (samePage && saved?.page !== "sessions"))) {
+      if (state.sessions.some(session => session.id === selection.id)) o.selectSession(selection.id, selection);
+      else if (!saved) o.setSidebar(true);
+    }
+    if (linked) this.navigation.open();
+    if (state.selection && state.selection.id === selection?.id) {
       if (saved) ui.message.setSelectionRange(...saved.caret);
       timeline.setIndexOpen(saved?.userIndexOpen ?? false, { focus: false });
-    } else if (selection) {
-      this.reading = null;
-      if (!saved) o.setSidebar(true);
-    }
+    } else this.reading = null;
     if (saved) {
-      setView("projectId", saved.projectId ?? "");
-      o.setPage(saved.page === "project" && !saved.projectId ? "sessions" : saved.page, false);
+      if (!linked) {
+        setView("projectId", saved.projectId ?? "");
+        o.setPage(saved.page === "project" && !saved.projectId ? "sessions" : saved.page, false);
+      }
+      const sidebarOpen = samePage && state.page === saved.page ? saved.sidebarOpen : state.sidebarOpen;
       o.setSidebarCollapsed(saved.sidebarCollapsed);
-      o.setSidebar(saved.sidebarOpen);
+      o.setSidebar(sidebarOpen);
       layout.setFilters(saved.filtersOpen, false);
       o.renderSessions(); o.renderMachines(); layout.resizeComposer();
       document.querySelector<HTMLElement>(".registry-scroll")?.scrollTo({ top: saved.sidebarScroll });
@@ -135,6 +138,7 @@ export class PageState {
         ui["machine-tree-scroll"].scrollTop = saved.machineScroll;
       });
     }
+    this.navigation.replace();
     this.ready = true;
     this.schedule();
   }
@@ -169,6 +173,7 @@ export class PageState {
   }
   deactivate(preserve = false) {
     if (preserve) this.flush();
+    if (this.options.state.signingOut) history.replaceState(null, "", "/");
     clearTimeout(this.timer);
     cancelAnimationFrame(this.frame);
     this.frame = 0;

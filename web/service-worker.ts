@@ -1,4 +1,4 @@
-export {};
+import { isWorkspacePath } from "../src/shared/workspace-path.js";
 declare const self: ServiceWorkerGlobalScope;
 const worker = self;
 const STATIC_CACHE = "abr-static-v1";
@@ -37,7 +37,7 @@ worker.addEventListener("fetch", event => {
     })());
     return;
   }
-  if (event.request.method !== "GET" || event.request.mode !== "navigate" || url.origin !== worker.location.origin || url.pathname !== "/") return;
+  if (event.request.method !== "GET" || event.request.mode !== "navigate" || url.origin !== worker.location.origin || !isWorkspacePath(url.pathname)) return;
   event.respondWith((async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -54,7 +54,7 @@ worker.addEventListener("fetch", event => {
     return new Response(
       '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5"><title>abr — Connecting</title>' +
       '<style>body{font:16px system-ui;margin:12vh auto;max-width:32rem;padding:24px;color-scheme:light dark}a{color:inherit}</style>' +
-      '<h1>Connecting to abr</h1><p role="status">Server unavailable. Retrying automatically.</p><p>Conversations are not cached offline.</p><a href="/">Retry now</a>',
+      '<h1>Connecting to abr</h1><p role="status">Server unavailable. Retrying automatically.</p><p>Conversations are not cached offline.</p><a href="">Retry now</a>',
       { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
         "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" } },

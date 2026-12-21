@@ -24,6 +24,74 @@ async function select(page, id) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 390]) test(`short links follow browser history without mixing drafts at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  await expect(page).toHaveURL(/\/s\/[\w-]{8}$/);
+  const payments = page.url();
+  await page.locator("#message").fill("Payment notes");
+  await select(page, DOCS);
+  const docs = page.url();
+  expect(docs).not.toBe(payments);
+  await page.locator("#message").fill("Documentation notes");
+  await openSidebar(page);
+  await page.locator('#session-list [data-project="/workspace/docs"] .project-open').click();
+  await expect(page).toHaveURL(/\/p\/[\w-]{8}$/);
+  const project = page.url();
+  await openMachine(page, MACHINE);
+  await expect(page).toHaveURL(/\/m\/[\w-]{8}$/);
+  await page.goBack();
+  await expect(page).toHaveTitle("docs");
+  await expect(page).toHaveURL(project);
+  await page.goBack();
+  await expect(page).toHaveURL(docs);
+  await expect(page.locator("#message")).toHaveValue("Documentation notes");
+  await page.goBack();
+  await expect(page).toHaveURL(payments);
+  await expect(page.locator("#message")).toHaveValue("Payment notes");
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  await expect(page.locator("#session-panel")).toBeVisible();
+  await page.goForward();
+  await expect(page.locator("#message")).toHaveValue("Payment notes");
+  await page.goForward();
+  await expect(page.locator("#message")).toHaveValue("Documentation notes");
+  await page.reload();
+  await expect(page).toHaveURL(docs);
+  await expect(page.locator("#message")).toHaveValue("Documentation notes");
+  await page.goto(payments);
+  await expect(page.locator("#message")).toHaveValue("Payment notes");
+  await openSidebar(page);
+  await page.locator("#workspace-menu-toggle").click();
+  await page.reload();
+  await expect(page).toHaveTitle("Settings");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(payments);
+  await expect(page.locator("#message")).toHaveValue("Payment notes");
+});
+
+test("direct short links survive login, reject unavailable targets and keep the shell policy", async ({ page, context }) => {
+  await login(page);
+  const link = page.url();
+  await context.clearCookies();
+  const response = await page.goto(link);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  const nonce = await page.locator('meta[name="abr-style-nonce"]').getAttribute("content");
+  expect(response.headers()["content-security-policy"]).toContain(`'nonce-${nonce}'`);
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expect(page).toHaveTitle("Payments API");
+  await expect(page).toHaveURL(link);
+  await page.goto("/s/missing0");
+  await expect(page.getByText(/This link is no longer available/)).toBeVisible();
+  await expect(page.locator(".session-card[aria-pressed=true]")).toHaveCount(0);
+  await expect(page).toHaveURL("/");
+  for (const path of ["/s/too-short", "/p/12345678/extra", "/api/missing", "/assets/missing.js"]) {
+    const result = await page.request.get(path);
+    expect(result.ok()).toBe(false);
+  }
+});
+
 for (const width of [1440, 390]) test(`browser title follows the active workspace and clears on sign-out at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await control(request, "teams", { accounts: [{ name: "active@example.com", type: "user", current: true }] });
@@ -49,11 +117,20 @@ for (const width of [1440, 390]) test(`browser title follows the active workspac
   await expect(page).toHaveTitle("Main desk");
   await page.getByRole("button", { name: "Open Teams connection active@example.com" }).click();
   await expect(page).toHaveTitle("Connections");
+  await expect(page).toHaveURL(/\/c\/[\w-]{8}$/);
+  await page.reload();
+  await expect(page.locator("#connection-detail-heading")).toBeVisible();
   await openSidebar(page);
   await page.locator("#workspace-menu-toggle").click();
   await expect(page).toHaveTitle("Settings");
+  await expect(page).toHaveURL("/settings");
+  await page.goBack();
+  await expect(page.locator("#connection-detail-heading")).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveTitle("Settings");
   await page.locator("#disconnect").click();
   await expect(page).toHaveTitle("Agent Bridge");
+  await expect(page).toHaveURL("/");
 });
 
 for (const width of [1440, 390]) test(`projects start collapsed, filters reveal matches, and only manual expansion persists at ${width}px`, async ({ page, request }) => {

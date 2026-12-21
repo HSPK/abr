@@ -157,6 +157,12 @@ Project labels use the folder name unless renamed. Folders with the same name st
 separate by machine and path, without adding path prefixes to the labels.
 Manually expanded folders persist across reloads in the same browser tab.
 Search and filters temporarily reveal matching sessions without changing saved expansion.
+
+Copy the address bar to bookmark a session (`/s/<id>`), project (`/p/<id>`),
+machine (`/m/<id>`), connection (`/c/<id>`) or Settings (`/settings`).
+Links use eight-character IDs and still require sign-in. Back and Forward
+switch workspaces without stepping through searches, filters or scrolling.
+
 Click the project icon to expand or collapse a project. Leading status dots are
 solid green for working sessions, solid gray for idle sessions, and hollow gray
 for offline sessions with muted titles.

@@ -173,10 +173,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
-    savedDraftText: (target, text) => images.storageText(target, text),
-    setSidebarCollapsed, renderSessions, renderMachines, renderTheme: () => renderTheme() });
-
   const { updateCommand, refreshCommands, dismissCommand, sendCommand, submitModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
@@ -185,7 +181,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
-  const { messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+  const { closeSelection, messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
@@ -197,6 +193,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     closeSidebar: () => { setView("sidebarPreview", false); setSidebar(false); }, persist: () => pageState?.schedule(),
   });
+  pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
+    closeSelection, connections: teamsConnection.panel,
+    savedDraftText: (target, text) => images.storageText(target, text),
+    setSidebarCollapsed, renderSessions, renderMachines, renderTheme: () => renderTheme() });
 
   function notify(message: string) {
     clearTimeout(toastTimer);
