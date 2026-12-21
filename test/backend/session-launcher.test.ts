@@ -150,6 +150,25 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a cl
   const { query, reply, child } = await f.launch();
   assert.equal(reply.launcher, mode);
   assert.match(reply.attach, new RegExp(mode));
+  const namespace = sessionManagerName(query.id);
+  const label = async () => {
+    if (mode === "tmux") return (await exec("tmux", ["-L", namespace, "display-message", "-p", "#{window_name}"])).stdout.trim();
+    const record = JSON.parse(await readFile(join(f.home, "session-launches", `${query.id}.json`), "utf8"));
+    const result = await exec("herdr", ["--session", namespace, "tab", "get", record.herdrLocation.tabId], { env: f.environment });
+    return JSON.parse(result.stdout).result.tab.label;
+  };
+  assert.equal(await label(), `New session · ${query.id.slice(0, 8)}`);
+  await f.launcher.syncTitle(query.id, "Copilot: project");
+  assert.equal(await label(), `New session · ${query.id.slice(0, 8)}`);
+  let title = "Initial";
+  const launcher = new SessionLauncher(f.home, { ...f.options, currentTitle: () => title });
+  const initial = launcher.syncTitle(query.id, title);
+  title = "修复\n问题";
+  await Promise.all([initial, launcher.syncTitle(query.id, title)]);
+  assert.equal(await label(), "修复 问题");
+  await f.launcher.syncTitle(query.id, "Later title");
+  assert.equal(await label(), "修复 问题");
+  if (mode === "tmux") assert.ok(reply.attach.includes(`project-with-literal-name-${query.id.slice(0, 8)}:@`));
   assert.deepEqual(child.args, [`--session-id=${query.id}`, "--yolo"]);
   assert.equal(child.cwd, f.cwd); assert.equal(child.home, f.home); assert.equal(child.nativeHome, f.nativeHome);
   assert.equal(child.tty, true);
@@ -181,7 +200,13 @@ test("a missing shared tmux target is created once and later launches add window
   const [second, third] = await Promise.all([f.launch(target), f.launch(target)]);
   assert.equal(await current(), before);
   const windows = (await exec("tmux", ["-L", target.socket, "list-windows", "-t", "=work", "-F", "#{window_name}"])).stdout.trim().split("\n");
-  assert.deepEqual(new Set(windows), new Set([first, second, third].map(item => sessionManagerName(item.query.id))));
+  assert.deepEqual(new Set(windows), new Set([first, second, third].map(item => `New session · ${item.query.id.slice(0, 8)}`)));
+  await exec("tmux", ["-L", target.socket, "rename-window", "-t", before, "Custom"]);
+  await f.launcher.syncTitle(first.query.id, "Ignored");
+  await f.launcher.syncTitle(second.query.id, "Second");
+  const updated = (await exec("tmux", ["-L", target.socket, "list-windows", "-t", "=work", "-F", "#{window_name}"])).stdout.trim().split("\n");
+  assert.deepEqual(new Set(updated), new Set(["Custom", "Second", `New session · ${third.query.id.slice(0, 8)}`]));
+  assert.equal(await current(), before);
   for (const item of [first, second, third]) {
     assert.ok(item.reply.attach.includes("work:"));
     assert.deepEqual(item.child.args, [`--session-id=${item.query.id}`, "--yolo"]);

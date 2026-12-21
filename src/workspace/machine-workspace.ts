@@ -118,7 +118,7 @@ export class MachineWorkspace {
       if (!this.backgroundIds.has(query.id) && this.backgroundIds.size >= 4096) throw new HttpError(429, "Background launch handle limit reached");
       this.backgroundIds.add(query.id);
       return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source, query.herdr,
-        query.operation === "session-resume" ? query.source : undefined);
+        query.operation === "session-resume" ? query.source : undefined, query.operation === "session-resume" ? undefined : query.names);
     }
     if (operation === "info") return { operation, root: this.root, shell: this.shell, hostname: hostname(),
       platform: platform(), arch: arch(), uptimeSeconds: uptime(), terminalLimit: TERMINAL_LIMIT,

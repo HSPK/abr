@@ -21,7 +21,7 @@ export interface ApplicationActions {
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
   closeSettings(): void;
   toggleSessionPin(): void;
-  openWorkspace(page: import("./state.ts").WorkspacePage): void;
+  openWorkspace(page: import("./state.ts").WorkspacePage): boolean;
   showSidebar(): void;
   setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;

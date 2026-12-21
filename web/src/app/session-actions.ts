@@ -9,7 +9,7 @@ import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { createRenderer } from "../features/timeline/renderer.tsx";
 import type { ContextTarget, ContextAction } from "./context-types.ts";
-import { view, setView, onDialogClose, openDialog, closeDialog, isConversationPage } from "./state.ts";
+import { view, setView, onDialogClose, openDialog, closeDialog, isConversationPage, allowHistoryChange } from "./state.ts";
 import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
@@ -386,8 +386,11 @@ export function createSessionActions(context: SessionActionsContext) {
       }
     }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
-    else if (action === "open" && context.kind === "session") selectSession(context.id);
-    else if (action === "files" && context.kind === "session") openSessionFiles(context.id);
+    else if ((action === "open" || action === "files") && context.kind === "session") {
+      if (state.page === "project" && !allowHistoryChange()) return;
+      if (action === "files") openSessionFiles(context.id);
+      else selectSession(context.id);
+    }
     else if (action === "info" && context.kind === "session") openInspector(context.id);
     else if (action === "switch-user" && context.kind === "session") sessionUserSwitch.open(context);
     else if (action === "restart" && context.kind === "session") void sessionRestart.restart(context);

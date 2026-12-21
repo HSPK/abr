@@ -23,7 +23,8 @@ async function start(page, request, { receipt, rejectFirst } = {}) {
     if (query.operation !== "session-open") return route.continue();
     expect(route.request().url()).toContain(`/machines/${MACHINE}/`);
     expect(query.cwd).toBe(cwd);
-    expect(JSON.stringify(query)).not.toContain(title);
+    expect(query.names).toEqual({ project: "payments-api", title: `PAYMENTS-1 ${title}` });
+    expect(JSON.stringify(query)).not.toContain(description);
     starts.push(query);
     if (rejectFirst && starts.length === 1) return route.fulfill({ status: 400, json: { error: "Rejected" } });
     await receipt;

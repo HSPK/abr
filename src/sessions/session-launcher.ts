@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { extensionStatus } from "./extension.js";
 import { HttpError } from "../shared/service.js";
 import { requirePrivate } from "../shared/config.js";
@@ -13,11 +14,19 @@ import { herdrProfile, launchWrapper, managerWrapper, sessionManagerName, shellQ
 import { SessionLaunchSettingsFile } from "./session-launch-settings.js";
 import { forkNativeSession } from "./session-fork.js";
 import { readNativeSessions } from "./session-recents.js";
-import { tmuxTargetSchema, herdrTargetSchema, herdrSessionSchema, resumeSourceSchema, sessionLaunchSchema, workspaceReplySchema, type ResumeSource, type ForkSource, type SessionLauncherKind, type TmuxTarget, type HerdrTarget, type WorkspaceReply } from "../protocol/machine-workspace-protocol.js";
-import { HerdrLauncher } from "./session-launch-herdr.js";
+import { tmuxTargetSchema, herdrTargetSchema, herdrSessionSchema, launchNamesSchema, resumeSourceSchema, sessionLaunchSchema,
+  workspaceReplySchema, type LaunchNames, type ResumeSource, type ForkSource, type SessionLauncherKind, type TmuxTarget,
+  type HerdrTarget, type WorkspaceReply } from "../protocol/machine-workspace-protocol.js";
+import { HerdrLauncher, herdrLocationSchema } from "./session-launch-herdr.js";
+import { forkSessionTitle, launchLabel, launchProject, pendingSessionTitle } from "../protocol/session-names.js";
 
 const exec = promisify(execFile);
 type LaunchReply = Extract<WorkspaceReply, { operation: "session-open" | "session-fork" | "session-resume" }>;
+const tmuxLocationSchema = z.object({
+  socket: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/),
+  session: z.string().regex(/^[\p{L}\p{N}_-]{1,64}$/u), window: z.string().regex(/^@\d{1,12}$/),
+});
+const tmuxLabel = (title: string) => title.replaceAll("#", "＃").replaceAll(";", "；");
 interface LauncherOptions {
   executable?: string;
   copilotHome?: string;
@@ -25,7 +34,8 @@ interface LauncherOptions {
   executables?: Partial<Record<"tmux" | "herdr" | "systemd-run" | "systemctl", string>>;
   serviceScope?: boolean;
   environment?: NodeJS.ProcessEnv;
-  resolveForkSource?: (source: ForkSource) => { nativeSessionId: string; cwd: string };
+  resolveForkSource?: (source: ForkSource) => { nativeSessionId: string; cwd: string; title?: string };
+  currentTitle?: (nativeSessionId: string) => string | undefined;
   forkNative?: typeof forkNativeSession;
   readNative?: typeof readNativeSessions;
   isSessionConnected?: (nativeSessionId: string) => boolean;
@@ -36,6 +46,7 @@ export class SessionLauncher {
   private readonly nativeHome: string;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly work = new Set<Promise<LaunchReply>>();
+  private readonly renaming = new Map<string, string | undefined>();
   private listing = 0;
   private closed = false;
   constructor(home: string, private readonly options: LauncherOptions = {}) {
@@ -79,11 +90,58 @@ export class SessionLauncher {
       if (length > 16384) throw new HttpError(409, "Invalid launch receipt");
       const record: unknown = JSON.parse(bytes.subarray(0, length).toString("utf8"));
       if (!record || typeof record !== "object" || Array.isArray(record)) throw new HttpError(409, "Invalid launch receipt");
-      return { fingerprint: "fingerprint" in record ? record.fingerprint : undefined, reply: "reply" in record ? record.reply : undefined };
+      return { fingerprint: "fingerprint" in record ? record.fingerprint : undefined, reply: "reply" in record ? record.reply : undefined,
+        autoTitle: "autoTitle" in record && record.autoTitle === true,
+        tmuxLocation: "tmuxLocation" in record ? record.tmuxLocation : undefined,
+        herdrLocation: "herdrLocation" in record ? record.herdrLocation : undefined };
     } catch (error) {
       if (error instanceof SyntaxError) throw new HttpError(409, "Invalid launch receipt");
       throw error;
     } finally { await file.close(); }
+  }
+  /** Only replace the original placeholder, never a user label or a different launch. */
+  async syncTitle(nativeId: string, value: string) {
+    if (this.closed || !sessionLaunchSchema.shape.nativeSessionId.safeParse(nativeId).success) return;
+    if (this.renaming.has(nativeId)) {
+      this.renaming.set(nativeId, value);
+      return;
+    }
+    if (this.renaming.size >= 32) return;
+    try {
+      for (let next: string | undefined = value; next && !this.closed; next = this.renaming.get(nativeId)) {
+        this.renaming.set(nativeId, undefined);
+        const title = launchLabel(next);
+        if (!title || /^(?:Copilot(?:: .*)?|New (?:Copilot )?session|Untitled session)$/i.test(title)) continue;
+        await this.renamePending(nativeId, next, title);
+      }
+    } finally { this.renaming.delete(nativeId); }
+  }
+  private async renamePending(nativeId: string, value: string, title: string) {
+    try {
+      const directory = join(this.home, "session-launches");
+      await requirePrivate(directory, true);
+      const record = await this.readReceipt(join(directory, `${nativeId}.launch`));
+      if (!record.autoTitle) return;
+      const reply = workspaceReplySchema.parse(record.reply);
+      if (reply.operation !== "session-open" || reply.nativeSessionId !== nativeId || reply.id.toLowerCase() !== nativeId) return;
+      const pending = pendingSessionTitle(reply.id);
+      const binary = await this.executable(reply.launcher);
+      const closed = () => this.closed || !!this.options.currentTitle && this.options.currentTitle(nativeId) !== value;
+      if (!binary || closed()) return;
+      const env = this.environment();
+      if (reply.launcher === "herdr") {
+        const location = herdrLocationSchema.parse(record.herdrLocation);
+        await new HerdrLauncher(binary, env, location.session).renamePending(location, pending, title, closed);
+      } else {
+        const { socket, session, window } = tmuxLocationSchema.parse(record.tmuxLocation);
+        const target = `=${session}:${window}`, options = { env, timeout: 2000, maxBuffer: 16384 };
+        const current = await exec(binary, ["-L", socket, "display-message", "-p", "-t", target,
+          "#{session_name}:#{window_id}:#{window_name}"], options);
+        if (!closed() && current.stdout === `${session}:${window}:${pending}\n`) {
+          await exec(binary, ["-L", socket, "rename-window", "-t", target, tmuxLabel(title)], options);
+        }
+      }
+    } catch { /* External sessions and closed windows have no live launch target. */ }
   }
   private async executable(name: "copilot" | "tmux" | "herdr" | "systemd-run" | "systemctl" = "copilot") {
     const override = name === "copilot" ? this.options.executable : this.options.executables?.[name];
@@ -126,7 +184,8 @@ export class SessionLauncher {
     const launchers: { id: SessionLauncherKind; available: boolean; reason?: string }[] =
       [{ id: "tmux", available: false }, { id: "herdr", available: false }];
     const settings = await this.settings.read();
-    const base = { background: true as const, resume: true as const, herdrTargets: true as const, herdrSessionSelection: true as const, ...(this.options.resolveForkSource ? { fork: true as const } : {}), settings, launchers };
+    const base = { background: true as const, resume: true as const, herdrTargets: true as const, herdrSessionSelection: true as const,
+      launchNames: true as const, ...(this.options.resolveForkSource ? { fork: true as const } : {}), settings, launchers };
     if (process.platform === "win32") return { ...base, available: false, reason: "Background session launching requires Linux or macOS." };
     if (!await this.executable()) return { ...base, available: false, reason: "Install Copilot CLI on this machine." };
     if (!await this.installed()) return { ...base, available: false, reason: "Install the abr extension for this machine's user first." };
@@ -174,6 +233,7 @@ export class SessionLauncher {
       throw new HttpError(409, "The saved session changed. Refresh recent sessions before resuming.");
     }
     if (this.closed || this.options.isSessionConnected?.(source.nativeSessionId)) throw new HttpError(409, "The session or launcher changed before resume.");
+    return session.title;
   }
   async herdrWorkspaces(session: string) {
     const parsed = herdrSessionSchema.safeParse(session);
@@ -197,14 +257,14 @@ export class SessionLauncher {
       return { operation: "herdr-sessions" as const, sessions: await new HerdrLauncher(binary, this.environment(), "").sessions() };
     } finally { this.listing--; }
   }
-  launch(id: string, cwd: string, launcher: SessionLauncherKind = "tmux", target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource): Promise<LaunchReply> {
+  launch(id: string, cwd: string, launcher: SessionLauncherKind = "tmux", target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames): Promise<LaunchReply> {
     if (this.closed) return Promise.reject(new HttpError(409, "Session launcher is stopping"));
     if (this.work.size >= 8) return Promise.reject(new HttpError(429, "Too many session launches"));
-    const operation = this.start(id, cwd, launcher, target, source, herdr, resume).finally(() => this.work.delete(operation));
+    const operation = this.start(id, cwd, launcher, target, source, herdr, resume, names).finally(() => this.work.delete(operation));
     this.work.add(operation);
     return operation;
   }
-  private async start(id: string, cwd: string, launcher: SessionLauncherKind, target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource): Promise<LaunchReply> {
+  private async start(id: string, cwd: string, launcher: SessionLauncherKind, target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames): Promise<LaunchReply> {
     const deadline = Date.now() + 40000;
     const checkDeadline = () => {
       if (Date.now() >= deadline || this.closed) throw new HttpError(409,
@@ -225,6 +285,7 @@ export class SessionLauncher {
     const identity: unknown[] = [cwd, launcher, launcher === "tmux" ? tmux : herdrTarget ?? null];
     if (source) identity.push([source.sessionId, source.generation]);
     if (resume) identity.push(["resume", resume.nativeSessionId, resume.modifiedAt]);
+    if (names) identity.push(launchNamesSchema.parse(names));
     const signature = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const directory = join(this.home, "session-launches"), receipt = join(directory, `${id.toLowerCase()}.json`);
     await mkdir(directory, { recursive: true, mode: 0o700 }); await requirePrivate(directory, true);
@@ -250,7 +311,7 @@ export class SessionLauncher {
     if (!installed) throw new HttpError(409, "Install the abr extension for this machine's user first.");
     const reason = await this.launcherReason(manager, scope, launcher);
     if (reason || !manager || scope === undefined) throw new HttpError(409, reason ?? "Launch method is no longer available.");
-    if (resume) await this.validateResume(executable, resume, cwd);
+    const resumedTitle = resume ? await this.validateResume(executable, resume, cwd) : undefined;
     if (this.closed) throw new HttpError(409, "Session launcher is stopping");
     const forkSource = source ? this.forkSource(source) : undefined;
     if (forkSource && await realpath(forkSource.cwd) !== cwd) throw new HttpError(409, "Fork source working directory changed.");
@@ -302,23 +363,31 @@ export class SessionLauncher {
     const wrapper = await launchWrapper(directory, launchId, cwd, executable,
       [source || resume ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, "--yolo"], bridgeEnv);
     const namespace = sessionManagerName(launchId);
+    const project = launchProject(cwd, names?.project);
+    const title = launchLabel(names?.title ?? resumedTitle ?? "") ||
+      (forkSource ? forkSessionTitle(forkSource.title ?? "") : pendingSessionTitle(id));
+    const autoTitle = !source && !resume && !names?.title && (!herdrTarget || !!names && herdrTarget.tab === pendingSessionTitle(id));
     const beforeLaunch = async () => {
       checkDeadline();
       if (resume) await this.validateResume(executable, resume, cwd);
       checkDeadline();
     };
     let attach: string;
-    let herdrLocation: object | undefined;
+    let herdrLocation: z.infer<typeof herdrLocationSchema> | undefined;
+    let tmuxLocation: z.infer<typeof tmuxLocationSchema> | undefined;
     if (launcher === "tmux") {
-      const socket = tmux.mode === "shared" ? tmux.socket : namespace, name = tmux.mode === "shared" ? tmux.session : namespace;
+      const socket = tmux.mode === "shared" ? tmux.socket : namespace;
+      const stem = launchLabel(project, 55).replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
+      const name = tmux.mode === "shared" ? tmux.session : `${stem || "abr"}-${launchId.slice(0, 8)}`;
       const previous = this.queues.get(socket) ?? Promise.resolve();
       const operation = previous.catch(() => {}).then(async () => {
         await beforeLaunch();
-        return this.startTmux(manager, scope, socket, name, namespace, wrapper, cwd, env, launchId);
+        return this.startTmux(manager, scope, socket, name, tmuxLabel(title), wrapper, cwd, env, launchId);
       });
       this.queues.set(socket, operation);
-      try { await operation; } finally { if (this.queues.get(socket) === operation) this.queues.delete(socket); }
-      attach = ["tmux", "-L", socket, "attach-session", "-t", `${name}:${namespace}`].map(shellQuote).join(" ");
+      try { tmuxLocation = { socket, session: name, window: await operation }; }
+      finally { if (this.queues.get(socket) === operation) this.queues.delete(socket); }
+      attach = ["tmux", "-L", socket, "attach-session", "-t", `${name}:${tmuxLocation.window}`].map(shellQuote).join(" ");
     } else if (herdrTarget) {
       const key = `herdr:${herdrTarget.session || "default"}`;
       const previous = this.queues.get(key) ?? Promise.resolve();
@@ -357,11 +426,13 @@ export class SessionLauncher {
         await delay(100);
       }
       if (!ready) throw new HttpError(502, "Herdr did not become ready. Check its server log; the launch was not retried.");
-      await this.execute(manager, ["--session", namespace, "workspace", "create", "--cwd", cwd, "--label", "Copilot", "--no-focus"], env);
+      herdrLocation = await new HerdrLauncher(manager, env, namespace).createIsolated(cwd, project, title, () => this.closed);
       attach = ["herdr", "--session", namespace].map(shellQuote).join(" ");
     }
     const reply: LaunchReply = { operation, id, cwd, nativeSessionId, launcher, attach };
-    await this.saveReceipt(receipt, { ...record, ...(herdrLocation ? { herdrLocation } : {}), reply });
+    await this.saveReceipt(receipt, { ...record, herdrLocation, tmuxLocation, autoTitle, reply });
+    const registeredTitle = autoTitle && this.options.currentTitle?.(nativeSessionId);
+    if (registeredTitle) void this.syncTitle(nativeSessionId, registeredTitle);
     return reply;
   }
   /** Commit the receipt and optional same-inode session link with one directory sync. */
@@ -395,14 +466,16 @@ export class SessionLauncher {
         throw new HttpError(502, "Cannot check the tmux target. Verify its socket and permissions.");
       }
     }
-    const args = [...prefix, ...(exists
-      ? ["new-window", "-d", "-t", `=${session}:`, "-n", window, "-c", cwd, "--", "/bin/sh", wrapper]
-      : ["new-session", "-d", "-s", session, "-n", window, "-c", cwd, "-x", "100", "-y", "28", "--", "/bin/sh", wrapper])];
-    await this.execute(scope ?? binary, scope
+    const args = [...prefix, ...(exists ? ["new-window", "-t", `=${session}:`] : ["new-session", "-s", session, "-x", "100", "-y", "28"]),
+      "-d", "-P", "-F", "#{window_id}", "-n", window, "-c", cwd, "--", "/bin/sh", wrapper];
+    const output = await this.execute(scope ?? binary, scope
       ? ["--user", "--scope", "--quiet", "--collect", "--no-ask-password", "--expand-environment=no", `--unit=abr-${nativeId}`, "--", binary, ...args] : args, env);
+    const result = tmuxLocationSchema.shape.window.safeParse(output.trim());
+    if (!result.success) throw new HttpError(502, "tmux did not confirm the window ID. Check the session; no automatic retry.");
+    return result.data;
   }
   private async execute(binary: string, args: string[], env: Record<string, string>) {
-    try { await exec(binary, args, { env, timeout: 8000, maxBuffer: 32768 }); }
+    try { return (await exec(binary, args, { env, timeout: 8000, maxBuffer: 32768 })).stdout; }
     catch { throw new HttpError(502, "Background launch was not confirmed. Inspect tmux/Herdr or the service log; no automatic retry."); }
   }
   private async syncDirectory(path: string) {

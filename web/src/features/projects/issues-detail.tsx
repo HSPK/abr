@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, children, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 import { issueKey, issueRelations, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { guardHistory } from "../../app/state.ts";
@@ -14,6 +15,9 @@ interface DetailProps {
   planning: PlanningProps;
   id: number;
   full: boolean;
+  mount: HTMLElement;
+  expanded: boolean;
+  toggleExpanded(): void;
   close(): void;
   addChild(id: number): void;
 }
@@ -47,6 +51,42 @@ export function IssueDetail(props: DetailProps) {
     </PlanDialog>
   }>
     {initial => <IssueEditor {...props} initial={initial} />}
+  </Show>;
+}
+
+function IssueSurface(props: {
+  mount: HTMLElement; expanded: boolean; toggleExpanded(): void; title: string; close(): void;
+  actions: JSX.Element; children: JSX.Element;
+}) {
+  // Keep the live formatted editor and its undo history when switching surfaces.
+  const body = children(() => props.children);
+  const actions = children(() => props.actions);
+  const toggle = <Button class="button icon-button issue-expand" aria-label={props.expanded ? "Collapse editor" : "Expand editor"}
+    title={props.expanded ? "Open in side panel" : "Open in full page"} onClick={props.toggleExpanded}>
+    <Icon name={props.expanded ? "shrink" : "expand"} />
+  </Button>;
+  return <Show when={props.expanded} fallback={
+    <PlanDialog drawer id="project-issue-dialog" title={props.title} focus="issue-detail" closeLabel="Back to issues"
+      close={props.close} beforeTitle={toggle} actions={actions()}>{body()}</PlanDialog>
+  }>
+    <Portal mount={props.mount}>
+      <section class="modal plan-dialog plan-drawer is-expanded" id="project-issue-dialog" aria-labelledby="project-issue-dialog-title"
+        ref={el => queueMicrotask(() => el.querySelector<HTMLElement>("#issue-detail")?.focus({ preventScroll: true }))}
+        onKeyDown={event => {
+          if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
+              event.currentTarget.contains(event.target) && !event.target.closest("[aria-expanded=true]")) {
+            event.preventDefault();
+            props.close();
+          }
+        }}>
+        <header class="modal-heading">
+          {toggle}<h2 id="project-issue-dialog-title">{props.title}</h2>
+          {actions()}
+          <Button class="button icon-button" aria-label="Back to issues" onClick={props.close}><Icon name="close" /></Button>
+        </header>
+        {body()}
+      </section>
+    </Portal>
   </Show>;
 }
 
@@ -87,7 +127,10 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const changed = createMemo(() => modified.map(field => field()).filter(name => name !== undefined));
   const dirty = () => !!changed().length || !!comment().trim() || preparing();
   onCleanup(guardHistory(() => !saving() && (!dirty() || window.confirm("Discard unsaved issue changes?"))));
-  const stale = createMemo(() => !saving() && (!saved() || changed().some(name => different(base[name], source()[name]))));
+  const stale = createMemo(() => !saving() && (!saved() || changed().some(name =>
+    name === "description" || name === "images"
+      ? base.description !== source().description || different(base.images, source().images)
+      : different(base[name], source()[name]))));
   const disabled = () => saving() || p.disabled;
   const canSave = () => !p.disabled && !saving() && !preparing() && !stale() && !labelError() && !!value().title.trim() &&
     value().description.length <= 32768 && changed().length > 0;
@@ -134,8 +177,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     if (ok) props.close();
   }
 
-  return <PlanDialog drawer id="project-issue-dialog" title={key(initial.id)} focus="issue-detail"
-    closeLabel="Back to issues" close={back}
+  return <IssueSurface mount={props.mount} expanded={props.expanded} toggleExpanded={props.toggleExpanded} title={key(initial.id)} close={back}
     actions={<Show when={!confirm()}>
       <Show when={changed().length}>
         <Button class="button primary" aria-label="Save issue"
@@ -178,8 +220,8 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
             <Show when={saved()}><Button class="button text-button" onClick={reset}>Reload issue</Button></Show>
           </div>
         </Show>
-        <IssueDescription pickerRef={el => { imagePicker = el; }} value={value().description} disabled={disabled()} change={description => edit({ description })}
-          images={value().images} changeImages={images => edit({ images })} preparing={preparing()} setPreparing={setPreparing} />
+        <IssueDescription pickerRef={el => { imagePicker = el; }} value={value().description} disabled={disabled()} change={edit}
+          images={value().images} preparing={preparing()} setPreparing={setPreparing} />
         <div class="issue-properties">
           <IssueMenus issue={value()} disabled={disabled()} change={edit} />
           <div class="issue-property">
@@ -251,7 +293,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
         }</Show>
       </div>
     </div>
-  </PlanDialog>;
+  </IssueSurface>;
 }
 
 function IssueRelations(props: {

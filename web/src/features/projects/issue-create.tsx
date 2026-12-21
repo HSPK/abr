@@ -175,7 +175,7 @@ export function CreateIssue(props: {
           if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void create(); }
         }} />
       <IssueDescription pickerRef={el => { picker = el; }} value={draft().description} disabled={saving()}
-        change={description => edit({ description })} images={draft().images} changeImages={images => edit({ images })}
+        change={edit} images={draft().images}
         preparing={preparing()} setPreparing={setPreparing} />
       <div class="issue-chips" aria-busy={!project() && !error()}>
         <IssueMenus issue={draft()} disabled={saving()} change={edit} />

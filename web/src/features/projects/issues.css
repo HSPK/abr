@@ -59,9 +59,13 @@
 }
 .issue-group-toggle .icon-chevron { width: 12px; }
 .issue-group-toggle[aria-expanded="false"] .icon-chevron { transform: rotate(-90deg); }
-.issue-group-toggle span, .issue-group-toggle .ui-icon { color: var(--muted); }
+.issue-group-toggle span:last-child, .issue-group-toggle .ui-icon { color: var(--muted); }
+.issue-group-name, .issue-subgroup { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issue-subgroup { padding: 8px 10px 3px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .issue-group .issue-list { --issue-action: var(--sidebar-row-height); margin-top: var(--row-gap); }
 .issue-list .issue-open { flex: 1; padding-inline: 2px 10px; }
+.issue-list .issue-open-full { flex-basis: 22px; width: 22px; }
+.issue-list .issue-menus { display: contents; }
 .issue-list .issue-menus > :last-child { order: -1; }
 .issue-list .issue-row {
   padding-left: var(--issue-action);
@@ -118,21 +122,68 @@
 .issue-column-heading h3, .issue-confirm span { flex: 1; min-width: 0; }
 .issue-column .issue-row { display: block; border: 1px solid var(--line); }
 .issue-column .issue-menus { position: absolute; top: 3px; right: 4px; }
+.issue-column .issue-open-full { position: absolute; top: 3px; left: 2px; }
 .issue-column .issue-key { line-height: var(--issue-action); padding-right: calc(2 * var(--issue-action)); }
 .issue-column .issue-name { flex: 1 0 100%; font-size: 14px; overflow-wrap: anywhere; }
 .issue-column .issue-tags { max-width: 100%; }
 .issue-column time { margin-left: auto; }
 @media (hover: hover) and (pointer: fine) {
+  .issue-row:not(:hover, :focus-within) .issue-open-full { opacity: 0; }
   .issue-column .issue-row:hover { background: var(--surface); }
   .issue-list .issue-row:hover { background: var(--hover); }
   .issue-list .issue-menus .select-control-trigger:hover { background: var(--selected); }
   .issue-menus .select-control-trigger:hover { background: var(--hover); }
 }
 
+.project-views { position: relative; }
+.project-views:has(.plan-drawer.is-expanded) > :is(.project-view-bar, .project-scroll) { visibility: hidden; }
+.modal.plan-dialog.plan-drawer.is-expanded {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+.plan-drawer.is-expanded > .issue-detail { padding: 48px max(40px, (100% - 820px) / 2) 80px; }
+.plan-drawer.is-expanded .editor-title { font-size: 29px; }
+.plan-drawer.is-expanded .project-markdown { font-size: 16px; line-height: 1.65; min-height: 5lh; }
+:root[data-compact="false"] {
+  .plan-drawer .modal-heading:has(.issue-expand) { padding-left: 12px; }
+  .issue-column .issue-key { padding-left: calc(var(--issue-action) - 4px); }
+}
+:root[data-compact="true"] {
+  .plan-drawer .issue-expand, .issue-row .issue-open-full { display: none; }
+}
 .issue-description { margin-block: 6px 16px; }
-.issue-images, .issue-images span { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--muted); }
-.issue-images:not(:empty) { margin-top: 8px; }
-.issue-images img { display: block; width: 64px; height: 52px; border-radius: var(--radius); object-fit: cover; }
+.issue-inline-image {
+  display: inline-block;
+  vertical-align: middle;
+  width: 100%;
+  margin-block: .4em;
+}
+.issue-inline-image > span {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius);
+}
+.project-markdown .issue-inline-image a { display: block; cursor: zoom-in; }
+.issue-inline-image img { display: block; max-width: 100%; height: auto; border-radius: var(--radius); }
+.issue-inline-image .icon-button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--panel);
+  box-shadow: 0 1px 4px #0002;
+}
+.issue-description [contenteditable="false"].ProseMirror .issue-inline-image .icon-button { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .issue-inline-image:not(:hover, :focus-within, .ProseMirror-selectednode) .icon-button { opacity: 0; }
+}
 .issue-detail textarea, .issue-description .project-markdown {
   display: block;
   min-width: 0;

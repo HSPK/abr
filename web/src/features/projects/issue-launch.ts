@@ -6,6 +6,7 @@ import { recordActivity, updateIssue } from "./issues-model.ts";
 
 export interface IssueLaunch extends ProjectTarget {
   issueId: number;
+  title: string;
   draft: string;
 }
 
@@ -25,7 +26,7 @@ export function startIssueSession(project: Project, issue: ProjectIssue) {
     ...issue.relations.map(link => `${link.type}: ${issueKey(project, link.issueId)}`),
     issue.description && `\n${issue.description}`,
   ].filter(Boolean).join("\n");
-  openIssueSessionDialog({ machineId, cwd, issueId: issue.id, draft });
+  openIssueSessionDialog({ machineId, cwd, issueId: issue.id, title: issue.title, draft });
 }
 
 /** Only rebase the new link, never a snapshot of the issue that opened the dialog. */

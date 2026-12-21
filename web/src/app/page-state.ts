@@ -2,7 +2,7 @@ import { draftKey, type Selection } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
-import { view, setView } from "./state.ts";
+import { allowHistoryChange, view, setView, type WorkspacePage } from "./state.ts";
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
@@ -58,6 +58,20 @@ export class PageState {
     });
   }
   get hasSaved() { return this.saved !== null || this.progress?.selection != null; }
+  openWorkspace = (page: WorkspacePage) => {
+    if (view.page === "project" && page !== "project" && !allowHistoryChange()) return false;
+    setView("sidebarPreview", false);
+    this.options.setPage(page, false);
+    this.options.setSidebar(false);
+    return true;
+  };
+  openProject = (id: string, issueId?: number) => {
+    if (view.page === "project" && !allowHistoryChange()) return;
+    setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : "" });
+    if (view.page === "project") this.options.renderSessions();
+    this.openWorkspace("project");
+    this.schedule();
+  };
   activate(scope: string) {
     this.scope = scope;
     this.ready = false;

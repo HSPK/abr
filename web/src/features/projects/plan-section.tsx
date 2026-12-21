@@ -5,11 +5,11 @@ import { toggleInventorySection } from "../../components/inventory.tsx";
 
 export function PlanDialog(props: {
   id: string; title: string; focus: string; close(): void; children: JSX.Element;
-  drawer?: boolean; actions?: JSX.Element; closeLabel?: string;
+  drawer?: boolean; beforeTitle?: JSX.Element; actions?: JSX.Element; closeLabel?: string;
 }) {
   onMount(() => openDialog(props.id));
   onCleanup(() => closeDialog(props.id));
-  return <Modal id={props.id} class={props.drawer ? "plan-dialog plan-drawer" : "plan-dialog"}
+  return <Modal id={props.id} class={`plan-dialog${props.drawer ? " plan-drawer" : ""}`} beforeTitle={props.beforeTitle}
     title={props.title} initialFocus={props.focus} actions={props.actions} closeLabel={props.closeLabel ?? `Close ${props.title}`}
     onRequestClose={props.close}>{props.children}</Modal>;
 }

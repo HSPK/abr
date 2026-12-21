@@ -295,6 +295,11 @@ abr session create <machine> --launcher herdr --herdr-session "" \
   --herdr-new-space Research --herdr-tab Agent
 ```
 
+By default, Herdr Spaces and isolated tmux sessions use the project alias or
+directory name. New tabs and windows start with a short ID and adopt the first
+session title unless you rename them. Issue launches use the issue key and
+title; forks use the source title. Saved shared tmux targets stay unchanged.
+
 </details>
 
 <details>

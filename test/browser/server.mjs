@@ -231,7 +231,7 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     if (!sockets.has(id)) throw new HttpError(409, "Machine is offline");
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
-    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, root: workspace.root,
+    if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, launchNames: true, root: workspace.root,
       settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" },
       launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
     if (query.operation === "herdr-sessions") return { operation: query.operation, sessions: [

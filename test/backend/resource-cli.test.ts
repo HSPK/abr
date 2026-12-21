@@ -19,7 +19,7 @@ import { extensionReloadRequestSchema, type ExtensionReloadRequest } from "../..
 
 const execute = promisify(execFile), cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 
-async function fixture(context: TestContext) {
+async function fixture(context: TestContext, projectAlias?: string) {
   const home = await mkdtemp(join(process.cwd(), ".abr-resource-cli-")), config = await initialize(home);
   const machineId = randomUUID(), nativeId = randomUUID();
   const session: Session = {
@@ -53,7 +53,8 @@ async function fixture(context: TestContext) {
         return JSON.parse(body);
       };
       if (url.pathname === "/api/sessions") {
-        send({ sessions, machines, annotations: { [session.id]: annotation }, favorites: { revision: 0, items: [] }, privateServerField: "DO-NOT-PRINT" }); return;
+        const aliases = projectAlias ? [{ target: { kind: "project", machineId, cwd: "/fixture/api" }, name: projectAlias, revision: 1 }] : [];
+        send({ sessions, machines, aliases, annotations: { [session.id]: annotation }, favorites: { revision: 0, items: [] }, privateServerField: "DO-NOT-PRINT" }); return;
       }
       if (url.pathname === `/api/machines/${machineId}/workspace`) {
         assert.equal(request.method, "POST");
@@ -70,7 +71,7 @@ async function fixture(context: TestContext) {
               attach: "SECRET-ATTACH TOKEN=private tmux attach" };
             break;
           case "session-capabilities":
-            result = { operation: query.operation, available: true, fork: true, root: "/fixture", settings,
+            result = { operation: query.operation, available: true, fork: true, launchNames: true, root: "/fixture", settings,
               launchers: [{ id: "tmux", available: true }, { id: "herdr", available: true }] }; break;
           case "session-launch-settings":
             if (query.settings.revision !== settings.revision) { response.writeHead(409); send({ error: "Launch settings changed" }); return; }
@@ -250,6 +251,16 @@ test("launch CLI updates the default browser launcher without replacing tmux set
     settings: { revision: 0, defaultLauncher: "herdr", tmux: { mode: "isolated" } } });
   await assert.rejects(f.cli("session", "launch", "settings", f.machineId, "--default-launcher", "tmux"), /requires --revision/);
   await assert.rejects(f.cli("session", "launch", "settings", f.machineId, "--revision", "1", "--default-launcher", "other"));
+});
+
+test("launch CLI resolves relative project aliases on the target machine and defaults Herdr labels", async context => {
+  const f = await fixture(context, "Payments API");
+  await f.cli("session", "create", f.machineId, "--cwd", "api", "--launcher", "herdr", "--herdr-session", "");
+  const query = f.queries.at(-1);
+  assert.ok(query?.operation === "session-open");
+  assert.deepEqual(query.names, { project: "Payments API" });
+  assert.deepEqual(query.herdr, { session: "", space: { mode: "new", name: "Payments API" }, tab: `New session · ${query.id.slice(0, 8)}` });
+  assert.equal(query.cwd, "api");
 });
 
 test("launch CLI registers help and sends exact create/fork/settings/Herdr requests with safe receipts", async context => {

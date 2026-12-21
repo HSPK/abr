@@ -12,6 +12,10 @@ const pane = z.object({ pane_id: z.string().regex(/^w[0-9A-Za-z]{1,32}:p[0-9A-Za
   workspace_id: workspaceId, tab_id: z.string().regex(/^w[0-9A-Za-z]{1,32}:t[0-9A-Za-z]{1,32}$/), agent: z.string().nullable().optional() });
 const tab = z.object({ tab_id: pane.shape.tab_id, workspace_id: workspaceId });
 const created = z.object({ result: z.object({ tab, root_pane: pane }) });
+export const herdrLocationSchema = z.object({
+  session: herdrSessionSchema, workspaceId, tabId: tab.shape.tab_id, paneId: pane.shape.pane_id,
+});
+type HerdrLocation = z.infer<typeof herdrLocationSchema>;
 const spaces = z.object({ result: z.object({ workspaces: z.array(z.object({
   workspace_id: workspaceId, label: z.string().min(1).max(128).refine(value => !/[\u0000-\u001f\u007f]/u.test(value)),
 })).max(256) }) });
@@ -69,9 +73,28 @@ export class HerdrLauncher {
     if (new Set(sessions.map(session => session.name)).size !== sessions.length) throw new HttpError(502, "Herdr returned duplicate session names.");
     return sessions;
   }
+  async createIsolated(cwd: string, project: string, title: string, closed: () => boolean): Promise<HerdrLocation> {
+    const reply = created.parse(await this.command(["workspace", "create", "--cwd", cwd, "--label", project, "--no-focus"], closed));
+    const { tab, root_pane: pane } = reply.result;
+    if (pane.workspace_id !== tab.workspace_id || pane.tab_id !== tab.tab_id ||
+        !tab.tab_id.startsWith(`${tab.workspace_id}:`) || !pane.pane_id.startsWith(`${tab.workspace_id}:`)) {
+      throw new HttpError(502, "Herdr did not confirm the new tab. Check the launch receipt.");
+    }
+    await this.command(["tab", "rename", tab.tab_id, title], closed);
+    return { session: this.session, workspaceId: tab.workspace_id, tabId: tab.tab_id, paneId: pane.pane_id };
+  }
+  async renamePending(location: HerdrLocation, pending: string, title: string, closed: () => boolean) {
+    const { tabId, paneId, workspaceId } = location;
+    const current = z.object({ result: z.object({ tab: tab.extend({ label: z.string() }) }) })
+      .parse(await this.command(["tab", "get", tabId], closed)).result.tab;
+    if (current.tab_id !== tabId || current.workspace_id !== workspaceId || current.label !== pending) return;
+    const owner = paneInfo.parse(await this.command(["pane", "get", paneId], closed)).result.pane;
+    if (owner.pane_id !== paneId || owner.workspace_id !== workspaceId || owner.tab_id !== tabId) return;
+    await this.command(["tab", "rename", tabId, title], closed);
+  }
   async start(options: {
     target: HerdrTarget; cwd: string; wrapper: string; directory: string; nativeId: string; scope: string | null;
-    bridgeEnv: Record<string, string>; closed(): boolean; record(value: object): Promise<void>;
+    bridgeEnv: Record<string, string>; closed(): boolean; record(value: HerdrLocation): Promise<void>;
   }) {
     const { target, cwd, wrapper, directory, nativeId, scope, bridgeEnv, closed, record } = options;
     if (target.sessionMode) {

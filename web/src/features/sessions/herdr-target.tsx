@@ -2,13 +2,17 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { Button } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { herdrSessionSchema, type HerdrTarget, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { managerSessionName } from "../../../../src/protocol/session-names.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { machineError } from "../machines/types.ts";
 
 type Spaces = Extract<WorkspaceReply, { operation: "herdr-workspaces" }>;
 type Sessions = Extract<WorkspaceReply, { operation: "herdr-sessions" }>["sessions"];
+export type HerdrSelection = Omit<HerdrTarget, "tab">;
 export function HerdrTargetFields(props: {
-  machineId: string; value: HerdrTarget; change(value: HerdrTarget): void; disabled: boolean;
+  machineId: string; value: HerdrSelection; change(value: HerdrSelection): void; disabled: boolean;
+  project: string; customSpace: boolean; setCustomSpace(custom: boolean): void;
+  customSession: boolean; setCustomSession(custom: boolean): void;
   actions: () => ApplicationActions; ready(value: boolean): void;
 }) {
   const [result, setResult] = createSignal<Spaces>();
@@ -18,6 +22,16 @@ export function HerdrTargetFields(props: {
   const [sessionRefresh, setSessionRefresh] = createSignal(0);
   const sessionName = createMemo(() => props.value.session);
   const newSession = createMemo(() => props.value.sessionMode === "new");
+  function suggestedSession() {
+    const name = managerSessionName(props.project).slice(0, 59);
+    const used = new Set(["default", ...(sessions() ?? []).map(item => item.name)]);
+    let candidate = name;
+    for (let n = 2; used.has(candidate); n++) candidate = `${name}-${n}`;
+    return candidate;
+  }
+  createEffect(on([() => props.project, sessions], () => {
+    if (sessions() && newSession() && !props.customSession) props.change({ ...props.value, session: suggestedSession() });
+  }));
   const sessionProblem = () => {
     const name = props.value.session;
     if (newSession()) {
@@ -59,10 +73,19 @@ export function HerdrTargetFields(props: {
     props.ready(Boolean(!sessionLoading() && sessions() && !sessionError() && !sessionProblem() && !loading() && !error() && current &&
       (space.mode === "new" || current.spaces.some(item => item.id === space.id))));
   });
+  createEffect(on([result, () => props.project], ([current, project]) => {
+    if (!current?.running || current.session !== sessionName() || props.customSpace || props.value.space.mode !== "new") return;
+    const matches = current.spaces.filter(space => space.name === project);
+    if (matches.length === 1) props.change({ ...props.value, space: { mode: "existing", id: matches[0]!.id } });
+  }));
   onCleanup(() => { version++; sessionsVersion++; props.ready(false); });
   const changeSession = (session: string, sessionMode: HerdrTarget["sessionMode"]) => {
     props.ready(false);
-    props.change({ session, ...(sessionMode ? { sessionMode } : {}), tab: props.value.tab, space: { mode: "new", name: "Copilot" } });
+    props.setCustomSession(false);
+    const space = props.value.space.mode === "new" && props.customSpace ? props.value.space : undefined;
+    props.setCustomSpace(!!space);
+    props.change({ session: sessionMode === "new" ? suggestedSession() : session, ...(sessionMode ? { sessionMode } : {}),
+      space: space ?? { mode: "new", name: props.project } });
   };
   const selectedSpace = () => props.value.space.mode === "new" ? "__new__" : props.value.space.id;
   const selectedSession = () => newSession() ? "__new__" : props.value.session || "__default__";
@@ -70,7 +93,7 @@ export function HerdrTargetFields(props: {
     (!loading() && props.value.space.mode === "existing" && !result()?.spaces.some(space => space.id === selectedSpace())
       ? "The selected Space is unavailable. Choose another Space." : "");
   return <div class="herdr-target-fields new-session-grid">
-    <div class="new-session-field">
+    <div class="new-session-field" classList={{ "new-session-wide": !newSession() && props.value.space.mode === "new" }}>
       <label for="herdr-session">Herdr session</label>
       <SelectControl id="herdr-session" label="Herdr session" value={selectedSession()} disabled={props.disabled || !sessions()}
         options={[{ value: "__default__", label: "Default session" }, { value: "__new__", label: "New session" },
@@ -86,14 +109,12 @@ export function HerdrTargetFields(props: {
     <Show when={newSession()}>
       <div class="new-session-field"><label for="herdr-session-name">Session name</label>
         <input id="herdr-session-name" value={props.value.session} placeholder="New session name" maxlength={64}
-          disabled={props.disabled} spellcheck={false} onInput={event => props.change({ ...props.value, session: event.currentTarget.value.trim() })} />
+          disabled={props.disabled} spellcheck={false} onInput={event => {
+            props.setCustomSession(true);
+            props.change({ ...props.value, session: event.currentTarget.value.trim() });
+          }} />
       </div>
     </Show>
-    <div class="new-session-field">
-      <label for="herdr-tab">Tab name</label>
-      <input id="herdr-tab" value={props.value.tab} maxlength={128} disabled={props.disabled}
-        onInput={event => props.change({ ...props.value, tab: event.currentTarget.value })} />
-    </div>
     <div class="new-session-field">
       <label for="herdr-space">Space</label>
       <SelectControl id="herdr-space" label="Space" value={selectedSpace()} disabled={props.disabled || !result()}
@@ -102,13 +123,17 @@ export function HerdrTargetFields(props: {
             ? [{ value: selectedSpace(), label: "Unavailable Space", disabled: true }] : [])]}
         onChange={value => {
           if (!value || value === selectedSpace()) return;
-          props.change({ ...props.value, space: value === "__new__" ? { mode: "new", name: "Copilot" } : { mode: "existing", id: value } });
+          props.setCustomSpace(true);
+          props.change({ ...props.value, space: value === "__new__" ? { mode: "new", name: props.project } : { mode: "existing", id: value } });
         }} />
     </div>
     <Show when={props.value.space.mode === "new"}>
       <div class="new-session-field"><label for="herdr-space-name">Space name</label>
         <input id="herdr-space-name" value={props.value.space.mode === "new" ? props.value.space.name : ""} maxlength={128} disabled={props.disabled}
-          onInput={event => props.change({ ...props.value, space: { mode: "new", name: event.currentTarget.value } })} />
+          onInput={event => {
+            props.setCustomSpace(true);
+            props.change({ ...props.value, space: { mode: "new", name: event.currentTarget.value } });
+          }} />
       </div>
     </Show>
     <Show when={problem()}>{message =>

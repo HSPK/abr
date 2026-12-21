@@ -336,11 +336,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setView("sidebarGroups", "sessions", true);
     showSidebar();
   }
-  function openWorkspace(page: Page) {
-    setView("sidebarPreview", false);
-    setPage(page, false);
-    setSidebar(false);
-  }
 
   function setPage(page: Page, focus = true) {
     if (state.page === page) return;
@@ -782,13 +777,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   void restoreSession();
   return { images, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
     updateRequest: createUpdateRequest(request, disconnect),
-    openProject: (id, issueId) => {
-      setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : "" });
-      if (state.page === "project") renderSessions();
-      openWorkspace("project");
-      pageState?.schedule();
-    },
-    openWorkspace, showSidebar,
+    openProject: pageState.openProject, openWorkspace: pageState.openWorkspace, showSidebar,
     aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),

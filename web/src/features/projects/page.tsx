@@ -36,6 +36,7 @@ export function ProjectPage(props: SessionListProps & {
 }) {
   let viewport!: HTMLDivElement;
   let toolbar!: HTMLDivElement;
+  let issueHost!: HTMLDivElement;
   const key = props.id;
   const [editor, setEditor] = createSignal(props.documents.get(key));
   const [returned, setReturned] = createSignal<Project>();
@@ -110,6 +111,7 @@ export function ProjectPage(props: SessionListProps & {
         const next = projectTabs.find(item => item === value);
         if (next && next !== tab()) setView("projectRoute", next === "Activity" ? "/a" : next === "Issues" ? "/i" : "");
       }}>
+        <div ref={issueHost} />
         <div class="project-view-bar" hidden={!session().cwd}>
           <Tabs.List class="project-tabs" aria-label="Project view">
             <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
@@ -123,8 +125,8 @@ export function ProjectPage(props: SessionListProps & {
               {sessions()}
             </>}>
               <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
-                initial={props.app.projectRequest.cached(key)} selectSession={props.actions.selectSession}
-                tab={tab()} toolbar={toolbar} editor={editor()} returned={returned()} notify={props.app.notify}
+                initial={props.app.projectRequest.cached(key)} selectSession={props.app.selectSession}
+                tab={tab()} issueHost={issueHost} toolbar={toolbar} editor={editor()} returned={returned()} notify={props.app.notify}
                 openDocument={(project, doc, pending, trigger) => {
                   const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
                   if (!next) {
@@ -153,7 +155,7 @@ export function ProjectPage(props: SessionListProps & {
 
 function ProjectInfo(props: {
   target: ProjectTarget; request: ProjectRequest; notify(message: string): void;
-  tab: ProjectTab; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
+  tab: ProjectTab; issueHost: HTMLDivElement; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
   selectSession(id: string): void;
   editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
   openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger?: HTMLElement): void;
@@ -365,7 +367,7 @@ function ProjectInfo(props: {
       <Show when={current()}><Updates {...planning} /></Show>
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
-      <Issues {...planning} toolbar={props.toolbar} active={props.tab === "Issues"} ready={!!current()} saveProject={save}>
+      <Issues {...planning} issueHost={props.issueHost} toolbar={props.toolbar} active={props.tab === "Issues"} ready={!!current()} saveProject={save}>
         <Show when={props.tab === "Issues"}>{properties(true)}</Show>
       </Issues>
     </Tabs.Content>

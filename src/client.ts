@@ -10,6 +10,7 @@ import type { StoredCommand } from "./storage/store.js";
 import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./protocol/teams-protocol.js";
 import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
+import { inventoryAliasesSchema } from "./protocol/inventory-aliases.js";
 import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "./protocol/projects.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./protocol/machine-workspace-protocol.js";
 import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./protocol/session-inspection-protocol.js";
@@ -61,7 +62,7 @@ export class AbrClient {
   async inventory() {
     return this.request("/api/sessions", z.object({
       sessions: z.array(sessionSchema), machines: z.array(machineSchema),
-      annotations: z.record(z.string(), sessionAnnotationsSchema), favorites: favoritesSchema,
+      annotations: z.record(z.string(), sessionAnnotationsSchema), favorites: favoritesSchema, aliases: inventoryAliasesSchema.optional(),
     }));
   }
 

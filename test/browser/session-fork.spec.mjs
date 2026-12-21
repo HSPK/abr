@@ -76,10 +76,13 @@ test("fork honors the saved tmux target and explicit Herdr choice", async ({ pag
   await expect(dialog.getByLabel("Socket name", { exact: true })).toHaveValue("default");
   await dialog.locator("#new-session-launcher").click();
   await page.getByRole("option", { name: "Herdr", exact: true }).click();
+  await expect(dialog.getByLabel("Tab name", { exact: true })).toHaveCount(0);
+  await expect(dialog.locator("#herdr-space-name")).toHaveValue("payments-api");
   const posted = page.waitForRequest(request => request.method() === "POST" && request.url().includes("/workspace") && request.postDataJSON()?.operation === "session-fork");
   await dialog.getByRole("button", { name: "Fork session", exact: true }).click();
   const query = (await posted).postDataJSON();
   expect(query.launcher).toBe("herdr");
+  expect(query.herdr.tab).toBe("Payments API · Fork");
   expect(query.tmux).toBeUndefined();
   await expect(page.locator(".conversation-identity h1")).toHaveText("Forked Copilot session");
 });

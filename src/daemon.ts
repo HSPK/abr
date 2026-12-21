@@ -57,18 +57,24 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   const store = await RuntimeStore.open(join(directory, "daemon.sqlite"), options.persistence);
   const extensions = new Map<string, WebSocket>();
   let workspace: MachineWorkspace | undefined;
+  let launcher: SessionLauncher | undefined;
   try {
-    workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, new SessionLauncher(options.home, {
+    launcher = options.workspaceRoot ? new SessionLauncher(options.home, {
       isSessionConnected: nativeId => extensions.get(sessionKey(options.machineId, "extension", nativeId))?.readyState === WebSocket.OPEN,
+      currentTitle: nativeId => {
+        const session = store.getSession(sessionKey(options.machineId, "extension", nativeId));
+        return session?.connected ? session.title : undefined;
+      },
       resolveForkSource: source => {
         const session = store.getSession(source.sessionId);
         if (!session || session.adapter !== "extension" || session.machineId !== options.machineId ||
             session.generation !== source.generation || !session.connected || extensions.get(session.id)?.readyState !== WebSocket.OPEN) {
           throw new HttpError(409, "Fork source disconnected or changed. Reopen Fork for the current session.");
         }
-        return { nativeSessionId: session.nativeSessionId, cwd: session.cwd };
+        return { nativeSessionId: session.nativeSessionId, cwd: session.cwd, title: session.title };
       },
-    })) : undefined;
+    }) : undefined;
+    workspace = options.workspaceRoot ? await MachineWorkspace.create(options.workspaceRoot, launcher) : undefined;
   } catch (error) { await store.closeAsync(); throw error; }
   const boundSessions = new Map<WebSocket, Session>();
   const update = new RuntimeUpdate("daemon", options);
@@ -168,6 +174,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   function publishSession(session: Session): void {
     const previous = store.getSession(session.id);
     store.putSession(session);
+    if (session.connected && (!previous?.connected || previous.title !== session.title)) {
+      void launcher?.syncTitle(session.nativeSessionId, session.title);
+    }
     if (upstream) sendWire(upstream, { type: "session", session });
     if (!previous || previous.connected !== session.connected || previous.generation !== session.generation ||
         previous.pid !== session.pid || previous.cwd !== session.cwd) scheduleInventoryCheck();

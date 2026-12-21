@@ -30,6 +30,15 @@ async function openProject(page) {
   return project;
 }
 
+async function issueLayout(page, layout) {
+  const trigger = page.getByRole("button", { name: "Display options", exact: true });
+  await trigger.click();
+  const button = page.getByRole("dialog", { name: "Display options" }).getByRole("button", { name: layout, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await trigger.click();
+}
+
 async function changeStatus(page, status) {
   await page.locator("#project-status").click();
   await page.getByRole("option", { name: status, exact: true }).click();
@@ -51,6 +60,20 @@ async function expectEditor(page, dialog) {
   if (width <= 820) expect(box.x).toBe(0);
   else expect(box.x).toBeGreaterThan(width / 2);
   expect(await dialog.evaluate(el => [el, el.lastElementChild].every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+}
+
+async function expectWorkspaceEditor(page) {
+  const dialog = page.locator("#project-issue-dialog");
+  await expect(dialog.getByLabel("Collapse editor")).toBeVisible();
+  const project = await page.locator("#project-page").boundingBox();
+  const header = await page.locator("#project-page > .project-header").boundingBox();
+  const top = header.y + header.height;
+  expect(await dialog.boundingBox()).toEqual({
+    x: project.x, y: top, width: project.width, height: project.y + project.height - top,
+  });
+  await expect(page.locator(".dialog-backdrop")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "payments-api" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Issues" })).toBeHidden();
 }
 
 for (const width of [1440, 390]) test(`project resource links restore tabs, milestone, issue and document at ${width}px`, async ({ page, request }) => {
@@ -151,7 +174,7 @@ test("issue split resizes both panes, survives board and panel toggles and reset
   await page.mouse.move(0, 0);
   expect(await divider()).toEqual(["none", "none"]);
   await grip.press("ArrowRight");
-  await project.getByRole("button", { name: "Board", exact: true }).click();
+  await issueLayout(page, "Board");
   await toggle.click();
   await expect(grip).toBeHidden();
   expect((await widths())[1]).toBeGreaterThan(left);
@@ -192,7 +215,7 @@ test("issue list and board scroll independently of the project insights panel", 
   await scroll(right);
   expect(await position(left)).toBe(listTop);
   const insightsTop = await position(right);
-  await project.getByRole("button", { name: "Board", exact: true }).click();
+  await issueLayout(page, "Board");
   await scroll(left);
   expect(await position(right)).toBe(insightsTop);
   expect(await position(project.locator(".project-scroll"))).toBe(0);
@@ -304,6 +327,78 @@ test("issue composer can change project, link a session and create more without 
     { title: "Docs release", description: "**Review**", sessionIds: [DOCS], labels: ["release", "docs"] },
     { title: "Docs follow-up", description: "", sessionIds: [DOCS], labels: ["release", "docs"] },
   ]);
+});
+
+test("issue Markdown places pasted images at the caret, preserves legacy images and undoes removal", async ({ page, request }, info) => {
+  const read = async () => (await request.get(projectUrl, { headers })).json();
+  const data = await read();
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960;
+    canvas.getContext("2d").fillRect(0, 0, 960, 150);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const issue = {
+    id: 1, title: "Diagram", description: "## Results\n\nBeforeAfter", status: "Todo", priority: "None",
+    images: [{ name: "old.png", mimeType: "image/png", data: png }], labels: [], sessionIds: [], relations: [], activity: [],
+  };
+  data.plan = { nextIssue: 2, milestones: [], issues: [issue], resources: [], updates: [] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  await project.getByRole("button", { name: "Open issue Diagram" }).click();
+  const dialog = page.locator("#project-issue-dialog");
+  const body = dialog.getByLabel("Issue description");
+  const save = dialog.getByLabel("Save issue");
+  const images = body.locator("img[src]");
+  await expect(images).toHaveAttribute("alt", "old.png");
+  await expect(save).toBeHidden();
+  await body.locator("p").first().click();
+  await body.press("Home");
+  for (let i = 0; i < 6; i++) await body.press("ArrowRight");
+  await body.evaluate((el, png) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], "new.png", { type: "image/png" }));
+    clipboardData.setData("text/plain", "Do not duplicate the clipboard text");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, png);
+  await expect(images).toHaveCount(2);
+  await expect(images.first()).toHaveAttribute("alt", "new.png");
+  await expect(body).toBeFocused();
+  await expect(body.getByRole("button", { name: "Remove image 1" }).locator("..").locator("img")).toHaveAttribute("alt", "new.png");
+  expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByLabel("Expand editor").click();
+  await expectWorkspaceEditor(page);
+  await body.press("Control+z");
+  await expect(images).toHaveCount(1);
+  await body.press("Control+Shift+z");
+  await expect(images).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("issue-markdown-images.png"), animations: "disabled" });
+  await save.click();
+  await expect(save).toBeHidden();
+  const saved = (await read()).plan.issues[0];
+  expect(saved.description).toBe("## Results\n\nBefore![new.png](abr-image:1)After\n\n![old.png](abr-image:2)");
+  expect(saved.images.map(image => image.name)).toEqual(["new.png", "old.png"]);
+  await images.first().hover();
+  await body.getByRole("button", { name: "Remove image 1" }).click();
+  await expect(images).toHaveCount(1);
+  await body.press("Control+z");
+  await expect(images).toHaveCount(2);
+  await body.press("Control+Shift+z");
+  await save.click();
+  await expect(save).toBeHidden();
+  const after = (await read()).plan.issues[0];
+  expect(after.description).toBe("## Results\n\nBeforeAfter\n\n![old.png](abr-image:1)");
+  expect(after.images).toEqual(issue.images);
+  const drop = await body.locator("p").first().boundingBox();
+  await body.evaluate((el, { png, drop }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], "drop.png", { type: "image/png" }));
+    el.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX: drop.x + 1, clientY: drop.y + 5 }));
+  }, { png, drop });
+  await expect(body.locator("p").first().locator("img[src]")).toHaveAttribute("alt", "drop.png");
+  await body.press("Control+z");
+  await expect(save).toBeHidden();
 });
 
 test("issue edits preserve concurrent work, links, comments and dependencies through review", async ({ page, request }) => {
@@ -426,6 +521,91 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await toggleDate(date);
   });
 
+  test("issue display groups, orders and remembers the view while filters stay temporary", async ({ page, request }, info) => {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.emulateMedia({ colorScheme: "light" });
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestone = { id: crypto.randomUUID(), title: "Beta" };
+    const base = { status: "Todo", priority: "Low", description: "", labels: [], sessionIds: [], relations: [], activity: [] };
+    const finished = (days, title, id) => ({ ...base, id, title, status: "Done",
+      activity: [{ kind: "change", text: "Updated status to Done", at: new Date(Date.now() - days * 86400000).toISOString() },
+        { kind: "comment", text: "Comment", at: new Date().toISOString() }] });
+    const issues = [
+      { ...base, id: 1, title: "Parent", milestoneId: milestone.id },
+      { ...base, id: 2, parentId: 1, title: "Child", labels: ["UI"] },
+      { ...base, id: 3, title: "Fix", priority: "Urgent" },
+      finished(45, "Old", 4), finished(1, "Recent", 5),
+    ];
+    data.plan = { nextIssue: 6, milestones: [milestone], issues, updates: [], resources: [] };
+    const saved = await (await request.put("/api/project", { headers, data })).json();
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const button = name => page.getByRole("button", { name, exact: true });
+    const select = async (id, label) => {
+      await activate(page.locator(`#issue-${id}`));
+      await activate(page.getByRole("option", { name: label, exact: true }));
+    };
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    const names = project.locator(".issue-name");
+    await activate(button("Display options"));
+    const display = page.getByRole("dialog", { name: "Display options" });
+    const bounds = await display.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(await display.locator("#issue-view-subgroup > span").first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("display-options.png"), animations: "disabled" });
+    await select("view-ordering", "Priority");
+    await expect(names).toHaveText(["Fix", "Parent", "Child", "Old", "Recent"]);
+    await activate(button("Reverse ordering"));
+    await expect(names.first()).toHaveText("Parent");
+    await activate(display.getByRole("switch", { name: "Order completed by recency" }));
+    await expect(names.last()).toHaveText("Old");
+    await select("view-completed", "Past week");
+    await expect(names).toHaveText(["Parent", "Child", "Fix", "Recent"]);
+    await activate(display.getByRole("switch", { name: "Show sub-issues" }));
+    await select("view-grouping", "Priority");
+    await select("view-subgroup", "Status");
+    await expect(project.locator(".issue-subgroup")).toHaveText(["Todo", "Todo", "Done"]);
+    await activate(button("Reverse grouping"));
+    await expect(names).toHaveText(["Parent", "Recent", "Fix"]);
+    await activate(button("Board"));
+    await activate(button("Display options"));
+    await activate(button("Filter issues"));
+    await select("filter-status", "Todo");
+    await select("filter-milestone", "Beta");
+    await expect(names).toHaveText(["Parent"]);
+    await select("filter-priority", "Urgent");
+    await expect(names).toHaveCount(0);
+    await activate(button("Clear filters"));
+    await expect(names).toHaveCount(3);
+    await activate(button("Filter issues"));
+    await page.reload();
+    await expect(project.locator(".issue-board .issue-name")).toHaveText(["Parent", "Recent", "Fix"]);
+    await activate(button("Display options"));
+    await select("view-grouping", "No grouping");
+    await expect(page.locator("#issue-view-subgroup")).toBeDisabled();
+    await expect(project.locator(".issue-column")).toHaveCount(1);
+    await activate(display.getByRole("switch", { name: "Show sub-issues" }));
+    await select("view-grouping", "Milestone");
+    const beta = project.locator('.issue-column[aria-label="Beta"]');
+    await expect(beta.locator(".issue-name")).toHaveText(["Parent", "Child"]);
+    await activate(button("Display options"));
+    if (!phone) {
+      await beta.locator(".issue-row").first().hover();
+      await beta.getByLabel("Open Parent in full page").click();
+      await expectWorkspaceEditor(page);
+      await button("Back to issues").click();
+    }
+    await activate(button("Filter issues"));
+    await select("filter-label", "UI");
+    await expect(names).toHaveText(["Child"]);
+    await page.reload();
+    await expect(names).toHaveCount(4);
+    expect((await (await request.get(projectUrl, { headers })).json()).revision).toBe(saved.revision);
+    expect(errors).toEqual([]);
+  });
+
   test("slow issue loads keep the toolbar stable and compact menus work on first use", async ({ page, request }, info) => {
     const data = await (await request.get(projectUrl, { headers })).json();
     const issues = Array.from({ length: 100 }, (_, i) => ({
@@ -441,7 +621,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(create).toBeDisabled();
     await activate(project.getByRole("tab", { name: "Issues" }));
     const toolbar = project.locator(".project-view-bar");
-    await expect(project.getByLabel("Board", { exact: true })).toBeVisible();
+    await expect(project.getByLabel("Display options", { exact: true })).toBeVisible();
     await expect(project).not.toContainText("No issues yet");
     await page.evaluate(() => document.fonts.ready);
     const before = await toolbar.boundingBox();
@@ -476,7 +656,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     }
     await page.screenshot({ path: info.outputPath("loaded-issues.png"), animations: "disabled" });
     const row = await rows.first().elementHandle();
-    await activate(project.getByLabel("Board", { exact: true }));
+    await issueLayout(page, "Board");
     await expect(project.locator(".issue-board .issue-row")).toHaveCount(100);
     expect(await row.evaluate(el => el.isConnected)).toBe(true);
   });
@@ -522,7 +702,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(project.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     await activate(project.getByRole("tab", { name: "Issues" }));
     expect(await create.boundingBox()).toEqual(position);
-    await expect(project.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(project.locator(".issue-list")).toBeVisible();
     await expect(project.locator("#issue-priority-1 [data-priority='Medium']")).toBeVisible();
     await activate(project.getByRole("tab", { name: "Overview" }));
     const add = project.getByRole("button", { name: "New session in project", exact: true });
@@ -728,6 +908,9 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
 
   test("issue detail fits short descriptions and groups consecutive changes by minute", async ({ page, request }, info) => {
     await page.emulateMedia({ colorScheme: "light" });
+    await page.route("**/api/updates", route => route.fulfill({
+      json: { current: "1.0.0", latest: "1.0.1", phase: "idle", daemons: [], error: null },
+    }));
     const data = await (await request.get(projectUrl, { headers })).json();
     const milestone = { id: crypto.randomUUID(), title: "Frontend" };
     const issue = {
@@ -767,11 +950,55 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(body.locator("li strong")).toHaveText("Ship");
     await expect(body.locator("li")).toHaveText("Ship today");
     if (phone) await expect(body).toHaveCSS("font-size", "16px");
+    const expand = dialog.getByLabel("Expand editor");
+    if (phone) await expect(expand).toBeHidden();
+    else {
+      const editor = await body.elementHandle();
+      const title = dialog.getByLabel("Issue title");
+      await title.fill("Unsaved title");
+      const key = await dialog.getByRole("heading", { name: "PAYMENTS-1" }).boundingBox();
+      const icon = await expand.boundingBox();
+      expect(key.x - icon.x - icon.width).toBeCloseTo(4, 0);
+      expect(key.y + key.height / 2).toBeCloseTo(icon.y + icon.height / 2, 0);
+      await expand.click();
+      await expectWorkspaceEditor(page);
+      const settings = page.getByRole("button", { name: "Settings", exact: true });
+      await expect(settings).toContainText("Update");
+      page.once("dialog", prompt => prompt.dismiss());
+      await settings.click();
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expectWorkspaceEditor(page);
+      await page.locator("#sidebar-trigger").click();
+      await expectWorkspaceEditor(page);
+      await expect(title).toHaveValue("Unsaved title");
+      await expect(body.locator("li strong")).toHaveText("Ship");
+      await dialog.locator("#issue-status").click();
+      await expect(page.getByRole("option", { name: "Todo" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("option", { name: "Todo" })).toBeHidden();
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("full-issue.png"), animations: "disabled" });
+      await dialog.getByLabel("Collapse editor").click();
+      await expectEditor(page, dialog);
+      expect(await editor.evaluate(el => el.isConnected)).toBe(true);
+      await expect(title).toHaveValue("Unsaved title");
+    }
     await activate(dialog.getByLabel("Save issue"));
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
     await expect(dialog.locator(".issue-activity time")).toHaveCount(2);
     await page.reload();
     await expect(body.locator("li strong")).toHaveText("Ship");
+    if (!phone) {
+      await dialog.getByLabel("Back to issues").click();
+      await project.locator(".issue-row").hover();
+      const full = project.getByLabel("Open Unsaved title in full page");
+      const icon = await full.boundingBox();
+      expect(icon.x + icon.width).toBeLessThanOrEqual((await project.locator(".issue-row .issue-key").boundingBox()).x);
+      await full.click();
+      await expectWorkspaceEditor(page);
+      await page.locator("#workspace-menu-toggle").click();
+      await expect(page.locator("#settings-page")).toBeVisible();
+    }
   });
 
   test("project links open directly and updates render safe Markdown without changing the source", async ({ page, request, context }, info) => {
@@ -1171,10 +1398,10 @@ test("planning retains failed edits, counts inherited work once and generates an
   await expect(project.locator(".issue-row")).toHaveCount(2);
   await button("Sub-issues of Rollout").click();
   await expect(project.locator(".issue-row")).toHaveCount(1);
-  await button("Board").click();
+  await issueLayout(page, "Board");
   await expect(project.locator('.issue-column[data-status="Done"]')).toContainText("Smoke test");
   await page.screenshot({ path: info.outputPath("project-board.png"), animations: "disabled" });
-  await button("List").click();
+  await issueLayout(page, "List");
   await expect(button("Sub-issues of Rollout")).toHaveAttribute("aria-expanded", "false");
   await expect(project.locator(".issue-row")).toHaveCount(1);
 });
@@ -1874,7 +2101,7 @@ test.describe("project phone", () => {
     await expect(body.locator("img[src]")).toHaveCount(0);
     const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
     await dialog.getByLabel("Choose issue images").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
-    await expect(dialog.locator(".issue-images img")).toBeVisible();
+    await expect(body.locator("img[src]")).toBeVisible();
     await dialog.getByRole("button", { name: "Create issue" }).tap();
     await expect(project.locator(".issue-row")).toHaveCount(1);
     await page.reload();
@@ -1883,17 +2110,17 @@ test.describe("project phone", () => {
     await expectEditor(page, dialog);
     await expect(dialog.locator(".issue-description strong")).toHaveText("this");
     await expect(dialog.locator(".issue-description img[src]")).toHaveCount(1);
-    await expect(dialog.locator(".issue-images img")).toHaveJSProperty("naturalWidth", 300);
+    await expect(body.locator("img[src]")).toHaveJSProperty("naturalWidth", 300);
     await tap("Remove image 1");
     await tap("Save issue");
     await expect(dialog.getByLabel("Add issue images")).toBeEnabled();
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
-    await expect(dialog.locator(".issue-images img")).toHaveCount(0);
+    await expect(body.locator("img[src]")).toHaveCount(0);
     const fits = () => expect.poll(() => project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await fits();
     await page.screenshot({ path: info.outputPath("phone-detail.png"), animations: "disabled" });
     await tap("Back to issues");
-    await tap("Board");
+    await issueLayout(page, "Board");
     await page.setViewportSize({ width: 320, height: 740 });
     await fits();
     const board = project.locator(".issue-board");
@@ -1901,7 +2128,7 @@ test.describe("project phone", () => {
     await board.evaluate(el => { el.scrollLeft = el.clientWidth; });
     await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
     await page.screenshot({ path: info.outputPath("phone-board.png"), animations: "disabled" });
-    await tap("List");
+    await issueLayout(page, "List");
     await expect(project.locator(".issue-name")).toHaveText(title);
     await fits();
   });

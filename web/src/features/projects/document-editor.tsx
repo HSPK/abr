@@ -11,7 +11,10 @@ import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-li
 import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import "prosemirror-view/style/prosemirror.css";
+import type { ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
+import { isImageFile } from "../composer/images.ts";
+import { issueImageView, loadIssueImages, syncIssueImages } from "./issue-images.tsx";
 
 export function renderProjectMarkdown(host: HTMLElement, source: string) {
   const fragment = sanitizeMarkdownFragment(marked.parse(source, { async: false, gfm: true, breaks: true }));
@@ -50,6 +53,11 @@ export function canEditFormatted(source: string) {
 
 const issueSchema = new Schema({
   nodes: schema.spec.nodes.append({
+    image: {
+      ...schema.nodes.image.spec,
+      attrs: { ...schema.nodes.image.spec.attrs, attachment: { default: null } },
+      toDOM: node => ["span", node.attrs.alt || "Image"],
+    },
     table: { group: "block", content: "row+", isolating: true, parseDOM: [{ tag: "table" }], toDOM: () => ["table", ["tbody", 0]] },
     row: { content: "(header | cell)+", parseDOM: [{ tag: "tr" }], toDOM: () => ["tr", 0] },
     header: { content: "(text | image)*", isolating: true, parseDOM: [{ tag: "th" }], toDOM: () => ["th", 0] },
@@ -69,10 +77,11 @@ function inlineRule(pattern: RegExp, mark: MarkType) {
     return state.tr.insertText(text, start, end).addMark(start, start + text.length, mark.create()).removeStoredMark(mark);
   }, { inCodeMark: false });
 }
-function stateFor(markdown: string, parser: MarkdownParser) {
+function stateFor(markdown: string, parser: MarkdownParser, images?: ImageAttachment[]) {
   const { nodes, marks } = parser.schema;
+  const doc = parser.parse(markdown);
   return EditorState.create({
-    doc: parser.parse(markdown),
+    doc: images?.length ? loadIssueImages(doc, images) : doc,
     plugins: [
       history(),
       inputRules({ rules: [
@@ -106,7 +115,10 @@ export function FormattedBody(props: {
   label: string;
   placeholder: string;
   value: string;
-  change(markdown: string, composing: boolean): void;
+  change(markdown: string, composing: boolean, images?: ImageAttachment[]): void;
+  images?: ImageAttachment[];
+  editorRef?(editor: EditorView): void;
+  addImages?(files: File[], pos?: number): void;
   focus?(callback: () => void): void;
   showSource?(): void;
   locked: boolean;
@@ -114,21 +126,24 @@ export function FormattedBody(props: {
   let host!: HTMLDivElement;
   onMount(() => {
     let source = props.value;
+    let images = props.images;
     const parser = props.showSource ? defaultMarkdownParser : issueParser;
+    function transfer(event: ClipboardEvent | DragEvent, data: DataTransfer | null) {
+      const files = [...(data?.files ?? [])].filter(isImageFile);
+      if (!props.addImages || !files.length) return false;
+      event.preventDefault();
+      const pos = event instanceof DragEvent ? editor.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : undefined;
+      props.addImages(files, pos);
+      return true;
+    }
     const editor = new EditorView({ mount: host }, {
-      state: stateFor(source, parser),
+      state: stateFor(source, parser, images),
       attributes: state => ({
         class: "project-markdown", role: "textbox", "aria-label": props.label, "aria-multiline": "true",
         "data-placeholder": props.placeholder,
         "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.type === state.schema.nodes.paragraph && !state.doc.firstChild.content.size),
       }),
-      nodeViews: {
-        image(node) {
-          const dom = document.createElement("span");
-          dom.textContent = node.attrs.alt || "Image";
-          return { dom };
-        },
-      },
+      nodeViews: { image: issueImageView },
       markViews: {
         link(mark) {
           const fragment = document.createDocumentFragment();
@@ -163,25 +178,31 @@ export function FormattedBody(props: {
       },
       dispatchTransaction(transaction) {
         const previous = editor.state.doc;
+        const nextImages = props.addImages && transaction.docChanged ? syncIssueImages(transaction) : images;
         editor.updateState(editor.state.apply(transaction));
         if (previous.eq(editor.state.doc)) return;
         source = serializer.serialize(editor.state.doc);
-        props.change(source, editor.composing);
+        images = nextImages;
+        props.change(source, editor.composing, images);
       },
       handleDOMEvents: {
-        compositionend() { props.change(source, false); },
+        compositionend() { props.change(source, false, images); },
+        paste: (_, event) => transfer(event, event.clipboardData),
+        drop: (_, event) => transfer(event, event.dataTransfer),
       },
     });
+    props.editorRef?.(editor);
     props.focus?.(() => {
       editor.dispatch(editor.state.tr.setSelection(Selection.atStart(editor.state.doc)).scrollIntoView());
       editor.focus();
     });
     createEffect(() => {
       const next = props.value;
-      if (next === source) return;
+      if (next === source && props.images === images) return;
       if (props.showSource && !canEditFormatted(next)) { props.showSource(); return; }
       source = next;
-      editor.updateState(stateFor(source, parser));
+      images = props.images;
+      editor.updateState(stateFor(source, parser, images));
     });
     createEffect(() => {
       const locked = props.locked;

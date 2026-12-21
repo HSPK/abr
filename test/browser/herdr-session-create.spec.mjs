@@ -50,13 +50,13 @@ test.describe("phone launch dropdowns", () => {
   });
 });
 for (const width of [1440, 390, 320]) {
-  test(`compact Herdr creation supports blank default session and custom Space/tab at ${width}px`, async ({ page, request }, info) => {
+  test(`compact Herdr creation names the tab automatically for a custom Space at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 900 }); await setup(page, request);
     await expect(page.locator("#herdr-session")).toHaveText("Default session");
     await expect(page.locator(".herdr-target-fields .icon-refresh, .herdr-target-fields .field-help")).toHaveCount(0);
     await expect(page.locator("#herdr-session-name")).toHaveCount(0);
     await page.locator("#herdr-space-name").fill("Feature work");
-    await page.locator("#herdr-tab").fill("Copilot review");
+    await expect(page.getByLabel("Tab name", { exact: true })).toHaveCount(0);
     const directory = page.locator("#new-session-directory");
     await directory.fill(await directory.getAttribute("placeholder"));
     const dialog = page.getByRole("dialog", { name: "New session", exact: true });
@@ -72,23 +72,37 @@ for (const width of [1440, 390, 320]) {
     await page.screenshot({ path: info.outputPath("herdr-new-space.png"), animations: "disabled" });
     const posted = page.waitForRequest(request => request.postDataJSON()?.operation === "session-open");
     await page.getByRole("button", { name: "Create session", exact: true }).click();
-    expect((await posted).postDataJSON().herdr).toEqual({ session: "", space: { mode: "new", name: "Feature work" }, tab: "Copilot review" });
+    const query = (await posted).postDataJSON();
+    expect(query.herdr).toEqual({ session: "", space: { mode: "new", name: "Feature work" }, tab: `New session · ${query.id.slice(0, 8)}` });
     await expect(dialog).toBeHidden();
     await openSidebar(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect(page.locator("#message")).toHaveValue("Do not change this draft");
   });
 }
+test("project defaults follow the directory, prefer a unique Space and preserve manual choices", async ({ page, request }) => {
+  await setup(page, request);
+  const directory = page.locator("#new-session-directory");
+  await expect(page.locator("#herdr-space-name")).toHaveValue("payments-api");
+  await directory.fill("/workspace/Development");
+  await expect(page.locator("#herdr-space")).toHaveText("Development");
+  await directory.fill("/workspace/docs");
+  await expect(page.locator("#herdr-space-name")).toHaveValue("docs");
+  await page.locator("#herdr-space-name").fill("My work");
+  await directory.fill("/workspace/Review");
+  await reopenHerdr(page);
+  await expect(page.locator("#herdr-space-name")).toHaveValue("My work");
+});
 test("a named session's exact selected Space and tab label are submitted without new-space creation", async ({ page, request }) => {
   await setup(page, request);
   await page.locator("#herdr-session").click(); await page.getByRole("option", { name: "dev", exact: true }).click();
   await expect(page.locator("#herdr-space")).toBeEnabled();
   await page.locator("#herdr-space").click(); await page.getByRole("option", { name: "Research", exact: true }).click();
   await expect(page.locator("#herdr-space-name")).toHaveCount(0);
-  await page.locator("#herdr-tab").fill("Agent task");
   const posted = page.waitForRequest(request => request.postDataJSON()?.operation === "session-open");
   await page.getByRole("button", { name: "Create session", exact: true }).click();
-  expect((await posted).postDataJSON().herdr).toEqual({ session: "dev", sessionMode: "existing", space: { mode: "existing", id: "wA" }, tab: "Agent task" });
+  const query = (await posted).postDataJSON();
+  expect(query.herdr).toEqual({ session: "dev", sessionMode: "existing", space: { mode: "existing", id: "wA" }, tab: `New session · ${query.id.slice(0, 8)}` });
 });
 test("Space reads cannot carry a previous session or machine choice into a new target", async ({ page, request }) => {
   await setup(page, request);
@@ -153,19 +167,23 @@ for (const width of [1440, 320]) test(`new Herdr session names are explicit and 
   await expect(page.getByRole("option", { name: "saved · Stopped", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("herdr-session-list.png"), animations: "disabled" });
   await page.getByRole("option", { name: "New session", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
+  await expect(page.locator("#herdr-session-name")).toHaveValue("payments-api");
+  await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.locator("#herdr-session-name").fill("saved");
   await expect(page.locator(".herdr-target-fields")).toContainText("already exists");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
   await page.locator("#herdr-space-name").fill("Feature");
   await page.locator("#herdr-session-name").fill("feature-new");
+  await reopenHerdr(page);
+  await page.locator("#new-session-directory").fill("/workspace/Review");
+  await expect(page.locator("#herdr-session-name")).toHaveValue("feature-new");
   await expect(page.locator("#herdr-space-name")).toHaveValue("Feature");
-  await page.locator("#herdr-tab").fill("Review");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.screenshot({ path: info.outputPath("herdr-create-named.png"), animations: "disabled" });
   const posted = page.waitForRequest(request => request.postDataJSON()?.operation === "session-open");
   await page.getByRole("button", { name: "Create session", exact: true }).click();
-  expect((await posted).postDataJSON().herdr).toEqual({ session: "feature-new", sessionMode: "new", space: { mode: "new", name: "Feature" }, tab: "Review" });
+  const query = (await posted).postDataJSON();
+  expect(query.herdr).toEqual({ session: "feature-new", sessionMode: "new", space: { mode: "new", name: "Feature" }, tab: `New session · ${query.id.slice(0, 8)}` });
 });
 test("refresh never silently replaces a removed selected session and default remains selectable", async ({ page, request }) => {
   await setup(page, request);

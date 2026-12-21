@@ -24,11 +24,17 @@ function LaunchChoice<T extends string>(props: {
   </div>;
 }
 
-export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxTarget): void; disabled?: boolean; inline?: boolean }) {
+export function TmuxTargetFields(props: {
+  value: TmuxTarget; change(value: TmuxTarget): void; disabled?: boolean; inline?: boolean;
+  defaultSession?: string; customSession?(custom: boolean): void;
+}) {
   const id = createUniqueId();
   const shared = () => { const value = props.value; return value.mode === "shared" ? value : undefined; };
-  const changeMode = (value: string | undefined) => props.change(value === "shared"
-    ? { mode: "shared", socket: "default", session: "abr" } : { mode: "isolated" });
+  const changeMode = (value: string | undefined) => {
+    props.customSession?.(false);
+    props.change(value === "shared"
+      ? { mode: "shared", socket: "default", session: props.defaultSession ?? "abr" } : { mode: "isolated" });
+  };
   return <div class="tmux-target-fields new-session-grid">
     <Show when={props.inline} fallback={
       <div class="new-session-field new-session-wide">
@@ -50,7 +56,7 @@ export function TmuxTargetFields(props: { value: TmuxTarget; change(value: TmuxT
       <div class="new-session-field">
         <label for={`${id}-session`}>Target session</label>
         <input id={`${id}-session`} value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
-          onInput={event => props.change({ ...target(), session: event.currentTarget.value })} />
+          onInput={event => { props.customSession?.(true); props.change({ ...target(), session: event.currentTarget.value }); }} />
       </div>
     </>}</Show>
   </div>;

@@ -15,6 +15,7 @@ export interface ModalProps {
   initialFocus?: string;
   toolCallId?: string;
   agentId?: string;
+  beforeTitle?: JSX.Element;
   actions?: JSX.Element;
   header?: JSX.Element;
   children?: JSX.Element;
@@ -59,6 +60,7 @@ export function Modal(props: ModalProps) {
           if (opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
         }}>
         <div class="modal-heading">
+          {props.beforeTitle}
           <Dialog.Title id={titleId()} as="h2" class={header() ? "visually-hidden" : undefined}>{props.title}</Dialog.Title>
           {header()}
           {props.actions}

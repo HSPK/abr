@@ -178,12 +178,8 @@
 .plan-toggle .ui-icon { color: var(--muted); width: 14px; height: 14px; }
 .plan-toggle[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }
 .plan-actions { flex: 1; --action-icon-size: var(--chrome-icon-size); }
-.plan-actions .issue-list-toggle { margin-left: auto; }
 .inventory-row.plan-add { color: var(--muted); }
 .plan-add .ui-icon { width: 16px; height: 16px; }
-.plan-actions.issue-toolbar { flex: 1 0 max-content; }
-.issue-toolbar .issue-insights-toggle[aria-expanded="true"] { color: var(--text); }
-.issue-insights-toggle .ui-icon { transform: scaleX(-1); }
 @media (hover: hover) and (pointer: fine) {
   .plan-toggle { position: relative; }
   .plan-toggle .ui-icon { position: absolute; right: calc(100% + 4px); }

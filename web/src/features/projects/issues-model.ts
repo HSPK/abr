@@ -60,21 +60,3 @@ export function dependents(issues: ProjectIssue[], id: number) {
   }
   return result;
 }
-
-export function issueHierarchy(issues: ProjectIssue[], milestoneId?: string) {
-  const byId = new Map(issues.map(issue => [issue.id, issue]));
-  const children = new Map<number, number[]>();
-  const matching = new Set<number>();
-  for (const issue of issues) {
-    const parent = issue.parentId ? byId.get(issue.parentId) : undefined;
-    if (milestoneId && effectiveMilestone(issue, parent) !== milestoneId) continue;
-    matching.add(issue.id);
-    if (parent) {
-      const ids = children.get(parent.id) ?? [];
-      ids.push(issue.id);
-      children.set(parent.id, ids);
-    }
-  }
-  const roots = issues.filter(issue => !issue.parentId && (matching.has(issue.id) || children.has(issue.id)));
-  return { byId, children, roots: roots.map(item => item.id), matching };
-}

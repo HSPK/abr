@@ -21,6 +21,7 @@ async function fixture(t: TestContext) {
 const fs=require("node:fs"),args=process.argv.slice(2);
 if(args.includes("has-session")) { console.error("no server running"); process.exit(1); }
 fs.appendFileSync(${JSON.stringify(join(root, "manager-calls"))}, JSON.stringify(args)+"\\n");
+console.log("@0");
 `, { mode: 0o700 });
   let reads = 0, connected = false;
   const options = { executable: process.execPath, copilotHome: nativeHome, serviceScope: false,

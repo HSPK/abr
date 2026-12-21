@@ -53,8 +53,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     return messages().map(message => ({
       title: message.preview, detail: formatSearchTime(message.timestamp),
       run: () => {
-        props.actions().openWorkspace("sessions");
-        props.actions().openGlobalMessage(message.sequence);
+        if (props.actions().openWorkspace("sessions")) props.actions().openGlobalMessage(message.sequence);
       },
     }));
   });
@@ -63,8 +62,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
       title: session.title, detail: `${session.project} · ${session.machine}`,
       session, run: () => {
         closeDialog("global-search-dialog");
-        props.actions().openWorkspace("sessions");
-        props.actions().selectSession(session.id);
+        if (props.actions().openWorkspace("sessions")) props.actions().selectSession(session.id);
       },
     };
   }

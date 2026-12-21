@@ -1,9 +1,11 @@
-import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
-import { binaryBytes, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
+import { Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { Selection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
+import { MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone, type ProjectTarget } from "../../../../src/protocol/projects.ts";
-import { Button, Icon } from "../../components/index.ts";
 import { DeferredSelect, Picker, SelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
+import { insertIssueImages } from "./issue-images.tsx";
 import { prepareImage } from "../composer/images.ts";
 
 export function IssueStatusIcon(props: { status: ProjectIssue["status"] }) {
@@ -40,7 +42,7 @@ function priorityIcon(priority: ProjectIssue["priority"]) {
   </svg>;
 }
 
-const statuses = issueStatuses.map(status => ({ value: status, label: status, icon: () => statusIcon(status) }));
+export const statuses = issueStatuses.map(status => ({ value: status, label: status, icon: () => statusIcon(status) }));
 export const priorities = issuePriorities.map(priority => ({
   value: priority, label: priority === "None" ? "No priority" : priority, icon: () => priorityIcon(priority),
 }));
@@ -88,54 +90,51 @@ export function IssueMilestone(props: {
 }
 
 export function IssueDescription(props: {
-  value: string; disabled: boolean; change(value: string): void;
-  images: ProjectIssue["images"]; changeImages(images: ProjectIssue["images"]): void;
+  value: string; disabled: boolean; images: ProjectIssue["images"];
+  change(body: Pick<ProjectIssue, "description" | "images">): void;
   preparing: boolean; setPreparing(value: boolean): void; pickerRef(el: HTMLInputElement): void;
 }) {
   const [error, setError] = createSignal("");
+  let editor!: EditorView;
   let disposed = false;
   onCleanup(() => { disposed = true; });
-  async function attach(files: File[]) {
+  async function attach(files: File[], pos?: number) {
     if (!files.length || props.preparing || props.disabled) return;
-    if ((props.images?.length ?? 0) + files.length > MAX_IMAGES) {
+    const count = props.images?.length ?? 0;
+    if (count + files.length > MAX_IMAGES) {
       setError(`Attach up to ${MAX_IMAGES} images.`);
+      return;
+    }
+    const { doc } = editor.state;
+    const selection = pos === undefined ? editor.state.selection : Selection.near(doc.resolve(pos));
+    if (selection.$from.parent.type.spec.code) {
+      setError("Insert images outside code blocks.");
       return;
     }
     setError("");
     props.setPreparing(true);
     try {
+      const images = [];
       for (const file of files) {
-        const image = await prepareImage(file, 96 * 1024, 1024);
-        if (disposed) return;
-        props.changeImages([...(props.images ?? []), image]);
+        images.push(await prepareImage(file, 96 * 1024, 1024));
+        if (disposed || props.disabled) return;
       }
+      if (editor.state.doc !== doc) { setError("The description changed. Insert the images again."); return; }
+      insertIssueImages(editor, selection, images, count);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Cannot attach image.");
-    } finally { props.setPreparing(false); }
+    } finally { if (!disposed) props.setPreparing(false); }
+    if (!disposed && !props.disabled) editor.focus();
   }
-  return <div class="issue-description" onPaste={event => {
-    const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith("image/"));
-    if (files.length) { event.preventDefault(); void attach(files); }
-  }}>
+  return <div class="issue-description" aria-busy={props.preparing}>
     <input type="file" hidden multiple accept="image/*" ref={props.pickerRef} aria-label="Choose issue images"
       onChange={event => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ""; }} />
     <FormattedBody id="issue-description" label="Issue description" placeholder="Add description…"
-      value={props.value} locked={props.disabled} change={props.change} />
+      value={props.value} locked={props.disabled || props.preparing} images={props.images}
+      editorRef={view => { editor = view; }} addImages={attach}
+      change={(description, _, images) => props.change({ description, images })} />
     <Show when={props.value.length > 32768}><p class="project-problem" role="alert">Shorten the description to 32,768 characters.</p></Show>
     <Show when={error()}><p class="project-problem" role="alert">{error()}</p></Show>
-    <div class="issue-images" aria-busy={props.preparing}>
-      <For each={props.images}>{(image, index) => {
-        const url = URL.createObjectURL(new Blob([binaryBytes(atob(image.data))], { type: image.mimeType }));
-        onCleanup(() => URL.revokeObjectURL(url));
-        return <span>
-          <a href={url} target="_blank" rel="noopener noreferrer"><img alt={image.name ?? "Issue image"} src={url} /></a>
-          <Button class="button icon-button" disabled={props.disabled} aria-label={`Remove image ${index() + 1}`}
-            onClick={() => props.changeImages(props.images!.length === 1 ? undefined : props.images!.filter(item => item !== image))}>
-            <Icon name="close" />
-          </Button>
-        </span>;
-      }}</For>
-      <Show when={props.preparing}><span role="status">Preparing…</span></Show>
-    </div>
+    <Show when={props.preparing}><span class="muted" role="status">Preparing…</span></Show>
   </div>;
 }

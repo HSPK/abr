@@ -12,15 +12,17 @@ import { machineError } from "../machines/types.ts";
 import type { IssueLaunch } from "../projects/issue-launch.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { issueKey } from "../../../../src/protocol/projects.ts";
+import { forkSessionTitle, launchLabel, launchProject, managerSessionName, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
-import { tmuxTargetSchema, herdrTargetSchema, type HerdrTarget, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { tmuxTargetSchema, herdrTargetSchema, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { TmuxTargetFields } from "./launch-settings.tsx";
-import { HerdrTargetFields } from "./herdr-target.tsx";
+import { HerdrTargetFields, type HerdrSelection } from "./herdr-target.tsx";
 import "./create.css";
 
 type Capabilities = Extract<WorkspaceReply, { operation: "session-capabilities" }>;
 interface FailedLaunch {
-  machine: string; cwd: string; launcher: SessionLauncherKind; tmux: TmuxTarget; herdr: HerdrTarget;
+  machine: string; cwd: string; launcher: SessionLauncherKind; tmux: TmuxTarget; herdr: HerdrSelection;
+  customSpace: boolean; customHerdrSession: boolean; customTmux: boolean;
   message: string; unconfirmed: boolean; directoryError: boolean; issueText?: string;
 }
 interface ForkTarget extends ForkSource { machineId: string; cwd: string; title: string }
@@ -52,7 +54,11 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [directory, setDirectory] = createSignal("");
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [tmux, setTmux] = createSignal<TmuxTarget>({ mode: "isolated" });
-  const [herdr, setHerdr] = createSignal<HerdrTarget>({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" });
+  const [launchId, setLaunchId] = createSignal("");
+  const [herdr, setHerdr] = createSignal<HerdrSelection>({ session: "", space: { mode: "new", name: "" } });
+  const [customSpace, setCustomSpace] = createSignal(false);
+  const [customHerdrSession, setCustomHerdrSession] = createSignal(false);
+  const [customTmux, setCustomTmux] = createSignal(false);
   const [herdrReady, setHerdrReady] = createSignal(false);
   const [capabilities, setCapabilities] = createSignal<Capabilities>();
   const [loading, setLoading] = createSignal(false);
@@ -76,12 +82,30 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [form, setForm] = createSignal<{ failed?: FailedLaunch; project?: { machineId: string; cwd: string } }>();
   const machines = createMemo(() => view.machine.all.filter(item => item.connected));
   const opened = () => view.signedIn && view.dialogs["new-session-dialog"];
+  const projectPath = createMemo(() => {
+    const cwd = directory().trim(), root = capabilities()?.root;
+    return normalizeAbsolutePath(!cwd.startsWith("/") && root ? `${root}/${cwd}` : cwd) ?? cwd;
+  });
+  const projectName = createMemo(() => launchProject(projectPath(), opened() && projectPath()
+    ? props.actions().aliases.name({ kind: "project", machineId: machine(), cwd: projectPath() }) : undefined));
+  const initialTitle = createMemo(() => {
+    const issue = issueTarget(), fork = forkTarget();
+    if (issue) return launchLabel(`${issueKey(issue, issue.issueId)} ${issue.title}`);
+    if (fork) return forkSessionTitle(fork.title);
+  });
+  const herdrTarget = createMemo(() => herdrTargetSchema.safeParse({
+    ...herdr(), tab: initialTitle() ?? pendingSessionTitle(launchId()),
+  }).data);
+  createEffect(on(projectName, project => {
+    if (!customSpace()) setHerdr(value => ({ ...value, space: { mode: "new", name: project } }));
+    if (!customTmux()) setTmux(value => value.mode === "shared" ? { ...value, session: managerSessionName(project) } : value);
+  }));
   const projects = createMemo(() => opened() && !fixedTarget()
     ? projectChoices(view.inventorySessions.filter(s => s.machineId === machine())) : []);
   const launcherLabels = { tmux: "tmux", herdr: "Herdr" };
   const launchers = () => capabilities()?.launchers ?? [];
   const launcherAvailable = () => launchers().some(item => item.id === launcher() && item.available);
-  const targetReady = () => launcher() !== "herdr" || Boolean(capabilities()?.herdrSessionSelection && herdrReady() && herdrTargetSchema.safeParse(herdr()).success);
+  const targetReady = () => launcher() !== "herdr" || Boolean(capabilities()?.herdrSessionSelection && herdrReady() && herdrTarget());
   const forkAvailable = () => !forkTarget() || Boolean(capabilities()?.fork &&
     props.actions().sessionAvailable(forkTarget()!.sessionId, forkTarget()!.generation));
   let version = 0;
@@ -97,16 +121,19 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     const project = selected && { machineId: selected.machineId, cwd: selected.cwd };
     setMachine(failed?.machine ?? fixedTarget()?.machineId ?? project?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
     setCreating(false); setPendingHeight(0); setAttempted(failed?.unconfirmed ?? false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setError(undefined);
-    setHerdr({ session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
+    setLaunchId(supportsSecureIds() ? commandId() : "");
     setForm({ failed, project });
   }));
   createEffect(on([form, machine], ([current, id]) => {
     if (!current) return;
     const failed = current.failed?.machine === id ? current.failed : undefined;
-    setHerdr(failed?.herdr ?? { session: "", space: { mode: "new", name: "Copilot" }, tab: "Copilot" }); setHerdrReady(false);
+    setCustomSpace(failed?.customSpace ?? false);
+    setCustomHerdrSession(failed?.customHerdrSession ?? false);
+    setHerdrReady(false);
     setError(failed && !failed.directoryError ? { message: failed.message, unconfirmed: failed.unconfirmed } : undefined);
     setDirectoryError(failed?.directoryError ? failed.message : "");
     setDirectory(failed?.cwd ?? fixedTarget()?.cwd ?? (current.project?.machineId === id ? current.project.cwd : view.target.machineId === id ? view.target.path ?? "" : ""));
+    setHerdr(failed?.herdr ?? { session: "", space: { mode: "new", name: projectName() } });
   }));
   createEffect(on([form, machine, refresh], ([current, id]) => {
     if (!current) return;
@@ -123,6 +150,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       setLauncher(reply.launchers?.find(item => item.available && item.id === preferred)?.id
         ?? reply.launchers?.find(item => item.available)?.id ?? preferred);
       setTmux(failed?.tmux ?? reply.settings?.tmux ?? { mode: "isolated" });
+      setCustomTmux(failed?.customTmux ?? (reply.settings?.tmux.mode === "shared"));
       const path = directory().trim(), root = reply.root;
       if (!fixedTarget() && !path) setDirectory(root ?? "");
     }).catch(failure => {
@@ -154,20 +182,20 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     const target = tmuxTargetSchema.safeParse(tmux());
     if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
     const issue = issueTarget();
-    const id = commandId(), machineId = issue?.machineId ?? machine(), cwd = issue?.cwd ?? directory().trim(), token = version, source = forkTarget();
+    const id = launchId(), machineId = issue?.machineId ?? machine(), cwd = issue?.cwd ?? directory().trim(), token = version, source = forkTarget();
     const pendingIssue = issue && { target: issue, request: props.actions().projectRequest, text: form()?.failed?.issueText };
-    const selectedLauncher = launcher(), herdrTarget = selectedLauncher === "herdr" ? herdrTargetSchema.parse(herdr()) : undefined;
-    const draft = { machine: machineId, cwd, launcher: selectedLauncher, tmux: tmux(), herdr: herdr() };
+    const selectedLauncher = launcher(), selectedHerdr = selectedLauncher === "herdr" ? herdrTarget() : undefined;
+    const names = capabilities()?.launchNames ? { project: projectName(), title: initialTitle() } : undefined;
+    const draft = { machine: machineId, cwd, launcher: selectedLauncher, tmux: tmux(), herdr: herdr(),
+      customSpace: customSpace(), customHerdrSession: customHerdrSession(), customTmux: customTmux() };
     const pendingId = sessionKey(machineId, "extension", id);
     setAttempted(true); setError(undefined); setDirectoryError("");
     if (source) {
       setPendingHeight(event.currentTarget.getBoundingClientRect().height);
       setCreating(true);
     } else {
-      const root = capabilities()?.root;
-      const projectPath = issue?.cwd ?? normalizeAbsolutePath(!cwd.startsWith("/") && root ? `${root}/${cwd}` : cwd) ?? cwd;
-      props.actions().openWorkspace("sessions");
-      if (!props.actions().sessionCreations.begin(pendingId, machineId, projectPath, pendingIssue)) {
+      if (!props.actions().openWorkspace("sessions")) { setAttempted(false); return; }
+      if (!props.actions().sessionCreations.begin(pendingId, machineId, issue?.cwd ?? projectPath(), pendingIssue)) {
         setAttempted(false); showError("Too many pending launches. Wait for a session to connect."); return;
       }
       closeDialog("new-session-dialog");
@@ -176,8 +204,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       const reply = await props.actions().machineRequest(machineId, { ...(source
         ? { operation: "session-fork" as const, source: { sessionId: source.sessionId, generation: source.generation } }
         : { operation: "session-open" as const, cwd }), id, launcher: selectedLauncher,
+        ...(names ? { names } : {}),
         ...(selectedLauncher === "tmux" && target.success ? { tmux: target.data } : {}),
-        ...(herdrTarget ? { herdr: herdrTarget } : {}) });
+        ...(selectedHerdr ? { herdr: selectedHerdr } : {}) });
       if (!source) {
         if (reply.operation !== "session-open" || reply.id !== id || reply.nativeSessionId !== id ||
             issue && projectKey(machineId, reply.cwd) !== projectKey(machineId, cwd))
@@ -203,7 +232,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         return;
       }
       if (token !== version || !opened()) return;
-      if (rejected) setAttempted(false);
+      if (rejected) { setAttempted(false); setLaunchId(commandId()); }
       const message = machineError(failure);
       // A protocol mismatch prevents dispatch, but retrying the same fork cannot fix it.
       const notRequested = failure instanceof RequestFailure && failure.status === 409 &&
@@ -249,9 +278,14 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
           <p class="new-session-wide field-help">{issueKey(issue(), issue().issueId)} will open as a draft. Nothing is sent automatically.</p>
         }</Show>
       </div>
-      <Show when={launcher() === "tmux" && capabilities()?.background}><TmuxTargetFields value={tmux()} change={setTmux} disabled={attempted() || loading()} /></Show>
+      <Show when={launcher() === "tmux" && capabilities()?.background}>
+        <TmuxTargetFields value={tmux()} change={setTmux} disabled={attempted() || loading()}
+          defaultSession={managerSessionName(projectName())} customSession={setCustomTmux} />
+      </Show>
       <Show when={launcher() === "herdr" && capabilities()?.herdrSessionSelection}>
         <HerdrTargetFields machineId={machine()} value={herdr()} change={setHerdr} actions={props.actions}
+          project={projectName()} customSpace={customSpace()} setCustomSpace={setCustomSpace}
+          customSession={customHerdrSession()} setCustomSession={setCustomHerdrSession}
           disabled={attempted() || loading()} ready={setHerdrReady} />
       </Show>
       <Show when={launcher() === "herdr" && capabilities() && !capabilities()?.herdrSessionSelection}><p class="field-help">Update the daemon to choose an existing or new Herdr session.</p></Show>

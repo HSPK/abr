@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import { Option, type Command } from "commander";
 import { sessionKey } from "../protocol.js";
 import { selectSession } from "./session-cli.js";
 import { display, integer, selectMachine, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 import { workspaceQuerySchema, tmuxTargetSchema, herdrTargetSchema } from "../protocol/machine-workspace-protocol.js";
+import { forkSessionTitle, launchProject, pendingSessionTitle } from "../protocol/session-names.js";
+import { projectKey } from "../protocol/favorites.js";
 
 interface LaunchOptions extends ClientOptions {
   cwd?: string; launcher: "tmux" | "herdr"; tmuxMode?: string; tmuxSocket?: string; tmuxSession?: string;
@@ -44,16 +47,31 @@ export function registerSessionLaunchCommands(group: Command, clientFor: ClientF
         throw new Error("Launcher parameters must match --launcher");
       }
       if (options.herdrSpace !== undefined && options.herdrNewSpace !== undefined) throw new Error("Choose --herdr-space or --herdr-new-space, not both");
+      if (options.herdrNewSession && !options.herdrSession) throw new Error("Set --herdr-session to a new session name");
+      const client = await clientFor(options);
+      const inventory = await client.inventory();
+      const source = operation === "fork" ? selectSession(inventory.sessions, target) : undefined;
+      const machineId = source?.machineId ?? (await selectMachine({ inventory: async () => inventory }, target)).id;
+      const id = randomUUID();
+      const cwd = source?.cwd ?? options.cwd;
+      const aliases = inventory.aliases?.filter(({ target, name }) => name && target.kind === "project" && target.machineId === machineId);
+      const defaults = hasHerdr && (options.herdrTab === undefined || !options.herdrSpace && !options.herdrNewSpace);
+      const capabilities = aliases?.length || defaults ? await client.workspace(machineId, { operation: "session-capabilities" }) : undefined;
+      const root = capabilities?.operation === "session-capabilities" ? capabilities.root : undefined;
+      const path = root ? posix.resolve(root, cwd ?? "") : cwd ?? "";
+      const alias = aliases?.find(({ target }) => target.kind === "project" &&
+        projectKey(machineId, target.cwd) === projectKey(machineId, path))?.name;
+      const project = launchProject(path, alias);
+      const title = source ? forkSessionTitle(source.title) : undefined;
       const herdr = hasHerdr ? herdrTargetSchema.parse({
         session: options.herdrSession ?? "", ...(options.herdrNewSession ? { sessionMode: "new" } : {}),
-        space: options.herdrNewSpace !== undefined ? { mode: "new", name: options.herdrNewSpace } : { mode: "existing", id: options.herdrSpace },
-        tab: options.herdrTab,
+        space: options.herdrSpace !== undefined ? { mode: "existing", id: options.herdrSpace } : { mode: "new", name: options.herdrNewSpace ?? project },
+        tab: options.herdrTab ?? title ?? pendingSessionTitle(id),
       }) : undefined;
-      const client = await clientFor(options);
-      const source = operation === "fork" ? selectSession(await client.sessions(), target) : undefined;
-      const machineId = source?.machineId ?? (await selectMachine(client, target)).id;
       const query = workspaceQuerySchema.parse({
-        operation: operation === "create" ? "session-open" : "session-fork", id: randomUUID(), launcher: options.launcher,
+        operation: operation === "create" ? "session-open" : "session-fork", id, launcher: options.launcher,
+        ...(capabilities?.operation === "session-capabilities" && capabilities.launchNames && (alias || defaults) && options.herdrTab === undefined
+          ? { names: { project, title } } : {}),
         ...(source ? { source: { sessionId: source.id, generation: source.generation } } : options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(tmuxTarget ? { tmux: tmuxTarget } : {}), ...(herdr ? { herdr } : {}),
       });

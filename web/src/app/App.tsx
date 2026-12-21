@@ -78,7 +78,7 @@ export function App() {
     },
     setSessionFilter: (kind, value) => actions.setSessionFilter(kind, value),
     toggleFavorite: target => actions.toggleFavorite(target),
-    selectSession: (id: string) => { actions.openWorkspace("sessions"); actions.selectSession(id); },
+    selectSession: (id: string) => { if (actions.openWorkspace("sessions")) actions.selectSession(id); },
     browseMachine: (id: string) => actions.browseMachine(id),
     setMachineStatus: (status: string | undefined) => actions.setMachineStatus(status),
     machineRequest: (id, query, signal) => actions.machineRequest(id, query, signal),
@@ -87,7 +87,7 @@ export function App() {
     contextFor: (target: Element | null) => actions.contextFor(target),
     contextAction: (action: ContextAction, context: ContextTarget) => actions.contextAction(action, context),
   };
-  const selectCreation = (id: string) => { actions.openWorkspace("sessions"); actions.sessionCreations.select(id); };
+  const selectCreation = (id: string) => { if (actions.openWorkspace("sessions")) actions.sessionCreations.select(id); };
   return <>
     <a class="skip-link" href="#main">Skip to workspace</a>
     <main id="main">

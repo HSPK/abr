@@ -15,6 +15,8 @@ export const tmuxTargetSchema = z.discriminatedUnion("mode", [
 export type TmuxTarget = z.infer<typeof tmuxTargetSchema>;
 export const herdrSessionSchema = z.union([z.literal(""), managerName]);
 const herdrLabel = z.string().trim().min(1).max(128).refine(value => !/[\u0000-\u001f\u007f]/u.test(value));
+export const launchNamesSchema = z.object({ project: herdrLabel, title: herdrLabel.optional() }).strict();
+export type LaunchNames = z.infer<typeof launchNamesSchema>;
 export const herdrWorkspaceIdSchema = z.string().regex(/^w[0-9A-Za-z]{1,32}$/);
 export const herdrTargetSchema = z.object({
   session: herdrSessionSchema,
@@ -52,9 +54,9 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("herdr-sessions") }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
   z.object({ operation: z.literal("session-open"), id, cwd: path.optional(), launcher: sessionLauncherKindSchema.default("tmux"),
-    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
+    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional(), names: launchNamesSchema.optional() }).strict(),
   z.object({ operation: z.literal("session-fork"), id, source: forkSourceSchema, launcher: sessionLauncherKindSchema.default("tmux"),
-    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
+    tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional(), names: launchNamesSchema.optional() }).strict(),
   z.object({ operation: z.literal("session-resume"), id, source: resumeSourceSchema, cwd: path,
     launcher: sessionLauncherKindSchema.default("tmux"), tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional() }).strict(),
   z.object({ operation: z.literal("directory"), path: path.optional(), offset: cursor.max(100000).default(0),
@@ -89,7 +91,7 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
 export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
     background: z.literal(true).optional(), fork: z.literal(true).optional(), resume: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),
-    herdrSessionSelection: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
+    herdrSessionSelection: z.literal(true).optional(), launchNames: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),
     launchers: z.array(z.object({ id: sessionLauncherKindSchema, available: z.boolean(), reason: z.string().max(512).optional() }).strict()).max(2).optional() }).strict(),
   z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema, running: z.boolean(),
     spaces: z.array(z.object({ id: herdrWorkspaceIdSchema, name: herdrLabel }).strict()).max(256) }).strict(),
