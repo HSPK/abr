@@ -1,8 +1,9 @@
-import { For, Show, children, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, batch, children, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { issueKey, issueRelations, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { guardHistory } from "../../app/state.ts";
+import { copyText } from "../../shared/clipboard.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { issueChoice, IssueDescription, IssueMenus, IssueMilestone, IssueStatusIcon } from "./issues-fields.tsx";
 import { IssueDiscussion } from "./issues-discussion.tsx";
@@ -54,13 +55,30 @@ export function IssueDetail(props: DetailProps) {
   </Show>;
 }
 
+function CopyIssueId(props: { id: string }) {
+  const [result, setResult] = createSignal("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  async function copy() {
+    try {
+      await copyText(props.id);
+      setResult("Issue ID copied");
+    } catch { setResult("Could not copy issue ID"); }
+    clearTimeout(timer);
+    timer = setTimeout(() => setResult(""), 1500);
+  }
+  return <Button class="button icon-button issue-copy-id" aria-label={result() || "Copy issue ID"} onClick={copy}>
+    <Icon name={!result() ? "copy" : result() === "Issue ID copied" ? "check" : "close"} />
+  </Button>;
+}
+
 function IssueSurface(props: {
   mount: HTMLElement; expanded: boolean; toggleExpanded(): void; title: string; close(): void;
   actions: JSX.Element; children: JSX.Element;
 }) {
   // Keep the live formatted editor and its undo history when switching surfaces.
   const body = children(() => props.children);
-  const actions = children(() => props.actions);
+  const actions = children(() => <><CopyIssueId id={props.title} />{props.actions}</>);
   const toggle = <Button class="button icon-button issue-expand" aria-label={props.expanded ? "Collapse editor" : "Expand editor"}
     title={props.expanded ? "Open in side panel" : "Open in full page"} onClick={props.toggleExpanded}>
     <Icon name={props.expanded ? "shrink" : "expand"} />
@@ -99,13 +117,24 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const [comment, setComment] = createSignal("");
   const [confirm, setConfirm] = createSignal<"delete" | { discard(): void }>();
   const [saving, setSaving] = createSignal(false);
+  const [removing, setRemoving] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
   const [preparing, setPreparing] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let writing: Promise<boolean> | undefined;
+  let composing = false;
+  let title!: HTMLTextAreaElement;
   let imagePicker!: HTMLInputElement;
   let base = initial;
   let disposed = false;
-  onCleanup(() => { disposed = true; });
+  onCleanup(() => { disposed = true; clearTimeout(timer); });
   const source = () => saved() ?? initial;
   const value = createMemo(() => ({ ...source(), ...draft() }));
+  // Preserve the editor's own attachment array when a save returns equivalent images.
+  const images = createMemo<ProjectIssue["images"]>(previous => {
+    if ("images" in draft()) return draft().images;
+    return different(previous, source().images) ? source().images : previous;
+  });
   const key = (id: number) => issueKey(p.project, id);
   const children = createMemo(() => p.plan.issues.filter(item => item.parentId === initial.id));
   const parentId = createMemo(() => value().parentId);
@@ -121,79 +150,124 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     labels().some(label => label.length > 40) ? "Labels must be 40 characters or shorter." : "";
   // Keep unrelated edits from rechecking attachments or invalidating the conflict check on every keystroke.
   const modified = names.map(name => {
-    const next = createMemo(() => name === "labels" ? labels() : value()[name]);
+    const next = createMemo(() => name === "title" ? value().title.trim() : value()[name]);
     return createMemo(() => different(next(), source()[name]) ? name : undefined);
   });
   const changed = createMemo(() => modified.map(field => field()).filter(name => name !== undefined));
-  const dirty = () => !!changed().length || !!comment().trim() || preparing();
-  onCleanup(guardHistory(() => !saving() && (!dirty() || window.confirm("Discard unsaved issue changes?"))));
+  const dirty = () => !!changed().length || !!labelText().trim() || !!comment().trim() || preparing();
   const stale = createMemo(() => !saving() && (!saved() || changed().some(name =>
     name === "description" || name === "images"
       ? base.description !== source().description || different(base.images, source().images)
       : different(base[name], source()[name]))));
-  const disabled = () => saving() || p.disabled;
-  const canSave = () => !p.disabled && !saving() && !preparing() && !stale() && !labelError() && !!value().title.trim() &&
-    value().description.length <= 32768 && changed().length > 0;
+  const disabled = () => removing() || p.disabled;
+  const valid = () => !disabled() && !preparing() && !composing && !stale() && !labelError() && !!value().title.trim() &&
+    value().description.length <= 32768;
+  onCleanup(guardHistory(() => {
+    if (removing() || saving()) return false;
+    if (dirty() && (comment().trim() || failed() || !valid() || confirm())) return window.confirm("Discard unsaved issue changes?");
+    commitLabels();
+    if (changed().length) void save();
+    return true;
+  }));
+  function queue() {
+    clearTimeout(timer);
+    if (!composing) timer = setTimeout(() => void save(), 500);
+  }
   function edit(patch: IssueEdit) {
-    if (!changed().length) base = source();
+    if (!saving() && !changed().length) base = source();
     setDraft(current => ({ ...current, ...patch }));
+    if ("title" in patch || "description" in patch) queue();
+    else void save();
+  }
+  function commitLabels() {
+    if (!labelText().trim() || labelError() || composing) return;
+    const next = labels();
+    setLabelText("");
+    edit({ labels: next });
   }
   function reset() {
+    clearTimeout(timer);
+    setFailed(false);
     setDraft({});
     setLabelText("");
     base = source();
   }
-  function leave(action: () => void) {
-    if (saving()) return;
-    if (dirty()) setConfirm({ discard: action });
-    else action();
+  async function leave(action: () => void) {
+    if (removing()) return;
+    commitLabels();
+    if (dirty() && (!valid() || failed() || comment().trim())) { setConfirm({ discard: action }); return; }
+    if (await save() && !disposed && !dirty() && !confirm()) action();
   }
   const open = (id: number) => leave(() => p.openIssue(id));
   function back() {
-    if (confirm()) setConfirm(undefined);
+    if (confirm()) { setConfirm(undefined); queue(); }
     else leave(props.close);
   }
 
-  async function save() {
-    if (!canSave()) return;
-    const next = { ...value(), title: value().title.trim(), labels: labels() };
+  async function save(): Promise<boolean> {
+    clearTimeout(timer);
+    while (writing) {
+      if (!await writing) return false;
+    }
+    if (disposed || removing() || confirm()) return false;
+    if (!changed().length) return true;
+    if (failed() || !valid()) return false;
+    const snapshot = draft();
+    const next = { ...value(), title: value().title.trim() };
     const note = changed().map(name => name === "status" || name === "priority"
       ? `${name} to ${next[name]}` : fields[name]).join(", ");
     const issue = recordActivity(next, `Updated ${note}`);
     setSaving(true);
-    const ok = await p.save(updateIssue(p.plan, issue));
-    if (disposed) return;
-    if (ok) reset();
-    setSaving(false);
+    writing = p.save(updateIssue(p.plan, issue));
+    const ok = await writing;
+    writing = undefined;
+    if (disposed) return ok;
+    batch(() => {
+      if (ok) {
+        base = issue;
+        // Only release fields confirmed by this write, never later typing or a newer selection.
+        const remaining = { ...draft() };
+        for (const name of names) {
+          if (name === "title" && title.matches(":focus") && remaining.title !== issue.title) continue;
+          if (name in snapshot && remaining[name] === snapshot[name]) delete remaining[name];
+        }
+        setDraft(remaining);
+      } else {
+        clearTimeout(timer);
+        setFailed(true);
+      }
+      setSaving(false);
+    });
+    return ok;
   }
   async function accept() {
     const action = confirm();
-    if (!action || disabled()) return;
+    if (!action || removing() || saving()) return;
     if (action !== "delete") { action.discard(); return; }
-    setSaving(true);
+    if (p.disabled) return;
+    setRemoving(true);
     const ok = await p.save(removeIssue(p.plan, initial.id, key(initial.id)));
     if (disposed) return;
-    setSaving(false);
+    setRemoving(false);
     if (ok) props.close();
   }
 
   return <IssueSurface mount={props.mount} expanded={props.expanded} toggleExpanded={props.toggleExpanded} title={key(initial.id)} close={back}
     actions={<Show when={!confirm()}>
-      <Show when={changed().length}>
-        <Button class="button primary" aria-label="Save issue"
-          disabled={!canSave()} onClick={() => void save()}>Save</Button>
-      </Show>
       <Button class="button icon-button" aria-label="Add issue images" title="Add images"
         disabled={disabled() || preparing()} onClick={() => imagePicker.click()}><Icon name="image" /></Button>
       <Button class="button icon-button issue-danger" title="Delete issue" aria-label="Delete issue"
         disabled={disabled() || !saved()} onClick={() => setConfirm("delete")}><Icon name="trash" /></Button>
     </Show>}>
-    <div class="issue-detail" id="issue-detail" tabIndex={-1} data-issue-id={value().id}
+    <div class="issue-detail" id="issue-detail" tabIndex={-1} data-issue-id={value().id} aria-busy={saving()}
+      onCompositionStart={() => { composing = true; clearTimeout(timer); }}
+      onCompositionEnd={() => { composing = false; queue(); }}
       onKeyDown={event => {
         if (event.defaultPrevented || event.isComposing || !event.currentTarget.contains(event.target) ||
             event.target.closest("[aria-expanded=true]")) return;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !confirm()) {
           event.preventDefault();
+          commitLabels();
           void save();
         }
       }}>
@@ -202,18 +276,26 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           <span>{action() === "delete"
             ? `Delete ${key(initial.id)}?${children().length ? " Sub-issues will be kept." : ""}`
             : "Discard unsaved edits?"}</span>
-          <Button class="button text-button" ref={el => queueMicrotask(() => el.focus())} disabled={saving()}
-            onClick={() => setConfirm(undefined)}>Cancel</Button>
-          <Button class="button issue-danger" disabled={disabled()} onClick={() => void accept()}>
+          <Button class="button text-button" ref={el => queueMicrotask(() => el.focus())} disabled={removing()}
+            onClick={back}>Cancel</Button>
+          <Button class="button issue-danger" disabled={removing() || saving() || action() === "delete" && p.disabled} onClick={() => void accept()}>
             {action() === "delete" ? "Delete" : "Discard"}
           </Button>
         </div>
       }</Show>
       <div inert={!!confirm()}>
-        <textarea class="editor-title" id="issue-title" aria-label="Issue title" placeholder="Issue title"
+        <textarea ref={title} class="editor-title" id="issue-title" aria-label="Issue title" placeholder="Issue title"
           rows={1} autocomplete="off" maxLength={160} value={value().title} readOnly={disabled()}
           onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") })}
+          onBlur={() => { if (!composing) void save(); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void save(); } }} />
+        <Show when={!value().title.trim()}><p class="project-problem" role="alert">Give this issue a title.</p></Show>
+        <Show when={failed() && !stale()}>
+          <div class="project-problem" role="alert">Issue not saved.
+            <Button class="button text-button" onClick={() => { setFailed(false); void save(); }}>Retry</Button>
+            <Button class="button text-button" onClick={reset}>Discard</Button>
+          </div>
+        </Show>
         <Show when={stale()}>
           <div class="project-problem" role="alert">
             {saved() ? "This issue changed. Copy your edits before reloading." : "This issue was deleted."}
@@ -221,7 +303,10 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           </div>
         </Show>
         <IssueDescription pickerRef={el => { imagePicker = el; }} value={value().description} disabled={disabled()} change={edit}
-          images={value().images} preparing={preparing()} setPreparing={setPreparing} />
+          images={images()} preparing={preparing()} setPreparing={busy => {
+            setPreparing(busy);
+            if (!busy && changed().length) queue();
+          }} />
         <div class="issue-properties">
           <IssueMenus issue={value()} disabled={disabled()} change={edit} />
           <div class="issue-property">
@@ -261,12 +346,11 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
               <Icon name="tag" />
               <input id="issue-labels" class="inline-text" autocomplete="off" aria-label="Issue labels" placeholder="Add labels" title="Separate labels with commas"
                 maxLength={840} value={labelText()} readOnly={disabled()} aria-invalid={!!labelError()}
-                onInput={event => { if (!changed().length) base = source(); setLabelText(event.currentTarget.value); }}
+                onInput={event => setLabelText(event.currentTarget.value)} onBlur={commitLabels}
                 onKeyDown={event => {
                   if (event.key !== "Enter" || event.isComposing || labelError()) return;
                   event.preventDefault();
-                  edit({ labels: labels() });
-                  setLabelText("");
+                  commitLabels();
                 }} />
             </label>
           </div>

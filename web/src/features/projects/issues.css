@@ -150,6 +150,12 @@
 .plan-drawer.is-expanded > .issue-detail { padding: 48px max(40px, (100% - 820px) / 2) 80px; }
 .plan-drawer.is-expanded .editor-title { font-size: 29px; }
 .plan-drawer.is-expanded .project-markdown { font-size: 16px; line-height: 1.65; min-height: 5lh; }
+.plan-drawer .modal-heading h2:has(+ .issue-copy-id) { margin-right: 0; }
+.plan-drawer .modal-heading .issue-copy-id { margin-right: auto; flex: 0 0 28px; height: 28px; min-height: 28px; padding: 0; }
+.plan-drawer .modal-heading .issue-copy-id .ui-icon { width: 13px; height: 13px; }
+@container project (max-width: 360px) {
+  .modal-heading:has(.issue-copy-id) .icon-button:not(.issue-copy-id) { flex-basis: 36px; }
+}
 :root[data-compact="false"] {
   .plan-drawer .modal-heading:has(.issue-expand) { padding-left: 12px; }
   .issue-column .issue-key { padding-left: calc(var(--issue-action) - 4px); }

@@ -126,11 +126,11 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await expect(page).toHaveURL(`${milestone}/i`);
   await expect(rows).toHaveCount(1);
   await rollout.locator(".issue-open").click();
-  await page.getByLabel("Issue title").fill("Unsaved work");
+  await page.getByLabel("Issue title").fill("");
   page.once("dialog", dialog => dialog.dismiss());
   await page.goBack();
   await expect(page).toHaveURL(`${base}/i/1`);
-  await expect(page.getByLabel("Issue title")).toHaveValue("Unsaved work");
+  await expect(page.getByLabel("Issue title")).toHaveValue("");
   await page.getByLabel("Issue title").fill("Rollout");
   await page.reload();
   await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
@@ -349,10 +349,8 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
   await project.getByRole("button", { name: "Open issue Diagram" }).click();
   const dialog = page.locator("#project-issue-dialog");
   const body = dialog.getByLabel("Issue description");
-  const save = dialog.getByLabel("Save issue");
   const images = body.locator("img[src]");
   await expect(images).toHaveAttribute("alt", "old.png");
-  await expect(save).toBeHidden();
   await body.locator("p").first().click();
   await body.press("Home");
   for (let i = 0; i < 6; i++) await body.press("ArrowRight");
@@ -374,19 +372,24 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
   await body.press("Control+Shift+z");
   await expect(images).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("issue-markdown-images.png"), animations: "disabled" });
-  await save.click();
-  await expect(save).toBeHidden();
+  await expect.poll(async () => (await read()).plan.issues[0].images.length).toBe(2);
   const saved = (await read()).plan.issues[0];
   expect(saved.description).toBe("## Results\n\nBefore![new.png](abr-image:1)After\n\n![old.png](abr-image:2)");
   expect(saved.images.map(image => image.name)).toEqual(["new.png", "old.png"]);
+  await body.locator("h2").click();
+  await body.press("End");
+  await body.pressSequentially(" today");
+  await expect(body.locator("h2")).toHaveText("Results today");
+  await expect.poll(async () => (await read()).plan.issues[0].description).toContain("Results today");
+  await body.press("Control+z");
+  await expect(body.locator("h2")).toHaveText("Results");
   await images.first().hover();
   await body.getByRole("button", { name: "Remove image 1" }).click();
   await expect(images).toHaveCount(1);
   await body.press("Control+z");
   await expect(images).toHaveCount(2);
   await body.press("Control+Shift+z");
-  await save.click();
-  await expect(save).toBeHidden();
+  await expect.poll(async () => (await read()).plan.issues[0].images.length).toBe(1);
   const after = (await read()).plan.issues[0];
   expect(after.description).toBe("## Results\n\nBeforeAfter\n\n![old.png](abr-image:1)");
   expect(after.images).toEqual(issue.images);
@@ -398,7 +401,51 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
   }, { png, drop });
   await expect(body.locator("p").first().locator("img[src]")).toHaveAttribute("alt", "drop.png");
   await body.press("Control+z");
-  await expect(save).toBeHidden();
+  await expect(images).toHaveCount(1);
+});
+
+test("issue autosave keeps fields interactive, queues newer edits and retries failed writes", async ({ page, request }) => {
+  const read = async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[0];
+  const data = await (await request.get(projectUrl, { headers })).json();
+  data.plan = { nextIssue: 2, milestones: [], resources: [], updates: [], issues: [{
+    id: 1, title: "Build", description: "", status: "Todo", priority: "None",
+    labels: [], sessionIds: [], relations: [], activity: [],
+  }] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  await project.getByRole("button", { name: "Open issue Build" }).click();
+  const dialog = page.locator("#project-issue-dialog");
+  const title = dialog.getByLabel("Issue title");
+  const body = dialog.getByLabel("Issue description");
+  const held = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  try {
+    await title.fill("First draft");
+    await expect(project.locator(".issue-name")).toHaveText("First draft");
+    await expect(title).toBeEditable();
+    await expect(body).toBeEditable();
+    await expect(dialog.getByLabel("Add issue images")).toBeEnabled();
+    await title.fill("Latest draft");
+    await dialog.locator("#issue-priority").click();
+    await page.getByRole("option", { name: "High", exact: true }).click();
+    await body.fill("Still typing");
+    await expect(body).toBeFocused();
+    expect((await read()).title).toBe("Build");
+  } finally { held.resolve(); }
+  await expect.poll(read).toMatchObject({ title: "Latest draft", priority: "High", description: "Still typing" });
+  await expect(body).toBeFocused();
+  await page.route("**/api/project", route => route.fulfill({ status: 503, json: { error: "Unavailable" } }), { times: 1 });
+  await title.fill("Keep me");
+  await expect(dialog.getByRole("alert")).toContainText("Issue not saved");
+  await expect(title).toHaveValue("Keep me");
+  await title.fill("Recovered");
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(read).toMatchObject({ title: "Recovered" });
+  await dialog.getByLabel("Issue labels").fill("api, ux");
+  await dialog.getByLabel("Back to issues").click();
+  await expect(dialog).toBeHidden();
+  expect((await read()).labels).toEqual(["api", "ux"]);
 });
 
 test("issue edits preserve concurrent work, links, comments and dependencies through review", async ({ page, request }) => {
@@ -420,8 +467,7 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   await page.getByRole("option", { name: /Design/ }).click();
   await issue.locator("#issue-status").click();
   await page.getByRole("option", { name: "In review", exact: true }).click();
-  await button("Save issue").click();
-  await saved();
+  await expect.poll(async () => (await read()).plan.issues[1].status).toBe("In review");
   await issue.locator("#issue-session").fill("Payments");
   await page.getByRole("option", { name: /Payments API/ }).click();
   await saved();
@@ -444,7 +490,7 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   await expect(issue.getByRole("alert")).toContainText("issue changed");
   await expect(issue.getByLabel("Issue title")).toHaveValue("My draft");
-  await expect(button("Save issue")).toBeDisabled();
+  expect((await read()).plan.issues[1].title).toBe("Concurrent edit");
   await button("Reload issue").click();
   await expect(issue.getByLabel("Issue title")).toHaveValue("Concurrent edit");
   await button("Unlink session Payments API").click();
@@ -931,9 +977,23 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(dialog.locator(".issue-activity time")).toHaveCount(1);
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
     await page.evaluate(() => document.fonts.ready);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const copy = dialog.locator(".issue-copy-id");
+    const checkCopy = async () => {
+      const heading = dialog.getByRole("heading", { name: "PAYMENTS-1" });
+      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const key = await heading.boundingBox();
+      const box = await copy.boundingBox();
+      expect(box.x - key.x - key.width).toBeCloseTo(4, 0);
+      await page.evaluate(() => navigator.clipboard.writeText(""));
+      await activate(copy);
+      await expect(copy).toHaveAccessibleName("Issue ID copied");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("PAYMENTS-1");
+    };
     const bottom = await dialog.locator(".project-markdown p").evaluate(el => el.getBoundingClientRect().bottom);
     expect((await dialog.locator("#issue-status").boundingBox()).y - bottom).toBeLessThan(40);
     await page.screenshot({ path: info.outputPath("issue-detail.png"), fullPage: true, animations: "disabled" });
+    await checkCopy();
     const picker = page.waitForEvent("filechooser");
     await activate(dialog.getByLabel("Add issue images"));
     expect((await picker).isMultiple()).toBe(true);
@@ -962,10 +1022,13 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       expect(key.y + key.height / 2).toBeCloseTo(icon.y + icon.height / 2, 0);
       await expand.click();
       await expectWorkspaceEditor(page);
+      await checkCopy();
       const settings = page.getByRole("button", { name: "Settings", exact: true });
       await expect(settings).toContainText("Update");
+      await dialog.getByLabel("Issue comment").fill("Unposted comment");
       page.once("dialog", prompt => prompt.dismiss());
       await settings.click();
+      await dialog.getByLabel("Issue comment").fill("");
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
       await expectWorkspaceEditor(page);
       await page.locator("#sidebar-trigger").click();
@@ -983,8 +1046,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       expect(await editor.evaluate(el => el.isConnected)).toBe(true);
       await expect(title).toHaveValue("Unsaved title");
     }
-    await activate(dialog.getByLabel("Save issue"));
-    await expect(dialog.getByLabel("Save issue")).toBeHidden();
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[0].description)
+      .toContain("**Ship** today");
     await expect(dialog.locator(".issue-activity time")).toHaveCount(2);
     await page.reload();
     await expect(body.locator("li strong")).toHaveText("Ship");
@@ -2112,7 +2175,7 @@ test.describe("project phone", () => {
     await expect(dialog.locator(".issue-description img[src]")).toHaveCount(1);
     await expect(body.locator("img[src]")).toHaveJSProperty("naturalWidth", 300);
     await tap("Remove image 1");
-    await tap("Save issue");
+    await expect(dialog.locator(".issue-activity")).toContainText("Updated description");
     await expect(dialog.getByLabel("Add issue images")).toBeEnabled();
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
     await expect(body.locator("img[src]")).toHaveCount(0);
