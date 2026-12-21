@@ -126,6 +126,7 @@ registerServiceCommands(program, "server", async options => {
   });
 
 registerServiceCommands(program, "daemon", async options => {
+    if (options.copilotHome) process.env.COPILOT_HOME = options.copilotHome;
     const { startDaemon } = await import("./daemon.js");
     const config = await loadConfig();
     const token = options.tokenFile ? await readTokenFile(options.tokenFile) :

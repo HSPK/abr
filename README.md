@@ -147,6 +147,13 @@ abr server run
 abr daemon run --workspace-root ~/projects
 ```
 
+The daemon reads and creates sessions under `$COPILOT_HOME/session-state` (default `~/.copilot/session-state`). To use `./session-state` instead, install the extension in that Copilot home and run:
+
+```sh
+COPILOT_HOME="$PWD" abr ext install
+abr daemon run --copilot-home . --workspace-root ~/projects
+```
+
 ### 4. Sign in
 
 Print your server token and open the web console at `http://127.0.0.1:7789/`:

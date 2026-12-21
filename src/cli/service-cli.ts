@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { resolve } from "node:path";
 import { manageService, type ServiceName } from "./services.js";
 import { printFields, printJson } from "./cli-output.js";
 
@@ -11,6 +12,7 @@ export interface ServiceOptions {
   loginTokenFile?: string;
   offline?: boolean;
   workspaceRoot?: string;
+  copilotHome?: string;
 }
 function port(value: string) {
   const parsed = Number(value);
@@ -24,6 +26,10 @@ function runtimeOptions(command: Command, name: ServiceName) {
   else command.option("--server <url>", "Central server origin (HTTP or HTTPS)")
     .option("--token-file <path>", "Server token file")
     .option("--workspace-root <directory>", "Enable machine file browsing and independent terminals, starting in this directory")
+    .option("--copilot-home <directory>", "Read and create sessions under this Copilot home (default: COPILOT_HOME or ~/.copilot)", value => {
+      if (!value.trim()) throw new Error("--copilot-home must not be empty");
+      return resolve(value);
+    })
     .option("--offline", "Disable upstream connection");
   return command;
 }

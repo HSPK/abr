@@ -46,6 +46,10 @@ test("service groups require explicit run and reject legacy runtime flags", asyn
       error => error instanceof CommanderError && error.exitCode === 1);
   }
   assert.equal(invocations.length, 2);
+  await program().parseAsync(["daemon", "run", "--copilot-home", "."], { from: "user" });
+  assert.deepEqual(invocations.at(-1), { copilotHome: process.cwd() });
+  await assert.rejects(program().parseAsync(["daemon", "run", "--copilot-home", " "], { from: "user" }), /must not be empty/);
+  await assert.rejects(program().parseAsync(["server", "run", "--copilot-home", "."], { from: "user" }), /unknown option/);
   await assert.rejects(program().parseAsync(["server", "--host", "127.0.0.1"], { from: "user" }), /unknown option/);
   await assert.rejects(program().parseAsync(["daemon", "--offline"], { from: "user" }), /unknown option/);
   await assert.rejects(program().parseAsync(["server", "start", "--host", "127.0.0.1"], { from: "user" }), /unknown option/);
