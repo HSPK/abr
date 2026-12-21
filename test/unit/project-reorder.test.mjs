@@ -23,7 +23,7 @@ function fixture(context, { pointerType = "touch", project = false, vibrateThrow
   const container = {
     isConnected: true,
     closest: () => null,
-    getBoundingClientRect: () => ({ top: 100 }),
+    getBoundingClientRect: () => ({ top: 100, bottom: 100 + (order.length - 1) * 38 + 36 }),
     querySelectorAll: () => order.map(id => elements.get(id)),
   };
   for (const element of elements.values()) element.parentElement = container;
