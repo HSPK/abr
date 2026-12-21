@@ -31,9 +31,11 @@ export class WorkspaceLayout {
   private composerFrame = 0;
   private fullComposerResize = false;
   private viewportSettleTimers: number[] = [];
+  private readonly homeScreen = "standalone" in navigator && navigator.standalone === true;
 
   constructor(ui: UIElements) {
     this.ui = ui;
+    document.documentElement.toggleAttribute("data-ios-standalone", this.homeScreen);
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.coarse = matchMedia(COARSE_POINTER_QUERY);
     this.resizeFrame = null;
@@ -249,12 +251,16 @@ export class WorkspaceLayout {
     const root = document.documentElement;
     root.dataset.compact = String(this.mobile.matches);
     const viewport = window.visualViewport;
-    // Leave full-size layout to CSS: both JS heights can be stale at launch.
-    // A smaller visual viewport can also be browser chrome, not a keyboard.
     const unscaled = viewport && Math.abs(viewport.scale - 1) < .01;
-    const inset = unscaled ? Math.max(0, innerHeight - viewport.height) : 0;
-    const keyboard = inset > 40 && !!document.activeElement?.matches(editable);
-    const height = inset && viewport ? `${Math.round(viewport.height)}px` : "";
+    // Home Screen WebKit can subtract the status bar twice, then shrink both
+    // JS heights with the keyboard. Measure against the unoccluded CSS root.
+    const layout = this.homeScreen ? root.offsetHeight : innerHeight;
+    const visible = unscaled ? Math.round(viewport.height) : layout;
+    const inset = layout - visible;
+    const safeTop = this.homeScreen ? parseFloat(getComputedStyle(this.ui.app).paddingTop) : 0;
+    const covered = inset > safeTop;
+    const keyboard = covered && inset > 40 && !!document.activeElement?.matches(editable);
+    const height = covered ? `${visible}px` : "";
     const top = keyboard && viewport ? `${Math.round(Math.max(0, Math.min(viewport.offsetTop, inset)))}px` : "";
     if (unscaled && !keyboard && window.scrollY !== 0) window.scrollTo(0, 0);
     if (root.style.getPropertyValue("--viewport-height") !== height ||

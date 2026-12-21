@@ -54,6 +54,7 @@
 }
 [hidden] { display: none !important; }
 html { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--canvas, var(--bg)); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+:root[data-ios-standalone] { height: 100lvh; --viewport-height: 100lvh; }
 body { margin: 0; height: var(--viewport-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; color: var(--text); background: var(--canvas, var(--bg)); }
 :root[data-keyboard-open="true"] body { position: fixed; top: var(--viewport-top, 0px); left: 0; width: 100%; }
 h1, h2, h3, p { margin: 0; }

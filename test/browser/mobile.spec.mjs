@@ -211,7 +211,7 @@ async function mockVisualViewport(page, width, height, visualHeight = height) {
 for (const { width, height, top, bottomInset, visual, inner = height, available = height } of [
   { width: 402, height: 874, top: 62, bottomInset: 34, visual: 812, inner: 812 },
   { width: 402, height: 812, top: 62, bottomInset: 34, visual: 812 },
-  { width: 390, height: 844, top: 0, bottomInset: 34, visual: 785, available: 785 },
+  { width: 390, height: 844, top: 0, bottomInset: 34, visual: 785, inner: 785, available: 785 },
   { width: 844, height: 390, top: 0, bottomInset: 21, visual: 369, available: 369 },
 ]) test(`standalone phone fits ${width}x${height} without clipping controls`, async ({ page, browserName }, info) => {
   // WebKit can report a short layout on launch, or reserve space outside the visual viewport.
@@ -264,6 +264,48 @@ for (const { width, height, top, bottomInset, visual, inner = height, available 
     window.__setMockVisualViewport({ height });
   }, height);
   await expect.poll(() => bottom(form)).toBe(height - bottomInset);
+});
+
+test("Home Screen composer clears rounded corners and stays tappable when both JS heights shrink", async ({ page }, info) => {
+  await mockVisualViewport(page, 402, 874, 812);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      :root { --canvas-top: 62px; clip-path: inset(0 round 58px); }
+      :root:not([data-keyboard-open="true"]) { --canvas-bottom: 34px; }
+    `);
+    document.adoptedStyleSheets.push(sheet);
+  });
+  await login(page);
+  const form = page.locator("#message-form");
+  const gap = () => form.evaluate(el => 874 - el.getBoundingClientRect().bottom);
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("home-screen.png") });
+  expect(await gap()).toBe(34);
+  await page.locator("#message").tap();
+  await page.locator("#message").fill("输入法测试");
+  await page.evaluate(() => {
+    const keyboard = document.createElement("div");
+    keyboard.id = "mock-keyboard";
+    keyboard.style.cssText = "position:fixed;inset:460px 0 0;z-index:999;background:#ddd";
+    document.body.append(keyboard);
+    Object.defineProperty(window, "innerHeight", { value: 415, configurable: true });
+    window.__setMockVisualViewport({ height: 415, offsetTop: 45, pageTop: 45 });
+  });
+  const keyboard = page.locator("#mock-keyboard");
+  await expect.poll(() => form.evaluate(el =>
+    document.getElementById("mock-keyboard").getBoundingClientRect().top - el.getBoundingClientRect().bottom)).toBe(4);
+  await page.screenshot({ path: info.outputPath("home-screen-keyboard.png") });
+  await page.locator("#send").tap();
+  await expect(page.locator("#message")).toHaveValue("");
+  await keyboard.evaluate(el => {
+    el.remove();
+    Object.defineProperty(window, "innerHeight", { value: 812 });
+    window.__setMockVisualViewport({ height: 812 });
+  });
+  await expect.poll(gap).toBe(34);
+  await expect(page.locator("#model-settings")).toBeInViewport({ ratio: 1 });
 });
 
 test("phone model picker waits for search and fits above the keyboard and below the safe area", async ({ page, request }, info) => {
