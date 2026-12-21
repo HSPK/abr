@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
-import type { UpdateAction, UpdateStatus } from "../../../../src/protocol/updates.ts";
+import { newer, type UpdateAction, type UpdateStatus } from "../../../../src/protocol/updates.ts";
 import { view } from "../../app/state.ts";
 import { Button } from "../../components/index.ts";
 import { setUpdates, updateAvailable, updates, type UpdateRequest } from "./updates.ts";
@@ -34,11 +34,10 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       setUpdates(status);
       retry = running(status.phase);
       if (action && status.error) props.notify(status.error);
-      if (action?.action === "install" && status.current !== action.version) expected = action.version;
-      setWarning(!retry && !status.error && expected && expected !== status.current
+      if (action?.action === "install" && newer(action.version, status.current)) expected = action.version;
+      setWarning(!retry && !status.error && expected && newer(expected, status.current)
         ? `Server did not switch to v${expected}. Check the service log.` : "");
       if (retry && !deadline) deadline = Date.now() + 10 * 60 * 1000;
-      if (!retry) { deadline = 0; expected = undefined; }
     } catch {
       if (id !== sequence) return;
       retry = deadline > Date.now();
@@ -49,9 +48,13 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       if (id === sequence) {
         setPending(false);
         if (retry && deadline > Date.now()) timer = setTimeout(() => void refresh(), 2000);
-        else if (retry) {
-          setUpdates(undefined);
-          setWarning("Update not confirmed. Check again.");
+        else {
+          deadline = 0;
+          expected = undefined;
+          if (retry) {
+            setUpdates(undefined);
+            setWarning("Update not confirmed. Check again.");
+          }
         }
       }
     }
@@ -82,7 +85,9 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
     if (status.error) return status.error;
     const count = status.daemons.length;
     const scope = `Server v${status.current} · ${count} connected daemon${count === 1 ? "" : "s"}`;
-    if (updateAvailable()) return `${scope}. Updates Web, server and all connected daemons.`;
+    if (status.latest && updateAvailable()) return newer(status.latest, status.current)
+      ? `${scope}. Updates Web, server and all connected daemons.`
+      : `${scope}. Updates outdated daemons only.`;
     if (reload()) return "The server has changed. Reload to use the new Web version.";
     return `${scope}${status.latest && status.daemons.every(peer => peer.version) ? " · Up to date" : ""}`;
   }

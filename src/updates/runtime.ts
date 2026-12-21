@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { serviceStatus, type ServiceName } from "../cli/services.js";
-import { newer } from "../protocol/updates.js";
+import { newer, releaseChanged } from "../protocol/updates.js";
 import { endpointUrl } from "../shared/config.js";
 import type { ServiceOptions } from "../shared/service.js";
 import { version } from "../shared/version.js";
@@ -37,7 +37,7 @@ export class RuntimeUpdate {
       await this.checkUnit();
       // Never accept a download URL, digest or executable from a bridge peer.
       const release = await latestRelease();
-      if (release.version !== target) throw new Error("The latest release changed. Check again.");
+      if (release.version !== target) throw new Error(releaseChanged);
       if (this.prepared?.version !== target || this.prepared.digest !== release.digest) {
         const directory = await unpackRuntime(this.options.home, release);
         this.prepared = { version: target, digest: release.digest, directory };

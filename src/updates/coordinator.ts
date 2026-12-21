@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type WebSocket from "ws";
-import { newer, type UpdateReply, type UpdateStatus } from "../protocol/updates.js";
+import { newer, releaseChanged, type UpdateReply, type UpdateStatus } from "../protocol/updates.js";
 import { HttpError } from "../shared/service.js";
 import { sendWire } from "../shared/transport.js";
 import { version } from "../shared/version.js";
@@ -66,6 +66,7 @@ export class UpdateCoordinator {
   private fail(error: unknown) {
     this.phase = "failed";
     this.error = error instanceof Error ? error.message : "Update failed.";
+    if (this.error.includes(releaseChanged)) this.latest = null;
   }
   refresh() {
     if (Date.now() - this.checkedAt > 60 * 60 * 1000) void this.check();
@@ -108,16 +109,22 @@ export class UpdateCoordinator {
     if (peers.some(peer => this.peers.get(peer.id)?.socket !== peer.socket)) throw new Error("A daemon changed. Check again.");
     this.phase = "daemons";
     await complete(outdated.map(peer => this.request(peer, target, "activate")));
+    const confirmVersions = () => {
+      if (peers.some(peer => this.peers.get(peer.id)?.version !== (outdated.includes(peer) ? target : peer.version))) {
+        throw new Error("Daemon versions could not be confirmed.");
+      }
+    };
     if (upgrade) {
       this.phase = "server";
       await this.runtime.activate(target, () => {
         guard();
-        if (peers.some(peer => this.peers.get(peer.id)?.version !== (outdated.includes(peer) ? target : peer.version))) {
-          throw new Error("Daemon versions could not be confirmed.");
-        }
+        confirmVersions();
       });
       setTimeout(() => this.fail(new Error("Server restart not confirmed. Check the service log.")), 120000).unref();
-    } else this.phase = "idle";
+    } else {
+      confirmVersions();
+      this.phase = "idle";
+    }
   }
 }
 

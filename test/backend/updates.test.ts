@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
 import WebSocket, { WebSocketServer } from "ws";
 import { newer, updateRequest } from "../../dist/protocol/updates.js";
+import { version } from "../../dist/shared/version.js";
 import { switchRuntime } from "../../dist/updates/activate.js";
 import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
 import { parseRelease, verifiedArchive } from "../../dist/updates/release.js";
@@ -52,7 +53,7 @@ test("update checks fail explicitly and busy Teams prevents preparation", async 
   assert.equal(busy.status().error, "Teams busy");
 });
 
-test("only the selected sockets may prepare; server waits for all upgraded daemon snapshots", { timeout: 5000 }, async t => {
+async function fleet(t: TestContext, latest = () => release.version) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   const address = server.address();
@@ -62,7 +63,7 @@ test("only the selected sockets may prepare; server waits for all upgraded daemo
   const updates = new UpdateCoordinator({
     async prepare() { actions.push("prepare"); },
     async activate(_, guard) { guard(); actions.push("activate"); },
-  }, () => {}, async () => release);
+  }, () => {}, async () => ({ ...release, version: latest() }));
   t.after(() => {
     updates.close();
     for (const socket of server.clients) socket.terminate();
@@ -74,10 +75,16 @@ test("only the selected sockets may prepare; server waits for all upgraded daemo
     await once(client, "open");
     const owner = await connected;
     updates.register(id, owner, id, version);
-    return { owner, next: async () => updateRequest.parse(JSON.parse((await once(client, "message"))[0].toString())) };
+    const next = async () => updateRequest.parse(JSON.parse((await once(client, "message"))[0].toString()));
+    return { owner, next };
   };
-  const a = await connect("one", "0.1.1"), b = await connect("two", "0.1.1");
   await updates.check();
+  return { connect, updates, actions };
+}
+
+test("only the selected sockets may prepare; server waits for all upgraded daemon snapshots", { timeout: 5000 }, async t => {
+  const { connect, updates, actions } = await fleet(t);
+  const a = await connect("one", "0.1.1"), b = await connect("two", "0.1.1");
   const pa = a.next(), pb = b.next();
   updates.install(release.version);
   assert.throws(() => updates.install(release.version), /unavailable/);
@@ -97,4 +104,73 @@ test("only the selected sockets may prepare; server waits for all upgraded daemo
   await connect("two", release.version);
   await tick();
   assert.deepEqual(actions, ["prepare", "activate"]);
+});
+
+test("a changed release on one daemon invalidates the target immediately across the fleet", { timeout: 5000 }, async t => {
+  let target = release.version;
+  const { connect, updates, actions } = await fleet(t, () => target);
+  const a = await connect("one", "0.1.1"), b = await connect("two", "0.1.1");
+  const first = a.next(), second = b.next();
+  updates.install(target);
+  updates.receive(a.owner, { type: "update-reply", id: (await first).id, error: "Disk full" });
+  updates.receive(b.owner, { type: "update-reply", id: (await second).id, error: "The latest release changed. Check again." });
+  await tick();
+  assert.match(updates.status().error!, /one: Disk full.*two: The latest release changed/);
+  assert.equal(updates.status().latest, null);
+  assert.throws(() => updates.install(target), /unavailable/);
+  target = "9.11.0";
+  await updates.check();
+  assert.equal(updates.status().latest, target);
+  assert.deepEqual(actions, ["prepare"]);
+});
+
+test("a daemon reconnecting on the old version blocks server activation even if its peers upgraded", { timeout: 5000 }, async t => {
+  const { connect, updates, actions } = await fleet(t);
+  const a = await connect("one", "0.1.1"), b = await connect("two", "0.1.1");
+  const first = a.next(), second = b.next();
+  updates.install(release.version);
+  const [one, two] = await Promise.all([first, second]);
+  const activated = Promise.all([a.next(), b.next()]);
+  updates.receive(a.owner, { type: "update-reply", id: one.id });
+  updates.receive(b.owner, { type: "update-reply", id: two.id });
+  await activated;
+  await connect("one", release.version);
+  await connect("two", "0.1.1");
+  await tick();
+  assert.equal(updates.status().phase, "failed");
+  assert.match(updates.status().error!, /two: Reconnected without the requested version/);
+  assert.deepEqual(actions, ["prepare"]);
+});
+
+test("daemon-only catch-up rechecks earlier reconnections and retries only outdated machines", { timeout: 5000 }, async t => {
+  const { connect, updates, actions } = await fleet(t, () => version);
+  const a = await connect("one", "0.1.1"), b = await connect("two", "0.1.1");
+  await connect("current", version);
+  await connect("ahead", release.version);
+  const first = a.next(), second = b.next();
+  updates.install(version);
+  const [one, two] = await Promise.all([first, second]);
+  const activateA = a.next(), activateB = b.next();
+  updates.receive(a.owner, { type: "update-reply", id: one.id });
+  updates.receive(b.owner, { type: "update-reply", id: two.id });
+  assert.equal((await activateA).action, "activate");
+  assert.equal((await activateB).action, "activate");
+  const reconnected = await connect("one", version);
+  updates.disconnect("one", reconnected.owner);
+  await connect("two", version);
+  await tick();
+  assert.equal(updates.status().phase, "failed");
+  assert.match(updates.status().error!, /versions could not be confirmed/);
+  const retry = await connect("one", "0.1.1");
+  const prepare = retry.next();
+  updates.install(version);
+  const request = await prepare;
+  assert.equal(request.action, "prepare");
+  const activate = retry.next();
+  updates.receive(retry.owner, { type: "update-reply", id: request.id });
+  assert.equal((await activate).action, "activate");
+  await connect("one", version);
+  await tick();
+  assert.equal(updates.status().phase, "idle");
+  assert.deepEqual(actions, []);
 });

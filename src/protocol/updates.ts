@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+// Older daemons report preparation failures as text, sometimes prefixed with a hostname.
+export const releaseChanged = "The latest release changed. Check again.";
 export const releaseVersion = z.string().regex(/^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/);
 export function newer(candidate: string, current: string) {
   const parts = releaseVersion.parse(current).split(".");

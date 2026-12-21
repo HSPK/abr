@@ -50,6 +50,63 @@ for (const width of [1440, 320]) test(`Settings updates connected machines and r
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+async function openUpdates(page, status, respond) {
+  const actions = [];
+  await page.route("**/api/updates", route => {
+    const action = route.request().postDataJSON();
+    if (action) actions.push(action);
+    return route.fulfill({ json: actions.length ? respond(action, actions.length) : status });
+  });
+  await login(page);
+  await page.locator("#workspace-menu-toggle").click();
+  const row = page.locator(".settings-update");
+  const button = row.getByRole("button");
+  await expect(button).toHaveText(`Update to v${status.latest}`);
+  await button.click();
+  return { actions, row, button };
+}
+
+test("a superseded release requires a new check and confirmation, not a repeat install", async ({ page }) => {
+  const status = { current: manifest.version, latest: "9.12.0", phase: "idle", error: null, daemons: [] };
+  const { actions, row, button } = await openUpdates(page, status, action => {
+    if (action?.action === "check") return { ...status, latest: "9.13.0" };
+    if (action) return { ...status, phase: "preparing" };
+    return { ...status, phase: "failed", error: "desk: The latest release changed. Check again." };
+  });
+  await expect(row).toContainText("release changed");
+  await expect(button).toHaveText("Check for updates");
+  await button.click();
+  await expect(button).toHaveText("Update to v9.13.0");
+  expect(actions).toEqual([{ action: "install", version: status.latest }, { action: "check" }]);
+});
+
+test("checking after a timeout restarts polling without repeating the install", async ({ page }) => {
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  const status = { current: manifest.version, latest: "9.12.0", phase: "idle", error: null, daemons: [] };
+  const { actions, row, button } = await openUpdates(page, status, (action, count) =>
+    action || count === 1 ? { ...status, phase: "preparing" } : { ...status, current: status.latest });
+  await expect(row).toContainText("Preparing");
+  await page.clock.setFixedTime(now + 11 * 60 * 1000);
+  await expect(row).toContainText("Update not confirmed");
+  await button.click();
+  await expect(button).toHaveText("Reload Web");
+  expect(actions.map(action => action.action)).toEqual(["install", "check"]);
+});
+
+test("catching up multiple daemons does not expect a newer server to downgrade", async ({ page }) => {
+  const latest = "0.1.1";
+  const daemons = ["0.1.0", "0.1.0", latest, manifest.version].map((version, i) => ({ id: `${i}`, hostname: `host-${i}`, version }));
+  const status = { current: manifest.version, latest, phase: "idle", error: null, daemons };
+  const { actions, row, button } = await openUpdates(page, status, action => action
+    ? { ...status, phase: "daemons" }
+    : { ...status, daemons: daemons.map(peer => peer.version === "0.1.0" ? { ...peer, version: latest } : peer) });
+  await expect(row).toContainText("Waiting for daemons");
+  await expect(row).toContainText(`Server v${manifest.version} · 4 connected daemons · Up to date`);
+  await expect(button).toHaveText("Check for updates");
+  expect(actions).toEqual([{ action: "install", version: latest }]);
+});
+
 for (const width of [1440, 390, 320]) test(`settings is an independent panel and preserves the conversation at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page); await page.locator("#message").fill("Preserve my draft");
