@@ -40,7 +40,7 @@ export function SidebarToggle(props: {
   const inside = props.id === "session-pin";
   const label = () => !inside ? "Open sidebar" : view.compact ? "Close sidebar" : view.sidebarCollapsed ? "Pin sidebar" : "Collapse sidebar";
   return <Button id={props.id} class="button icon-button" classList={{ "mobile-nav-toggle": !inside }}
-    aria-label={label()} title={label()} aria-controls="session-panel" aria-expanded={inside ? undefined : view.sidebarExpanded}
+    aria-label={label()} aria-controls="session-panel" aria-expanded={inside ? undefined : view.sidebarExpanded}
     hidden={props.hidden} inert={!inside && view.sidebar}
     onClick={() => inside ? props.actions().toggleSessionPin() : props.actions().showSidebar()}><Icon name="sidebar" /></Button>;
 }

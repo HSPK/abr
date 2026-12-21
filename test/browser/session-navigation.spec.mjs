@@ -118,6 +118,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await page.locator("#message").fill("Preserved draft");
   const pin = page.locator("#navigation-rail #session-pin");
   const position = await pin.locator("svg").boundingBox();
+  await expect(pin).not.toHaveAttribute("title");
   await expect(page.locator("#navigation-rail .brand-mark")).toHaveCount(0);
   await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
@@ -134,6 +135,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await page.mouse.move(900, 600);
   const trigger = page.locator("#sidebar-trigger");
   await expect(trigger).toBeFocused();
+  await expect(trigger).not.toHaveAttribute("title");
   expect(await trigger.locator("svg").boundingBox()).toEqual(position);
   await trigger.hover();
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);
@@ -142,6 +144,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   expect(await page.evaluate(() => window.__sidebarOpacity.some(value => value > 0 && value < 1))).toBe(true);
   await expect(page.locator("#sessions-tab")).not.toHaveAttribute("title");
   await expect(page.locator("#session-pin")).toHaveAccessibleName("Pin sidebar");
+  await expect(pin).not.toHaveAttribute("title");
   await expect.poll(() => pin.locator("svg").boundingBox()).toEqual(position);
   const after = await page.locator(".history-panel").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
@@ -155,11 +158,12 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await card(page, PAYMENTS).click();
   await expect(page.locator("#message")).toHaveValue("Preserved draft");
   await expect(page.locator("#session-panel")).toBeHidden();
-  await trigger.hover();
-  await expect(page.locator("#session-panel")).toBeVisible();
+  await page.mouse.move(0, 600);
+  await expect(page.locator("#session-panel")).toHaveCSS("transform", "none");
+  expect(await page.locator(".history-panel").boundingBox()).toEqual(before);
   await page.mouse.move(900, 600);
   await expect(page.locator("#session-panel")).toBeHidden();
-  await trigger.hover();
+  await page.mouse.move(3, 300);
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#session-panel")).toBeHidden();

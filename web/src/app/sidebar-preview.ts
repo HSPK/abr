@@ -44,11 +44,11 @@ export function bindSidebarPreview(ui: UIElements, update: () => void) {
     setView("sidebarPreview", false);
     update();
   }
-  function open(event: PointerEvent) {
-    if (timer || view.sidebarPreview || event.pointerType !== "mouse" || !hover.matches || !enabled()) return;
+  function open() {
+    if (timer || !enabled() || blocked()) return;
     timer = setTimeout(() => {
       timer = undefined;
-      if (!hover.matches || !enabled()) return;
+      if (!hover.matches || !enabled() || blocked()) return;
       setView("sidebarPreview", true);
       update();
     }, 100);
@@ -64,11 +64,18 @@ export function bindSidebarPreview(ui: UIElements, update: () => void) {
   const pointerleave = (event: PointerEvent) => { if (event.pointerType === "mouse" && hover.matches) leave(); };
   const focusout = (event: FocusEvent) => { if (view.sidebarPreview && inside(event.target)) leave(); };
   const pointerdown = (event: PointerEvent) => {
-    if (view.sidebarPreview && !inside(event.target) &&
-      !(event.target instanceof Element && event.target.closest(".context-menu"))) close();
+    if (!view.sidebarPreview) return cancel();
+    if (!inside(event.target) && !(event.target instanceof Element && event.target.closest(".context-menu"))) close();
   };
   const pointermove = (event: PointerEvent) => {
-    if (event.pointerType === "mouse" && hover.matches && view.sidebarPreview && !inside(event.target) && !blocked() && !timer) leave();
+    if (event.pointerType !== "mouse" || !hover.matches || !view.sidebarCollapsed || view.compact) return;
+    if (view.sidebarPreview) {
+      if (!inside(event.target) && !blocked() && !timer) leave();
+      return;
+    }
+    // Require movement so revealing the trigger under a stationary pointer after Escape won't reopen it.
+    if (!event.buttons && (event.clientX < 6 || inside(event.target))) open();
+    else if (timer) cancel();
   };
   const keydown = (event: KeyboardEvent) => {
     if (event.key === "Escape" && view.sidebarPreview && !blocked() && !event.defaultPrevented) {
@@ -77,10 +84,7 @@ export function bindSidebarPreview(ui: UIElements, update: () => void) {
       trigger.focus({ preventScroll: true });
     }
   };
-  // Revealing the trigger under a stationary pointer after Escape must not reopen it.
-  trigger.addEventListener("pointermove", open);
-  trigger.addEventListener("pointerleave", pointerleave);
-  trigger.addEventListener("click", cancel);
+  document.addEventListener("pointerleave", pointerleave);
   panel.addEventListener("pointerenter", cancel);
   panel.addEventListener("pointerleave", pointerleave);
   document.addEventListener("focusout", focusout);
@@ -91,9 +95,7 @@ export function bindSidebarPreview(ui: UIElements, update: () => void) {
   createEffect(() => { if (!enabled()) close(); });
   onCleanup(() => {
     cancel();
-    trigger.removeEventListener("pointermove", open);
-    trigger.removeEventListener("pointerleave", pointerleave);
-    trigger.removeEventListener("click", cancel);
+    document.removeEventListener("pointerleave", pointerleave);
     panel.removeEventListener("pointerenter", cancel);
     panel.removeEventListener("pointerleave", pointerleave);
     document.removeEventListener("focusout", focusout);
