@@ -10,7 +10,7 @@ import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { ContextSurface } from "./context-menu.tsx";
-import { Navigation, NavigationGroup, SidebarPin } from "./navigation.tsx";
+import { Navigation, NavigationGroup, SidebarToggle } from "./navigation.tsx";
 import { SessionDialogs } from "../features/sessions/dialogs.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page.tsx";
@@ -118,10 +118,8 @@ export function App() {
         </form>
       </section>
       <ContextSurface actions={callbacks} class={`app-shell app-layout${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
-          <Button id="sidebar-trigger" class="button icon-button mobile-nav-toggle" aria-label="Open sidebar" aria-controls="session-panel"
-            aria-expanded={view.sidebarExpanded} hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)}
-            inert={view.sidebar} onClick={() => actions.showSidebar()}><Icon name="sidebar" /></Button>
-          <Show when={!view.compact && !view.sidebarCollapsed}><SidebarPin actions={() => actions} /></Show>
+          <SidebarToggle id="sidebar-trigger" actions={() => actions}
+            hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)} />
           <div id="sidebar-backdrop" aria-hidden="true" />
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Navigation" tabIndex="-1">
           <Navigation actions={() => actions}>
@@ -181,9 +179,7 @@ export function App() {
                 data-narrow={sessionToolsView.narrowConversation || undefined} inert={sessionToolsView.collapsedConversation}>
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="panel-header conversation-heading">
-                    <Button id="conversation-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!mobileMergedHeader()}
-                      aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
-                      onClick={() => actions.showSidebar()}><Icon name="sidebar" /></Button>
+                    <SidebarToggle id="conversation-nav-toggle" actions={() => actions} hidden={!mobileMergedHeader()} />
                     <SessionPanelHeading actions={() => actions} kind="conversation" path={view.activeCreation ? undefined : view.target.path}
                       label={view.activeCreation ? "New session" : view.target.title}
                       showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}

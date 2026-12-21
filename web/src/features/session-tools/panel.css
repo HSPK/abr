@@ -17,7 +17,7 @@
 .operation-grid[data-single-panel="false"][data-panel-side="right"] > .session-tools-panel { border-left: 1px solid var(--chrome-line); }
 .operation-grid[data-single-panel="false"][data-panel-side="left"] > .session-tools-panel { border-right: 1px solid var(--chrome-line); }
 .session-tools-heading { justify-content: space-between; cursor: grab; touch-action: none; user-select: none; }
-[data-panel-side="right"] > .conversation-column[data-narrow] + .session-tools-panel .session-tools-heading {
+.sidebar-collapsed [data-panel-side="right"] > .conversation-column[data-narrow] + .session-tools-panel .session-tools-heading {
   /* Keep the Files title clear of the sidebar button as the conversation shrinks. */
   --conversation-width: calc(100cqi - var(--session-tools-width));
   padding-left: max(var(--panel-header-padding-x), var(--panel-header-action-size) + var(--panel-header-toolbar-x) + 6px - var(--conversation-width));

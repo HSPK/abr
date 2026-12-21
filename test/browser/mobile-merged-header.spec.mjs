@@ -27,6 +27,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
   await expect(page.locator("#conversation-nav-toggle .icon-sidebar")).toBeVisible();
+  const position = await page.locator("#conversation-nav-toggle .icon-sidebar").boundingBox();
   for (const selector of ["#conversation-nav-toggle", "#session-actions-toggle"]) {
     await expect(page.locator(`${selector} svg`)).toHaveCSS("width", "16px");
     await expect(page.locator(selector)).toHaveCSS("height", "44px");
@@ -52,6 +53,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   })).toBe(true);
   const railBox = await page.locator("#navigation-rail").boundingBox();
   const panelBox = await page.locator("#session-panel").boundingBox();
+  expect(await page.locator("#session-pin .icon-sidebar").boundingBox()).toEqual(position);
   expect(railBox.height).toBe(heading.height);
   await expect(page.locator("#session-panel .project-toggle").first()).toHaveCSS("height", "32px");
   expect(Math.abs(railBox.x - panelBox.x)).toBeLessThan(1);
@@ -74,6 +76,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   await expect(page.locator("#session-tools-nav-toggle")).toBeVisible();
   await expect(page.locator("#session-tools-nav-toggle .icon-sidebar")).toHaveCSS("width", "16px");
+  expect(await page.locator("#session-tools-nav-toggle .icon-sidebar").boundingBox()).toEqual(position);
   await expect(page.locator("#navigation-rail")).toBeHidden();
   const toolsHeading = await page.locator(".session-tools-heading").boundingBox();
   expect(toolsHeading.height).toBe(heading.height);

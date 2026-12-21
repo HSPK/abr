@@ -116,6 +116,9 @@ test("Info inspects the right-clicked session without retargeting the conversati
 test("collapsed navigation previews a selectable panel without resizing or pinning the conversation", async ({ page }, info) => {
   await login(page);
   await page.locator("#message").fill("Preserved draft");
+  const pin = page.locator("#navigation-rail #session-pin");
+  const position = await pin.locator("svg").boundingBox();
+  await expect(page.locator("#navigation-rail .brand-mark")).toHaveCount(0);
   await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.evaluate(() => {
@@ -131,6 +134,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await page.mouse.move(900, 600);
   const trigger = page.locator("#sidebar-trigger");
   await expect(trigger).toBeFocused();
+  expect(await trigger.locator("svg").boundingBox()).toEqual(position);
   await trigger.hover();
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);
   await expect(page.locator("#session-panel")).toBeVisible();
@@ -138,6 +142,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   expect(await page.evaluate(() => window.__sidebarOpacity.some(value => value > 0 && value < 1))).toBe(true);
   await expect(page.locator("#sessions-tab")).not.toHaveAttribute("title");
   await expect(page.locator("#session-pin")).toHaveAccessibleName("Pin sidebar");
+  await expect.poll(() => pin.locator("svg").boundingBox()).toEqual(position);
   const after = await page.locator(".history-panel").boundingBox();
   expect({ x: after.x, width: after.width }).toEqual({ x: before.x, width: before.width });
   await expect(page.locator("#session-search")).not.toBeFocused();
@@ -169,13 +174,10 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await expect(page.locator("#session-pin")).toHaveAccessibleName("Collapse sidebar");
   await expect(page.locator("#session-pin")).toBeFocused();
   await expect(page.locator("#session-add .icon-plus")).toBeVisible();
-  await expect(page.locator("#navigation-rail .icon-button")).toHaveCount(1);
-  await expect(page.locator("#navigation-rail .icon-button")).toHaveAccessibleName("Global search");
-  await expect.poll(async () => {
-    const pin = await page.locator("#session-pin").boundingBox();
-    const workspace = await page.locator("#workspace-pages").boundingBox();
-    return pin.x - workspace.x;
-  }).toBeGreaterThanOrEqual(0);
+  await expect(page.locator("#navigation-rail").getByRole("button", { name: "Global search" })).toBeVisible();
+  await expect(page.locator("#app .icon-sidebar:visible")).toHaveCount(1);
+  expect(await pin.locator("svg").boundingBox()).toEqual(position);
+  await page.screenshot({ path: info.outputPath("pinned-sidebar.png"), animations: "disabled" });
 });
 
 for (const width of [390, 320]) test(`mobile Info and session selection fit at ${width}px`, async ({ page }, info) => {

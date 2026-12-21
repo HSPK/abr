@@ -322,8 +322,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     layout.close();
     layout.changeViewport(() => {
       state.sidebarCollapsed = collapsed;
-      setSidebarPinState(ui, collapsed);
-      setSidebar(false);
+      setSidebarPinState(ui, collapsed, setSidebar);
       layout.resizeComposer();
     });
     document.dispatchEvent(new Event("abr:layout"));

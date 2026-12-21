@@ -8,10 +8,10 @@ export function focusNavigationTrigger(ui: UIElements) {
   (toggle ?? ui["workspace-menu-toggle"]).focus({ preventScroll: true });
 }
 
-export function setSidebarPinState(ui: UIElements, collapsed: boolean) {
+export function setSidebarPinState(ui: UIElements, collapsed: boolean, setSidebar: (open: boolean) => void) {
   const restoreFocus = document.activeElement?.matches("#session-pin, #sidebar-trigger");
-  setView("sidebarPreview", false);
-  setView("sidebarCollapsed", collapsed);
+  setView({ sidebarPreview: false, sidebarCollapsed: collapsed });
+  setSidebar(false);
   if (restoreFocus) ui[collapsed ? "sidebar-trigger" : "session-pin"].focus({ preventScroll: true });
 }
 

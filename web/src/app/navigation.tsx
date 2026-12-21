@@ -1,5 +1,5 @@
 import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { BrandMark, Button, Icon } from "../components/index.ts";
+import { Button, Icon } from "../components/index.ts";
 import { inventoryScrollEdges, toggleInventorySection } from "../components/inventory.tsx";
 import { openNewSessionDialog } from "../features/sessions/create.tsx";
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
@@ -32,10 +32,17 @@ export function NavigationGroup(props: { name: SidebarGroup; label: string; chil
   </section>;
 }
 
-export function SidebarPin(props: { actions: () => ApplicationActions }) {
-  const label = () => view.compact ? "Close sidebar" : view.sidebarCollapsed ? "Pin sidebar" : "Collapse sidebar";
-  return <Button id="session-pin" class="button icon-button" aria-label={label()} title={label()} aria-controls="session-panel"
-    onClick={() => props.actions().toggleSessionPin()}><Icon name="sidebar" /></Button>;
+export function SidebarToggle(props: {
+  id: "session-pin" | "sidebar-trigger" | "conversation-nav-toggle" | "session-tools-nav-toggle";
+  actions: () => ApplicationActions;
+  hidden?: boolean;
+}) {
+  const inside = props.id === "session-pin";
+  const label = () => !inside ? "Open sidebar" : view.compact ? "Close sidebar" : view.sidebarCollapsed ? "Pin sidebar" : "Collapse sidebar";
+  return <Button id={props.id} class="button icon-button" classList={{ "mobile-nav-toggle": !inside }}
+    aria-label={label()} title={label()} aria-controls="session-panel" aria-expanded={inside ? undefined : view.sidebarExpanded}
+    hidden={props.hidden} inert={!inside && view.sidebar}
+    onClick={() => inside ? props.actions().toggleSessionPin() : props.actions().showSidebar()}><Icon name="sidebar" /></Button>;
 }
 
 export function Navigation(props: { actions: () => ApplicationActions; children: JSX.Element }) {
@@ -50,9 +57,7 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
   });
   return <>
     <div id="navigation-rail" class="panel-header sidebar-brand">
-      <Show when={view.compact || view.sidebarCollapsed} fallback={<BrandMark />}>
-        <SidebarPin actions={props.actions} />
-      </Show>
+      <SidebarToggle id="session-pin" actions={props.actions} />
       <span>abr</span>
       <button type="button" id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
         hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"

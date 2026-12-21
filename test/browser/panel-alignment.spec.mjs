@@ -204,6 +204,9 @@ test("navigation and toolbar icons stay aligned and overflow actions use visible
   await expect(page.locator("#sidebar-trigger")).toHaveCSS("outline-style", "none");
   await expect(page.locator("#sidebar-trigger")).toHaveCSS("background-color", hover);
   await page.screenshot({ path: info.outputPath("collapsed-icons.png"), animations: "disabled" });
+  await page.keyboard.press("Enter");
+  await expect(pin).toBeFocused();
+  await expect(pin).toHaveAccessibleName("Collapse sidebar");
 });
 
 for (const width of [780, 1440]) test(`toolbar hover stays centered without resizing targets at ${width}px`, async ({ page, request }, info) => {
@@ -319,10 +322,7 @@ test("all panel headers share consistent height and spacing across desktop panel
   }
   expect(sidebar.paddingRight).toBe(12);
   expect(tools.paddingRight).toBe(conversation.paddingRight);
-  const pin = await page.locator("#session-pin").boundingBox();
-  const title = await page.locator(".conversation-identity").boundingBox();
-  expect(title.x).toBeGreaterThan(pin.x + pin.width);
-  expect(tools.paddingLeft).toBeLessThan(conversation.paddingLeft);
+  expect(tools.paddingLeft).toBe(conversation.paddingLeft);
   expect(tools.gap).toBe(conversation.gap);
   const sidebarBtn = await page.locator("#session-panel .sidebar-toolbar .icon-button:visible").first().boundingBox();
   const conversationBtn = await page.locator("#session-actions-toggle").boundingBox();

@@ -10,6 +10,10 @@
 .project-body, .project-document {
   font-family: "Inventory Han", var(--ui-font);
 }
+.app-layout {
+  --sidebar-toggle-size: var(--panel-header-action-size);
+  --sidebar-toggle-top: calc((var(--panel-header-height) - var(--sidebar-toggle-size)) / 2);
+}
 .session-panel {
   --action-icon-size: var(--chrome-icon-size);
   --nav-inset: 12px;
@@ -20,17 +24,17 @@
 }
 .sidebar-brand {
   gap: 0;
-  padding-left: calc(var(--nav-inset) + 8px);
+  padding-left: var(--panel-header-toolbar-x);
   padding-right: var(--nav-inset);
   border: 0;
   font-size: 14px;
   font-weight: 600;
 }
-.sidebar-brand .brand-mark { width: 16px; height: 16px; margin-right: 8px; }
 .sidebar-brand #session-pin {
-  margin-inline: calc(8px - var(--panel-header-action-size) / 2) 6px;
+  --panel-header-action-size: var(--sidebar-toggle-size);
+  margin-right: 6px;
 }
-.sidebar-brand > span:not(.brand-mark) { margin-right: auto; }
+.sidebar-brand > span { margin-right: auto; }
 .workspace-navigation {
   --group-gap: 6px;
   container-type: size;
@@ -194,29 +198,29 @@
   & .group-toggle[aria-expanded="true"] span { width: 0; }
 }
 
-#sidebar-trigger, .app-layout > #session-pin {
+.panel-header .mobile-nav-toggle {
+  align-self: flex-start;
+  margin-top: var(--sidebar-toggle-top);
+}
+#sidebar-trigger {
   --action-icon-size: var(--chrome-icon-size);
   position: absolute;
   z-index: 10;
   left: calc(var(--canvas-left) + var(--panel-header-toolbar-x));
-  top: calc(var(--canvas-top) + (var(--panel-header-height) - var(--panel-header-action-size)) / 2);
+  top: calc(var(--canvas-top) + var(--sidebar-toggle-top));
   width: var(--panel-header-action-size);
   height: var(--panel-header-action-size);
   min-height: var(--panel-header-action-size);
   color: var(--muted);
 }
-:root[data-compact="false"] :is(#sidebar-trigger, .app-layout > #session-pin) {
-  grid-column: 2 / 3;
-  left: var(--panel-header-toolbar-x);
-}
 @media (hover: hover) and (pointer: fine) {
-  :is(#sidebar-trigger, .app-layout > #session-pin):hover { color: var(--text); }
+  #sidebar-trigger:hover { color: var(--text); }
 }
-:is(#sidebar-trigger, .app-layout > #session-pin):focus-visible {
+#sidebar-trigger:focus-visible {
   background: var(--hover);
   color: var(--text);
 }
-:is(#sidebar-trigger:not([hidden]), .app-layout > #session-pin) ~ .workspace-pages {
+#sidebar-trigger:not([hidden]) ~ .workspace-pages {
   & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading),
   & .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
   & .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {

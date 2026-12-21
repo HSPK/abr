@@ -7,6 +7,7 @@ import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
+import { SidebarToggle } from "../../app/navigation.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionToolsView, inspectionForPanel } from "./controller.ts";
 import { formatDuration } from "../../shared/format.ts";
@@ -208,9 +209,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault(); props.actions().sessionTools.setSide(event.key === "ArrowLeft" ? "left" : "right");
         }}>
-        <Button id="session-tools-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!view.compact || !sessionToolsView.singlePanel || view.page !== "sessions"}
-          aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
-          onClick={() => props.actions().showSidebar()}><Icon name="sidebar" /></Button>
+        <SidebarToggle id="session-tools-nav-toggle" actions={props.actions}
+          hidden={!view.compact || !sessionToolsView.singlePanel || view.page !== "sessions"} />
         <SessionPanelHeading actions={props.actions} kind="tools">{panelTitle()}</SessionPanelHeading>
         <div class="session-tools-actions">
           <Show when={view.compact && sessionToolsView.singlePanel && (!view.connection.connected || view.connection.degraded)}>
