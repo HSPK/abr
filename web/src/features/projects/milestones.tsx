@@ -1,6 +1,6 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import { milestoneProgress, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
-import { view } from "../../app/state.ts";
+import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { commandId } from "../../shared/command-id.ts";
@@ -21,7 +21,12 @@ function MilestoneRow(props: PlanningProps & {
   const [writing, setWriting] = createSignal<ProjectMilestone>();
   const [queued, setQueued] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
-  const [editing, setEditing] = createSignal(!props.item);
+  const [creating, setCreating] = createSignal(!props.item);
+  const editing = () => creating() || props.editingMilestone === props.id;
+  function setEditing(open: boolean) {
+    props.editMilestone(open ? props.id : undefined);
+    setCreating(false);
+  }
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
   const [removing, setRemoving] = createSignal(false);
   const progress = createMemo(() => milestoneProgress(props.plan, props.id));
@@ -31,6 +36,18 @@ function MilestoneRow(props: PlanningProps & {
   let title!: HTMLTextAreaElement, description!: HTMLTextAreaElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  createEffect(on(() => view.projectRoute, () => {
+    if (!creating() || !view.projectRoute || props.editingMilestone === props.id) return;
+    if (!value().title.trim()) discard();
+    else if (draft() && !problem()) queue(0);
+    setCreating(false);
+  }, { defer: true }));
+  onCleanup(guardHistory(() => {
+    if (!editing()) return true;
+    if (removing()) return false;
+    if (!draft() || value().title.trim() && !problem()) return true;
+    return window.confirm("Leave this milestone with unsaved changes?");
+  }));
   onCleanup(() => {
     disposed = true;
     clearTimeout(timer);
@@ -93,6 +110,7 @@ function MilestoneRow(props: PlanningProps & {
     if (disposed) return;
     if (ok) {
       base = next;
+      if (creating()) setEditing(true);
       finish();
     } else {
       clearTimeout(timer);
@@ -113,7 +131,7 @@ function MilestoneRow(props: PlanningProps & {
     const saved = await props.save({ ...props.plan, milestones, issues });
     setRemoving(false);
     props.release();
-    if (saved) props.focusAdd();
+    if (saved) { props.editMilestone(); props.focusAdd(); }
   }
 
   const recovery = () => <Show when={problem()}>

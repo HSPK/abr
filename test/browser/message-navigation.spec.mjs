@@ -84,6 +84,34 @@ test("desktop overview expands only the preview and its neighbors without moving
   await expect.poll(() => opacity(markers.first())).toBe(resting);
 });
 
+test("message links jump across history windows, reload and copy assistant targets", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page, request, 700);
+  const base = page.url();
+  const track = page.locator("#user-overview");
+  await track.press("Home");
+  await expect(page.locator("#user-message-preview")).toContainText("User request 0000");
+  await track.press("Enter");
+  const active = page.locator(".event.user.user-anchor-active");
+  await expect(active).toContainText("User request 0000");
+  await expect(page).toHaveURL(`${base}/${await active.getAttribute("data-sequence")}`);
+  await page.goBack();
+  await expect(page.locator("#events")).toContainText("Response 0699");
+  await page.goForward();
+  await expect(active).toContainText("User request 0000");
+  await page.reload();
+  await expect(active).toContainText("User request 0000");
+  const reply = page.locator(".event.assistant").filter({ hasText: "Response 0000" }).first();
+  const link = `${base}/${await reply.getAttribute("data-sequence")}`;
+  await reply.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+  await page.goto(link);
+  await expect(reply).toBeInViewport();
+  await page.locator("#events").press("End");
+  await expect(page).toHaveURL(base);
+});
+
 test("the overview contains only ticks and retains exact keyboard jumps", async ({ page, request }) => {
   await login(page, request, 10);
   const events = page.locator("#events");

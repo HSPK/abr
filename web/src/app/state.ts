@@ -100,7 +100,7 @@ export interface UIState {
   compact: boolean;
   page: WorkspacePage;
   projectId: string;
-  projectIssueId: number | undefined;
+  projectRoute: string;
   projectRefresh: number;
   projectSessions: SessionRow[];
   sidebar: boolean;
@@ -191,7 +191,7 @@ function initialView(): UIState { return {
   registry: { sessions: [], machines: [], tags: [], counts: {}, scopes: {}, total: 0, matches: 0, status: "all", age: "all", sort: "manual" },
   inventorySessions: [],
   projectId: "",
-  projectIssueId: undefined,
+  projectRoute: "",
   projectRefresh: 0,
   projectSessions: [],
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
@@ -199,6 +199,14 @@ function initialView(): UIState { return {
   toast: "",
 }; }
 export const [view, setView] = createStore<UIState>(initialView());
+const historyGuards = new Set<() => boolean>();
+export function guardHistory(check: () => boolean) {
+  historyGuards.add(check);
+  return () => historyGuards.delete(check);
+}
+export function allowHistoryChange() {
+  return [...historyGuards].every(check => check());
+}
 export function notice(id: string, message = "") {
   setView("notices", id, message);
 }

@@ -8,6 +8,7 @@ function edgeFade(distance: number, range: number) {
 }
 
 export const [timelineScroll, setTimelineScroll] = createStore({
+  linkedSequence: null as number | null,
   awayFromBottom: false,
   startFade: 0,
   fade: 0,
@@ -82,7 +83,7 @@ export class TimelineScrollState {
     this.epoch = null;
     this.newest = 0;
     this.ready = false;
-    setTimelineScroll({ awayFromBottom: false, startFade: 0, fade: 0, hasNewActivity: false, hasItems: false });
+    setTimelineScroll({ linkedSequence: null, awayFromBottom: false, startFade: 0, fade: 0, hasNewActivity: false, hasItems: false });
   }
 
   dispose() {

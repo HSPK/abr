@@ -8,6 +8,8 @@ export interface PlanningProps {
   save(plan: ProjectPlan): Promise<boolean>;
   milestoneId?: string | undefined;
   filterMilestone(id?: string): void;
+  editingMilestone?: string | undefined;
+  editMilestone(id?: string): void;
   issueId?: number | undefined;
   openIssue(id?: number): void;
   selectSession(id: string): void;

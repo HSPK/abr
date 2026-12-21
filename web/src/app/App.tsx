@@ -72,7 +72,8 @@ export function App() {
   const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
     get aliases() { return actions.aliases; },
     openProject: id => {
-      if (view.page === "project" && view.projectId === id) documents.get(id)?.requestReturn();
+      const draft = view.page === "project" && view.projectId === id && documents.get(id);
+      if (draft) return draft.requestReturn();
       actions.openProject(id);
     },
     setSessionFilter: (kind, value) => actions.setSessionFilter(kind, value),

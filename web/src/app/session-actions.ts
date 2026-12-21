@@ -3,6 +3,7 @@ import type { UIElements } from "../shared/dom.ts";
 import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord } from "../shared/guards.ts";
+import { shortId } from "../shared/short-id.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
@@ -314,6 +315,8 @@ export function createSessionActions(context: SessionActionsContext) {
       const entry = messageControls.historyLocked ? undefined : render.messageTarget(message);
       const code = target?.closest(".code-block pre");
       if (content) return { ...base, kind: "message", text: content.text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
+        ...(content.sequence && content.sessionId === state.selection?.id && message.closest("#events")
+          ? { link: `${location.origin}/s/${shortId(content.sessionId)}/${content.sequence}` } : {}),
         ...(source && content.text.trim() ? { source: { id: source.id, generation: source.generation, cwd: source.cwd, machineId: source.machineId } } : {}),
         ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
     }
@@ -348,6 +351,7 @@ export function createSessionActions(context: SessionActionsContext) {
       messageControls.openHistory(context.target, action === "edit-message"); return;
     }
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
+    else if (action === "copy-link" && context.kind === "message" && context.link) void render.copy(context.link);
     else if (action === "copy-code" && context.kind === "message") void render.copy(context.code?.());
     else if (action === "copy-selection") void render.copy(context.selection?.());
     else if (action === "copy-id" && context.kind === "session") void render.copy(context.id);

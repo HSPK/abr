@@ -82,7 +82,9 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
   const position = t.reading.capture();
   const fallback = () => ({ page: tail, position: { ...position, follow: true, anchor: null }, activeSequence: null, missing: true });
   if (position.follow) return { page: retainReadingWindow(t, tail, epoch, true) ?? tail, position, activeSequence: null };
-  let sequence = position.epoch === epoch ? position.sequence : undefined;
+  // A direct message link has no known epoch until the first bootstrap.
+  const linked = !t.booted && position.epoch === null && !position.anchor && !position.eventId && position.sequence !== undefined;
+  let sequence = position.epoch === epoch || linked ? position.sequence : undefined;
   let detail: MessageDetail | undefined;
   const present = position.eventId ? tail.events.find(entry => entry.event.id === position.eventId)
     : tail.events.find(entry => entry.sequence === sequence);
@@ -114,6 +116,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
       oldestCursor: before.oldestCursor ?? after.oldestCursor, scanBefore: before.scanBefore }, session, epoch);
   }
   const entry = page.events.find(item => item.sequence === sequence)!;
+  if (linked && !["user.message", "assistant.message"].includes(entry.event.type)) return fallback();
   if (!detail && entry.event.data.contentTruncated && ["user.message", "assistant.message"].includes(entry.event.type) &&
       !(epoch === t.historyEpoch && t.fullEvents.peek(entry.event.id)?.event)) {
     const offset = `?sequence=${sequence}`;
@@ -124,7 +127,7 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
   }
   const anchor = position.anchor ?? messageJumpAnchor(entry, page);
   const selected = position.selectedId ? page.events.find(item => item.event.id === position.selectedId) : undefined;
-  return { page, position: { ...position, anchor, sequence }, activeSequence: selected?.sequence ?? null, detail };
+  return { page, position: { ...position, anchor, sequence }, activeSequence: selected?.sequence ?? (linked ? sequence : null), detail };
 }
 
 export async function bootstrap(t: TimelineController, version: number, signal: AbortSignal) {

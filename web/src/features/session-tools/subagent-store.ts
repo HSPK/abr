@@ -12,6 +12,7 @@ export interface SubagentConversationHost {
 }
 
 export interface AgentSelectionTarget {
+  token?: string;
   key?: string;
   id?: string;
   toolCallId?: string;

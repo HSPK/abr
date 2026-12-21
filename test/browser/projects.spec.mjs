@@ -53,6 +53,65 @@ async function expectEditor(page, dialog) {
   expect(await dialog.evaluate(el => [el, el.lastElementChild].every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
 }
 
+for (const width of [1440, 390]) test(`project resource links restore tabs, milestone, issue and document at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const data = await (await request.get(projectUrl, { headers })).json();
+  const release = { id: crypto.randomUUID(), title: "Release" };
+  data.plan = { nextIssue: 2, milestones: [release], resources: [], updates: [], issues: [{
+    id: 1, title: "Rollout", milestoneId: release.id, status: "Todo", priority: "None",
+    description: "", labels: [], sessionIds: [], relations: [], activity: [],
+  }] };
+  data.documents = [{ id: crypto.randomUUID(), title: "Checklist", markdown: "Steps" }];
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  const base = page.url();
+  await project.getByRole("tab", { name: "Activity" }).click();
+  await expect(page).toHaveURL(`${base}/a`);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  await expect(page).toHaveURL(`${base}/i`);
+  await page.goBack();
+  await expect(project.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await project.getByLabel("Edit milestone Release").click();
+  await expect(page).toHaveURL(/\/m\/[\w-]{4}$/);
+  const milestone = page.url();
+  await page.reload();
+  await expect(page.getByLabel("Milestone title")).toHaveValue("Release");
+  await page.getByLabel("Close Milestone", { exact: true }).click();
+  await project.getByLabel("View issues for Release").click();
+  await expect(page).toHaveURL(`${milestone}/i`);
+  await project.getByLabel("Open issue Rollout").click();
+  await expect(page).toHaveURL(`${base}/i/1`);
+  await page.goBack();
+  await expect(page.getByLabel("Clear milestone filter")).toContainText("Release");
+  await page.goForward();
+  await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  await page.getByLabel("Issue title").fill("Unsaved work");
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.goBack();
+  await expect(page).toHaveURL(`${base}/i/1`);
+  await expect(page.getByLabel("Issue title")).toHaveValue("Unsaved work");
+  await page.getByLabel("Issue title").fill("Rollout");
+  await page.reload();
+  await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  await page.getByLabel("Back to issues").click();
+  await project.getByRole("tab", { name: "Overview" }).click();
+  await project.getByText("Checklist").click();
+  await expect(page).toHaveURL(/\/d\/[\w-]{4}$/);
+  const doc = page.url();
+  await page.goBack();
+  await expect(project.locator("#project-document")).toBeHidden();
+  await page.goForward();
+  await expect(page.getByLabel("Document title")).toHaveValue("Checklist");
+  await page.reload();
+  await expect(page.getByLabel("Document title")).toHaveValue("Checklist");
+  await page.getByLabel("Document title").fill("Renamed");
+  await page.goBack();
+  await expect(project.getByRole("button", { name: "Renamed" })).toBeVisible();
+  await page.goto(doc);
+  await expect(page.getByLabel("Document title")).toHaveValue("Renamed");
+});
+
 test("a message becomes a linked issue only on confirmation and navigates both ways without losing the composer", async ({ page, request }, info) => {
   const project = await openProject(page);
   await project.locator(".session-card").click();
@@ -395,6 +454,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect.poll(read).toMatchObject({ targetDate: "2027-06-10" });
     await page.reload();
     await expect(project.locator(".plan-milestone time")).toHaveAttribute("datetime", "2027-06-10");
+    await expect(title).toHaveValue("Release");
+    await activate("Close Milestone");
     await activate("Edit milestone Release");
     await expect(description).toHaveValue("Invite the preview group");
     await expect(dialog.locator(".project-due span")).toBeVisible();
@@ -516,6 +577,8 @@ test("planning retains failed edits, counts inherited work once and generates an
   await update.getByLabel("Save update").click();
   await saved();
   await page.reload();
+  await expect(project.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await project.getByRole("tab", { name: "Overview" }).click();
   await expect(project.locator("#project-health")).toHaveText("On track");
   await expect(project.locator(".plan-update p")).toHaveText("Smoke test passed. Review rollout.");
   await expect(project.locator(".issue-row")).toHaveCount(0);

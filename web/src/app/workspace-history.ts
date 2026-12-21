@@ -1,35 +1,14 @@
 import { batch, createEffect, createSignal, onCleanup } from "solid-js";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import { isWorkspacePath } from "../../../src/shared/workspace-path.ts";
+import { resolveId, shortId } from "../shared/short-id.ts";
+import { sessionToolsView, type SessionToolsController } from "../features/session-tools/controller.ts";
+import type { TimelineController } from "../features/timeline/controller.ts";
+import { timelineScroll } from "../features/timeline/scroll-state.ts";
 import type { ConnectionsController } from "../features/connections/controller.ts";
 import type { SavedPageState } from "./page-state-storage.ts";
 import type { RuntimeState, Selection } from "./runtime-state.ts";
-import { setView, view } from "./state.ts";
-
-// Two mixed 24-bit words keep links stable across renames, restarts and inventory order.
-function shortId(key: string) {
-  let a = 0xdeadbeef, b = 0x41c6ce57;
-  for (let i = 0; i < key.length; i++) {
-    const code = key.charCodeAt(i);
-    a = Math.imul(a ^ code, 2654435761);
-    b = Math.imul(b ^ code, 1597334677);
-  }
-  a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
-  b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  const word = (n: number) => alphabet[n >>> 18 & 63] + alphabet[n >>> 12 & 63] + alphabet[n >>> 6 & 63] + alphabet[n & 63];
-  return word(a) + word(b);
-}
-
-function resolveId(keys: Iterable<string>, token: string) {
-  let match: string | undefined;
-  for (const key of keys) {
-    if (shortId(key) !== token) continue;
-    if (match !== undefined && key !== match) return;
-    match = key;
-  }
-  return match;
-}
+import { allowHistoryChange, setView, view } from "./state.ts";
 
 function workspacePath(target: Pick<SavedPageState, "page" | "projectId" | "selectedMachine" | "selectedAccount">, sessionId?: string) {
   switch (target.page) {
@@ -43,6 +22,8 @@ function workspacePath(target: Pick<SavedPageState, "page" | "projectId" | "sele
 
 export interface WorkspaceNavigation {
   state: RuntimeState;
+  timeline: TimelineController;
+  sessionTools: SessionToolsController;
   connections: ConnectionsController;
   selectSession(id: string, restored?: Selection): void;
   closeSelection(target: Selection): void;
@@ -57,7 +38,18 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
   const [pendingAccount, setPendingAccount] = createSignal("");
   function path() {
     if (view.page === "connections" && !view.selectedAccount && pendingAccount()) return `/c/${pendingAccount()}`;
-    return workspacePath(view, view.selectedId);
+    const base = workspacePath(view, view.selectedId);
+    if (view.page === "project") return base + view.projectRoute;
+    if (view.page === "sessions" && view.selectedId) {
+      const agent = view.sessionPanel === "agents" && sessionToolsView.selectedAgent;
+      if (agent) {
+        const key = agent.id || agent.toolCallId || agent.key;
+        const token = agent.token || (key && shortId(key, 4));
+        if (token) return `${base}/a/${token}`;
+      }
+      if (timelineScroll.linkedSequence) return `${base}/${timelineScroll.linkedSequence}`;
+    }
+    return base;
   }
   function replace() {
     const next = path();
@@ -68,7 +60,7 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
     nav.setSidebar(true);
   }
   function open(initial = false) {
-    const [, kind, token] = location.pathname.split("/");
+    const [, kind, token, resource, item] = location.pathname.split("/");
     setPendingAccount("");
     setView("sidebarPreview", false);
     nav.setSidebar(false);
@@ -89,7 +81,7 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
     if (kind === "p") {
       const id = resolveId(new Set(state.sessions.map(s => projectKey(s.machineId, s.cwd))), token);
       if (id) {
-        setView({ projectId: id, projectIssueId: undefined });
+        setView({ projectId: id, projectRoute: location.pathname.slice(`/p/${token}`.length) });
         if (state.page === "project") nav.renderSessions();
         nav.setPage("project", false);
         return;
@@ -99,7 +91,18 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
       const id = resolveId(state.sessions.map(s => s.id), token);
       const session = id && state.sessions.find(s => s.id === id);
       if (session) {
+        const { timeline, sessionTools } = nav;
         nav.selectSession(session.id, initial ? session : undefined);
+        if (resource === "a") {
+          sessionTools.openAgent({ token: item });
+          return;
+        }
+        const leavingAgent = Boolean(sessionToolsView.selectedAgent);
+        sessionTools.selectAgent(null);
+        if ((resource || leavingAgent) && sessionToolsView.singlePanel && view.sessionPanel) sessionTools.setPanel("");
+        if (resource && session.capabilities.read) void timeline.jump(Number(resource));
+        else if (timelineScroll.linkedSequence) timeline.showOutgoing();
+        else if (resource) unavailable();
         return;
       }
     }
@@ -140,6 +143,7 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
   });
   function pop() {
     if (!view.signedIn || !isWorkspacePath(location.pathname) || location.pathname === path()) return;
+    if (!allowHistoryChange()) { history.pushState(null, "", path()); return; }
     batch(() => open());
     replace();
     persist();
@@ -147,7 +151,10 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
   window.addEventListener("popstate", pop);
   onCleanup(() => window.removeEventListener("popstate", pop));
   return {
-    matches: (saved: SavedPageState) => location.pathname === workspacePath(saved, saved.selection?.id),
+    matches: (saved: SavedPageState) => {
+      const base = workspacePath(saved, saved.selection?.id);
+      return location.pathname === base || location.pathname.startsWith(`${base}/`);
+    },
     open: () => batch(() => open(true)), replace,
   };
 }

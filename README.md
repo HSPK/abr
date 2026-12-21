@@ -162,6 +162,11 @@ Copy the address bar to bookmark a session (`/s/<id>`), project (`/p/<id>`),
 machine (`/m/<id>`), connection (`/c/<id>`) or Settings (`/settings`).
 Links use eight-character IDs and still require sign-in. Back and Forward
 switch workspaces without stepping through searches, filters or scrolling.
+Project paths also support Activity (`/a`), Issues (`/i`), an issue (`/i/42`),
+a document (`/d/<id>`), a milestone (`/m/<id>`) and its issues (`/m/<id>/i`).
+Session paths can end in a message sequence (`/128`) or a subagent (`/a/<id>`).
+These nested IDs use four characters. Use **Copy link** on a conversation
+message or jump from the message index to get its address.
 
 Click the project icon to expand or collapse a project. Leading status dots are
 solid green for working sessions, solid gray for idle sessions, and hollow gray

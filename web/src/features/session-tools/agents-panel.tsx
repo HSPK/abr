@@ -23,6 +23,7 @@ import { useSecondClock } from "../../shared/clock.ts";
 import { formatElapsedHMS, formatTimestamp } from "../../shared/format.ts";
 import { ModelBrandIcon } from "../timeline/model-brand.tsx";
 import { sessionToolsView } from "./controller.ts";
+import { shortId } from "../../shared/short-id.ts";
 import { SubagentConversation } from "./subagent-conversation.tsx";
 import { openSubagentTool, subagentConversationHost, subagentSnapshot } from "./subagent-store.ts";
 
@@ -215,6 +216,11 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   const activeAgent = createMemo<MergedAgent | null>(() => {
     const target = sessionToolsView.selectedAgent;
     if (!target) return null;
+    if (target.token) {
+      const matches = mergedAgents().filter(agent => [agent.id, agent.toolCallId, agent.selectionKey]
+        .some(key => key && shortId(key, 4) === target.token));
+      return matches.length === 1 ? matches[0] : null;
+    }
     const matched = mergedAgents().find(agent =>
       (target.key && agent.selectionKey === target.key) ||
       (target.id && agent.id === target.id) ||
@@ -377,6 +383,10 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         when={activeAgent()}
         fallback={
           <div ref={restoreList} class="registry-scroll agents-list" aria-label="Subagents">
+            <Show when={sessionToolsView.selectedAgent?.token}>
+              <p role="status">Linked subagent not found in the loaded history.</p>
+              <Button class="button text-button" onClick={returnToList}>Back to all agents</Button>
+            </Show>
             <For each={filteredAgents()}>
               {agent => {
                 const elapsed = () => agentElapsed(agent, now());

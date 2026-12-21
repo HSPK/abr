@@ -132,6 +132,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const group = () => { const current = context(); return current?.kind === "group" ? current.name : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const issueSource = () => { const current = context(); return current?.kind === "message" && current.source; };
+  const messageLink = () => { const current = context(); return current?.kind === "message" && current.link; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} fitViewport overflowPadding={8}
     placement={headerMenu() ? "bottom-end" : "right-start"} gutter={headerMenu() ? 4 : 2}
@@ -199,6 +200,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Separator class="context-separator" />
         </Show>
         <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
+        <Show when={messageLink()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-link")}><Icon name="link" />Copy link</ContextMenu.Item></Show>
         <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue from message</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>

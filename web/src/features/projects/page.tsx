@@ -1,5 +1,5 @@
 import { Tabs } from "@kobalte/core/tabs";
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -7,6 +7,7 @@ import { setView, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
+import { resolveId, shortId } from "../../shared/short-id.ts";
 import { openNewSessionDialog } from "../sessions/create.tsx";
 import { AliasInput } from "../sessions/inventory-aliases.tsx";
 import { projectAppearance } from "../sessions/project-colors.ts";
@@ -26,6 +27,8 @@ import "./projects.css";
 
 const projectTabs = ["Overview", "Activity", "Issues"] as const;
 type ProjectTab = typeof projectTabs[number];
+const documentRoute = (id: string) => `/d/${shortId(id, 4)}`;
+const milestoneRoute = (id: string) => `/m/${shortId(id, 4)}`;
 
 export function ProjectPage(props: SessionListProps & {
   id: string; app: ApplicationActions; documents: ReturnType<typeof createDocumentWorkspace>;
@@ -34,26 +37,46 @@ export function ProjectPage(props: SessionListProps & {
   const key = props.id;
   const [editor, setEditor] = createSignal(props.documents.get(key));
   const [returned, setReturned] = createSignal<Project>();
-  const [tab, setTab] = createSignal<ProjectTab>("Overview");
+  const tab = createMemo<ProjectTab>(() => view.projectRoute === "/a" ? "Activity" :
+    view.projectRoute.startsWith("/i") || view.projectRoute.endsWith("/i") ? "Issues" : "Overview");
   const scroll = { Overview: 0, Activity: 0, Issues: 0 };
-  function selectTab(next: ProjectTab, reset = false) {
-    if (viewport) scroll[tab()] = viewport.scrollTop;
-    setTab(next);
+  createEffect(on(tab, (next, previous) => {
+    if (viewport && previous) scroll[previous] = viewport.scrollTop;
     queueMicrotask(() => {
-      if (viewport?.isConnected && tab() === next) viewport.scrollTop = reset ? 0 : scroll[next];
+      if (viewport?.isConnected && tab() === next) viewport.scrollTop = scroll[next];
     });
-  }
+  }, { defer: true }));
   let opener: HTMLElement | undefined;
-  onCleanup(() => { if (editor() && view.signedIn) void props.documents.leave(key, props.app.notify); });
-  function closeDocument() {
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    if (editor() && view.signedIn) void props.documents.leave(key, props.app.notify);
+  });
+  function closeDocument(navigating = false) {
     setReturned(editor()?.project());
     props.documents.close(key);
-    setEditor(undefined);
+    batch(() => {
+      setEditor(undefined);
+      if (!navigating) setView("projectRoute", "");
+    });
+    if (navigating) return;
     queueMicrotask(() => {
       const target = opener?.isConnected ? opener : viewport.querySelector<HTMLButtonElement>(".project-add-resource");
       target?.focus({ preventScroll: true });
     });
   }
+  // New drafts acquire a permalink only after the server acknowledges their first save.
+  createEffect(on(() => editor()?.saved()?.id, (id, previous) => {
+    if (id && !previous && !view.projectRoute) setView("projectRoute", documentRoute(id));
+  }));
+  createEffect(on(() => view.projectRoute, async route => {
+    const draft = editor();
+    if (!draft || view.projectId !== key || route === documentRoute(draft.value().id)) return;
+    const saved = !draft.error() && await draft.flush();
+    if (disposed || view.projectId !== key || editor() !== draft || view.projectRoute !== route) return;
+    if (saved && !draft.dirty()) closeDocument(true);
+    else setView("projectRoute", draft.saved() ? documentRoute(draft.value().id) : "");
+  }, { defer: true }));
   const first = createMemo(() => view.inventorySessions.find(s => projectKey(s.machineId, s.cwd) === props.id));
   const title = () => first()?.projectAlias || projectFolderName(first()?.cwd ?? "");
   const location = () => [first()?.machineName, first()?.cwd].filter(Boolean).join(" · ");
@@ -83,7 +106,7 @@ export function ProjectPage(props: SessionListProps & {
     <Show when={first()} fallback={<h1 class="project-empty" id="project-heading" tabIndex="-1">This project is no longer available.</h1>}>{session =>
       <Tabs class="project-views" hidden={Boolean(editor())} value={tab()} onChange={value => {
         const next = projectTabs.find(item => item === value);
-        if (next && next !== tab()) selectTab(next);
+        if (next && next !== tab()) setView("projectRoute", next === "Activity" ? "/a" : next === "Issues" ? "/i" : "");
       }}>
         <Tabs.List class="project-tabs" aria-label="Project view" hidden={!session().cwd}>
           <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
@@ -96,7 +119,7 @@ export function ProjectPage(props: SessionListProps & {
             </>}>
               <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
                 initial={props.app.projectRequest.cached(key)} selectSession={props.actions.selectSession}
-                tab={tab()} selectTab={selectTab} editor={editor()} returned={returned()} notify={props.app.notify}
+                tab={tab()} editor={editor()} returned={returned()} notify={props.app.notify}
                 openDocument={(project, doc, pending, trigger) => {
                   const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
                   if (!next) {
@@ -105,6 +128,7 @@ export function ProjectPage(props: SessionListProps & {
                   }
                   opener = trigger;
                   setEditor(next);
+                  if (doc) setView("projectRoute", documentRoute(doc.id));
                 }}
                 intro={<div class="project-intro">
                   <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
@@ -124,10 +148,10 @@ export function ProjectPage(props: SessionListProps & {
 
 function ProjectInfo(props: {
   target: ProjectTarget; request: ProjectRequest; notify(message: string): void;
-  tab: ProjectTab; selectTab(tab: ProjectTab, reset?: boolean): void; intro: JSX.Element; children: JSX.Element;
+  tab: ProjectTab; intro: JSX.Element; children: JSX.Element;
   selectSession(id: string): void;
   editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
-  openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger: HTMLElement): void;
+  openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger?: HTMLElement): void;
 }) {
   const [project, setProject] = createSignal(props.initial);
   const [draft, setDraft] = createSignal<{ summary: string; revision: number }>();
@@ -223,20 +247,27 @@ function ProjectInfo(props: {
   }
   const problem = () => stale() ? (draft() ? "This project changed elsewhere. Copy your edits before reloading."
     : "This project changed elsewhere. Reload before editing.") : error();
-  const [milestoneId, filterMilestone] = createSignal<string>();
-  const [issueId, openIssue] = createSignal<number>();
+  const route = createMemo(() => view.projectRoute.split("/"));
+  const milestone = createMemo(() => route()[1] === "m"
+    ? resolveId(current()?.plan?.milestones.map(item => item.id) ?? [], route()[2]) : undefined);
+  const linkedDocument = createMemo(() => {
+    if (route()[1] !== "d") return;
+    const documents = project()?.documents ?? [];
+    const id = resolveId(documents.map(doc => doc.id), route()[2]);
+    return documents.find(doc => doc.id === id);
+  });
+  createEffect(() => {
+    const doc = linkedDocument();
+    if (doc && !props.editor && view.projectId === projectKey(props.target.machineId, props.target.cwd)) {
+      props.openDocument(project()!, doc, writing);
+    }
+  });
   const [visitedIssues, setVisitedIssues] = createSignal(false);
   createEffect(() => { if (props.tab === "Issues") setVisitedIssues(true); });
-  function showIssues(milestone?: string, issue?: number) {
-    props.selectTab("Issues", true);
-    filterMilestone(milestone);
-    openIssue(issue);
-  }
+  let issueList = "/i";
   createEffect(() => {
-    if (view.projectIssueId && view.projectId === projectKey(props.target.machineId, props.target.cwd) && current()) {
-      showIssues(undefined, view.projectIssueId);
-      setView("projectIssueId", undefined);
-    }
+    if (props.tab !== "Issues") issueList = "/i";
+    else if (view.projectRoute.endsWith("/i")) issueList = view.projectRoute;
   });
   const empty = emptyProjectPlan();
   const planning: PlanningProps = {
@@ -244,14 +275,22 @@ function ProjectInfo(props: {
     get plan() { return current()?.plan ?? empty; },
     get disabled() { return !current() || Boolean(problem()); },
     get saving() { return busy(); },
-    get issueId() { return issueId(); }, openIssue,
-    get milestoneId() { return milestoneId(); },
-    filterMilestone: id => id ? showIssues(id) : filterMilestone(undefined),
+    get issueId() { return route()[1] === "i" && route()[2] ? Number(route()[2]) : undefined; },
+    openIssue: id => setView("projectRoute", id ? `/i/${id}` : issueList),
+    get milestoneId() { return route()[3] === "i" ? milestone() : undefined; },
+    filterMilestone: id => setView("projectRoute", id ? `${milestoneRoute(id)}/i` : "/i"),
+    get editingMilestone() { return !route()[3] ? milestone() : undefined; },
+    editMilestone: id => setView("projectRoute", id ? milestoneRoute(id) : ""),
     save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
     selectSession: props.selectSession,
     startSession: issue => startIssueSession(current()!, issue),
   };
   return <>
+    <Show when={current() && !props.editor && !busy() && (route()[1] === "d" && !linkedDocument() || route()[1] === "m" && !milestone())}>
+      <div class="project-problem" role="alert">This project link is no longer available.
+        <Button class="button text-button" onClick={() => setView("projectRoute", "")}>Back to project</Button>
+      </div>
+    </Show>
     <Show when={problem()}>
       <div class="project-problem" role="alert">{problem()}
         <Button class="button text-button" onClick={() => { discard(); void load(); }}>Reload</Button>

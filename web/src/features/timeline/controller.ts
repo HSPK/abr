@@ -19,7 +19,7 @@ import { paint, publishAgentsSnapshot } from "./presentation.ts";
 import { UserNavigation, USER_ROW_HEIGHT } from "./user-navigation.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
-import { TimelineScrollState } from "./scroll-state.ts";
+import { setTimelineScroll, TimelineScrollState } from "./scroll-state.ts";
 import { installScrollDiagnostics, type ScrollDiagnostics } from "./scroll-diagnostics.ts";
 import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDetail, ToolDetail } from "./types.ts";
 
@@ -419,6 +419,8 @@ export class TimelineController {
     this.stateChanged();
   }
   showOutgoing() {
+    setTimelineScroll("linkedSequence", null);
+    this.pendingJump = null;
     this.scrollDiagnostics?.stop();
     this.list.finishInteraction(true);
     this.list.resetFollowGap();
@@ -608,6 +610,7 @@ export class TimelineController {
 
   async jump(sequence: number, eventId?: string) {
     if (!this.session) return;
+    setTimelineScroll("linkedSequence", sequence);
     this.scrollDiagnostics?.stop();
     eventId ??= this.window.entries.find(entry => entry.sequence === sequence)?.event.id ??
       this.users.entries.find(entry => entry.sequence === sequence)?.id;
@@ -626,7 +629,8 @@ export class TimelineController {
     this.activate(sequence);
     if (this.sourcePending || !this.booted) { this.onHistoryReset?.(); return; }
     const atTail = this.window.newest >= this.live.newest && !this.moreEvents;
-    if (sequence >= (this.window.oldest ?? Infinity) && sequence <= this.window.newest && this.list.scrollToSequence(sequence, atTail)) {
+    if (eventId && this.window.entries.some(entry => entry.sequence === sequence && entry.event.id === eventId) &&
+        this.list.scrollToSequence(sequence, atTail)) {
       this.reading.read();
       this.stateChanged();
       return;

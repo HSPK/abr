@@ -344,7 +344,9 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     const entry = roots.get(element)?.read?.();
     if (!entry || !["assistant.message", "user.message"].includes(entry.event.type)) return null;
     const text = messageContents.get(element)?.text();
-    return text == null ? null : { text, sessionId: entry.event.sessionId };
+    const sequence = !entry.localCommandId && !entry.event.data.agentId && !entry.event.data.parentToolCallId
+      ? entry.sequence : undefined;
+    return text == null ? null : { text, sessionId: entry.event.sessionId, sequence };
   }
   function messageTarget(element: HTMLElement) {
     const entry = roots.get(element)?.read();

@@ -784,7 +784,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   return { images, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
     updateRequest: createUpdateRequest(request, disconnect),
     openProject: (id, issueId) => {
-      setView({ projectId: id, projectIssueId: issueId });
+      setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : "" });
       if (state.page === "project") renderSessions();
       openWorkspace("project");
       pageState?.schedule();

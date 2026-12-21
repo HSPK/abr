@@ -2,8 +2,6 @@ import { draftKey, type Selection } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
-import type { TimelineController } from "../features/timeline/controller.ts";
-import type { SessionToolsController } from "../features/session-tools/controller.ts";
 import { view, setView } from "./state.ts";
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
@@ -14,8 +12,6 @@ interface PageStateOptions extends WorkspaceNavigation {
   ui: UIElements;
   layout: WorkspaceLayout;
   input: InputComposer;
-  timeline: TimelineController;
-  sessionTools: SessionToolsController;
   setSidebarCollapsed: (collapsed: boolean) => void;
   renderMachines: () => void;
   renderTheme: () => void;
@@ -108,6 +104,8 @@ export class PageState {
     }
     const selection = saved ? saved.selection : this.progress?.selection;
     const linked = location.pathname !== "/";
+    const sessionResource = location.pathname.startsWith("/s/") && location.pathname.split("/").length > 3;
+    if (sessionResource) this.reading = null;
     const samePage = !linked || (saved && this.navigation.matches(saved));
     if (selection && (!linked || (samePage && saved?.page !== "sessions"))) {
       if (state.sessions.some(session => session.id === selection.id)) o.selectSession(selection.id, selection);
@@ -116,7 +114,7 @@ export class PageState {
     if (linked) this.navigation.open();
     if (state.selection && state.selection.id === selection?.id) {
       if (saved) ui.message.setSelectionRange(...saved.caret);
-      timeline.setIndexOpen(saved?.userIndexOpen ?? false, { focus: false });
+      if (!sessionResource) timeline.setIndexOpen(saved?.userIndexOpen ?? false, { focus: false });
     } else this.reading = null;
     if (saved) {
       if (!linked) {

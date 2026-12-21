@@ -19,6 +19,27 @@ test.beforeEach(async ({ request }) => { await control(request, "reset", { subag
 
 const ELAPSED_RE = /^(?:\d+h \d+m )?(?:\d+m )?\d+s$/;
 
+for (const width of [1440, 390]) test(`subagent links reopen the selected conversation at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await login(page);
+  const session = page.url();
+  const log = page.getByRole("log", { name: "Subagent conversation" });
+  await page.locator(".subagent-row-button").first().click();
+  await expect(log).toContainText("Inspect the database adapter.");
+  await expect(page).toHaveURL(/\/s\/[\w-]{8}\/a\/[\w-]{4}$/);
+  const link = page.url();
+  await page.goBack();
+  await expect(page).toHaveURL(session);
+  await expect(log).toBeHidden();
+  await page.goForward();
+  await expect(log).toContainText("Inspect the database adapter.");
+  await page.reload();
+  await expect(page).toHaveURL(link);
+  await expect(log).toContainText("Inspect the database adapter.");
+  await page.getByLabel("Back to all agents").click();
+  await expect(page).toHaveURL(session);
+});
+
 test("scrolling up pages subagent history without moving the message being read", async ({ page, request }) => {
   await control(request, "events", { count: 240, prefix: "Child message", data: { agentId: "review-worker" } });
   const gate = Promise.withResolvers();

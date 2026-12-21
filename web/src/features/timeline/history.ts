@@ -189,7 +189,8 @@ export async function loadHistory(this: TimelineController, direction: Direction
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const anchorSequence = anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence;
     if (sequence !== undefined) {
-      if (!page.events.some((item) => item.sequence === sequence && (readingAnchor || recoverReply || item.event.type === "user.message"))) throw new Error("The selected history position is no longer available.");
+      if (!page.events.some((item) => item.sequence === sequence && (readingAnchor || recoverReply ||
+          item.event.type === "user.message" || item.event.type === "assistant.message"))) throw new Error("The selected history position is no longer available.");
       const target = page.events.find(item => item.sequence === sequence)!;
       const selected = recoverReply ? null : this.activeSequence;
       const end = page.events.indexOf(target) + 1;

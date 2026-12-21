@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { issueKey, issueRelations, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { guardHistory } from "../../app/state.ts";
 import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { IssueDescription, IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
 import { IssueDiscussion } from "./issues-discussion.tsx";
@@ -67,6 +68,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const changed = createMemo(() => names.filter(name =>
     JSON.stringify(name === "labels" ? labels() : value()[name]) !== JSON.stringify(source()[name])));
   const dirty = () => !!changed().length || !!comment().trim() || preparing();
+  onCleanup(guardHistory(() => !saving() && (!dirty() || window.confirm("Discard unsaved issue changes?"))));
   const stale = () => !adding && !saving() && (!saved() || changed().some(name =>
     JSON.stringify(base[name]) !== JSON.stringify(source()[name])));
   const disabled = () => saving() || (!adding && p.disabled);

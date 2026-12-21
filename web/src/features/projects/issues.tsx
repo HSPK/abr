@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
 import { issueKey, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { view } from "../../app/state.ts";
 import type { PlanningProps } from "./plan.ts";
 import { IssueDetail } from "./issues-detail.tsx";
 import { IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
@@ -17,7 +18,7 @@ export function Issues(props: PlanningProps) {
   let boardScroll = 0;
   let rows: HTMLDivElement | undefined;
 
-  createEffect(on(() => props.issueId, () => setCreating(undefined), { defer: true }));
+  createEffect(on(() => view.projectRoute, () => setCreating(undefined), { defer: true }));
   createEffect(on(() => props.milestoneId, () => setCollapsed(new Set<number>()), { defer: true }));
 
   function create(status: ProjectIssue["status"] = "Todo", parentId?: number) {
