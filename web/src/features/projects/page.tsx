@@ -13,6 +13,7 @@ import { AliasInput } from "../sessions/inventory-aliases.tsx";
 import { projectAppearance } from "../sessions/project-colors.ts";
 import { SessionList, type SessionListProps } from "../sessions/list.tsx";
 import { DocumentPage } from "./document.tsx";
+import { FormattedBody } from "./document-editor.tsx";
 import type { createDocumentWorkspace, DocumentDraft } from "./document-draft.ts";
 import { ProjectAppearance, ProjectProperties } from "./properties.tsx";
 import type { ProjectRequest } from "./client.ts";
@@ -34,6 +35,7 @@ export function ProjectPage(props: SessionListProps & {
   id: string; app: ApplicationActions; documents: ReturnType<typeof createDocumentWorkspace>;
 }) {
   let viewport!: HTMLDivElement;
+  let toolbar!: HTMLDivElement;
   const key = props.id;
   const [editor, setEditor] = createSignal(props.documents.get(key));
   const [returned, setReturned] = createSignal<Project>();
@@ -108,9 +110,12 @@ export function ProjectPage(props: SessionListProps & {
         const next = projectTabs.find(item => item === value);
         if (next && next !== tab()) setView("projectRoute", next === "Activity" ? "/a" : next === "Issues" ? "/i" : "");
       }}>
-        <Tabs.List class="project-tabs" aria-label="Project view" hidden={!session().cwd}>
-          <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
-        </Tabs.List>
+        <div class="project-view-bar" hidden={!session().cwd}>
+          <Tabs.List class="project-tabs" aria-label="Project view">
+            <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
+          </Tabs.List>
+          <div class="project-view-actions" ref={toolbar} hidden={tab() !== "Issues"} />
+        </div>
         <div class="project-scroll registry-scroll" ref={viewport}>
           <div class="project-body" data-tab={tab()}>
             <Show when={session().cwd} fallback={<>
@@ -119,7 +124,7 @@ export function ProjectPage(props: SessionListProps & {
             </>}>
               <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
                 initial={props.app.projectRequest.cached(key)} selectSession={props.actions.selectSession}
-                tab={tab()} editor={editor()} returned={returned()} notify={props.app.notify}
+                tab={tab()} toolbar={toolbar} editor={editor()} returned={returned()} notify={props.app.notify}
                 openDocument={(project, doc, pending, trigger) => {
                   const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
                   if (!next) {
@@ -148,13 +153,14 @@ export function ProjectPage(props: SessionListProps & {
 
 function ProjectInfo(props: {
   target: ProjectTarget; request: ProjectRequest; notify(message: string): void;
-  tab: ProjectTab; intro: JSX.Element; children: JSX.Element;
+  tab: ProjectTab; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
   selectSession(id: string): void;
   editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
   openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger?: HTMLElement): void;
 }) {
   const [project, setProject] = createSignal(props.initial);
-  const [draft, setDraft] = createSignal<{ summary: string; revision: number }>();
+  const [draft, setDraft] = createSignal<Pick<Project, "summary" | "description" | "revision">>();
+  let descriptionTimer: ReturnType<typeof setTimeout> | undefined;
   const [error, setError] = createSignal("");
   const [conflict, setConflict] = createSignal(false);
   const [pending, setPending] = createSignal<Project>();
@@ -167,7 +173,8 @@ function ProjectInfo(props: {
   };
   let read: AbortController | undefined, disposed = false;
   onCleanup(() => {
-    if (view.signedIn && !problem()) commitSummary();
+    clearTimeout(descriptionTimer);
+    if (view.signedIn && !problem()) commitText();
     disposed = true;
     read?.abort();
   });
@@ -221,8 +228,8 @@ function ProjectInfo(props: {
     } catch (reason) {
       if (writing !== write) return false;
       if (disposed) { if (view.signedIn) props.notify("Project changes were not saved."); return false; }
-      if (!draft() && next.summary !== project()?.summary) {
-        setDraft({ summary: next.summary ?? "", revision: next.revision });
+      if (!draft() && (next.summary !== project()?.summary || next.description !== project()?.description)) {
+        setDraft({ summary: next.summary ?? "", description: next.description ?? "", revision: next.revision });
       }
       if (reason instanceof RequestFailure && reason.status === 409) {
         // A queued draft's predicted revision can coincide with another browser's write.
@@ -236,17 +243,26 @@ function ProjectInfo(props: {
       if (writing === write) { writing = undefined; setPending(undefined); }
     }
   }
-  function commitSummary() {
+  function commitText() {
+    clearTimeout(descriptionTimer);
     const next = draft(), base = current();
     if (!next || !base || stale()) return;
-    if (next.summary.trim() !== (base.summary ?? "")) void save({ ...base, summary: next.summary });
+    if ((next.description?.length ?? 0) > 8192) return;
+    if ((next.summary !== undefined && next.summary.trim() !== (base.summary ?? "")) ||
+        (next.description !== undefined && next.description !== (base.description ?? ""))) void save({ ...base, ...next });
     setDraft(undefined);
+  }
+  function editText(change: Pick<Project, "summary" | "description">, composing = false) {
+    clearTimeout(descriptionTimer);
+    setDraft(previous => ({ ...previous, revision: previous?.revision ?? current()!.revision, ...change }));
+    if (change.description !== undefined && !composing) descriptionTimer = setTimeout(commitText, 650);
   }
   function discard() {
     setDraft(undefined); setConflict(false); setError("");
   }
   const problem = () => stale() ? (draft() ? "This project changed elsewhere. Copy your edits before reloading."
-    : "This project changed elsewhere. Reload before editing.") : error();
+    : "This project changed elsewhere. Reload before editing.") : (draft()?.description?.length ?? 0) > 8192
+      ? "Shorten the description to 8,192 Markdown characters to save." : error();
   const route = createMemo(() => view.projectRoute.split("/"));
   const milestone = createMemo(() => route()[1] === "m"
     ? resolveId(current()?.plan?.milestones.map(item => item.id) ?? [], route()[2]) : undefined);
@@ -286,6 +302,13 @@ function ProjectInfo(props: {
     selectSession: props.selectSession,
     startSession: issue => startIssueSession(current()!, issue),
   };
+  const properties = (labeled = false) => <>
+    <Show when={labeled}><span>Status</span></Show>
+    <Show when={current()} fallback={<div class="project-properties-placeholder" aria-hidden="true" />}>{value =>
+      <ProjectProperties value={value()} busy={Boolean(problem())} save={save} />
+    }</Show>
+    <PlanTiming {...planning} labeled={labeled} />
+  </>;
   return <>
     <Show when={current() && !props.editor && !busy() && (route()[1] === "d" && !linkedDocument() || route()[1] === "m" && !milestone())}>
       <div class="project-problem" role="alert">This project link is no longer available.
@@ -301,8 +324,8 @@ function ProjectInfo(props: {
       {props.intro}
       <input class="project-summary inline-text" id="project-summary" aria-label="Project summary" placeholder={current() ? "Add a short summary…" : ""} maxLength={280}
         value={draft()?.summary ?? current()?.summary ?? ""} title={current()?.summary} autocomplete="off" enterkeyhint="done"
-        disabled={!current()} onInput={event => setDraft({ revision: draft()?.revision ?? current()!.revision, summary: event.currentTarget.value })}
-        onBlur={commitSummary} onKeyDown={event => {
+        disabled={!current()} onInput={event => editText({ summary: event.currentTarget.value })}
+        onBlur={commitText} onKeyDown={event => {
           if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
           event.preventDefault(); event.stopPropagation();
           if (event.key === "Escape") discard();
@@ -311,13 +334,15 @@ function ProjectInfo(props: {
       <div class="project-details" aria-busy={!current() && !error() || busy()}>
         <PlanResources {...planning} documents={current()?.documents ?? []}
           openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
-          <Show when={current()} fallback={<div class="project-properties-placeholder" aria-hidden="true" />}>{value =>
-            <ProjectProperties value={value()} busy={Boolean(problem())} save={save} />
-          }</Show>
-          <PlanTiming {...planning} />
+          <Show when={props.tab !== "Issues"}>{properties()}</Show>
         </PlanResources>
       </div>
       <Updates {...planning} latest />
+      <section class="project-description" aria-label="Description" onFocusOut={commitText}>
+        <div class="project-section-title"><h2>Description</h2></div>
+        <FormattedBody label="Project description" placeholder="Add description…" locked={!current()}
+          value={draft()?.description ?? current()?.description ?? ""} change={(description, composing) => editText({ description }, composing)} />
+      </section>
       <Show when={current()} fallback={<div class="milestone-placeholder" aria-hidden="true" />}>
         <Milestones {...planning} />
       </Show>
@@ -328,7 +353,9 @@ function ProjectInfo(props: {
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
       <Show when={current() && visitedIssues()}>
-        <Issues {...planning} />
+        <Issues {...planning} toolbar={props.toolbar} saveProject={save}>
+          <Show when={props.tab === "Issues"}>{properties(true)}</Show>
+        </Issues>
       </Show>
     </Tabs.Content>
   </>;

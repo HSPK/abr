@@ -1,16 +1,20 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js";
+import { Portal } from "solid-js/web";
 import { issueKey, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
-import type { PlanningProps } from "./plan.ts";
+import { IssueInsights, type IssueWorkspace } from "./issue-insights.tsx";
 import { IssueDetail } from "./issues-detail.tsx";
 import { CreateIssue } from "./issue-create.tsx";
 import { IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
 import { issueHierarchy, recordActivity, updateIssue } from "./issues-model.ts";
 import "./issues.css";
 
-export function Issues(props: PlanningProps) {
+export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement }) {
   const [board, setBoard] = createSignal(false);
+  const [panel, setPanel] = createSignal<boolean>();
+  const showPanel = () => panel() ?? !view.compact;
+  createEffect(on(() => view.compact, () => setPanel(undefined), { defer: true }));
   const [creating, setCreating] = createSignal<Pick<ProjectIssue, "status" | "parentId" | "milestoneId">>();
   const [collapsed, setCollapsed] = createSignal(new Set<number>());
   const tree = createMemo(() => issueHierarchy(props.plan.issues, props.milestoneId));
@@ -38,7 +42,7 @@ export function Issues(props: PlanningProps) {
     queueMicrotask(() => {
       if (!rows?.isConnected) return;
       const target = rows.querySelector<HTMLElement>(`[data-issue-id="${id}"] .issue-open`) ??
-        rows.closest(".project-issues")?.querySelector<HTMLElement>(".issue-new");
+        props.toolbar.querySelector<HTMLElement>(".issue-new");
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
@@ -66,10 +70,12 @@ export function Issues(props: PlanningProps) {
       <IssueMenus compact issue={issue()} disabled={props.disabled} change={(patch, note) => {
         const current = tree().byId.get(row.id);
         if (current && !props.disabled) void props.save(updateIssue(props.plan, recordActivity({ ...current, ...patch }, note)));
-      }} />
+      }}>
+        <Show when={!board()}><span class="issue-key">{key()}</span></Show>
+      </IssueMenus>
       <Button class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`} title={`${key()} · ${issue().title}`}
         onClick={() => props.openIssue(row.id)}>
-        <span class="issue-key">{key()}</span>
+        <Show when={board()}><span class="issue-key">{key()}</span></Show>
         <span class="issue-name" classList={{ "inventory-title": !board() }}>{issue().title}</span>
         <Show when={board() && parent()}>{item => <span class="issue-parent-key" title={item().title}>
           <Icon name="fork" />{issueKey(props.project, item().id)}
@@ -82,49 +88,71 @@ export function Issues(props: PlanningProps) {
     </div>;
   }
 
+  function Group(group: { status: ProjectIssue["status"] }) {
+    const [folded, setFolded] = createSignal(false);
+    const ids = createMemo(() => {
+      const { roots, matching, byId } = tree();
+      return (board() ? [...matching] : roots).filter(id => byId.get(id)?.status === group.status);
+    });
+    return <Show when={board() || ids().length}>
+      <section class={board() ? "issue-column" : "issue-group"} aria-label={group.status} data-status={group.status}>
+        <div class="issue-column-heading">
+          <h3><Button class="issue-group-toggle" aria-label={`Toggle ${group.status} issues`} aria-expanded={!folded()}
+            onClick={() => setFolded(!folded())}>
+            <Icon name="chevron" /><IssueStatusIcon status={group.status} />{group.status}
+            <span>{ids().length}</span>
+          </Button></h3>
+          <Button class="button icon-button" title={`New issue in ${group.status}`} aria-label={`New issue in ${group.status}`}
+            disabled={props.disabled || full()} onClick={() => { setFolded(false); create(group.status); }}><Icon name="plus" /></Button>
+        </div>
+        <Show when={!folded()}>
+          <div classList={{ "inventory-list issue-list": !board(), "issue-cards": board() }}>
+            <For each={ids()}>{id =>
+              <>
+                <Row id={id} />
+                <Show when={!board() && !collapsed().has(id)}>
+                  <For each={tree().children.get(id)}>{child => <Row id={child} child />}</For>
+                </Show>
+              </>
+            }</For>
+          </div>
+        </Show>
+      </section>
+    </Show>;
+  }
+
   return <section class="project-issues" aria-label="Project issues">
-    <div class="plan-actions issue-toolbar">
-      <Button class="project-inline issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
-        disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" />New issue</Button>
-      <Button class="button icon-button issue-list-toggle" title="List" aria-label="List" aria-pressed={!board()}
-        onClick={() => setBoard(false)}><Icon name="plan" /></Button>
-      <Button class="button icon-button issue-board-toggle" title="Board" aria-label="Board" aria-pressed={board()}
-        onClick={() => setBoard(true)}><Icon name="grid" /></Button>
-    </div>
-    <div class="issue-browser" ref={rows}>
-      <Show when={milestone()}>{current =>
-        <Button class="project-inline issue-filter" aria-label="Clear milestone filter" onClick={() => props.filterMilestone()}>
-          <Icon name="milestone" /><span>{current().title}</span><Icon name="close" />
-        </Button>
-      }</Show>
-      <Show when={board()} fallback={
-        <div class="inventory-list issue-list">
-          <For each={tree().roots} fallback={<p class="project-empty">{milestone() ? "No issues in this milestone" : "No issues yet"}</p>}>{id =>
-            <>
-              <Row id={id} />
-              <Show when={!collapsed().has(id)}>
-                <For each={tree().children.get(id)}>{child => <Row id={child} child />}</For>
-              </Show>
-            </>
-          }</For>
-        </div>
-      }>
-        <div class="issue-board" ref={el => queueMicrotask(() => { el.scrollLeft = boardScroll; })}
-          onScroll={event => { boardScroll = event.currentTarget.scrollLeft; }}>
-          <For each={issueStatuses}>{status =>
-            <section class="issue-column" aria-label={status} data-status={status}>
-              <div class="issue-column-heading">
-                <IssueStatusIcon status={status} /><h3>{status}</h3>
-                <Button class="button icon-button" title={`New issue in ${status}`} aria-label={`New issue in ${status}`}
-                  disabled={props.disabled || full()} onClick={() => create(status)}><Icon name="plus" /></Button>
-              </div>
-              <For each={props.plan.issues.filter(item => item.status === status && tree().matching.has(item.id)).map(item => item.id)}>
-                {id => <Row id={id} />}
-              </For>
-            </section>
-          }</For>
-        </div>
-      </Show>
+    <Portal mount={props.toolbar}>
+      <div class="plan-actions issue-toolbar">
+        <Button class="project-inline issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
+          disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" />New issue</Button>
+        <Show when={milestone()}>{current =>
+          <Button class="project-inline issue-filter" aria-label="Clear milestone filter" onClick={() => props.filterMilestone()}>
+            <Icon name="milestone" /><span>{current().title}</span><Icon name="close" />
+          </Button>
+        }</Show>
+        <Button class="button icon-button issue-list-toggle" title="List" aria-label="List" aria-pressed={!board()}
+          onClick={() => setBoard(false)}><Icon name="plan" /></Button>
+        <Button class="button icon-button issue-board-toggle" title="Board" aria-label="Board" aria-pressed={board()}
+          onClick={() => setBoard(true)}><Icon name="grid" /></Button>
+        <Button class="button icon-button issue-insights-toggle" title="Project insights" aria-label="Project insights"
+          aria-expanded={showPanel()} aria-controls="issue-insights" onClick={() => setPanel(!showPanel())}><Icon name="sidebar" /></Button>
+      </div>
+    </Portal>
+    <div class="issue-workspace">
+      <IssueInsights {...props} hidden={!showPanel()} filtered={() => { if (view.compact) setPanel(false); }} />
+      <div class="issue-browser" ref={rows}>
+        <Show when={board()} fallback={
+          <Show when={tree().roots.length} fallback={<p class="project-empty">{milestone() ? "No issues in this milestone" : "No issues yet"}</p>}>
+            <For each={issueStatuses}>{status => <Group status={status} />}</For>
+          </Show>
+        }>
+          <div class="issue-board" ref={el => queueMicrotask(() => { el.scrollLeft = boardScroll; })}
+            onScroll={event => { boardScroll = event.currentTarget.scrollLeft; }}>
+            <For each={issueStatuses}>{status => <Group status={status} />}</For>
+          </div>
+        </Show>
+      </div>
     </div>
     <Show keyed when={!creating() && props.issueId}>{id =>
       <IssueDetail planning={props} id={id} close={close} full={full()} addChild={parent => create("Todo", parent)} />

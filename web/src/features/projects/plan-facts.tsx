@@ -27,12 +27,12 @@ const healthOptions = projectHealth.map(value => ({ value, label: value, icon: (
 const assignedHealthOptions = [...healthOptions, { value: "unset", label: "Not set", icon: () => <Icon name="pulse" /> }];
 
 export function HealthPicker(props: {
-  id: string; label: string; value: Health; disabled: boolean; change(value: Health): void;
+  id: string; label: string; value: Health; placeholder?: string; disabled: boolean; change(value: Health): void;
 }) {
   return <div class="project-status project-health">
     <Show when={!props.value}><Icon name="pulse" /></Show>
     <SelectControl id={props.id} label={props.label} value={props.value} options={props.value ? assignedHealthOptions : healthOptions}
-      placeholder="Health" disabled={props.disabled} sameWidth={false} contentClass="project-health-options"
+      placeholder={props.placeholder ?? "Health"} disabled={props.disabled} sameWidth={false} contentClass="project-health-options"
       onChange={value => props.change(projectHealth.find(option => option === value))} />
   </div>;
 }
@@ -144,11 +144,14 @@ export function TargetDate(props: {
   </label>;
 }
 
-export function PlanTiming(props: PlanningProps) {
+export function PlanTiming(props: PlanningProps & { labeled?: boolean }) {
   return <>
-    <HealthPicker id="project-health" label="Project health" value={props.plan.health} disabled={props.disabled}
+    <Show when={props.labeled}><span>Health</span></Show>
+    <HealthPicker id="project-health" label="Project health" placeholder={props.labeled ? "Not set" : "Health"} value={props.plan.health} disabled={props.disabled}
       change={health => void props.save({ ...props.plan, health })} />
+    <Show when={props.labeled}><span>Target date</span></Show>
     <TargetDate id="project-target-date" label="Project target date" value={props.plan.targetDate} disabled={props.disabled}
+      placeholder={props.labeled ? "Set date" : undefined}
       change={date => void props.save({ ...props.plan, targetDate: date || undefined })} />
   </>;
 }

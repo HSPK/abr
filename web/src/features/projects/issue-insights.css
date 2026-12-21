@@ -1,0 +1,47 @@
+.issue-workspace { display: flex; align-items: flex-start; gap: 14px; }
+.issue-workspace .issue-browser { flex: 1; }
+.issue-insights {
+  --started: light-dark(#db9e13, #edc353);
+  --completed: light-dark(#626bcd, #999efa);
+  order: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  flex: 0 0 clamp(288px, 32%, 380px);
+  min-width: 0;
+  font-size: 13px;
+}
+.issue-insights .plan-section {
+  margin: 0;
+  padding: 6px 12px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.issue-insights .plan-toggle { gap: 6px; }
+.issue-insights .plan-toggle .ui-icon { position: static; width: 12px; height: 12px; }
+.issue-insights .inventory-list { margin-inline: -8px; }
+.issue-insights .inventory-row[aria-pressed="true"] { background: var(--selected); }
+.issue-insights .ui-icon, .issue-milestone-count { flex: none; color: var(--muted); }
+.issue-insights .icon-close { width: 14px; height: 14px; }
+.issue-milestone-count { font-size: 12px; }
+.issue-project-properties {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  justify-items: start;
+  align-items: center;
+  row-gap: var(--row-gap);
+}
+.issue-project-properties > span { color: var(--muted); }
+.issue-project-properties .project-due { max-width: 100%; }
+.issue-project-properties .project-due span { overflow: hidden; text-overflow: ellipsis; }
+.issue-stats { display: flex; justify-content: space-between; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+.issue-stats dt { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.issue-stats dt::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--muted); }
+.issue-stats dd { margin: 2px 0 0 12px; }
+.issue-progress { display: flex; height: 5px; margin-bottom: 4px; border-radius: 3px; overflow: hidden; background: var(--line); }
+.issue-stats div:nth-child(2) dt::before, .issue-progress span:last-child { background: var(--started); }
+.issue-stats div:last-child dt::before, .issue-progress span:first-child { background: var(--completed); }
+@container project (max-width: 720px) {
+  .issue-workspace { flex-direction: column; align-items: stretch; }
+  .issue-insights { order: 0; flex-basis: auto; }
+}

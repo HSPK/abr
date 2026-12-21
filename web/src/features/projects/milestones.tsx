@@ -12,6 +12,13 @@ function same(a?: ProjectMilestone, b?: ProjectMilestone) {
   return a?.title === b?.title && a?.description === b?.description && a?.targetDate === b?.targetDate;
 }
 
+export function MilestoneMark(props: { percent: number }) {
+  return <svg class="milestone-mark" viewBox="0 0 16 16" aria-hidden="true" data-complete={props.percent === 100}>
+    <path d="M8 1.5 14 8 8 14.5 2 8Z" opacity=".28" />
+    <path d="M8 1.5 14 8 8 14.5 2 8Z" pathLength="100" stroke-dasharray={`${props.percent} 100`} />
+  </svg>;
+}
+
 function MilestoneRow(props: PlanningProps & {
   id: string; item?: ProjectMilestone; retain(): void; release(): void; focusAdd(): void;
 }) {
@@ -148,10 +155,7 @@ function MilestoneRow(props: PlanningProps & {
       <div class="plan-milestone" data-milestone-id={props.id} aria-busy={!!writing()}>
         <InventoryRow class="milestone-open" title={value().title || "Untitled milestone"} aria-label={`Edit milestone ${value().title}`}
           onClick={() => setEditing(true)} meta={<Icon name="chevron" />}
-          leading={<svg class="milestone-mark" viewBox="0 0 16 16" aria-hidden="true" data-complete={progress().percent === 100}>
-            <path d="M8 1.5 14 8 8 14.5 2 8Z" opacity=".28" />
-            <path d="M8 1.5 14 8 8 14.5 2 8Z" pathLength="100" stroke-dasharray={`${progress().percent} 100`} />
-          </svg>} />
+          leading={<MilestoneMark percent={progress().percent} />} />
         <Show when={value().targetDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
           title={`View issues for ${value().title}`} onClick={() => props.filterMilestone(props.id)}>

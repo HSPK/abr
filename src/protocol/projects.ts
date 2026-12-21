@@ -90,17 +90,19 @@ export function issueKey(project: ProjectTarget, id: number) {
   return `${prefix || "ISSUE"}-${id}`;
 }
 
-export function milestoneProgress(plan: ProjectPlan, id?: string) {
+export function issueScope(plan: ProjectPlan, id?: string) {
   const parents = new Map(plan.issues.map(issue => [issue.id, issue]));
   const hasChildren = new Set(plan.issues.map(issue => issue.parentId));
-  let done = 0, total = 0;
-  for (const issue of plan.issues) {
-    if (hasChildren.has(issue.id) || issue.status === "Canceled") continue;
+  return plan.issues.filter(issue => {
+    if (hasChildren.has(issue.id) || issue.status === "Canceled") return false;
     const parent = issue.parentId ? parents.get(issue.parentId) : undefined;
-    if (id && (issue.milestoneId ?? parent?.milestoneId) !== id) continue;
-    total++;
-    if (issue.status === "Done") done++;
-  }
+    return !id || (issue.milestoneId ?? parent?.milestoneId) === id;
+  });
+}
+
+export function milestoneProgress(plan: ProjectPlan, id?: string) {
+  const scope = issueScope(plan, id);
+  const total = scope.length, done = scope.filter(issue => issue.status === "Done").length;
   return { done, total, percent: total ? Math.round(done / total * 100) : 0 };
 }
 export const projectDocumentSchema = z.object({
@@ -111,6 +113,8 @@ export const projectDocumentSchema = z.object({
 export const projectSchema = projectTargetSchema.extend({
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
   summary: z.string().trim().max(280).regex(/^[^\r\n]*$/).optional(),
+  description: z.string().max(8192).optional(),
+  priority: z.enum(issuePriorities).optional(),
   status: z.enum(projectStatuses),
   progress: z.number().int().min(0).max(100),
   plan: projectPlanSchema.optional(),

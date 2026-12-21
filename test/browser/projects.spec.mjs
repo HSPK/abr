@@ -331,6 +331,56 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(project.locator(".issue-list")).toHaveCSS("row-gap", gap);
   });
 
+  test("formatted project descriptions, grouped issues and milestone insights", async ({ page, request }, info) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestone = { id: crypto.randomUUID(), title: "开发第一版" };
+    data.summary = "Payment service";
+    const issue = { description: "", priority: "High", labels: [], sessionIds: [], relations: [], activity: [] };
+    data.plan = { nextIssue: 4, milestones: [milestone], resources: [], updates: [], issues: [
+      { ...issue, id: 1, title: "开发第一版 server", status: "In progress", milestoneId: milestone.id, dueDate: "2027-12-21" },
+      { ...issue, id: 2, title: "API contract", status: "Done", milestoneId: milestone.id },
+      { ...issue, id: 3, title: "Launch", status: "Todo" },
+    ] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const description = project.getByRole("textbox", { name: "Project description" });
+    await description.click();
+    await page.keyboard.press("Control+b");
+    await page.keyboard.insertText("第一版");
+    await project.getByRole("tab", { name: "Issues" }).click();
+    const panel = project.getByRole("complementary", { name: "Project insights" });
+    const toggle = project.getByRole("button", { name: "Project insights" });
+    await expect(toggle).toHaveAttribute("aria-expanded", String(!phone));
+    if (phone) await toggle.tap();
+    await expect(panel.locator("dd")).toHaveText(["3", "1", "1"]);
+    await panel.locator("#project-priority").click();
+    await page.getByRole("option", { name: "High", exact: true }).click();
+    await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+    await panel.getByLabel("Filter by 开发第一版").click();
+    await expect(project.locator(".issue-row")).toHaveCount(2);
+    if (phone) await toggle.tap();
+    await expect(panel.locator("dd")).toHaveText(["2", "1", "1"]);
+    const list = project.locator(".issue-browser");
+    if (!phone) expect((await panel.boundingBox()).x).toBeGreaterThan((await list.boundingBox()).x + (await list.boundingBox()).width);
+    await page.screenshot({ path: info.outputPath("issue-insights.png"), animations: "disabled" });
+    if (phone) await toggle.tap();
+    const group = list.getByLabel("Toggle In progress issues");
+    await group.click();
+    await expect(list.getByLabel("Open issue 开发第一版 server")).toBeHidden();
+    await group.click();
+    await list.getByLabel("New issue in In progress").click();
+    await expect(page.locator("#issue-status")).toHaveText("In progress");
+    await page.getByLabel("Close New issue").click();
+    expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await project.locator(".project-view-bar").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.reload();
+    await project.getByRole("tab", { name: "Overview" }).click();
+    await expect(description.locator("strong")).toHaveText("第一版");
+    await expect(project.getByLabel("Project summary")).toHaveValue("Payment service");
+    expect((await (await request.get(projectUrl, { headers })).json()).priority).toBe("High");
+  });
+
   test("issue detail fits short descriptions and groups consecutive changes by minute", async ({ page, request }, info) => {
     await page.emulateMedia({ colorScheme: "light" });
     const data = await (await request.get(projectUrl, { headers })).json();

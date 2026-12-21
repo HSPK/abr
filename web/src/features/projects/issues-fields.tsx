@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { binaryBytes, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issuePriorities, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
@@ -36,17 +36,18 @@ function PriorityIcon(props: { priority: ProjectIssue["priority"] }) {
 }
 
 const statuses = issueStatuses.map(status => ({ value: status, label: status, icon: () => <IssueStatusIcon status={status} /> }));
-const priorities = issuePriorities.map(priority => ({
+export const priorities = issuePriorities.map(priority => ({
   value: priority, label: priority === "None" ? "No priority" : priority, icon: () => <PriorityIcon priority={priority} />,
 }));
 
 export function IssueMenus(props: {
-  issue: ProjectIssue; disabled: boolean; compact?: boolean;
+  issue: ProjectIssue; disabled: boolean; compact?: boolean; children?: JSX.Element;
   change(patch: Partial<Pick<ProjectIssue, "status" | "priority">>, note: string): void;
 }) {
   const suffix = () => props.compact ? `-${props.issue.id}` : "";
   const label = (field: string) => props.compact ? `${field} of ${props.issue.title}` : `Issue ${field.toLowerCase()}`;
   return <div class="issue-menus" data-compact={props.compact}>
+    {props.children}
     <div classList={{ "issue-property": !props.compact }} title={props.issue.status}>
       <Show when={!props.compact}><span>Status</span></Show>
       <SelectControl id={`issue-status${suffix()}`} label={label("Status")} value={props.issue.status}
