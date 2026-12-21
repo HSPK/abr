@@ -8,16 +8,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { AbrClient } from "../../dist/client.js";
+import { emptyProjectPlan } from "../../dist/protocol/projects.js";
 import { startServer } from "../../dist/server.js";
 import { initialize } from "../../dist/shared/config.js";
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, persistence = {}) {
   const home = await mkdtemp(join(tmpdir(), "abr-plan-"));
   const { machineId, server: { token } } = await initialize(home);
-  const service = await startServer({ home, token, host: "127.0.0.1", port: 0 });
+  const service = await startServer({ home, token, host: "127.0.0.1", port: 0, persistence });
   t.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
   const address = service.server.address();
   assert.ok(address && typeof address !== "string");
@@ -62,6 +63,25 @@ test("project CLI pins the machine and cwd, preserves documents and refuses stal
   assert.equal(saved.revision, 3);
   assert.equal((await run("project", "info", "--machine", other, "--cwd", target.cwd + "/")).revision, 0);
   await assert.rejects(run("issue", "create", "Wrong target", "--cwd", join(target.cwd, "missing")), /404/);
+});
+
+test("image-heavy plans larger than the writer queue round-trip and still reject stale revisions", async t => {
+  const { target, client } = await fixture(t, { maxQueueBytes: 128 * 1024 });
+  const bytes = Buffer.alloc(360 * 1024);
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64").copy(bytes);
+  const image = { mimeType: "image/png" as const, data: bytes.toString("base64") };
+  const plan = emptyProjectPlan();
+  plan.issues.push({
+    id: plan.nextIssue++, title: "Screenshots", description: "![a](abr-image:1)\n![b](abr-image:2)",
+    status: "Todo", priority: "None", images: [image, image], labels: [], sessionIds: [], activity: [], relations: [],
+  });
+  const project = { ...await client.project(target), plan };
+  const saved = await client.saveProject(project);
+  await assert.rejects(client.saveProject(project), /409/);
+  await client.saveProject({ ...saved, summary: "Reviewed" });
+  const reopened = await client.project(target);
+  assert.equal(reopened.summary, "Reviewed");
+  assert.deepEqual(reopened.plan, plan);
 });
 
 test("milestones and issues share Web progress, activity and inherited links, without reusing deleted IDs", async t => {

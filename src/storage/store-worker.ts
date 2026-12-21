@@ -1,5 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { chmodSync, existsSync, lstatSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BridgeStore } from "./store.js";
 import { CommandConflictError, PendingInputError, isReceiptRead, type MetadataChange, type ResultWrite, type StoreCall } from "./store-protocol.js";
@@ -40,6 +40,11 @@ function execute(call: StoreCall, id: number): unknown {
   switch (call.method) {
     case "getProject": return db.getProject(...call.args);
     case "setProject": return db.setProject(...call.args);
+    case "setProjectFile": {
+      const staged: StoreCall = JSON.parse(readFileSync(call.args[0], "utf8"));
+      if (staged.method !== "setProject") throw new Error("Invalid project snapshot");
+      return db.setProject(...staged.args);
+    }
     case "setAlias": return db.setAlias(...call.args);
     case "setProjectColor": return db.setProjectColor(...call.args);
     case "setReadMarker": return db.setReadMarker(...call.args);

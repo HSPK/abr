@@ -32,6 +32,7 @@ export interface ResultWriteOutcome {
 export interface StoreCalls {
   getProject: { args: [target: ProjectTarget]; result: Project };
   setProject: { args: [project: Project]; result: Project | undefined };
+  setProjectFile: { args: [file: string]; result: Project | undefined };
   setReadMarker: { args: [mutation: ReadMarkerMutation]; result: ReadMarker | undefined };
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setProjectColor: { args: [input: ProjectColorMutation]; result: ProjectColor };

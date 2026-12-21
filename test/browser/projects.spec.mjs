@@ -342,7 +342,10 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
     id: 1, title: "Diagram", description: "## Results\n\nBeforeAfter", status: "Todo", priority: "None",
     images: [{ name: "old.png", mimeType: "image/png", data: png }], labels: [], sessionIds: [], relations: [], activity: [],
   };
-  data.plan = { nextIssue: 2, milestones: [], issues: [issue], resources: [], updates: [] };
+  // One new paste must still save when other issues already contain a large set of screenshots.
+  const screenshot = { ...issue.images[0], data: Buffer.concat([Buffer.from(png, "base64"), Buffer.alloc(90 * 1024)]).toString("base64") };
+  const previous = { ...issue, id: 2, title: "Screenshots", images: Array(8).fill(screenshot) };
+  data.plan = { nextIssue: 3, milestones: [], issues: [issue, previous], resources: [], updates: [] };
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   const project = await openProject(page);
   await project.getByRole("tab", { name: "Issues" }).click();
@@ -402,6 +405,9 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
   await expect(body.locator("p").first().locator("img[src]")).toHaveAttribute("alt", "drop.png");
   await body.press("Control+z");
   await expect(images).toHaveCount(1);
+  await page.reload();
+  await expect(images).toHaveAttribute("alt", "old.png");
+  expect((await read()).plan.issues[1].images).toEqual(previous.images);
 });
 
 test("issue autosave keeps fields interactive, queues newer edits and retries failed writes", async ({ page, request }) => {

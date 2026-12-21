@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { json as readJson } from "node:stream/consumers";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { promisify } from "node:util";
 import { commandSchema, sessionAnnotationsSchema, errorMessage, type Command, type CommandResult } from "../protocol.js";
@@ -287,13 +288,15 @@ export function createHttpService(options: HttpOptions): Server {
       return json(response, 200, options.updates.status(), redact);
     }
     if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
-      const input = request.method === "GET" ? Object.fromEntries(url.searchParams) : await body(request, 832 * 1024);
-      const parsed = request.method === "GET" ? projectTargetSchema.safeParse(input) : projectSchema.safeParse(input);
+      const update = request.method === "PUT"
+        ? projectSchema.safeParse(await readJson(request).catch(() => { throw new HttpError(400, "Invalid JSON body"); }))
+        : undefined;
+      const parsed = update ?? projectTargetSchema.safeParse(Object.fromEntries(url.searchParams));
       if (!parsed.success) throw new HttpError(400, "Invalid project or document");
       const { machineId, cwd } = parsed.data;
       if (!options.store.hasProject(machineId, cwd)) throw new HttpError(404, "Project is no longer available");
-      const project = request.method === "GET" ? await options.store.getProject({ machineId, cwd })
-        : await options.store.setProject(projectSchema.parse(parsed.data));
+      const project = update?.success ? await options.store.setProject(update.data)
+        : await options.store.getProject({ machineId, cwd });
       if (!project) throw new HttpError(409, "Project changed. Reload it before saving.");
       return json(response, 200, project, redact, request);
     }

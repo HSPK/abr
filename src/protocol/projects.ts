@@ -76,8 +76,7 @@ export const projectPlanSchema = z.object({
   updates: z.array(updateSchema).max(128), health, targetDate: z.iso.date().optional(),
   resources: z.array(z.object({ title, url: resourceUrl }).strict()).max(32),
 }).strict().refine(plan => new Set(plan.updates.map(update => update.id)).size === plan.updates.length &&
-  validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies and milestone links.")
-  .refine(plan => new TextEncoder().encode(JSON.stringify(plan)).length <= 512 * 1024, "Project planning data exceeds 512 KB.");
+  validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies and milestone links.");
 export type ProjectPlan = z.infer<typeof projectPlanSchema>;
 
 export function emptyProjectPlan(): ProjectPlan {

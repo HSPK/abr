@@ -1,4 +1,7 @@
 import { Worker } from "node:worker_threads";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { MetadataChange, RealtimeSnapshot, ResultWrite, ResultWriteOutcome, StoreCall, StoreCalls } from "./store-protocol.js";
 import { isReceiptRead } from "./store-protocol.js";
 import { StoreReader } from "./store-reader.js";
@@ -38,6 +41,7 @@ export class StorePersistence {
   private writes = 0;
   private inputBytes = 0;
   private queuedCalls = 0;
+  private stagingProject = false;
   private nextId = 0;
   private scheduled = false;
   private metadataTimer: NodeJS.Timeout | undefined;
@@ -165,8 +169,31 @@ export class StorePersistence {
   }
   call<K extends keyof StoreCalls>(method: K, args: StoreCalls[K]["args"], apply?: (value: StoreCalls[K]["result"]) => void, settled?: () => void): Promise<StoreCalls[K]["result"]> {
     if (this.reader && isReceiptRead(method) && !this.closing) return this.reader.call(method, args);
-    const call = { method, args } as StoreCall, bytes = Buffer.byteLength(JSON.stringify(call));
-    try { this.check(bytes, undefined, method === "flush"); } catch (error) { settled?.(); return Promise.reject(error); }
+    const call = { method, args } as StoreCall;
+    const serialized = JSON.stringify(call), bytes = Buffer.byteLength(serialized);
+    if (call.method === "setProject" && bytes > this.maxBytes) {
+      return this.stageProject(serialized, file => {
+        const staged: StoreCall = { method: "setProjectFile", args: [file] };
+        return this.enqueue<K>(staged, Buffer.byteLength(JSON.stringify(staged)), apply, settled);
+      });
+    }
+    return this.enqueue<K>(call, bytes, apply, settled);
+  }
+  // Keep large project snapshots out of the bounded writer queue without imposing a project quota.
+  private async stageProject<T>(serialized: string, submit: (file: string) => Promise<T>): Promise<T> {
+    if (this.stagingProject) throw new PersistenceError("Another large project is being saved.", 429);
+    this.stagingProject = true;
+    try {
+      const directory = await mkdtemp(join(tmpdir(), "abr-project-"));
+      try {
+        const file = join(directory, "snapshot.json");
+        await writeFile(file, serialized, { mode: 0o600, flag: "wx" });
+        return await submit(file);
+      } finally { await rm(directory, { recursive: true, force: true }); }
+    } finally { this.stagingProject = false; }
+  }
+  private enqueue<K extends keyof StoreCalls>(call: StoreCall, bytes: number, apply?: (value: StoreCalls[K]["result"]) => void, settled?: () => void): Promise<StoreCalls[K]["result"]> {
+    try { this.check(bytes, undefined, call.method === "flush"); } catch (error) { settled?.(); return Promise.reject(error); }
     return new Promise((resolve, reject) => {
       const job: CallJob = { kind: "call", id: ++this.nextId, call, bytes, deadline: Date.now() + this.timeoutMs, expired: false,
         resolve: value => resolve(value as StoreCalls[K]["result"]), reject, settled,
