@@ -242,7 +242,15 @@ test("issue composer can change project, link a session and create more without 
   await page.screenshot({ path: info.outputPath("project-picker.png"), animations: "disabled" });
   await search.fill("workspace/docs");
   await expect(dialog.getByRole("option")).toHaveCount(1);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project?*docs", async route => { await held.promise; await route.continue(); }, { times: 1 });
   await page.getByRole("option", { name: /^docs/i }).click();
+  const more = dialog.getByLabel("More properties");
+  await expect(more).toBeDisabled();
+  const before = await more.boundingBox();
+  held.resolve();
+  await expect(more).toBeEnabled();
+  expect(await more.boundingBox()).toEqual(before);
   await dialog.locator("#issue-session").click();
   await dialog.getByRole("combobox", { name: "Search sessions" }).fill("Doc");
   await page.locator(`[role=option][data-value="${DOCS}"]`).click();
@@ -351,6 +359,55 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await project.getByLabel("Project name").click();
     await expect(project.locator("input:open")).toHaveCount(0);
     await toggleDate(date);
+  });
+
+  test("slow issue loads keep the toolbar stable and compact menus work on first use", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const issues = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1, title: `Task ${i}`, status: "Todo", priority: "High", description: "", labels: [], sessionIds: [], relations: [], activity: [],
+    }));
+    data.plan = { nextIssue: 101, milestones: [], issues, updates: [], resources: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const held = Promise.withResolvers();
+    await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); });
+    const project = await openProjectDirectory(page, cwd);
+    const create = project.getByLabel("New issue", { exact: true });
+    const activate = locator => phone ? locator.tap() : locator.click();
+    await expect(create).toBeDisabled();
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    const toolbar = project.locator(".project-view-bar");
+    await expect(project.getByLabel("Board", { exact: true })).toBeVisible();
+    await expect(project).not.toContainText("No issues yet");
+    await page.evaluate(() => document.fonts.ready);
+    const before = await toolbar.boundingBox();
+    const plus = await create.boundingBox();
+    await page.screenshot({ path: info.outputPath("pending-issues.png"), animations: "disabled" });
+    held.resolve();
+    const rows = project.locator(".issue-row");
+    await expect(rows).toHaveCount(100);
+    await expect(create).toBeEnabled();
+    expect(await toolbar.boundingBox()).toEqual(before);
+    expect(await create.boundingBox()).toEqual(plus);
+    const priority = project.locator("#issue-priority-1");
+    const title = rows.first().locator(".issue-open");
+    const initial = await title.boundingBox();
+    await activate(priority);
+    await activate(page.getByRole("option", { name: "Low", exact: true }));
+    await expect(priority.locator("[data-priority=Low]")).toBeVisible();
+    expect(await title.boundingBox()).toEqual(initial);
+    if (!phone) {
+      await priority.press("Shift+Tab");
+      await expect(project.locator("#issue-status-1")).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("listbox", { name: "Status of Task 0" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(project.locator("#issue-status-1")).toBeFocused();
+    }
+    await page.screenshot({ path: info.outputPath("loaded-issues.png"), animations: "disabled" });
+    const row = await rows.first().elementHandle();
+    await activate(project.getByLabel("Board", { exact: true }));
+    await expect(project.locator(".issue-board .issue-row")).toHaveCount(100);
+    expect(await row.evaluate(el => el.isConnected)).toBe(true);
   });
 
   test("health can be unset and priority icons follow the issue from creation to list", async ({ page }, info) => {
@@ -1121,26 +1178,33 @@ test("signing out clears project snapshots before another login", async ({ page 
   await expect(summary).toHaveValue("Previously saved");
 });
 
-for (const width of [1440, 320]) test(`project details fill in without moving sessions at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 320]) test(`project overview keeps its header stable and reveals variable sections together at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 850 });
   const initial = await (await request.get(projectUrl, { headers })).json();
   const data = { ...initial, summary: "Project notes", status: "In progress", progress: 42,
+    description: "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.",
+    plan: { nextIssue: 1, issues: [], milestones: [{ id: crypto.randomUUID(), title: "Release" }], updates: [], resources: [] },
     documents: [{ id: crypto.randomUUID(), title: "Release plan", markdown: "" }] };
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   const held = Promise.withResolvers();
   await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); });
   const project = await openProjectDirectory(page, cwd);
   const row = project.locator(".session-card").first();
-  await expect(row).toBeVisible();
+  const summary = project.getByLabel("Project summary");
+  await expect(summary).toBeDisabled();
+  await expect(row).toBeHidden();
   await page.evaluate(() => document.fonts.ready);
-  const before = await row.boundingBox();
+  const before = await summary.boundingBox();
+  const plus = await project.getByLabel("New issue", { exact: true }).boundingBox();
   await expect(project).not.toContainText("Loading project");
   await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "true");
   await page.screenshot({ path: info.outputPath("pending-project.png"), animations: "disabled" });
   held.resolve();
-  await expect(project.getByLabel("Project summary")).toHaveValue("Project notes");
+  await expect(summary).toHaveValue("Project notes");
   await expect(project.getByText("Release plan")).toBeVisible();
-  expect(await row.boundingBox()).toEqual(before);
+  await expect(row).toBeVisible();
+  expect(await summary.boundingBox()).toEqual(before);
+  expect(await project.getByLabel("New issue", { exact: true }).boundingBox()).toEqual(plus);
   await page.screenshot({ path: info.outputPath("loaded-project.png"), animations: "disabled" });
 });
 

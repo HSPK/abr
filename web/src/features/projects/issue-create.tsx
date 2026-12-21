@@ -29,7 +29,7 @@ export function CreateIssue(props: {
   const [destination, setDestination] = createSignal(origin);
   const local = () => destination() === origin ? props.planning : undefined;
   const projects = createMemo(() => projectChoices(view.inventorySessions));
-  const destinationProject = () => projects().find(option => option.value === destination());
+  const destinationProject = createMemo(() => projects().find(option => option.value === destination()));
   const sessions = createMemo(() => view.inventorySessions.filter(row => key(row) === destination()));
   const [loaded, setLoaded] = createSignal<Project>();
   const [error, setError] = createSignal("");
@@ -65,8 +65,10 @@ export function CreateIssue(props: {
       if (!controller.signal.aborted) setLoaded(result);
     }).catch(reason => { if (!controller.signal.aborted) setError(failureMessage(reason)); });
   }));
-  const labels = createMemo(() => [...new Set([...draft().labels, ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
-  const suggestions = createMemo(() => [...new Set(plan().issues.flatMap(item => item.labels))].filter(label => !labels().includes(label)));
+  const committedLabels = createMemo(() => draft().labels);
+  const labels = createMemo(() => [...new Set([...committedLabels(), ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
+  const projectLabels = createMemo(() => [...new Set(plan().issues.flatMap(item => item.labels))]);
+  const suggestions = createMemo(() => projectLabels().filter(label => !labels().includes(label)));
   const problem = () => {
     if (props.current && !props.current()) return "The source session changed.";
     if (!destinationProject()) return "This project is no longer available.";
@@ -161,7 +163,7 @@ export function CreateIssue(props: {
       <IssueDescription pickerRef={el => { picker = el; }} value={draft().description} disabled={saving()}
         change={description => edit({ description })} images={draft().images} changeImages={images => edit({ images })}
         preparing={preparing()} setPreparing={setPreparing} />
-      <div class="issue-chips">
+      <div class="issue-chips" aria-busy={!project() && !error()}>
         <IssueMenus issue={draft()} disabled={saving()} change={edit} />
         <IssueMilestone milestones={plan().milestones} value={draft().milestoneId} inherited={inherited()?.title}
           placeholder="Milestone" disabled={saving()} change={milestoneId => edit({ milestoneId })} />
@@ -183,9 +185,8 @@ export function CreateIssue(props: {
             }} />
           <datalist id="project-labels"><For each={suggestions()}>{label => <option value={label} />}</For></datalist>
         </label>
-        <Show when={project()}>{target =>
-          <IssueMore project={target()} issues={plan().issues} draft={draft()} disabled={saving()} edit={edit} />
-        }</Show>
+        <IssueMore project={destinationProject() ?? props.target} issues={plan().issues} draft={draft()}
+          disabled={saving() || !project()} edit={edit} />
       </div>
       <Show when={problem()}><p class="project-problem" role="alert">{problem()}
         <Show when={error() && !local()}><Button class="button text-button" onClick={() => setRetry(n => n + 1)}>Reload properties</Button></Show>

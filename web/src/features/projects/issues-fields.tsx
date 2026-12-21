@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { binaryBytes, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { Picker, SelectControl } from "../../components/select-control.tsx";
+import { DeferredSelect, Picker, SelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { prepareImage } from "../composer/images.ts";
 
@@ -46,11 +46,12 @@ export function IssueMenus(props: {
 }) {
   const suffix = () => props.compact ? `-${props.issue.id}` : "";
   const label = (field: string) => props.compact ? `${field} of ${props.issue.title}` : `Issue ${field.toLowerCase()}`;
+  const Control = props.compact ? DeferredSelect : SelectControl;
   return <div class="issue-menus" data-compact={props.compact}>
     {props.children}
     <div classList={{ "issue-property": !props.compact }} title={props.compact ? props.issue.status : undefined}>
       <Show when={!props.compact}><span>Status</span></Show>
-      <SelectControl id={`issue-status${suffix()}`} label={label("Status")} value={props.issue.status}
+      <Control id={`issue-status${suffix()}`} label={label("Status")} value={props.issue.status}
         options={statuses} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
         onChange={value => {
           const status = issueStatuses.find(option => option === value);
@@ -60,7 +61,7 @@ export function IssueMenus(props: {
     <div classList={{ "issue-property": !props.compact }}
       title={props.compact ? (props.issue.priority === "None" ? "No priority" : `${props.issue.priority} priority`) : undefined}>
       <Show when={!props.compact}><span>Priority</span></Show>
-      <SelectControl id={`issue-priority${suffix()}`} label={label("Priority")} value={props.issue.priority}
+      <Control id={`issue-priority${suffix()}`} label={label("Priority")} value={props.issue.priority}
         options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
         onChange={value => {
           const priority = issuePriorities.find(option => option === value);
@@ -78,12 +79,10 @@ export function IssueMilestone(props: {
   milestones: ProjectMilestone[]; value?: string; inherited?: string; placeholder: string;
   disabled: boolean; change(milestoneId?: string): void;
 }) {
-  return <Show when={props.milestones.length}>
-    <Picker id="issue-milestone" label="Issue milestone" search="Search milestones" icon="milestone"
-      clearable disabled={props.disabled} value={props.value} onChange={props.change}
-      placeholder={props.inherited ? `Inherited: ${props.inherited}` : props.placeholder}
-      options={props.milestones.map(item => ({ value: item.id, label: item.title }))} />
-  </Show>;
+  return <Picker id="issue-milestone" label="Issue milestone" search="Search milestones" icon="milestone"
+    clearable disabled={props.disabled || !props.milestones.length} value={props.value} onChange={props.change}
+    placeholder={props.inherited ? `Inherited: ${props.inherited}` : props.placeholder}
+    options={props.milestones.map(item => ({ value: item.id, label: item.title }))} />;
 }
 
 export function IssueDescription(props: {

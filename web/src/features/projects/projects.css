@@ -44,7 +44,7 @@
 }
 .project-tabs .button[aria-selected="true"] { color: var(--text); background: var(--selected); border-color: transparent; }
 .project-tabs .button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
-.project-scroll.registry-scroll { padding: 0; }
+.project-scroll.registry-scroll { position: relative; padding: 0; }
 .project-body {
   width: min(100%, 920px);
   margin-inline: auto;
@@ -111,9 +111,7 @@
 .project-title { min-width: 0; font-size: 26px; line-height: 1.28; font-weight: 600; letter-spacing: -.025em; }
 .project-overview input.project-summary { margin-top: 2px; color: var(--muted); font-size: 16px; }
 .project-page .project-summary:focus { color: var(--text); }
-.project-properties-placeholder { width: 80px; min-height: 30px; }
 .project-details { margin-block: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.project-details:has(.project-properties-placeholder)::after { content: ""; height: 30px; }
 .project-plan-timing, .project-values { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
 .project-plan-timing > .project-status { flex: none; }
 .project-plan-timing :is(.select-control-trigger, .project-due) {
@@ -163,7 +161,6 @@
 .project-links, .project-documents { display: contents; }
 .project-resources .project-inline { max-width: 100%; white-space: nowrap; }
 .plan-section { margin-top: 24px; }
-.milestone-placeholder { height: calc(var(--panel-header-action-size) + var(--row-step)); margin-top: 24px; }
 .plan-section-body[inert]:not([data-folding]) { display: none; }
 .plan-section-body[data-folding] { overflow: clip; }
 .project-section-title { min-height: var(--panel-header-action-size); gap: 5px; }
@@ -264,14 +261,12 @@
   .project-intro .project-emblem { width: 40px; height: 40px; }
   .project-title { font-size: 24px; }
   .project-details { margin-block: 14px; gap: 8px; }
-  .project-details:has(.project-properties-placeholder)::after { height: 32px; }
   .project-plan-timing { gap: 4px; flex-wrap: nowrap; margin-inline: -4px; }
   .project-plan-timing .project-due span { overflow: hidden; text-overflow: ellipsis; }
   .project-plan-timing .project-add-resource { flex-basis: 36px; min-height: 36px; height: 36px; }
-  .project-properties-placeholder { min-height: 32px; }
   .project-status .select-control-trigger, .project-values .project-inline, .project-due { min-height: 32px; font-size: 13px; }
   .project-status .select-control-trigger:is(:focus-visible, [data-expanded]), .project-values .project-inline:is(:focus-visible, [aria-expanded="true"], :active) { background: var(--hover); }
-  .project-overview .plan-section, .milestone-placeholder { margin-top: 16px; }
+  .project-overview .plan-section { margin-top: 16px; }
   .plan-toggle { min-height: var(--panel-header-action-size); }
   .plan-actions { gap: 0; }
   @container project (max-width: 380px) {

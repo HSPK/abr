@@ -4,7 +4,7 @@ import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { setView, view } from "../../app/state.ts";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId, shortId } from "../../shared/short-id.ts";
@@ -167,6 +167,8 @@ function ProjectInfo(props: {
   let writing: Promise<Project> | undefined;
   const busy = () => Boolean(pending());
   const current = () => pending() ?? project();
+  const loading = () => !current() && !error();
+  const overview = createMemo<boolean>(seen => seen || props.tab === "Overview", false);
   const stale = () => {
     const editing = draft();
     return conflict() || !busy() && editing !== undefined && editing.revision !== project()?.revision;
@@ -304,12 +306,11 @@ function ProjectInfo(props: {
   };
   const properties = (labeled = false) => <>
     <Show when={labeled}><span>Status</span></Show>
-    <Show when={current()} fallback={<div class="project-properties-placeholder" aria-hidden="true" />}>{value =>
-      <ProjectProperties value={value()} busy={Boolean(problem())} save={save} />
-    }</Show>
+    <ProjectProperties value={planning.project} busy={Boolean(problem())} save={save} />
     <PlanTiming {...planning} labeled={labeled} />
   </>;
   return <>
+    <Show when={loading()}><LoadingPlaceholder label="Loading project" variant="overlay" /></Show>
     <Show when={current() && !props.editor && !busy() && (route()[1] === "d" && !linkedDocument() || route()[1] === "m" && !milestone())}>
       <div class="project-problem" role="alert">This project link is no longer available.
         <Button class="button text-button" onClick={() => setView("projectRoute", "")}>Back to project</Button>
@@ -320,7 +321,7 @@ function ProjectInfo(props: {
         <Button class="button text-button" onClick={() => { discard(); void load(); }}>Reload</Button>
       </div>
     </Show>
-    <Tabs.Content value="Overview" class="project-overview" forceMount hidden={props.tab !== "Overview"}>
+    <Tabs.Content value="Overview" class="project-overview" forceMount={overview()} hidden={props.tab !== "Overview"}>
       {props.intro}
       <input class="project-summary inline-text" id="project-summary" aria-label="Project summary" placeholder={current() ? "Add a short summary…" : ""} maxLength={280}
         value={draft()?.summary ?? current()?.summary ?? ""} title={current()?.summary} autocomplete="off" enterkeyhint="done"
@@ -331,32 +332,32 @@ function ProjectInfo(props: {
           if (event.key === "Escape") discard();
           event.currentTarget.blur();
         }} />
-      <div class="project-details" aria-busy={!current() && !error() || busy()}>
-        <PlanResources {...planning} documents={current()?.documents ?? []}
-          openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
-          <Show when={props.tab !== "Issues"}>{properties()}</Show>
-        </PlanResources>
+      <div class="project-details" aria-busy={loading() || busy()}>
+        <Show when={current()}>{value =>
+          <PlanResources {...planning} documents={value().documents}
+            openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
+            <Show when={props.tab !== "Issues"}>{properties()}</Show>
+          </PlanResources>
+        }</Show>
       </div>
-      <Updates {...planning} latest />
-      <section class="project-description" aria-label="Description" onFocusOut={commitText}>
-        <div class="project-section-title"><h2>Description</h2></div>
-        <FormattedBody label="Project description" placeholder="Add description…" locked={!current()}
-          value={draft()?.description ?? current()?.description ?? ""} change={(description, composing) => editText({ description }, composing)} />
-      </section>
-      <Show when={current()} fallback={<div class="milestone-placeholder" aria-hidden="true" />}>
+      <Show when={current()}>
+        <Updates {...planning} latest />
+        <section class="project-description" aria-label="Description" onFocusOut={commitText}>
+          <div class="project-section-title"><h2>Description</h2></div>
+          <FormattedBody label="Project description" placeholder="Add description…" locked={false}
+            value={draft()?.description ?? current()?.description ?? ""} change={(description, composing) => editText({ description }, composing)} />
+        </section>
         <Milestones {...planning} />
       </Show>
-      {props.children}
+      <Show when={!loading()}>{props.children}</Show>
     </Tabs.Content>
     <Tabs.Content value="Activity">
       <Show when={current()}><Updates {...planning} /></Show>
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
-      <Show when={current()}>
-        <Issues {...planning} toolbar={props.toolbar} active={props.tab === "Issues"} saveProject={save}>
-          <Show when={props.tab === "Issues"}>{properties(true)}</Show>
-        </Issues>
-      </Show>
+      <Issues {...planning} toolbar={props.toolbar} active={props.tab === "Issues"} ready={!!current()} saveProject={save}>
+        <Show when={props.tab === "Issues"}>{properties(true)}</Show>
+      </Issues>
     </Tabs.Content>
   </>;
 }

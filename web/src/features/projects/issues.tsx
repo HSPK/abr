@@ -11,7 +11,7 @@ import { IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
 import { issueHierarchy, recordActivity, updateIssue } from "./issues-model.ts";
 import "./issues.css";
 
-export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active: boolean }) {
+export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active: boolean; ready: boolean }) {
   const visited = createMemo<boolean>(previous => previous || props.active, false);
   const [board, setBoard] = createSignal(false);
   const [panel, setPanel] = createSignal<boolean>();
@@ -19,11 +19,19 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
   createEffect(on(() => view.compact, () => setPanel(undefined), { defer: true }));
   const [creating, setCreating] = createSignal<Pick<ProjectIssue, "status" | "parentId" | "milestoneId">>();
   const [collapsed, setCollapsed] = createSignal(new Set<number>());
-  const tree = createMemo(() => issueHierarchy(props.plan.issues, props.milestoneId));
+  const tree = createMemo(() => issueHierarchy(visited() ? props.plan.issues : [], props.milestoneId));
   const full = () => props.plan.issues.length >= 500 || props.plan.nextIssue >= 999999999;
   const milestone = () => props.plan.milestones.find(item => item.id === props.milestoneId);
   let boardScroll = 0;
+  let groups: HTMLDivElement | undefined;
   let rows: HTMLDivElement | undefined;
+
+  function switchLayout(next: boolean) {
+    if (next === board()) return;
+    if (groups && board()) boardScroll = groups.scrollLeft;
+    setBoard(next);
+    if (groups && next) groups.scrollLeft = boardScroll;
+  }
 
   createEffect(on(() => view.projectRoute, () => setCreating(undefined), { defer: true }));
   createEffect(on(() => props.milestoneId, () => setCollapsed(new Set<number>()), { defer: true }));
@@ -61,7 +69,7 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
 
   function Row(row: { id: number; child?: boolean }) {
     const issue = () => tree().byId.get(row.id)!;
-    const key = () => issueKey(props.project, row.id);
+    const key = issueKey(props.project, row.id);
     const children = () => tree().children.get(row.id);
     const parent = () => tree().byId.get(issue().parentId ?? 0);
     return <div class="issue-row" data-issue-id={row.id} data-child={row.child} data-status={issue().status}>
@@ -73,11 +81,11 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
         const current = tree().byId.get(row.id);
         if (current && !props.disabled) void props.save(updateIssue(props.plan, recordActivity({ ...current, ...patch }, note)));
       }}>
-        <Show when={!board()}><span class="issue-key">{key()}</span></Show>
+        <Show when={!board()}><span class="issue-key">{key}</span></Show>
       </IssueMenus>
-      <Button class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`}
+      <button type="button" class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`}
         onClick={() => props.openIssue(row.id)}>
-        <Show when={board()}><span class="issue-key">{key()}</span></Show>
+        <Show when={board()}><span class="issue-key">{key}</span></Show>
         <span class="issue-name" classList={{ "inventory-title": !board() }} ref={textHint}>{issue().title}</span>
         <Show when={board() && parent()}>{item => <span class="issue-parent-key" title={item().title}>
           <Icon name="fork" />{issueKey(props.project, item().id)}
@@ -86,7 +94,7 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
           <span class="issue-tags"><For each={issue().labels}>{label => <span>{label}</span>}</For></span>
         </Show>
         <Show when={issue().dueDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
-      </Button>
+      </button>
     </div>;
   }
 
@@ -112,7 +120,7 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
             <For each={ids()}>{id =>
               <>
                 <Row id={id} />
-                <Show when={!board() && !collapsed().has(id)}>
+                <Show when={!board() && tree().children.has(id) && !collapsed().has(id)}>
                   <For each={tree().children.get(id)}>{child => <Row id={child} child />}</For>
                 </Show>
               </>
@@ -129,29 +137,29 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
         disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
       <Show when={props.active}><div class="plan-actions issue-toolbar">
         <Button class="button icon-button issue-list-toggle" title="List" aria-label="List" aria-pressed={!board()}
-          onClick={() => setBoard(false)}><Icon name="list" /></Button>
+          onClick={() => switchLayout(false)}><Icon name="list" /></Button>
         <Button class="button icon-button issue-board-toggle" title="Board" aria-label="Board" aria-pressed={board()}
-          onClick={() => setBoard(true)}><Icon name="grid" /></Button>
+          onClick={() => switchLayout(true)}><Icon name="grid" /></Button>
         <Button class="button icon-button issue-insights-toggle" title="Project insights" aria-label="Project insights"
           aria-expanded={showPanel()} aria-controls="issue-insights" onClick={() => setPanel(!showPanel())}><Icon name="sidebar" /></Button>
       </div></Show>
     </Portal>
     <Show when={visited()}><div class="issue-workspace">
-      <IssueInsights {...props} hidden={!showPanel()} filtered={() => { if (view.compact) setPanel(false); }} />
+      <Show when={props.ready} fallback={<div class="issue-insights" hidden={!showPanel()} aria-hidden="true" />}>
+        <IssueInsights {...props} hidden={!showPanel()} filtered={() => { if (view.compact) setPanel(false); }} />
+      </Show>
       <div class="issue-browser" ref={rows}>
-        <Show when={board()} fallback={
-          <Show when={tree().roots.length} fallback={<p class="project-empty">{milestone() ? "No issues in this milestone" : "No issues yet"}</p>}>
-            <For each={issueStatuses}>{status => <Group status={status} />}</For>
+        <Show when={props.ready}>
+          <Show when={!board() && !tree().roots.length}>
+            <p class="project-empty">{milestone() ? "No issues in this milestone" : "No issues yet"}</p>
           </Show>
-        }>
-          <div class="issue-board" ref={el => queueMicrotask(() => { el.scrollLeft = boardScroll; })}
-            onScroll={event => { boardScroll = event.currentTarget.scrollLeft; }}>
+          <div ref={groups} classList={{ "issue-board": board() }}>
             <For each={issueStatuses}>{status => <Group status={status} />}</For>
           </div>
         </Show>
       </div>
     </div></Show>
-    <Show keyed when={!creating() && props.issueId}>{id =>
+    <Show keyed when={props.ready && !creating() && props.issueId}>{id =>
       <IssueDetail planning={props} id={id} close={close} full={full()} addChild={parent => create("Todo", parent)} />
     }</Show>
     <Show keyed when={creating()}>{draft =>

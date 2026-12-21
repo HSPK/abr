@@ -34,7 +34,23 @@ export interface SelectControlProps {
   sameWidth?: boolean;
 }
 
-export function SelectControl(props: SelectControlProps) {
+// Dense lists only need the selected icon until a user interacts with the field.
+export function DeferredSelect(props: SelectControlProps) {
+  const [activation, setActivation] = createSignal<"focus" | "open">();
+  const selected = createMemo(() => props.options.find(option => option.value === props.value));
+  return <Show when={activation()} fallback={
+    <button type="button" id={props.id} class="select-control-trigger" data-value={props.value}
+      aria-label={props.label} aria-haspopup="listbox" aria-expanded="false" disabled={props.disabled}
+      onFocus={event => { if (event.currentTarget.matches(":focus-visible")) setActivation("focus"); }}
+      onClick={() => setActivation("open")}>
+      <span class="select-icon-label">{selected()?.icon?.()}{selected()?.label}</span>
+    </button>
+  }>
+    <SelectControl {...props} activation={activation()} />
+  </Show>;
+}
+
+export function SelectControl(props: SelectControlProps & { activation?: "focus" | "open" }) {
   const [open, setOpen] = createSignal(false);
   let trigger!: HTMLButtonElement;
   let content: HTMLDivElement | undefined;
@@ -43,6 +59,10 @@ export function SelectControl(props: SelectControlProps) {
     ...props.options.map(option => ({ ...option, key: optionKey(option) })),
   ]);
   const selected = () => props.value === undefined ? null : options().find(option => option.value === props.value) ?? null;
+  if (props.activation) onMount(() => {
+    if (props.activation === "open") setOpen(true);
+    else trigger.focus({ preventScroll: true });
+  });
   createEffect(() => { if (props.disabled) setOpen(false); });
   return <Select<Option> class="select-control" options={options()} optionValue="key" optionTextValue="label" optionDisabled="disabled"
     value={selected()} onChange={option => {

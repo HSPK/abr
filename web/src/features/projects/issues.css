@@ -22,7 +22,7 @@
   font-size: 13px;
   background: var(--surface);
 }
-.issue-menus .select-control-trigger > :last-child { display: none; }
+.issue-menus .select-control-trigger > :last-child:not(:only-child) { display: none; }
 .issue-menus[data-compact="true"] { gap: 0; }
 .issue-menus[data-compact="true"] .select-control-trigger {
   width: var(--issue-action);
@@ -62,7 +62,11 @@
 .issue-group .issue-list { --issue-action: var(--sidebar-row-height); margin-top: var(--row-gap); }
 .issue-list .issue-open { flex: 1; padding-inline: 2px 10px; }
 .issue-list .issue-menus > :last-child { order: -1; }
-.issue-list .issue-row { padding-left: var(--issue-action); }
+.issue-list .issue-row {
+  padding-left: var(--issue-action);
+  content-visibility: auto;
+  contain-intrinsic-block-size: var(--sidebar-row-height);
+}
 .issue-list .issue-row[data-child="true"] { padding-left: calc(2 * var(--issue-action)); }
 .issue-fold { position: absolute; left: 0; }
 .issue-fold[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }

@@ -56,15 +56,20 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const value = createMemo(() => ({ ...source(), ...draft() }));
   const key = (id: number) => issueKey(p.project, id);
   const children = createMemo(() => p.plan.issues.filter(item => item.parentId === initial.id));
-  const parent = () => p.plan.issues.find(item => item.id === value().parentId);
-  const inherited = () => p.plan.milestones.find(item => item.id === parent()?.milestoneId);
-  const parents = createMemo(() => p.plan.issues.filter(item => !item.parentId && item.id !== value().id)
+  const parentId = createMemo(() => value().parentId);
+  const parent = createMemo(() => p.plan.issues.find(item => item.id === parentId()));
+  const inherited = createMemo(() => p.plan.milestones.find(item => item.id === parent()?.milestoneId));
+  const parents = createMemo(() => p.plan.issues.filter(item => !item.parentId && item.id !== initial.id)
     .map(item => issueChoice(p.project, item)));
-  const labels = createMemo(() => [...new Set([...value().labels, ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
+  const committedLabels = createMemo(() => value().labels);
+  const labels = createMemo(() => [...new Set([...committedLabels(), ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
   const labelError = () => labels().length > 20 ? "Use at most 20 labels." :
     labels().some(label => label.length > 40) ? "Labels must be 40 characters or shorter." : "";
-  const changed = createMemo(() => names.filter(name =>
-    JSON.stringify(name === "labels" ? labels() : value()[name]) !== JSON.stringify(source()[name])));
+  const changed = createMemo(() => names.filter(name => {
+    const next = name === "labels" ? labels() : value()[name];
+    const previous = source()[name];
+    return next !== previous && JSON.stringify(next) !== JSON.stringify(previous);
+  }));
   const dirty = () => !!changed().length || !!comment().trim() || preparing();
   onCleanup(guardHistory(() => !saving() && (!dirty() || window.confirm("Discard unsaved issue changes?"))));
   const stale = () => !saving() && (!saved() || changed().some(name =>
