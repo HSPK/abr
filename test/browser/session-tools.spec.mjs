@@ -101,10 +101,7 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   await page.getByRole("button", { name: "Close session tools", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
-  await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  await expect(page.locator("#session-tools-panel")).toHaveAccessibleName("Scheduled");
-  await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  await expect(page.locator("#session-tools-panel")).toHaveCount(0);
+  await expect(page.locator("#message-panel-choice")).toBeFocused();
 });
 
 for (const width of [1440, 390]) test(`Background reads shell details only while expanded at ${width}px`, async ({ page, request, context }, info) => {
@@ -167,7 +164,7 @@ test("session tools cancel active resizing on close and single-panel transitions
   await page.mouse.down();
   await page.mouse.move(start.x - 70, start.y + start.height / 2);
   await expect.poll(async () => (await panel.boundingBox()).width).toBeGreaterThan(initial.width + 60);
-  await page.getByRole("button", { name: "Session tools", exact: true }).evaluate(element => element.click());
+  await page.getByRole("button", { name: "Close session tools", exact: true }).evaluate(element => element.click());
   await page.mouse.up();
   await expect(panel).toHaveCount(0);
   await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
@@ -323,7 +320,6 @@ for (const width of [390, 320]) test(`tools share the message panel and keep the
   await page.locator("#message").fill("Keep my shared-panel draft");
   await page.locator("#input-mode").click();
   const history = await page.locator(".history-panel").boundingBox(), composer = await page.locator("#message-form").boundingBox();
-  await expect(page.locator("#session-tools-toggle")).toBeHidden();
   await expect(page.getByRole("button", { name: "Choose session panel", exact: true })).toBeInViewport();
   await open(page, "Agents");
   await expect(page.locator("#session-tools-panel")).toContainText("Reviewer payments");
@@ -700,7 +696,7 @@ test("switching sessions in one folder reuses file reads but keeps tabs and expa
   reads.length = 0;
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(panel).toBeHidden();
-  await page.locator("#session-tools-toggle").click();
+  await open(page, "Files");
   await expect(grid).toHaveAttribute("data-panel-side", "right");
   expect((await panel.boundingBox()).width).toBeLessThan(width);
   await panel.getByRole("button", { name: "Repository", exact: true }).click();
@@ -757,8 +753,8 @@ test("stale session files stay visible during revalidation without showing anoth
     await expect(source).toContainText("original text");
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
     await expect(panel).toBeHidden();
-    await page.locator("#session-tools-toggle").click();
-    await expect(panel.getByRole("button", { name: /docs\.txt/ })).toBeVisible();
+    await open(page, "Files");
+    await expect(panel.getByRole("treeitem", { name: /docs\.txt/ })).toBeVisible();
     await expect(panel.getByText("payments.txt", { exact: true })).toHaveCount(0);
     await page.clock.fastForward(60100);
     revalidating = true;

@@ -200,21 +200,8 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator(".composer-footer :is(.composer-effort, .composer-context-size, #usage-toggle, .context-meter)")).toHaveCount(0);
       expect(await page.locator("#composer-model").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect(await page.locator(".composer-controls").evaluate(element => parseFloat(getComputedStyle(element).gap))).toBeLessThanOrEqual(3);
-      if (width < 820) {
-        await expect(page.locator("#session-tools-toggle")).toBeHidden();
-        await expect(page.getByRole("button", { name: "Choose session panel" })).toBeVisible();
-      } else {
-        const tools = await page.locator("#session-tools-toggle").boundingBox();
-        const model = await page.locator("#model-settings").boundingBox();
-        expect(tools.x - (model.x + model.width)).toBeGreaterThanOrEqual(0);
-        expect(tools.x - (model.x + model.width)).toBeLessThanOrEqual(3);
-        expect(Math.abs(tools.y + tools.height / 2 - model.y - model.height / 2)).toBeLessThan(2);
-        await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCount(1);
-        await expect(page.locator("#session-tools-toggle .icon-ellipsis")).toHaveCSS("stroke", "none");
-        expect((await page.locator("#session-tools-toggle svg").boundingBox()).width)
-          .toBe((await page.locator("#session-actions-toggle svg").boundingBox()).width);
-        expect(tools.height).toBe(model.height);
-      }
+      await expect(page.locator(".composer-footer .icon-ellipsis")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Choose session panel" })).toBeVisible();
       await expect(page.locator(".history-panel")).toHaveCSS("border-radius", "0px");
       await expect(page.locator("#message-form")).toHaveCSS("border-radius", "18px");
       await expect(page.locator("#model-settings")).toHaveCSS("border-radius", "8px");

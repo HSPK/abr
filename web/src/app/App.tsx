@@ -20,7 +20,7 @@ import { createDocumentWorkspace } from "../features/projects/document-draft.ts"
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
-import { SessionToolsToggle, SessionToolsPanel, SessionPanelHeading } from "../features/session-tools/panel.tsx";
+import { SessionToolsPanel, SessionPanelHeading } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
 import { CameraCapture, ImagePicker } from "../features/composer/images.tsx";
@@ -262,7 +262,6 @@ export function App() {
                     </Button>
                     <Button id="input-mode-reset" class="button text-button compact" hidden>Reset mode</Button>
                     <ComposerMetadata actions={() => actions} />
-                    <SessionToolsToggle actions={() => actions} />
                     </div>
                     <div class="composer-actions">
                       <Button id="interrupt" class="button icon-button stop-button" aria-label="Interrupt session" hidden={!view.controls.interrupt || !view.controls.running} disabled={!view.controls.ready}><Icon name="stop" /></Button>

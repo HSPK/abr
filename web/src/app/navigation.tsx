@@ -63,7 +63,7 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
         hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
         title={view.connection.degraded ? view.connection.reason : view.connection.label}
         aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
-      <Button class="button icon-button" aria-label="Global search" title="Global search" aria-keyshortcuts="Meta+k Control+k"
+      <Button class="button icon-button" aria-label="Global search" aria-keyshortcuts="Meta+k Control+k"
         onClick={() => openDialog("global-search-dialog")}><Icon name="search" /></Button>
     </div>
     <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={el => { navigation = el; inventoryScrollEdges(el); }}>

@@ -428,7 +428,7 @@ test("composer actions have transparent idle surfaces and retain their pointer t
     await page.setViewportSize({ width, height: 900 });
     const secondary = await add.evaluate(shape);
     const stop = await page.locator("#interrupt").evaluate(shape);
-    const other = await page.locator(width === 402 ? "#camera-capture" : "#session-tools-toggle").evaluate(shape);
+    const other = await page.locator(width === 402 ? "#camera-capture" : "#model-settings").evaluate(shape);
     await expect(page.locator("#model-settings")).toHaveText("GPT-6.3 Astra");
     await page.locator("#model-settings").click();
     await expect(page.locator("#usage-toggle .usage-label")).toHaveText("100%");

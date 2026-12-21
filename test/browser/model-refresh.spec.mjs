@@ -159,7 +159,6 @@ test("old extensions show an update instruction instead of a Model ID input", as
 test("models remain on-demand while session tools poll, and reopening reads again", async ({ page, request }) => {
   await page.clock.install();
   await login(page);
-  await page.getByRole("button", { name: "Session tools", exact: true }).click();
   await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await page.getByRole("menuitem", { name: "Plan", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toContainText("Review payments");

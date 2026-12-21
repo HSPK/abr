@@ -32,14 +32,6 @@ function hasObservedAgents() {
   const sessionId = sessionToolsView.binding.split("\0")[0];
   return !sessionId || snapshot.sessionId === sessionId;
 }
-export function SessionToolsToggle(props: { actions: () => ApplicationActions }) {
-  return <Button id="session-tools-toggle" class="button icon-button session-tools-button" aria-label="Session tools" title="Session tools"
-    hidden={sessionToolsView.singlePanel} disabled={!view.selected} data-active={Boolean(view.sessionPanel)} aria-expanded={Boolean(view.sessionPanel)}
-    aria-controls="session-tools-panel" onClick={() => {
-      props.actions().closeComposerPanel();
-      props.actions().sessionTools.togglePanel();
-    }}><Icon name="ellipsis" /></Button>;
-}
 export function SessionPanelHeading(props: {
   actions: () => ApplicationActions;
   kind: "conversation" | "tools";

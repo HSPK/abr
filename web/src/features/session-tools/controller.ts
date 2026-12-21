@@ -138,7 +138,7 @@ export class SessionToolsController {
     this.rememberPanel();
     document.dispatchEvent(new Event("abr:layout"));
     if (sessionToolsView.singlePanel || !kind) queueMicrotask(() => {
-      const id = sessionToolsView.singlePanel ? kind ? "session-tools-choice" : "message-panel-choice" : "session-tools-toggle";
+      const id = kind ? "session-tools-choice" : "message-panel-choice";
       document.getElementById(id)?.focus({ preventScroll: true });
     });
   }
@@ -168,11 +168,6 @@ export class SessionToolsController {
   }
   selectAgent(target: AgentSelectionTarget | null) {
     setTools("selectedAgent", target);
-  }
-  togglePanel() {
-    const preferred = inspectionForPanel(this.lastPanel);
-    this.setPanel(view.sessionPanel ? "" : this.lastPanel === "files" || preferred && sessionToolsView.available.includes(preferred)
-      ? this.lastPanel : "files");
   }
   resize(width: number | null) {
     setView("sessionPanelWidth", width === null ? null : Math.max(220, Math.min(sessionToolsView.maxWidth, Math.round(width))));

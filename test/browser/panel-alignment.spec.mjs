@@ -183,9 +183,9 @@ test("navigation and toolbar icons stay aligned and overflow actions use visible
   expect(actionStyle).toEqual(standard);
   expect(await iconStyle(page.locator("#filter-toggle svg"))).toEqual(standard);
   expect(await iconStyle(page.locator("#navigation-rail .icon-search"))).toEqual(await iconStyle(page.locator("#session-add svg")));
+  await expect(page.getByRole("button", { name: "Global search" })).not.toHaveAttribute("title");
   const actions = page.locator("#session-actions-toggle");
   await dots(actions);
-  await dots(page.locator("#session-tools-toggle"));
   await actions.hover();
   const highlight = el => getComputedStyle(el, "::before").backgroundColor;
   const hover = await actions.evaluate(highlight);
@@ -222,7 +222,7 @@ for (const width of [780, 1440]) test(`toolbar hover stays centered without resi
   const compact = width === 780;
   if (compact) await expect(page.locator("#navigation-rail")).toBeHidden();
   const sidebarActions = ['#navigation-rail [aria-label="Global search"]', "#session-add", "#filter-toggle"];
-  const controls = compact ? ["#conversation-nav-toggle", "#message-panel-choice"] : [...sidebarActions, "#session-tools-toggle"];
+  const controls = compact ? ["#conversation-nav-toggle", "#message-panel-choice"] : [...sidebarActions, "#message-panel-choice"];
   const sample = el => {
     const surface = getComputedStyle(el, "::before");
     return { color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor, fill: surface.backgroundColor,
@@ -271,14 +271,13 @@ for (const width of [780, 1440]) test(`toolbar hover stays centered without resi
   }
   if (!compact) {
     await page.locator("#input-mode").click();
-    await page.locator("#session-tools-toggle").click();
+    await page.locator("#message-panel-choice").click();
+    await page.getByRole("menuitem", { name: "Files", exact: true }).click();
     await expect(page.locator("#session-tools-panel")).toBeVisible();
     await page.locator("#agent-mode-settings").hover();
     await expect(page.locator("#agent-mode-settings")).toHaveCSS("color", text);
     const selected = await page.locator("#input-mode").evaluate(sample);
-    for (const selector of ["#agent-mode-settings", "#session-tools-toggle"]) {
-      expect(await page.locator(selector).evaluate(sample)).toEqual(selected);
-    }
+    expect(await page.locator("#agent-mode-settings").evaluate(sample)).toEqual(selected);
     await page.locator("#message-form").screenshot({ path: info.outputPath("composer-highlights.png"), animations: "disabled" });
   }
 });
@@ -286,7 +285,8 @@ for (const width of [780, 1440]) test(`toolbar hover stays centered without resi
 test("all panel headers share consistent height and spacing across desktop panels", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page);
-  await page.locator("#session-tools-toggle").click();
+  await page.locator("#message-panel-choice").click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toBeVisible();
   const headerMetrics = async (selector) => page.locator(selector).evaluate((el) => {
     const style = getComputedStyle(el);

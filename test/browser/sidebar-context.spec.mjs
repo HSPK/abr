@@ -460,8 +460,11 @@ for (const touch of [false, true]) {
 
     test("switching from the panel menu to session actions does not restore stale focus", async ({ page }) => {
       await login(page);
-      if (!touch) await page.getByRole("button", { name: "Session tools", exact: true }).click();
       const choice = page.getByRole("button", { name: "Choose session panel", exact: true });
+      if (!touch) {
+        await choice.click();
+        await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+      }
       const trigger = page.getByRole("button", { name: "Session actions", exact: true });
       if (touch) await choice.tap();
       else await choice.click();

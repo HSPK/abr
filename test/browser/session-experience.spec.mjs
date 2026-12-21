@@ -30,7 +30,6 @@ test("background work uses Waiting until it settles without retaining the foregr
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveAttribute("data-state", "waiting");
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .session-indicator`)).toHaveCSS("background-color", "rgb(37, 99, 235)");
   await expect(page.getByRole("img", { name: "Copilot is working" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Session tools", exact: true }).click();
   await page.getByRole("button", { name: "Choose session panel" }).click();
   await page.getByRole("menuitem", { name: "Background", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toContainText("Build frontend");
