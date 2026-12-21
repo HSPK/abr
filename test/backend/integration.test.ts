@@ -12,7 +12,7 @@ import { startHistoryFixtureServer } from "./history-fixture.js";
 import { startDaemon } from "../../dist/daemon.js";
 import { AbrClient } from "../../dist/client.js";
 import { wireSchema, type WireMessage } from "../../dist/protocol.js";
-import { initialize } from "../../dist/shared/config.js";
+import { initialize, setToolDetailCapture } from "../../dist/shared/config.js";
 import { startBridge, type CopilotEvent, type JoinedSession } from "../../extensions/copilot/runtime.mjs";
 import type { InteractionSnapshot } from "../../dist/protocol/interaction-protocol.js";
 import type { InspectionSnapshot } from "../../dist/protocol/session-inspection-protocol.js";
@@ -143,7 +143,7 @@ test("batch extension reload crosses both hops, isolates failures, revalidates c
   assert.equal(sends, 0); assert.equal(aborts, 0);
 });
 
-test("read-only session panels cross both authenticated hops with exact generation and no task output copies", async context => {
+test("read-only session panels cross both authenticated hops and gate exact shell details separately from lists", async context => {
   const home = await mkdtemp(join(tmpdir(), "abr-inspection-integration-"));
   const config = await initialize(home);
   const server = await startServer({ host: "127.0.0.1", port: 0, token: config.server.token, home });
@@ -151,14 +151,20 @@ test("read-only session panels cross both authenticated hops with exact generati
     machineId: config.machineId, upstream: { url: origin(server.server), token: config.server.token } });
   config.daemon.port = Number(new URL(origin(daemon.server)).port);
   await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
-  let calls = 0;
+  let calls = 0, progressReads = 0;
+  const startedAt = new Date().toISOString();
   const session: JoinedSession = {
     sessionId: "inspection-roundtrip", on() { return () => {}; }, async send() { throw new Error("Read must not send input"); }, async abort() {},
     rpc: { tasks: { list: async () => {
       calls++;
       await new Promise(resolve => setTimeout(resolve, 40));
       return { tasks: [{ id: "agent-1", type: "agent", displayName: "Recorded agent", status: "running",
-        description: "Public task metadata", prompt: "PRIVATE_TASK_PROMPT", result: "PRIVATE_TASK_RESULT" }] };
+        description: "Public task metadata", prompt: "PRIVATE_TASK_PROMPT", result: "PRIVATE_TASK_RESULT" },
+        { id: "shell-1", type: "shell", status: "running", command: "npm run build", startedAt }] };
+    }, getProgress: async ({ id }) => {
+      progressReads++;
+      assert.equal(id, "shell-1");
+      return { progress: { type: "shell", recentOutput: `Basic checks passed\n${config.daemon.token}` } };
     } }, quota: { get: async () => ({ snapshots: { premium: { usedRequests: 25, entitlementRequests: 100, remainingPercentage: 75 } }, planTier: "business" }) } },
   };
   const bridge = await startBridge({ session, home, shutdownGraceMs: 0 });
@@ -175,13 +181,27 @@ test("read-only session panels cross both authenticated hops with exact generati
     assert.equal(response.status, 200);
     const body = await response.json() as { snapshot: InspectionSnapshot };
     assert.equal(body.snapshot.kind, "tasks");
-    assert.doesNotMatch(JSON.stringify(body), /PRIVATE_TASK_/);
+    assert.doesNotMatch(JSON.stringify(body), /PRIVATE_TASK_|npm run build|Basic checks/);
   }
+  const detailUrl = `${url}&taskId=shell-1&startedAt=${encodeURIComponent(startedAt)}`;
+  const disabled = await (await fetch(detailUrl, { headers })).json() as { snapshot: InspectionSnapshot };
+  assert.ok(disabled.snapshot.kind === "tasks" && disabled.snapshot.detail?.disabled);
+  assert.equal(progressReads, 0);
+  await setToolDetailCapture(true, home);
+  const response = await fetch(detailUrl, { headers });
+  assert.equal(response.status, 200);
+  const { snapshot } = await response.json() as { snapshot: InspectionSnapshot };
+  assert.ok(snapshot.kind === "tasks");
+  assert.equal(snapshot.detail?.command?.text, "npm run build");
+  assert.equal(snapshot.detail?.output?.text, "Basic checks passed\n[redacted]");
+  assert.equal((await fetch(`${url}&taskId=agent-1`, { headers })).status, 502);
+  assert.equal((await fetch(`${url}&taskId=shell-1&startedAt=stale`, { headers })).status, 502);
+  assert.equal(progressReads, 1);
   assert.equal((await fetch(url.replace(target.generation, "stale-generation"), { headers })).status, 409);
   assert.equal((await fetch(url.replace("kind=tasks", "kind=todos"), { headers })).status, 409);
   const quota = await (await fetch(url.replace("kind=tasks", "kind=quota"), { headers })).json() as { snapshot: InspectionSnapshot };
   assert.equal(quota.snapshot.kind, "quota");
-  assert.doesNotMatch(JSON.stringify(server.store.sessions()), /PRIVATE_TASK_|Public task metadata/);
+  assert.doesNotMatch(JSON.stringify(server.store.sessions()), /PRIVATE_TASK_|Public task metadata|npm run build|Basic checks/);
 });
 
 test("pending requests cross both authenticated hops and responses unblock SDK admission without retaining bodies", async context => {

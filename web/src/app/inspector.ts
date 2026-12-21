@@ -13,7 +13,7 @@ export interface InspectorControllerContext {
   setSidebar: (open: boolean) => void;
   notice: (id: string, message?: string) => void;
   notify: (message: string) => void;
-  copy: (value: string, success: string, feedback?: (message: string) => void) => Promise<void>;
+  copy: (value: string, onError?: (message: string) => void) => Promise<void>;
 }
 
 /** Manages the session inspector dialog state, copy feedback, and focus restoration. */
@@ -88,7 +88,7 @@ export function createInspectorController(context: InspectorControllerContext) {
     resetCopy();
     const version = copyVersion;
     const binding = copyIdentity(session);
-    void copy(value, field === "session" ? "Session ID copied" : field === "launch" ? "Attach command copied" : "Workspace path copied", message => {
+    void copy(value, message => {
       if (!dialogOpen("inspector-dialog") || version !== copyVersion || binding !== copyIdentity()) return;
       notice(feedback, message);
     });

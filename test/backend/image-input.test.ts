@@ -18,7 +18,7 @@ test("image-only input is bounded and requires advertised image capability", () 
   const capabilities = { modes: ["immediate" as const], defaultMode: "immediate" as const, slashCommands: [] };
   assert.throws(() => validateInput(command, capabilities), /supported prompt/);
   assert.doesNotThrow(() => validateInput(command, { ...capabilities, images: true }));
-  for (const attachments of [[], Array(5).fill(image), [{ ...image, mimeType: "image/svg+xml" }],
+  for (const attachments of [[], Array(11).fill(image), [{ ...image, mimeType: "image/svg+xml" }],
     [{ ...image, data: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString("base64") }],
     [{ ...image, data: "not-an-image" }], [{ ...image, name: "../image.png" }], [{ type: "file", path: "/tmp/image.png" }]]) {
     assert.equal(commandSchema.safeParse({ ...prompt, attachments }).success, false);

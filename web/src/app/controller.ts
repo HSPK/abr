@@ -13,8 +13,7 @@ import { reconcile } from "solid-js/store";
 import { batch, createEffect, on } from "solid-js";
 import { createReadMarkers } from "../features/sessions/read-markers.ts";
 import type { UIElements } from "../shared/dom.ts";
-import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState } from "./runtime-state.ts";
-import type { Page, Selection } from "./runtime-state.ts";
+import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState, type Page, type Selection } from "./runtime-state.ts";
 import { createRequest, RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord as object } from "../shared/guards.ts";
 import { validSession, validMachine, validAnnotations, createMachineRequest } from "./api.ts";
@@ -60,6 +59,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const projectColors = createProjectColors({ state, request, notify, disconnect });
+  const projectRequest = createProjectRequest(request, disconnect);
   const readMarkers = createReadMarkers({ state, request, notify, disconnect, sync: () => requestSync({ sessions: true }, 0),
     render: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
@@ -166,7 +166,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     onReady: () => { inventoryRequest.connected(); requestSync({ sessions: true, events: true, commands: true });
       if (state.page === "project") setView("projectRefresh", n => n + 1); },
     onChange: change => {
-      if (change.projects && state.page === "project") setView("projectRefresh", n => n + 1);
+      if (change.projects && (state.page === "project" || view.dialogs["inspector-dialog"])) setView("projectRefresh", n => n + 1);
       if (change.events) sessionTools.notifyLiveActivity();
       if (change.sessions && inventoryRequest.deferNotification()) change = { ...change, sessions: false };
       if (change.sessions || change.events || change.commands) requestSync(change);
@@ -712,6 +712,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     readMarkers.reset();
     aliases.reset();
     projectColors.reset();
+    projectRequest.clear();
     state.inventory = new SessionInventory();
     state.selection = null;
     state.revision++;
@@ -780,11 +781,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, notify, pwa, closeSettings,
-    projectRequest: createProjectRequest(request, disconnect),
+  return { images, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
     updateRequest: createUpdateRequest(request, disconnect),
-    openProject: id => {
-      setView("projectId", id);
+    openProject: (id, issueId) => {
+      setView({ projectId: id, projectIssueId: issueId });
       if (state.page === "project") renderSessions();
       openWorkspace("project");
       pageState?.schedule();

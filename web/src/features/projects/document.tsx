@@ -1,6 +1,7 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal, on, onMount } from "solid-js";
 import { marked } from "marked";
+import type { ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
@@ -60,31 +61,22 @@ function MarkdownBody(props: BodyProps) {
 }
 
 export function DocumentPage(props: {
-  projectName: string; draft: DocumentDraft; close(): void; copy: ApplicationActions["copy"];
+  projectName: string; projectIcon: ProjectIcon; draft: DocumentDraft; close(): void; copy: ApplicationActions["copy"];
 }) {
   const draft = props.draft;
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [leaving, setLeaving] = createSignal(false);
   const [sourceMode, setSourceMode] = createSignal(!canEditFormatted(draft.value().markdown));
-  const [copyNotice, setCopyNotice] = createSignal("");
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
   let title!: HTMLTextAreaElement;
   let page!: HTMLElement;
   let focusBody!: () => void;
   onMount(() => (draft.saved() ? page : title).focus({ preventScroll: true }));
-  onCleanup(() => clearTimeout(copyTimer));
-  createEffect(on(draft.value, () => setCopyNotice("")));
   createEffect(on(draft.returnRequested, () => void back(), { defer: true }));
 
   function copyMarkdown() {
     const value = draft.value();
-    void props.copy(`# ${value.title}\n\n${value.markdown}`, "Copied", message => {
-      if (!page.isConnected || draft.value() !== value) return;
-      clearTimeout(copyTimer);
-      setCopyNotice(message);
-      copyTimer = setTimeout(() => setCopyNotice(""), message === "Copied" ? 1800 : 5000);
-    });
+    void props.copy(`# ${value.title}\n\n${value.markdown}`);
   }
 
   async function back() {
@@ -122,18 +114,14 @@ export function DocumentPage(props: {
     }
   }
   return <section id="project-document" class="project-document" aria-labelledby="document-crumb"
-    ref={page} tabIndex={-1} onKeyDown={keyboard}>
+    ref={page} tabIndex={-1} onKeyDown={keyboard} aria-busy={draft.busy()} data-dirty={draft.dirty()}>
     <header class="panel-header project-header document-header">
       <Button class="project-inline document-back" aria-label="Close document" title={`Back to ${props.projectName}`}
         disabled={leaving()} onClick={() => void back()}>
-        <Icon name="back" /><ProjectMark /><span>{props.projectName}</span>
+        <Icon name="back" /><ProjectMark icon={props.projectIcon} /><span>{props.projectName}</span>
       </Button>
       <Icon name="forward" />
       <span id="document-crumb"><Icon name="file" /><span>{draft.value().title.trim() || "Untitled"}</span></span>
-      <span class="document-status" role="status">
-        {copyNotice() === "Copied" ? "Copied" : draft.busy() ? "Saving…" : draft.error() ? "Not saved"
-          : draft.dirty() ? "Unsaved" : draft.saved() ? "Saved" : ""}
-      </span>
       <DropdownMenu modal={false} placement="bottom-end" gutter={4} open={menuOpen()} onOpenChange={setMenuOpen}>
         <DropdownMenu.Trigger class="button icon-button" aria-label="Document actions" disabled={leaving() || !!confirm()}>
           <Icon name="ellipsis" />
@@ -157,9 +145,6 @@ export function DocumentPage(props: {
         </DropdownMenu.Portal>
       </DropdownMenu>
     </header>
-    <Show when={copyNotice() && copyNotice() !== "Copied"}>
-      <div class="document-confirm" role="alert">{copyNotice()}</div>
-    </Show>
     <Show when={confirm()}>{action =>
       <div class="document-confirm" role="alert">
         <span>{action() === "delete" ? draft.deleteError() || "Delete this document?" : "Discard unsaved changes?"}</span>

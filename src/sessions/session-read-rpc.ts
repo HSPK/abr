@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import type { Session, WireMessage } from "../protocol.js";
 import { interactionSnapshotSchema, type InteractionReadResult, type InteractionSnapshot } from "../protocol/interaction-protocol.js";
-import { inspectionSnapshotSchema, type InspectionKind, type InspectionResult, type InspectionSnapshot } from "../protocol/session-inspection-protocol.js";
+import { inspectionSnapshotSchema, matchesInspection, type InspectionQuery, type InspectionResult, type InspectionSnapshot } from "../protocol/session-inspection-protocol.js";
 import { historyBinding } from "../history/history-source.js";
 import { HttpError } from "../shared/service.js";
 import { sendWire } from "../shared/transport.js";
 
 export type InteractionRead = (session: Session) => Promise<InteractionSnapshot>;
-export type InspectionRead = (session: Session, kind: InspectionKind) => Promise<InspectionSnapshot>;
+export type InspectionRead = (session: Session, query: InspectionQuery) => Promise<InspectionSnapshot>;
 type SnapshotResult = { requestId: string; sessionId: string; generation: string } &
   ({ status: "ok"; snapshot: unknown } | { status: "error"; httpStatus: number; error: string });
 interface ReadOptions<Q, T, R> {
@@ -108,15 +108,18 @@ export class InteractionProxy extends SessionReadProxy<void, InteractionSnapshot
   }
 }
 
-export class InspectionProxy extends SessionReadProxy<InspectionKind, InspectionSnapshot, InspectionResult> {
+export class InspectionProxy extends SessionReadProxy<InspectionQuery, InspectionSnapshot, InspectionResult> {
   constructor(session: (id: string) => Session | undefined, owner: (session: Session) => WebSocket | undefined, timeoutMs = 8000) {
     super(session, owner, {
-      supported: (session, kind) => Boolean(session.capabilities.inspection?.includes(kind)),
-      frame: (requestId, session, kind) => ({ type: "session-inspection-request", requestId, sessionId: session.id, generation: session.generation, kind }),
-      matches: (result, kind) => result.kind === kind,
-      snapshot: (value, kind) => {
+      supported: (session, query) => Boolean(session.capabilities.inspection?.includes(typeof query === "string" ? query : query.kind) &&
+        (typeof query === "string" || session.capabilities.shellDetails)),
+      frame: (requestId, session, query) => ({ type: "session-inspection-request", requestId, sessionId: session.id, generation: session.generation,
+        ...typeof query === "string" ? { kind: query } : query }),
+      matches: (result, query) => typeof query === "string" ? result.kind === query && !result.shell :
+        result.kind === query.kind && result.shell?.id === query.shell.id && result.shell.startedAt === query.shell.startedAt,
+      snapshot: (value, query) => {
         const snapshot = inspectionSnapshotSchema.parse(value);
-        if (snapshot.kind !== kind) throw new Error("Session snapshot kind mismatch");
+        if (!matchesInspection(snapshot, query)) throw new Error("Session snapshot target mismatch");
         return snapshot;
       },
     }, timeoutMs);

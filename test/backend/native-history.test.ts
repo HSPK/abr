@@ -109,6 +109,17 @@ test("native reader returns completion-only details without fabricated arguments
 });
 
 for (const [mode, maxRecordBytes, passesPerField] of [["buffered", 4096, 1], ["streamed", 128, 2]] as const) {
+  test(`ordinary tool fields survive native history reads (${mode})`, async context => {
+    const f = await fixture(), reader = recoveryReader({ copilotHome: f.home, maxRecordBytes });
+    context.after(async () => { reader.close(); await f.cleanup(); });
+    const fields = { tokenCount: 2048, tokenizer: "Basic usage", passwordPolicy: "local", cookiePath: "/docs" };
+    await writeJournal(f.path, [toolEvent("tool.execution_start", { toolCallId: "ordinary", arguments: fields })]);
+    const result = await reader.toolDetails(f.nativeSessionId, "ordinary");
+    assert.equal(result.status, "found");
+    assert.deepEqual(JSON.parse(result.details.arguments!), fields);
+    assert.equal(result.details.detailsRedacted, false);
+  });
+
   test(`native detail reads reuse unchanged scalar fields (${mode})`, async context => {
     const f = await fixture(), reader = recoveryReader({ copilotHome: f.home, maxRecordBytes });
     context.after(async () => { reader.close(); await f.cleanup(); });

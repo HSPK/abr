@@ -3,6 +3,43 @@ import { Button } from "@kobalte/core/button";
 import { LoadingPlaceholder } from "./loading.tsx";
 import { textHint } from "../shared/text-hint.ts";
 
+const folds = new WeakMap<HTMLElement, Animation>();
+
+export function toggleInventorySection(body: HTMLElement, event: MouseEvent, toggle: () => void, reveal?: () => void) {
+  const previous = folds.get(body);
+  if (!event.detail || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    previous?.cancel();
+    folds.delete(body);
+    body.removeAttribute("data-folding");
+    toggle();
+    return;
+  }
+
+  // Start a reversal from the current frame, not the previous destination.
+  const style = getComputedStyle(body);
+  const closed = { height: "0px", opacity: "0", marginTop: "0px", marginBottom: "0px" };
+  const frame = () => ({
+    height: `${body.getBoundingClientRect().height}px`, opacity: style.opacity,
+    marginTop: style.marginTop, marginBottom: style.marginBottom,
+  });
+  const from = body.inert && !previous ? closed : frame();
+  previous?.cancel();
+  body.setAttribute("data-folding", "");
+  toggle();
+  const to = body.inert ? closed : frame();
+  const animation = body.animate([from, to], {
+    duration: body.inert ? 130 : 170, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "both",
+  });
+  folds.set(body, animation);
+  animation.onfinish = () => {
+    if (folds.get(body) !== animation) return;
+    folds.delete(body);
+    animation.cancel();
+    body.removeAttribute("data-folding");
+    if (!body.inert) reveal?.();
+  };
+}
+
 export function inventoryScrollEdges(viewport: HTMLElement) {
   onMount(() => {
     let extent = 0, fade = 0;
@@ -36,10 +73,9 @@ export function inventoryScrollEdges(viewport: HTMLElement) {
 
 interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "title" | "children"> {
   title: string;
-  selected: boolean;
-  avatar?: JSX.Element;
-  leadingIndicator?: boolean;
-  indicator: { state: string; label: string };
+  selected?: boolean;
+  indicator?: { state: string; label: string };
+  leading?: JSX.Element;
   meta?: JSX.Element;
   titleClass?: string;
   tooltip?: string;
@@ -47,17 +83,17 @@ interface InventoryRowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElem
   shellProps?: JSX.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | boolean | undefined>;
 }
 export function InventoryRow(props: InventoryRowProps) {
-  const [local, attributes] = splitProps(props, ["title", "selected", "avatar", "leadingIndicator", "indicator", "meta", "titleClass", "tooltip", "class", "action", "shellProps"]);
+  const [local, attributes] = splitProps(props, ["title", "selected", "indicator", "leading", "meta", "titleClass", "tooltip", "class", "action", "shellProps"]);
   const indicator = createMemo(() => local.indicator);
-  const status = () => <span class="session-indicator" role="img" aria-label={indicator().label} data-state={indicator().state} />;
   const row = <Button {...attributes} class={`inventory-row ${local.class ?? ""}`} aria-pressed={local.selected}>
-    <Show when={local.leadingIndicator} fallback={<span class="session-avatar inventory-avatar" aria-hidden="true">{local.avatar}</span>}>
-      <span class="session-leading">{status()}</span>
-    </Show>
+    <span class="session-leading">
+      <Show when={indicator()} fallback={local.leading}>{item =>
+        <span class="session-indicator" role="img" aria-label={item().label} data-state={item().state} />
+      }</Show>
+    </span>
     <span class={`card-title inventory-title ${local.titleClass ?? ""}`} ref={el => textHint(el, () => local.tooltip)}>{local.title}</span>
     {local.meta}
     <Show when={local.action}><span class="inventory-action-space" aria-hidden="true" /></Show>
-    <Show when={!local.leadingIndicator}>{status()}</Show>
   </Button>;
   return <Show when={local.shellProps || local.action} fallback={row}><div {...local.shellProps} class={`inventory-row-shell ${local.shellProps?.class ?? ""}`}>{row}{local.action}</div></Show>;
 }

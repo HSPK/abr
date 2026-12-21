@@ -433,10 +433,10 @@ test("image prompts validate bounded local PNG/JPEG data before one-shot SDK del
   const query = f.commands.at(-1); assert.ok(query?.kind === "prompt");
   assert.equal(query.text, ""); assert.equal(query.mode, "enqueue");
   assert.deepEqual(query.attachments, [{ mimeType: "image/png", data: png, name: "test.png" }]);
-  assert.match(await f.cli("session", "send-images", f.session.nativeSessionId, "Explain", "--image", image), /Delivery[\s\S]*accepted/);
+  assert.match(await f.cli("session", "send-images", f.session.nativeSessionId, "Explain", "--image", ...Array(10).fill(image)), /Delivery[\s\S]*accepted/);
   const count = f.commands.length;
   const invalidCases: [string, string[]][] = [["/help", [image]], ["hi", [invalid]], ["hi", [large]],
-    ["hi", [image, image, image, image, image]]];
+    ["hi", Array(11).fill(image)]];
   for (const [text, files] of invalidCases) {
     await assert.rejects(f.cli("session", "send-images", f.session.nativeSessionId, text, "--image", ...files));
   }

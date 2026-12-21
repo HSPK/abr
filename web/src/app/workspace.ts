@@ -32,6 +32,7 @@ export class WorkspaceLayout {
 
   constructor(ui: UIElements) {
     this.ui = ui;
+    document.documentElement.toggleAttribute("data-ios-standalone", "standalone" in navigator && navigator.standalone === true);
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.coarse = matchMedia(COARSE_POINTER_QUERY);
     this.resizeFrame = null;

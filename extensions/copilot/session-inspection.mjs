@@ -1,6 +1,7 @@
 import { createInteractionReads } from "./interaction-reads.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
 import { createHash } from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
 import { projectEnvironment } from "./environment-inspection.mjs";
 import { projectContext } from "./context-inspection.mjs";
 import { modelReasoningOptions, modelContextOptions, projectAccountOption } from "./input.mjs";
@@ -188,6 +189,38 @@ export function projectInspection(kind, value, secrets = []) {
   return snapshot;
 }
 
+async function readShellDetail(tasks, target, secrets) {
+  const current = async () => {
+    const matches = (await tasks.list()).tasks.filter(item => item?.id === target.id);
+    if (matches.length !== 1 || matches[0].type !== "shell" || matches[0].startedAt !== target.startedAt) {
+      throw new Error("Shell task changed");
+    }
+    return matches[0];
+  };
+  const task = await current();
+  const detail = { id: task.id, startedAt: task.startedAt };
+  const snapshot = text => detailSnapshot(text, secrets, { limit: 8192 });
+  if (typeof task.command === "string") detail.command = snapshot(task.command);
+  if (typeof tasks.getProgress === "function") {
+    const { progress } = await tasks.getProgress({ id: task.id }).catch(() => ({}));
+    if (progress?.type === "shell" && typeof progress.recentOutput === "string") {
+      detail.output = snapshot(stripVTControlCharacters(progress.recentOutput));
+      detail.outputSource = "recent";
+    }
+  }
+  if (!detail.output?.text && task.attachmentMode === "detached" && typeof tasks.readOutput === "function") {
+    const page = await tasks.readOutput({ id: task.id, waitMs: 0 }).catch(() => null);
+    if (typeof page?.text === "string") {
+      detail.output = snapshot(stripVTControlCharacters(page.text));
+      detail.output.truncated ||= !page.exit;
+      detail.outputSource = "log";
+    }
+  }
+  // The progress RPC accepts only an ID, which a later command can reuse.
+  if (detail.output) await current();
+  return { kind: "tasks", rows: [], total: 0, truncated: Boolean(detail.command?.truncated || detail.output?.truncated), detail };
+}
+
 export function createInspectionReads(session, secrets = [], timeoutMs = 3000, onSnapshot = () => {}) {
   const rpc = session.rpc;
   const readers = {
@@ -206,20 +239,43 @@ export function createInspectionReads(session, secrets = [], timeoutMs = 3000, o
   const available = kinds.filter(kind => readers[kind]);
   const batches = new Map(available.map(kind => [kind,
     createInteractionReads(async () => projectInspection(kind, await readers[kind](), secrets), { timeoutMs })]));
+  const shells = new Map();
   return {
     kinds: available,
     read(frame, reply) {
-      const batch = batches.get(frame.kind);
+      let batch = batches.get(frame.kind);
+      if (batch && frame.shell) {
+        const target = frame.shell;
+        if (frame.kind !== "tasks" || typeof target.id !== "string" || !target.id || target.id.length > 256) {
+          reply({ ...frame, type: "session-inspection-result", status: "error", httpStatus: 409, error: "Invalid shell task" });
+          return;
+        }
+        const key = JSON.stringify([target.id, target.startedAt]);
+        batch = shells.get(key);
+        if (!batch) {
+          if (shells.size >= 8) {
+            reply({ ...frame, type: "session-inspection-result", status: "error", httpStatus: 429, error: "Too many shell reads" });
+            return;
+          }
+          batch = createInteractionReads(() => readShellDetail(rpc.tasks, target, secrets).finally(() => shells.delete(key)), { timeoutMs });
+          shells.set(key, batch);
+        }
+      }
       if (!batch) {
         reply({ ...frame, type: "session-inspection-result", status: "error", httpStatus: 409, error: "This SDK does not expose the requested data" });
         return;
       }
       batch.read({ ...frame, type: "interaction-read-request" }, result => {
         if (result.status === "ok") onSnapshot(result.snapshot);
-        reply({ ...result, type: "session-inspection-result", kind: frame.kind,
+        reply({ ...result, type: "session-inspection-result", kind: frame.kind, ...(frame.shell ? { shell: frame.shell } : {}),
           ...(result.status === "error" ? { error: "Session data is unavailable" } : {}) });
       });
     },
-    close() { for (const batch of batches.values()) batch.close(); },
+    close() {
+      for (const batch of batches.values()) batch.close();
+      for (const batch of shells.values()) batch.close();
+      shells.clear();
+      batches.clear();
+    },
   };
 }

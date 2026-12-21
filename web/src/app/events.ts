@@ -208,7 +208,7 @@ export function bindEvents(context: EventContext) {
     setView("theme", dark ? "dark" : "light");
     const canvas = getComputedStyle(document.documentElement).backgroundColor;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", canvas);
-    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black-translucent" : "default");
+    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black" : "default");
     const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (touchIcon) {
       touchIcon.sizes.value = dark ? "180x180" : "512x512";

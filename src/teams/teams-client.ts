@@ -170,5 +170,8 @@ export class TeamsClient implements TeamsTransport {
     if (typeof result === "object" && result !== null && ("error" in result || "ok" in result && result.ok === false)) {
       throw new TeamsError("Teams could not deliver the reply. Install the Teams bot and send it a first DM.");
     }
+    if (!result || typeof result !== "object" || Array.isArray(result) || !Object.keys(result).length) {
+      throw new TeamsError("Teams delivery was not confirmed. No automatic retry.");
+    }
   }
 }

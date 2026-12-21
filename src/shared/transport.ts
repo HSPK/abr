@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import WebSocket from "ws";
+import { MAX_COMMAND_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { wireSchema, type WireMessage } from "../protocol.js";
 
 export function authorized(request: IncomingMessage, token: string, allowProtocol = false): boolean {
@@ -17,7 +18,7 @@ export function authorized(request: IncomingMessage, token: string, allowProtoco
 
 export function sendWire(socket: WebSocket, message: WireMessage): boolean {
   if (socket.readyState !== WebSocket.OPEN) return false;
-  if (socket.bufferedAmount > 4 * 1024 * 1024) {
+  if (socket.bufferedAmount > MAX_COMMAND_BYTES) {
     socket.close(1013, "Slow consumer; reconnect to replay");
     return false;
   }

@@ -127,7 +127,7 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
     });
   group.command("send-images").description("Send a prompt with local PNG/JPEG attachments")
     .argument("<session>", "Session ID or unique match").argument("<message>", "Prompt text (empty allowed with images)")
-    .requiredOption("--image <path...>", `Local PNG/JPEG files (up to ${MAX_IMAGES})`)
+    .requiredOption("--image <path...>", `Local PNG/JPEG files (up to ${MAX_IMAGES}, ${MAX_IMAGE_BYTES / 1024} KiB each)`)
     .addOption(new Option("--mode <mode>", "Delivery mode").choices(["immediate", "enqueue"]).default("immediate"))
     .option("--json", "Output JSON")
     .action(async (target: string, text: string, _options, command: Command) => {

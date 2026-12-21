@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
-import { Button, Icon } from "../../components/index.ts";
+import { Button } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { herdrSessionSchema, type HerdrTarget, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -23,7 +23,7 @@ export function HerdrTargetFields(props: {
     if (newSession()) {
       if (!name || name === "default") return "Enter a new session name.";
       if (sessions()?.some(session => session.name === name)) return "This session already exists. Select it from the list.";
-    } else if (name && !sessions()?.some(session => session.name === name)) return "The selected session is unavailable. Refresh or choose another session.";
+    } else if (name && !sessions()?.some(session => session.name === name)) return "The selected session is unavailable. Choose another session.";
     return "";
   };
   let version = 0, sessionsVersion = 0;
@@ -47,14 +47,12 @@ export function HerdrTargetFields(props: {
     if (isNew) {
       setResult({ operation: "herdr-workspaces", session, running: false, spaces: [] }); setLoading(false); return;
     }
-    const timer = setTimeout(() => {
-      void props.actions().machineRequest(machineId, { operation: "herdr-workspaces", session }, controller.signal).then(reply => {
-        if (token !== version || controller.signal.aborted || reply.operation !== "herdr-workspaces" || reply.session !== session) return;
-        setResult(reply);
-      }).catch(failure => { if (token === version && !controller.signal.aborted) setError(machineError(failure)); })
-        .finally(() => { if (token === version) setLoading(false); });
-    }, 250);
-    onCleanup(() => { clearTimeout(timer); controller.abort(); });
+    void props.actions().machineRequest(machineId, { operation: "herdr-workspaces", session }, controller.signal).then(reply => {
+      if (token !== version || controller.signal.aborted || reply.operation !== "herdr-workspaces" || reply.session !== session) return;
+      setResult(reply);
+    }).catch(failure => { if (token === version && !controller.signal.aborted) setError(machineError(failure)); })
+      .finally(() => { if (token === version) setLoading(false); });
+    onCleanup(() => controller.abort());
   }));
   createEffect(() => {
     const space = props.value.space, current = result();
@@ -68,13 +66,13 @@ export function HerdrTargetFields(props: {
   };
   const selectedSpace = () => props.value.space.mode === "new" ? "__new__" : props.value.space.id;
   const selectedSession = () => newSession() ? "__new__" : props.value.session || "__default__";
+  const problem = () => sessionError() || (!sessionLoading() && sessionProblem()) || error() ||
+    (!loading() && props.value.space.mode === "existing" && !result()?.spaces.some(space => space.id === selectedSpace())
+      ? "The selected Space is unavailable. Choose another Space." : "");
   return <div class="herdr-target-fields new-session-grid">
     <div class="new-session-field">
-      <div class="herdr-space-label"><label for="herdr-session">Herdr session</label>
-        <Button class="button icon-button" aria-label="Refresh Herdr sessions" disabled={props.disabled || sessionLoading()} aria-busy={sessionLoading()}
-          onClick={() => setSessionRefresh(value => value + 1)}><Icon name="refresh" /></Button>
-      </div>
-      <SelectControl id="herdr-session" label="Herdr session" value={selectedSession()} disabled={props.disabled || sessionLoading()}
+      <label for="herdr-session">Herdr session</label>
+      <SelectControl id="herdr-session" label="Herdr session" value={selectedSession()} disabled={props.disabled || !sessions()}
         options={[{ value: "__default__", label: "Default session" }, { value: "__new__", label: "New session" },
           ...(sessions() ?? []).filter(session => session.name).map(session => ({ value: session.name, label: `${session.name}${session.running ? "" : " · Stopped"}` })),
           ...(!newSession() && props.value.session && !sessions()?.some(session => session.name === props.value.session)
@@ -97,11 +95,8 @@ export function HerdrTargetFields(props: {
         onInput={event => props.change({ ...props.value, tab: event.currentTarget.value })} />
     </div>
     <div class="new-session-field">
-      <div class="herdr-space-label"><label for="herdr-space">Space</label>
-        <Button class="button icon-button" aria-label="Refresh Herdr spaces" disabled={props.disabled || loading()} aria-busy={loading()}
-          onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" /></Button>
-      </div>
-      <SelectControl id="herdr-space" label="Space" value={selectedSpace()} disabled={props.disabled || loading() || !result()}
+      <label for="herdr-space">Space</label>
+      <SelectControl id="herdr-space" label="Space" value={selectedSpace()} disabled={props.disabled || !result()}
         options={[{ value: "__new__", label: "New Space" }, ...(result()?.spaces ?? []).map(space => ({ value: space.id, label: space.name })),
           ...(props.value.space.mode === "existing" && !result()?.spaces.some(space => space.id === selectedSpace())
             ? [{ value: selectedSpace(), label: "Unavailable Space", disabled: true }] : [])]}
@@ -116,10 +111,14 @@ export function HerdrTargetFields(props: {
           onInput={event => props.change({ ...props.value, space: { mode: "new", name: event.currentTarget.value } })} />
       </div>
     </Show>
-    <p class="field-help new-session-wide" role="status">{sessionLoading() ? "Loading sessions…" : sessionError() || sessionProblem() || (loading() ? "Loading Spaces…" : error()) ||
-      (props.value.space.mode === "existing" && !result()?.spaces.some(space => space.id === selectedSpace())
-        ? "The selected Space is unavailable. Refresh or choose another Space."
-        : newSession() ? "Creates a named Herdr session and Space without changing other sessions."
-        : result()?.running === false ? "This session is stopped; it will be started with its existing configuration." : "Adds a tab without changing focus or existing configuration.")}</p>
+    <Show when={problem()}>{message =>
+      <div class="new-session-options-error new-session-wide" role="alert">
+        <span>{message()}</span>
+        <Show when={sessionError() || error() && !newSession()}>
+          <Button class="button" type="button" disabled={props.disabled}
+            onClick={() => sessionError() ? setSessionRefresh(value => value + 1) : setRefresh(value => value + 1)}>Retry</Button>
+        </Show>
+      </div>
+    }</Show>
   </div>;
 }

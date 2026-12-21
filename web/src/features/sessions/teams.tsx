@@ -1,22 +1,17 @@
 import { createEffect, onCleanup, For, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { teamsStatusSchema, teamsAccountsSchema, TEAMS_BOT_PACKAGE, type TeamsStatus, type TeamsAccounts } from "../../../../src/protocol/teams-protocol.ts";
-import type { RuntimeState, SessionTarget, NamedSession } from "../../app/runtime-state.ts";
+import type { SessionTarget, NamedSession } from "../../app/runtime-state.ts";
 import { view, openDialog, closeDialog, onDialogClose } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
-import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
+import { RequestFailure, failureMessage } from "../../shared/request.ts";
 import { Modal, Button, Icon } from "../../components/index.ts";
-import { ConnectionsController } from "../connections/controller.ts";
+import { ConnectionsController, type ConnectionContext } from "../connections/controller.ts";
 import "./teams.css";
 
-interface Context {
-  state: RuntimeState;
-  request: Request;
-  disconnect: (message?: string) => void;
-}
 export class TeamsConnection {
   readonly panel: ConnectionsController;
-  private readonly context: Context;
+  private readonly context: ConnectionContext;
   private readonly store = createStore<{ status: TeamsStatus | null; target: SessionTarget | null; title: string;
     revision: string; loading: boolean; busy: boolean; error: string; accounts: TeamsAccounts | null; accountsLoading: boolean; accountsError: string;
     selectedAccountId: string; accountsInitialized: boolean }>({
@@ -28,7 +23,7 @@ export class TeamsConnection {
   private accountController: AbortController | undefined;
   private supported = false;
   get view() { return this.store[0]; }
-  constructor(context: Context) {
+  constructor(context: ConnectionContext) {
     this.context = context;
     this.panel = new ConnectionsController(context);
     onDialogClose("teams-dialog", () => {
@@ -54,8 +49,8 @@ export class TeamsConnection {
     const status = selected ? this.panel.status(selected) : parsed.data;
     if (status) this.receiveStatus(status);
   }
-  private receiveStatus(status: TeamsStatus) {
-    this.panel.receiveStatus(status);
+  private receiveStatus(status: TeamsStatus, submitted = false) {
+    this.panel.receiveStatus(status, submitted);
     if (status.revision === this.view.status?.revision && status.sequence < this.view.status.sequence) return;
     this.store[1]("status", reconcile(status));
   }
@@ -164,11 +159,12 @@ export class TeamsConnection {
       if (this.view.status.revision !== expectedRevision && this.view.status.operationId !== id) return;
       const parsed = teamsStatusSchema.parse(result);
       if (parsed.accountId !== accountId || parsed.operationId !== id) throw new RequestFailure("protocol");
-      this.receiveStatus(parsed);
+      this.receiveStatus(parsed, true);
       this.store[1]("revision", this.view.status!.revision);
     } catch (error) {
       if (epoch === state.epoch && !controller.signal.aborted && this.view.target === target) {
         this.failure(error);
+        if (epoch === state.epoch) this.context.notify(failureMessage(error));
         this.store[1]("revision", "");
       }
     } finally {
@@ -187,16 +183,16 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
   const refreshing = () => state().loading || state().accountsLoading;
   const disabled = () => refreshing() || state().busy || !state().revision || changed() ||
     !active() && !state().accounts?.accounts.some(account => account.id === state().selectedAccountId && account.type === "user");
-  const accountNote = () => state().accountsLoading ? "Checking Azure accounts…"
+  const accountNote = () => state().accountsLoading ? ""
     : state().accountsError || state().accounts?.error ||
       (state().accounts?.status === "signed_out" ? "No cached account. Run az login."
         : state().accounts?.status === "no_user" ? "No selectable user account. Sign in with your Teams account."
           : state().accounts?.accounts.length && !state().selectedAccountId ? "Select the account to use for Teams." : "");
   const error = () => state().error || (changed() ? "Teams connection changed. Reload status before continuing." : current() ? status()?.error : undefined);
   return <Modal id="teams-dialog" title="Connect Teams" class="confirmation-dialog teams-dialog" initialFocus="teams-close">
-    <div class="teams-status" role="status" data-state={connectionStatus()}>
+    <div class="teams-status" role="status" data-state={connectionStatus()} aria-busy={refreshing() || state().busy}>
       <span class="teams-status-dot" aria-hidden="true" />
-      <span class="teams-status-text">{state().loading ? "Loading…" : connectionStatus() === "connecting" ? "Connecting…"
+      <span class="teams-status-text">{state().loading ? "" : connectionStatus() === "connecting" ? "Connecting…"
         : connectionStatus() === "connected" ? "Connected"
           : connectionStatus() === "error" ? "Connection needs attention" : "Disconnected"}</span>
     </div>
@@ -238,7 +234,7 @@ export function TeamsDialog(props: { controller: TeamsConnection }) {
       <Button class="button icon-button" aria-label="Reload status" disabled={state().busy || refreshing()} aria-busy={refreshing()} onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
       <Button id="teams-close" class="button secondary" onClick={() => closeDialog("teams-dialog")}>Close</Button>
       <Button class="button primary" aria-description={state().title} disabled={disabled()} onClick={() => void props.controller.change(active() ? "disconnect" : "connect")}>
-        {state().busy ? "Updating…" : active() ? "Disconnect Teams" : "Connect Teams"}
+        {active() ? "Disconnect Teams" : "Connect Teams"}
       </Button>
     </div>
   </Modal>;

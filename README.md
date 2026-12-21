@@ -49,9 +49,13 @@ and language.
 
 ### Projects
 
-Under **Projects**, click a project name to open its overview or use the arrow to expand its sessions in place. Choosing a status or adjusting the percentage saves the change immediately. Select the summary or pencil to edit it, then use the checkmark to save. Use **Add document** (**+ Document** on phones) to write and preview Markdown. Open a saved document to edit it or delete it from the **…** menu. The server stores documents by machine and working directory, not in the project files. Each project supports 32 documents, up to 65,536 characters each and 256 KB combined.
+Under **Projects**, click a project name to open its overview or the icon to expand or collapse its sessions in place. Click the icon above the overview title to change the project's icon and color. Edit the name or summary directly in the overview. Press **Enter** or leave the field to save, or **Esc** to cancel. Choosing a status saves it immediately. Use **+** beside the project properties to create a Markdown document, open an existing document, or add a link. Open a saved document to edit it or delete it from the **…** menu. The server stores documents by machine and working directory, not in the project files. Each project supports 32 documents, up to 65,536 characters each and 256 KB combined.
 
-The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. On desktop, switch to the **Sessions** view to show just the list. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
+Select a milestone's name to edit it, or its progress to open **Issues** filtered to that milestone. Issues and milestones open in a right-hand panel on desktop and full screen on phones. **Issues** supports List and Board views. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update. Project plans (including compressed images) are limited to 512 KB per project.
+
+**Start session** on an issue opens the task context as an unsent draft. Link existing sessions from the issue, or choose **Create issue from message** from a message's context menu. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
+
+The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
 
 ### Releases and updates
 
@@ -153,11 +157,11 @@ Project labels use the folder name unless renamed. Folders with the same name st
 separate by machine and path, without adding path prefixes to the labels.
 Manually expanded folders persist across reloads in the same browser tab.
 Search and filters temporarily reveal matching sessions without changing saved expansion.
-Use the chevron beside a project to expand or collapse it. Leading status dots distinguish
-solid-gray idle sessions, hollow-gray offline sessions with muted titles, and
-green working sessions with a subtle pulse (static with reduced motion).
+Click the project icon to expand or collapse a project. Leading status dots are
+solid green for working sessions, solid gray for idle sessions, and hollow gray
+for offline sessions with muted titles.
 Use **Star** or **Unstar** in the session menu. Only starred sessions show a
-trailing star. Project rows omit machine names; machine aliases are managed on the Machines page.
+trailing star. Project rows omit machine names. Edit the machine alias directly in its overview, or rename a machine or project in place from its sidebar menu.
 Restarting a session keeps its draft visible and locks input until the new session
 connects. The header shows **Restarting** with a pulsing gray dot (static with
 reduced motion). Other states retain screen-reader announcements and a compact-layout dot.

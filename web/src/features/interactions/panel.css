@@ -24,7 +24,7 @@
 .interaction-picker .button { flex: 0 0 auto; max-width: 240px; }
 .interaction-picker .button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interaction-picker [aria-pressed="true"] { background: var(--surface); color: var(--text); }
-.interaction-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 12px; scrollbar-width: thin; }
+.interaction-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 12px; }
 .interaction-body article { display: grid; gap: 8px; min-width: 0; }
 .interaction-message, .interaction-details { white-space: pre-wrap; overflow-wrap: anywhere; }
 .interaction-message { font-size: 13px; line-height: 1.6; }

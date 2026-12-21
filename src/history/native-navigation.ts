@@ -3,9 +3,9 @@ import type { Session } from "../protocol.js";
 import { NativeEventMapper } from "./native-events.js";
 import type { ParsedNativeRecord } from "./native-json.js";
 import { NativeRangeChanged, type ReadRange, type RecordRange } from "./native-ranges.js";
-import { NativePageEvent, preview } from "./event-public.js";
+import { NativePageEvent } from "./event-public.js";
 import { UserNavigationCollector } from "./user-navigation.js";
-import type { NavigationEntry, UserOverview, UserWindow, UserWindowOptions } from "../protocol/navigation-protocol.js";
+import { navigationPreview, type NavigationEntry, type UserOverview, type UserWindow, type UserWindowOptions } from "../protocol/navigation-protocol.js";
 
 interface Position extends RecordRange { ordinal: number; digest: string }
 /** Find the last indexed position at or before an ordinal or byte offset. */
@@ -78,7 +78,7 @@ export class NativeNavigationReader {
             next.collector.add({ sequence: position.offset + 1, event }, projection.publicText);
             next.recent.push({ position, digest, entry: {
               ordinal: next.total, sequence: position.offset + 1, id: event.id, sessionId: event.sessionId,
-              generation: event.generation, timestamp: event.timestamp, preview: preview(projection.publicText, 200),
+              generation: event.generation, timestamp: event.timestamp, ...navigationPreview(event.data, projection.publicText, 200),
             } });
             if (next.recent.length > 64) next.recent.shift();
             if ((next.total - 1) % next.stride === 0) next.positions.push({ ...position, ordinal: next.total, digest });
@@ -135,14 +135,14 @@ export class NativeNavigationReader {
           const projection = new NativePageEvent(event);
           if (!projection.isUserIndex) return;
           target.ordinal++;
-          const match = query ? projection.publicText.toLocaleLowerCase().indexOf(query) : 0;
-          if (match < 0) return;
+          const preview = navigationPreview(event.data, projection.publicText, 200, query);
+          if (!preview) return;
           target.matched++;
           if (target.matched > options.offset && target.entries.length < limit) {
             this.options.remember(context, position, digest, event);
             target.entries.push({
               ordinal: target.ordinal, sequence: position.offset + 1, id: event.id, sessionId: event.sessionId, generation: event.generation,
-              timestamp: event.timestamp, preview: preview(projection.publicText.slice(Math.max(0, match - 60)), 200),
+              timestamp: event.timestamp, ...preview,
             });
           }
         };

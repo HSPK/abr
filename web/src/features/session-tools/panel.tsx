@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { textHint } from "../../shared/text-hint.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
@@ -10,6 +11,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { sessionToolsView, inspectionForPanel } from "./controller.ts";
 import { formatDuration } from "../../shared/format.ts";
 import { AgentsPanel } from "./agents-panel.tsx";
+import { TaskDetails, type BackgroundTask } from "./task-details.tsx";
 import { SessionFiles } from "./files.tsx";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
@@ -17,8 +19,8 @@ import "./panel.css";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { startPanelDrag } from "../../shared/panel-drag.ts";
 
-const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "TODO", icon: "check" }, { id: "schedules", label: "Scheduled tasks", icon: "clock" },
-  { id: "tasks", label: "Tasks", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
+const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "Plan", icon: "check" }, { id: "schedules", label: "Scheduled", icon: "clock" },
+  { id: "tasks", label: "Background", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
   { id: "mcp", label: "MCP", icon: "plug" }, { id: "lsp", label: "LSP", icon: "code" },
   { id: "memory", label: "Memory", icon: "memory" }, { id: "skills", label: "Skills", icon: "skills" }] as const;
 const time = (value?: string) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "";
@@ -37,13 +39,31 @@ export function SessionToolsToggle(props: { actions: () => ApplicationActions })
       props.actions().sessionTools.togglePanel();
     }}><Icon name="ellipsis" /></Button>;
 }
-export function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
+export function SessionPanelHeading(props: {
+  actions: () => ApplicationActions;
+  kind: "conversation" | "tools";
+  label?: string;
+  path?: string;
+  showPicker?: boolean;
+  children: JSX.Element;
+  trailing?: JSX.Element;
+}) {
+  const conversation = props.kind === "conversation";
+  return <div class="session-panel-identity" classList={{ "conversation-identity": conversation }}>
+    <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" title={props.path} aria-label={props.label}
+      ref={element => { if (!conversation) textHint(element); }}>{props.children}</Dynamic>
+    <Show when={props.showPicker !== false}>
+      <SessionPanelChoice actions={props.actions} id={conversation ? "message-panel-choice" : "session-tools-choice"} />
+    </Show>
+    {props.trailing}
+  </div>;
+}
+function SessionPanelChoice(props: { actions: () => ApplicationActions; id: string }) {
   return <DropdownMenu placement="bottom-start" gutter={10} modal={false}>
     <DropdownMenu.Trigger id={props.id} class="session-panel-choice" aria-label="Choose session panel">
-      <Show when={props.id === "session-tools-choice"}><span ref={textHint}>{panelTitle()}</span></Show>
       <Icon name="chevron" />
     </DropdownMenu.Trigger>
-    <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Session panels"
+    <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu session-panel-menu" aria-label="Session panels"
       onEscapeKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => {
       event.preventDefault();
       const focused = document.activeElement;
@@ -63,7 +83,7 @@ export function SessionPanelChoice(props: { actions: () => ApplicationActions; i
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu>;
 }
-interface Row { id: string; title: string; status: string; subtitle: string; description?: string | undefined }
+interface Row { id: string; title: string; status: string; subtitle: string; description?: string | undefined; task?: BackgroundTask }
 function progress(status: string) {
   const value = status.toLowerCase().replaceAll(/[\s-]+/g, "_");
   if (["done", "completed", "complete", "succeeded", "success", "connected", "enabled", "configured"].includes(value)) return "completed";
@@ -121,7 +141,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
       time(row.nextRunAt) ? `Next: ${time(row.nextRunAt)}` : ""].filter(Boolean).join(" · "),
     }));
     if (data.kind === "tasks") return data.rows.filter(row => view.sessionPanel !== "agents" || row.type === "agent").map(row => ({
-      id: `task:${row.id}`, title: row.displayName || (row.type === "agent" ? row.agentType || "Agent" : row.description || "Task"),
+      id: JSON.stringify([sessionToolsView.binding, row.type, row.id, row.startedAt]), task: row,
+      title: row.displayName || (row.type === "agent" ? row.agentType || "Agent" : row.description || "Task"),
       status: row.status, subtitle: row.resolvedModel ?? (row.model ? `Requested: ${row.model}` : row.type),
       description: [row.description, row.agentType, row.startedAt ? `Started: ${time(row.startedAt)}` : "",
         row.completedAt ? `Finished: ${time(row.completedAt)}` : "", `ID: ${row.id}`].filter(Boolean).join("\n"),
@@ -189,8 +210,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
         }}>
         <Button id="session-tools-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!view.compact || !sessionToolsView.singlePanel || view.page !== "sessions"}
           aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
-          onClick={() => props.actions().showSidebar()}><Icon name="menu" /></Button>
-        <h2><SessionPanelChoice actions={props.actions} id="session-tools-choice" /></h2>
+          onClick={() => props.actions().showSidebar()}><Icon name="sidebar" /></Button>
+        <SessionPanelHeading actions={props.actions} kind="tools">{panelTitle()}</SessionPanelHeading>
         <div class="session-tools-actions">
           <Show when={view.compact && sessionToolsView.singlePanel && (!view.connection.connected || view.connection.degraded)}>
             <button type="button" class={`connection-dot header-connection-dot${view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
@@ -229,15 +250,19 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
           <Show when={view.sessionPanel === "todos"} fallback={<>
             <For each={matches()}>{row => {
               const rowProgress = () => progress(row.status);
-              return <details class="session-tool-row" data-tool-status={row.status} data-progress={rowProgress()} data-task-row={view.sessionPanel === "tasks" || undefined}>
+              const [expanded, setExpanded] = createSignal(false);
+              return <details class="session-tool-row" data-tool-status={row.status} data-progress={rowProgress()} data-task-row={view.sessionPanel === "tasks" || undefined}
+                onToggle={event => setExpanded(event.currentTarget.open)}>
                 <summary><Show when={view.sessionPanel === "tasks"} fallback={<span class="session-tool-dot" role="img" aria-label={row.status.replaceAll("_", " ")} />}>
                     <TodoStatusIcon status={row.status} progress={rowProgress()} />
                   </Show>
                   <span class="session-tool-label"><strong ref={textHint}>{row.title}</strong><Show when={row.subtitle}><span ref={textHint}>{row.subtitle}</span></Show></span></summary>
+                <Show when={expanded() && row.task}>{task => <TaskDetails task={task()} actions={props.actions} />}</Show>
                 <Show when={row.description}><pre>{row.description}</pre></Show>
               </details>;
             }}</For>
-            <Show when={slot()?.data && !matches().length}><EmptyState loading={panelLoading()} message={query().trim() ? "No matching items" : `No ${panelTitle().toLowerCase()} reported`} /></Show>
+            <Show when={slot()?.data && !matches().length}><EmptyState loading={panelLoading()} message={query().trim() ? "No matching items" :
+              view.sessionPanel === "tasks" ? "No background tasks reported" : view.sessionPanel === "schedules" ? "No scheduled tasks reported" : `No ${panelTitle().toLowerCase()} reported`} /></Show>
           </>}>
             <Show when={todoRows()}>{items => <TodoGraphList rows={items()} query={query()} />}</Show>
           </Show>

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { spawnSync } from "node:child_process";
 import manifest from "../../package.json" with { type: "json" };
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
@@ -40,6 +41,7 @@ for (const width of [1440, 320]) test(`Settings updates connected machines and r
   const button = row.getByRole("button", { name: `Update to v${target}` });
   await button.click();
   await expect(row).toContainText("two: Close active");
+  await expect(page.locator("#toast")).toContainText("two: Close active");
   await button.click();
   await expect(row.getByRole("button")).toBeDisabled();
   await expect(row.getByRole("button", { name: "Reload Web" })).toBeVisible();
@@ -59,7 +61,10 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
   await expect(page.locator("#install-app")).toBeVisible();
   const versionRow = page.getByRole("region", { name: "Application", exact: true }).locator(".settings-row").filter({ hasText: "Web version" });
-  await expect(versionRow.locator("code")).toHaveText(`v${manifest.version}`);
+  const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" });
+  const dirty = spawnSync("git", ["status", "--porcelain"], { encoding: "utf8" }).stdout;
+  const suffix = commit.status === 0 ? ` · ${commit.stdout.trim()}${dirty ? "-dirty" : ""}` : "";
+  await expect(versionRow.locator("code")).toHaveText(`v${manifest.version}${suffix}`);
   const builtAt = await versionRow.locator("time").getAttribute("datetime");
   expect(new Date(builtAt).toISOString()).toBe(builtAt);
   await expect(versionRow.locator("time")).toHaveText(`${builtAt.slice(0, 19).replace("T", " ")} UTC`);

@@ -24,7 +24,7 @@ import { hostClose } from "../../extensions/copilot/host-lifecycle.mjs";
 
 class FakeSession implements JoinedSession {
   readonly listeners = new Set<(event: CopilotEvent) => void>();
-  readonly prompts: { prompt: string; mode: "enqueue" | "immediate" }[] = [];
+  readonly prompts: Parameters<JoinedSession["send"]>[0][] = [];
   aborts = 0;
   sendImpl: (() => Promise<string>) | undefined;
   rpc?: NonNullable<JoinedSession["rpc"]>;
@@ -35,7 +35,7 @@ class FakeSession implements JoinedSession {
     this.listeners.add(handler);
     return () => { this.listeners.delete(handler); };
   }
-  async send(options: { prompt: string; mode: "enqueue" | "immediate" }): Promise<string> {
+  async send(options: Parameters<JoinedSession["send"]>[0]): Promise<string> {
     this.prompts.push(options);
     return this.sendImpl ? this.sendImpl() : "accepted-message-id";
   }
@@ -966,6 +966,18 @@ test("images enter the native SDK as blobs and durable receipts reject changed a
   await until(() => f.results(command.id), results => results.some(result => result.status === "rejected"));
   assert.equal(decode.mock.callCount(), 3);
   assert.equal(f.session.prompts.length, 1);
+});
+
+test("ten 512 KiB images fit one command frame and reach the SDK together", async context => {
+  const f = await fixture(context);
+  const bytes = Buffer.alloc(512 * 1024);
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64").copy(bytes);
+  const image = { mimeType: "image/png", data: bytes.toString("base64") };
+  const command = { ...f.command(""), attachments: Array(10).fill(image), mode: "immediate" };
+  f.send(command);
+  await until(() => f.results(command.id), results => results.some(result => result.status === "accepted"));
+  assert.equal(f.session.prompts.length, 1);
+  assert.equal(f.session.prompts[0]?.attachments?.length, 10);
 });
 
 test("queued input reuses validation while dispatch checks the current model and parsed slash command", async context => {

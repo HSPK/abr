@@ -10,8 +10,9 @@ export interface GlobalSessionResult {
 }
 
 export interface ApplicationActions {
-  openProject(id: string): void;
-  projectRequest: import("../features/projects/client.ts").ProjectRequest;
+  openProject(id: string, issueId?: number): void;
+  setProjectColor(input: import("../../../src/protocol/project-colors.ts").ProjectColorMutation): Promise<void>;
+  projectRequest: ReturnType<typeof import("../features/projects/client.ts").createProjectRequest>;
   updateRequest: import("../features/settings/updates.ts").UpdateRequest;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
   messageControls: import("../features/messages/controller.ts").MessageControls;
@@ -42,7 +43,7 @@ export interface ApplicationActions {
   beginTitleEdit(id: string): ((name: string) => Promise<void>) | undefined;
   saveAnnotations(event: Event): Promise<void>;
   reloadAnnotations(): Promise<void>;
-  copy(value: unknown, label?: string, feedback?: (message: string) => void): Promise<unknown>;
+  copy(value: unknown, onError?: (message: string) => void): Promise<unknown>;
   openMode(): void;
   openModel(): void;
   toggleUsage(): void;

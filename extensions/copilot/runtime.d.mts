@@ -33,7 +33,11 @@ export interface JoinedSession {
     eventLog?: { tail(): Promise<{ cursor: string }> };
     history?: { rewind(options: { eventId: string; mode: "conversation" }): Promise<{ outcome: string; eventsRemoved?: number }> };
     plan?: { readSqlTodos?(): Promise<unknown> };
-    tasks?: { list?(): Promise<unknown> };
+    tasks?: {
+      list?(): Promise<unknown>;
+      getProgress?(params: { id: string }): Promise<unknown>;
+      readOutput?(params: { id: string; waitMs: number }): Promise<unknown>;
+    };
     quota?: { get?(): Promise<unknown> };
     mcp?: { listConfigured?(): Promise<unknown> };
     lsp?: { list?(options: Record<string, never>): Promise<unknown> };

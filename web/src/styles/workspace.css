@@ -6,18 +6,13 @@
   unicode-range: U+3400-4DBF, U+4E00-9FFF;
   font-display: swap;
 }
-.workspace-navigation .inventory-title, .project-name, .project-title, .project-crumb-title,
+.inventory-row, .project-name, .project-title, .project-header-title,
 .project-body, .project-document {
   font-family: "Inventory Han", var(--ui-font);
 }
 .session-panel {
-  --sidebar-font-px: 13;
-  --sidebar-text-size: calc(var(--sidebar-font-px) * 1px);
   --action-icon-size: var(--chrome-icon-size);
   --nav-inset: 12px;
-  --row-gap: 4px;
-  --row-step: calc(var(--sidebar-row-height) + var(--row-gap));
-  --group-gap: 12px;
 }
 .session-panel :is(.sidebar-destination, .icon-button) > .ui-icon {
   width: var(--action-icon-size);
@@ -37,6 +32,7 @@
 }
 .sidebar-brand > span:not(.brand-mark) { margin-right: auto; }
 .workspace-navigation {
+  --group-gap: 6px;
   container-type: size;
   display: flex;
   flex-direction: column;
@@ -60,17 +56,16 @@
   font-weight: 500;
   line-height: 20px;
 }
-.sidebar-destination, .workspace-navigation :is(.project-name, .inventory-title) {
+.sidebar-destination, .workspace-navigation .project-name {
   font-size: var(--sidebar-text-size);
   line-height: 20px;
 }
 .sidebar-destination, .workspace-navigation .inventory-row { color: var(--nav-label); }
 .workspace-navigation .project-name { font-weight: 500; }
-.workspace-navigation .inventory-title { font-weight: 400; }
 .sidebar-destination:not([aria-current="page"], [aria-pressed="true"]) .ui-icon,
-.inventory-row:not([aria-pressed="true"]) .inventory-avatar,
-.project-leading[data-folder-color="default"] { color: var(--muted); }
+.workspace-navigation .project-toggle { color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
+  .project-heading:hover .project-open { color: var(--text); }
   .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover { color: var(--text); }
   .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover:not([aria-pressed="true"], [aria-current="page"], :active) {
     transition: background-color var(--motion-hover) var(--ease-out), color var(--motion-hover) var(--ease-out);
@@ -79,20 +74,27 @@
 .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):focus-visible { color: var(--text); }
 .session-panel .sidebar-destination:is([aria-current="page"], [aria-pressed="true"]),
 .workspace-navigation .inventory-row[aria-pressed="true"] { color: var(--text); background: var(--selected); }
-#workspace-menu-toggle { margin-block: var(--group-gap) 8px; }
-:root[data-compact="false"] #workspace-menu-toggle { margin-bottom: max(0px, 8px - var(--canvas-bottom)); }
+#workspace-menu-toggle { align-self: flex-start; margin-block: 12px max(0px, 8px - var(--canvas-bottom)); }
 .navigation-group {
   --toolbar-end: var(--nav-inset);
+  --header-inset: calc((var(--panel-header-action-size) - var(--sidebar-row-height)) / 2);
+  --body-gap: calc(var(--row-gap) - var(--header-inset));
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
   margin-top: var(--group-gap);
 }
+/* Keep the same number of whole rows when one section is open. */
+.navigation-group:first-child { margin-top: calc(var(--group-gap) - var(--body-gap)); }
 .navigation-group:has(> .group-action) { --toolbar-end: calc(var(--nav-inset) + var(--panel-header-action-size)); }
 .navigation-group > .group-action { position: absolute; top: 0; right: var(--nav-inset); color: var(--muted); }
-.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add { --action-highlight-size: 28px; }
+.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add, .plan-actions { --action-highlight-size: 28px; }
+@media (hover: hover) and (pointer: fine) {
+  #filter-toggle[data-active="true"]:not(:hover, :focus-visible, [aria-expanded="true"])::before { background: transparent; }
+}
 .group-toggle {
+  --action-highlight-size: var(--sidebar-row-height);
   color: var(--muted);
   margin-right: var(--toolbar-end);
   font-size: 12px;
@@ -100,15 +102,19 @@
   min-height: var(--panel-header-action-size);
 }
 .group-toggle span { overflow: hidden; text-overflow: ellipsis; }
-.group-toggle[aria-expanded="true"] { margin-right: calc(var(--panel-header-action-size) + var(--toolbar-end)); }
+.navigation-group:has(.sidebar-toolbar > .icon-button) .group-toggle[aria-expanded="true"] {
+  margin-right: calc(var(--panel-header-action-size) + var(--toolbar-end));
+}
 .group-toggle .ui-icon {
   width: 12px;
   height: 12px;
   transition: transform var(--motion-hover) var(--ease-out);
 }
 .group-toggle[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }
+.group-body:not([inert]) { margin-top: var(--body-gap); }
 /* Keep a layout box for both scrollports so page restoration works while collapsed. */
-.group-body[inert] { height: 0; overflow: clip; visibility: hidden; }
+.group-body[inert]:not([data-folding]) { height: 0; overflow: clip; visibility: hidden; }
+.workspace-navigation [data-folding] { overflow: clip; }
 .group-body > div, .machine-browser, .connection-browser {
   display: flex;
   flex-direction: column;
@@ -123,8 +129,11 @@
 }
 .group-body .session-browser, .group-body .registry-scroll { flex: 1 1 auto; }
 .group-body .registry-scroll { padding-block: 0; }
-.navigation-group[data-clipped] .registry-scroll { overscroll-behavior-y: auto; }
-.group-body :is(.machine-list, .connection-list) { gap: var(--row-gap); }
+/* At the end of Projects, keep scrolling into the groups below even when Projects itself fits. */
+.navigation-group[data-clipped] .registry-scroll,
+.workspace-navigation:has(> .navigation-group[data-clipped]) .session-browser > :is(.registry-scroll, .active-filters) {
+  overscroll-behavior-y: auto;
+}
 .group-body .registry-scroll > .empty-state { min-height: 76px; padding: 8px; }
 .group-body :is(.registry-footer, #more-sessions) {
   flex: none;
@@ -139,7 +148,8 @@
   --panel-header-height: var(--panel-header-action-size);
   position: absolute;
   inset: 0 var(--toolbar-end) auto auto;
-  width: var(--panel-header-action-size);
+  width: 0;
+  &:has(> .icon-button) { width: var(--panel-header-action-size); }
   justify-content: flex-end;
   padding: 0;
   gap: 0;
@@ -238,7 +248,7 @@
     padding-right: calc(var(--nav-inset) - var(--sidebar-grip, 0px));
   }
 }
-:root[data-compact="true"] .session-panel { --sidebar-font-px: 14; }
+:root[data-compact="true"] { --sidebar-font-px: 14; }
 /* Match the row text without triggering iOS focus zoom or shrinking the hit area. */
 @media (pointer: coarse) {
   .group-body .sidebar-toolbar .search-field input {

@@ -116,7 +116,12 @@ for (const width of [1440, 390, 320]) {
       await expect(toggle).toBeFocused();
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
       const chip = await page.locator("#status-scope").boundingBox(), toolbar = await page.locator("#sessions-group .sidebar-toolbar").boundingBox();
-      expect(chip.y - toolbar.y - toolbar.height).toBeGreaterThanOrEqual(10);
+      const list = await page.locator("#session-list").boundingBox();
+      expect(chip.x).toBeCloseTo(list.x, 0);
+      expect(chip.y - toolbar.y - toolbar.height).toBeGreaterThanOrEqual(0);
+      expect(chip.y - toolbar.y - toolbar.height).toBeLessThanOrEqual(8);
+      expect(list.y - chip.y - chip.height).toBeGreaterThanOrEqual(0);
+      expect(list.y - chip.y - chip.height).toBeLessThanOrEqual(8);
       await toggle.click();
       await popup.locator("#reset-filters").focus(); await page.keyboard.press("Tab");
       await expect(popup.locator("#starred-filter")).toBeFocused();
@@ -213,6 +218,10 @@ test("projects can be reordered arbitrarily by drag-and-drop, context menu, and 
   await page.mouse.move(targetBox.x + 24, targetBox.y + 8, { steps: 8 });
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"]')).toHaveAttribute("data-dragging", "true");
   await expect.poll(projectPaths).toEqual(["/workspace/services/payments-api", "/workspace/archive", "/workspace/docs"]);
+  const list = page.locator("#session-list"), dragged = list.locator('.project-group[data-dragging="true"]');
+  const bounds = await list.boundingBox();
+  await page.mouse.move(targetBox.x + 24, bounds.y - 40);
+  expect((await dragged.boundingBox()).y).toBeCloseTo(bounds.y);
   await page.mouse.up();
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-toggle')).toHaveAttribute("aria-expanded", "true");
 
@@ -223,6 +232,9 @@ test("projects can be reordered arbitrarily by drag-and-drop, context menu, and 
   await page.mouse.down();
   await page.mouse.move(bottomBox.x + 24, bottomBox.y + bottomBox.height - 4, { steps: 6 });
   await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/docs", "/workspace/services/payments-api"]);
+  await page.mouse.move(bottomBox.x + 24, bounds.y + bounds.height + 60);
+  const atEnd = await dragged.boundingBox();
+  expect(atEnd.y + atEnd.height).toBeCloseTo(bounds.y + bounds.height);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect.poll(projectPaths).toEqual(["/workspace/services/payments-api", "/workspace/archive", "/workspace/docs"]);
@@ -247,6 +259,28 @@ test("projects can be reordered arbitrarily by drag-and-drop, context menu, and 
   await expect(page.locator("#app")).toBeVisible();
   await expect(page.locator(".project-group")).toHaveCount(3);
   expect(await projectPaths()).toEqual(["/workspace/docs", "/workspace/archive", "/workspace/services/payments-api"]);
+});
+
+test("expanded projects stay inside the scrollport during edge scrolling", async ({ page, request }) => {
+  await control(request, "reset", { manySessions: 30, projectGroups: 10 });
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await login(page, 33);
+  const scroll = page.locator("#session-browser .registry-scroll");
+  await scroll.evaluate(el => { el.scrollTop = 0; });
+  const group = scroll.locator('.project-group[data-project="/workspace/docs"]');
+  const heading = await group.locator(".project-heading").boundingBox();
+  const bounds = await scroll.boundingBox();
+  const x = heading.x + 40;
+  await page.mouse.move(x, heading.y + heading.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, bounds.y + bounds.height + 80);
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(30);
+  const bottom = await group.boundingBox();
+  expect(bottom.y + bottom.height).toBeCloseTo(bounds.y + bounds.height);
+  await page.mouse.move(x, bounds.y - 40);
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(0);
+  expect((await group.boundingBox()).y).toBeCloseTo(bounds.y);
+  await page.mouse.up();
 });
 
 test("sessions reorder fluidly within starred and unstarred groups without crossing boundaries or changing selection", async ({ page, request }) => {

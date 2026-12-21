@@ -185,7 +185,7 @@ test("mobile composer adapts to keyboard-sized viewports and keeps generation-bo
   await expect(page.locator("#workspace-pages")).not.toHaveAttribute("inert", "");
 });
 
-async function mockVisualViewport(page, width, height) {
+async function mockVisualViewport(page, width, height, visualHeight = height) {
   await page.setViewportSize({ width, height });
   await page.addInitScript(({ width, height }) => {
     const viewport = new EventTarget();
@@ -205,8 +205,62 @@ async function mockVisualViewport(page, width, height) {
       viewport.dispatchEvent(new Event("resize"));
       viewport.dispatchEvent(new Event("scroll"));
     };
-  }, { width, height });
+  }, { width, height: visualHeight });
 }
+
+for (const height of [812, 874]) test(`standalone phone fills the ${height}px layout without clipping controls`, async ({ page, browserName }, info) => {
+  // On a cold launch the CSS viewport can be full height while both JS APIs are short.
+  await mockVisualViewport(page, 402, height, 812);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    Object.defineProperty(screen, "height", { value: 874 });
+    Object.defineProperty(window, "innerHeight", { value: 812, configurable: true });
+    const insets = new CSSStyleSheet();
+    insets.replaceSync(':root:not([data-keyboard-open="true"]) { --canvas-bottom: 34px; } :root { --canvas-top: 62px; }');
+    document.adoptedStyleSheets.push(insets);
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await login(page);
+  const form = page.locator("#message-form");
+  const bottom = locator => locator.evaluate(el => el.getBoundingClientRect().bottom);
+  const checkDrawer = async (name) => {
+    await openSidebar(page);
+    const panel = page.locator("#session-panel");
+    await expect(panel).toHaveCSS("transform", "none");
+    if (browserName === "chromium") await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    await expect.poll(() => bottom(panel)).toBe(height);
+    expect(await bottom(page.locator("#workspace-menu-toggle"))).toBe(height - 34);
+    await page.locator("#session-pin").tap();
+    await expect(panel).toBeHidden();
+  };
+  await checkDrawer("standalone-start");
+  expect(await bottom(form)).toBe(height - 34);
+  await expect(form).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#interrupt")).toBeInViewport({ ratio: 1 });
+  await page.locator("#message").tap();
+  await page.locator("#message").fill("Keep the send button visible");
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 415 }));
+  await expect.poll(() => form.evaluate(el => visualViewport.height - el.getBoundingClientRect().bottom)).toBe(4);
+  await page.locator("#message").blur();
+  await page.evaluate(() => window.__setMockVisualViewport({ height: 812 }));
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
+  expect(await bottom(form)).toBe(height - 34);
+  await expect(form).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#send")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#model-settings")).toBeInViewport({ ratio: 1 });
+  if (browserName === "chromium") await page.screenshot({ path: info.outputPath("standalone-composer.png") });
+  await page.locator("#model-settings").tap();
+  await expect(page.locator(".model-popover")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await checkDrawer("standalone-restored");
+  await page.locator("#send").tap();
+  await expect(page.locator("#message")).toHaveValue("");
+  await page.evaluate(height => {
+    Object.defineProperty(window, "innerHeight", { value: height });
+    window.__setMockVisualViewport({ height });
+  }, height);
+  await expect.poll(() => bottom(form)).toBe(height - 34);
+});
 
 test("phone model picker waits for search and fits above the keyboard and below the safe area", async ({ page, request }, info) => {
   await mockVisualViewport(page, 402, 874);

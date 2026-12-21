@@ -59,9 +59,11 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     const panel = page.getByTestId("interaction-panel");
     await expect(panel).toContainText(example.message);
+    await expect(panel.locator("form")).toHaveAttribute("autocomplete", "off");
+    await expect(page.locator("#message-form")).toHaveAttribute("autocomplete", "off");
     const conversationSize = width <= 820 ? "16px" : "15px";
     const formSize = "13px";
-    await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "14px");
+    await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "13px");
     const preview = page.locator("#events .tool-toggle .tool-name").filter({ hasText: example.message });
     await expect(preview).toBeVisible();
     await expect(preview).toHaveCSS("font-size", "13px");

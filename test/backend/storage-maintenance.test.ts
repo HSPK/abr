@@ -14,6 +14,7 @@ import { storageHome } from "../../dist/shared/config.js";
 import { commandResult, existingCommand } from "../../dist/sessions/commands.js";
 import type { Command, Session } from "../../dist/protocol.js";
 import type { ConnectionDelivery } from "../../dist/protocol/connection-delivery.js";
+import { emptyProjectPlan, milestoneProgress, projectPlanSchema, type ProjectIssue } from "../../dist/protocol/projects.js";
 
 const makeSession = (): Session => {
   const machineId = randomUUID();
@@ -24,6 +25,25 @@ const makeSession = (): Session => {
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false },
   };
 };
+
+test("existing folder colors gain a project icon without losing independent changes", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-project-icons-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const target = { machineId: randomUUID(), cwd: "/workspace" };
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE project_colors(machine_id TEXT, cwd TEXT, color TEXT, revision INTEGER, PRIMARY KEY(machine_id,cwd))");
+  legacy.prepare("INSERT INTO project_colors VALUES (?,?,'blue',3)").run(target.machineId, target.cwd);
+  legacy.close();
+  const store = new BridgeStore(path, { history: false });
+  try {
+    assert.deepEqual(store.projectColors(), [{ ...target, color: "blue", icon: "cube", revision: 3 }]);
+    assert.deepEqual(store.setProjectColor({ ...target, icon: "code" }), { ...target, color: "blue", icon: "code", revision: 4 });
+    store.setProjectColor({ ...target, color: "green" });
+    assert.deepEqual(store.projectColors(), [{ ...target, color: "green", icon: "code", revision: 5 }]);
+    assert.throws(() => store.setProjectColor(target));
+  } finally { store.close(); }
+});
 
 test("upgrading removes Focus data without losing sessions or mixing project workspaces", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-projects-"));
@@ -52,6 +72,54 @@ test("upgrading removes Focus data without losing sessions or mixing project wor
   try {
     assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('focus_state','focus_receipts')").all(), []);
   } finally { db.close(); }
+});
+
+function task(id: number, changes: Partial<ProjectIssue> = {}): ProjectIssue {
+  return { id, title: `Task ${id}`, description: "", labels: [], status: "Todo", priority: "None",
+    relations: [], sessionIds: [], activity: [], ...changes };
+}
+
+test("planning counts only active leaf issues and rejects broken hierarchies and dependencies", () => {
+  const id = randomUUID();
+  const plan = projectPlanSchema.parse({ ...emptyProjectPlan(), nextIssue: 6, milestones: [{ id, title: "Launch" }],
+    issues: [task(1, { milestoneId: id }), task(2, { parentId: 1, status: "Done" }), task(3, { parentId: 1 }),
+      task(4, { status: "Canceled", milestoneId: id }), task(5)] });
+  assert.deepEqual(milestoneProgress(plan, id), { done: 1, total: 2, percent: 50 });
+  assert.deepEqual(milestoneProgress(plan), { done: 1, total: 3, percent: 33 });
+  const blockedBy = (id: number, issueId: number) => task(id, { relations: [{ type: "Blocked by", issueId }] });
+  for (const issues of [
+    [task(1), task(2, { parentId: 1 }), task(3, { parentId: 2 })],
+    [task(1, { parentId: 1 })], [task(1), task(1)], [task(6)], [task(1, { milestoneId: randomUUID() })],
+    [task(1, { dueDate: "2026-02-29" })], [blockedBy(1, 2)], [blockedBy(1, 2), blockedBy(2, 3), blockedBy(3, 1)],
+  ]) assert.equal(projectPlanSchema.safeParse({ ...plan, issues }).success, false);
+  for (const url of ["javascript:void(0)", "https://user@example.org/", "invalid"]) {
+    assert.equal(projectPlanSchema.safeParse({ ...plan, resources: [{ title: "Site", url }] }).success, false);
+  }
+});
+
+test("project plans preserve legacy data, bind new links to the workspace and never recycle issue numbers", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-plan-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const session = makeSession(), other = makeSession();
+  const target = { machineId: session.machineId, cwd: session.cwd };
+  const store = new BridgeStore(path, { history: false });
+  store.putSession(session);
+  store.putSession(other);
+  const old = store.setProject({ ...store.getProject(target), summary: "Keep", progress: 42 })!;
+  const plan = { ...emptyProjectPlan(), nextIssue: 2, issues: [task(1, { sessionIds: [session.id] })] };
+  assert.equal(store.setProject({ ...old, plan: { ...plan, issues: [task(1, { sessionIds: [other.id] })] } }), undefined);
+  const saved = store.setProject({ ...old, plan });
+  assert.ok(saved);
+  assert.equal(store.setProject({ ...old, plan }), undefined);
+  store.close();
+  const reopened = new BridgeStore(path, { history: false });
+  try {
+    assert.deepEqual(reopened.getProject(target), { ...old, plan, revision: 2 });
+    const removed = reopened.setProject({ ...saved, plan: { ...plan, issues: [] } })!;
+    assert.equal(reopened.setProject({ ...removed, plan }), undefined);
+    assert.equal(reopened.setProject({ ...old, revision: removed.revision }), undefined);
+  } finally { reopened.close(); }
 });
 
 test("storage migration preserves every table and receipt, keeps originals and redirects compaction", async t => {
@@ -158,7 +226,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     assert.equal(current.machines()[0]?.hostname, "fixture-host");
     assert.deepEqual(current.favorites(), { revision: 1, items: [{ kind: "project", machineId: target.machineId, cwd: target.cwd }] });
     assert.deepEqual(current.aliases(), [{ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 1 }]);
-    assert.deepEqual(current.projectColors(), [{ machineId: target.machineId, cwd: target.cwd, color: "green", revision: 1 }]);
+    assert.deepEqual(current.projectColors(), [{ machineId: target.machineId, cwd: target.cwd, color: "green", icon: "cube", revision: 1 }]);
     assert.equal(existingCommand(current, settled)?.status, "accepted");
     assert.equal(existingCommand(current, pending)?.status, "queued");
     assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });

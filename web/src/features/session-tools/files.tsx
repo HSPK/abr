@@ -35,7 +35,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const cwd = () => sessionToolsView.root;
   const sessionId = props.binding.split("\0", 1)[0]!;
   const saved = sessionFileState(sessionId);
-  const [mode, setModeValue] = createSignal<"changes" | "repository">(saved?.mode ?? "changes");
+  const [mode, setModeValue] = createSignal<"changes" | "repository">(saved?.mode ?? "repository");
   const [git, setGit] = createStore<{ status?: GitStatus }>({});
   const [loading, setLoading] = createSignal(false);
   const [showDocument, setShowDocument] = createSignal(false);

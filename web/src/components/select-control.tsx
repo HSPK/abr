@@ -1,14 +1,14 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Select } from "@kobalte/core/select";
 import { Combobox, useComboboxContext } from "@kobalte/core/combobox";
 import { Icon } from "./index.ts";
 import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 import "./select-control.css";
 
-interface Choice { value: string; label: string; detail?: string; disabled?: boolean }
+interface Choice { value: string; label: string; detail?: string; disabled?: boolean; icon?: () => JSX.Element }
 // Kobalte interpolates collection keys into quoted attribute selectors.
 const optionKey = (option: Choice) => `option:${encodeURIComponent(option.value)}`;
-interface Option { key: string; value: string | undefined; label: string; detail?: string; disabled?: boolean }
+interface Option extends Omit<Choice, "value"> { key: string; value: string | undefined }
 
 function popupMount(trigger: () => HTMLElement) {
   const [mount, setMount] = createSignal<HTMLElement>();
@@ -61,12 +61,16 @@ export function SelectControl(props: SelectControlProps) {
     placeholder={props.placeholder ?? "Choose…"} modal={false} preventScroll={false}
     placement="bottom-start" gutter={4} fitViewport overflowPadding={8} sameWidth={props.sameWidth ?? true}
     itemComponent={item => <Select.Item item={item.item} class="select-control-option" data-value={item.item.rawValue.value}>
-      <Select.ItemLabel>{item.item.rawValue.label}{item.item.rawValue.detail && <small>{item.item.rawValue.detail}</small>}</Select.ItemLabel>
+      <Select.ItemLabel classList={{ "select-icon-label": !!item.item.rawValue.icon }}>
+        {item.item.rawValue.icon?.()}{item.item.rawValue.label}{item.item.rawValue.detail && <small>{item.item.rawValue.detail}</small>}
+      </Select.ItemLabel>
       <Select.ItemIndicator><Icon name="check" /></Select.ItemIndicator>
     </Select.Item>}>
     <Select.Trigger ref={trigger} id={props.id} class="select-control-trigger" aria-label={props.label} data-value={props.value}
       aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}>
-      <Select.Value<Option>>{state => state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</Select.Value>
+      <Select.Value<Option> classList={{ "select-icon-label": !!selected()?.icon }}>
+        {state => <>{state.selectedOption()?.icon?.()}{state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</>}
+      </Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
     <Select.Portal mount={mount()}><Select.Content ref={content} class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>

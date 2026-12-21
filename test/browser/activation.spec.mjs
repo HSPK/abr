@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
@@ -288,6 +289,29 @@ test("expanded sidebar lists scroll independently and only the hovered group sho
   await page.locator("#sessions-tab").click();
   await expect(page.locator("#sessions-group")).toBeHidden();
   await expect(connections).toHaveJSProperty("clientHeight", listHeight);
+});
+
+test("Messages uses the Sessions scrollbar without changing width on hover", async ({ page, request }) => {
+  await openConversation(page, request, { denseTools: 0, smoothHistory: 80, manySessions: 60 });
+  const sessions = page.locator("#session-browser .registry-scroll");
+  const messages = page.locator("#user-message-markers");
+  const appearance = list => list.evaluate(element => {
+    const thumb = getComputedStyle(element, "::-webkit-scrollbar-thumb");
+    return [getComputedStyle(element).scrollbarWidth, getComputedStyle(element, "::-webkit-scrollbar").width,
+      thumb.borderLeftWidth, thumb.backgroundColor, getComputedStyle(element, "::-webkit-scrollbar-button").display];
+  });
+  await page.locator("#events").hover();
+  const idle = await appearance(sessions);
+  await sessions.hover();
+  const hovered = await appearance(sessions);
+  expect(hovered).not.toEqual(idle);
+  await openUserIndex(page);
+  await expect.poll(() => messages.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await appearance(messages)).toEqual(idle);
+  const width = await messages.evaluate(el => el.clientWidth);
+  await messages.hover();
+  expect(await appearance(messages)).toEqual(hovered);
+  await expect(messages).toHaveJSProperty("clientWidth", width);
 });
 
 test("the sidebar scrollbar stays thin and draggable at the divider without end buttons", async ({ page, request }) => {

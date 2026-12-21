@@ -1,0 +1,99 @@
+import { For, Show, createMemo, createSignal } from "solid-js";
+import { issueKey, issueStatuses, type ProjectPlan, type ProjectUpdate } from "../../../../src/protocol/projects.ts";
+import { view } from "../../app/state.ts";
+import { Button, Icon } from "../../components/index.ts";
+import { commandId } from "../../shared/command-id.ts";
+import { HealthIcon, HealthPicker, PlanEditor } from "./plan-facts.tsx";
+import type { PlanningProps } from "./plan.ts";
+
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function draftUpdate(props: PlanningProps) {
+  const lines: string[] = [];
+  const issues = props.plan.issues;
+  function summarize(label: string, entries: string[]) {
+    if (!entries.length) return;
+    const more = entries.length > 4 ? `; +${entries.length - 4} more` : "";
+    lines.push(`${label} (${entries.length}): ${entries.slice(0, 4).join("; ")}${more}`);
+  }
+  for (const status of issueStatuses) {
+    summarize(status, issues.filter(issue => issue.status === status)
+      .map(issue => `${issueKey(props.project, issue.id)} ${issue.title}`));
+  }
+  const linked = new Set(issues.flatMap(issue => issue.sessionIds));
+  summarize("Linked sessions", view.projectSessions.filter(session => linked.has(session.id))
+    .map(session => session.title.replace(/\s+/g, " ").slice(0, 160)));
+  return lines.join("\n\n");
+}
+
+function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate; close(): void }) {
+  const saved = props.item;
+  const [text, setText] = createSignal(saved?.text ?? "");
+  const [chosenHealth, setHealth] = createSignal<ProjectPlan["health"] | null>(null);
+  function health() {
+    const chosen = chosenHealth();
+    return chosen === null ? (saved ? saved.health : props.plan.health) : chosen;
+  }
+  let body!: HTMLTextAreaElement;
+  function save() {
+    const update = { id: props.id, at: saved?.at ?? new Date().toISOString(), text: text().trim(), health: health() };
+    const updates = saved ? props.plan.updates.map(item => item.id === props.id ? update : item)
+      : [update, ...props.plan.updates];
+    return props.save({ ...props.plan, updates, health: saved ? props.plan.health : health() });
+  }
+  function remove() {
+    return props.save({ ...props.plan, updates: props.plan.updates.filter(update => update.id !== props.id) });
+  }
+  return <PlanEditor kind="update" disabled={props.disabled} invalid={!text().trim()} cancel={props.close}
+    dirty={text() !== (saved?.text ?? "") || chosenHealth() !== null}
+    changed={saved && (props.item?.text !== saved.text || props.item?.health !== saved.health)}
+    save={save} remove={saved && remove}>
+    <textarea ref={body} id="project-update-text" aria-label="Update text" placeholder="Write an update…" rows={4} maxLength={8192}
+      required value={text()} onInput={event => setText(event.currentTarget.value)} />
+    <div class="plan-update-options">
+      <HealthPicker id="update-health" label="Update health" value={health()} disabled={props.disabled} change={setHealth} />
+      <Show when={!saved}>
+        <Button type="button" class="button text-button" disabled={!!text().trim() || !props.plan.issues.length}
+          onClick={() => { setText(draftUpdate(props)); body.focus(); }}>
+          <Icon name="skills" />Generate draft
+        </Button>
+      </Show>
+    </div>
+  </PlanEditor>;
+}
+
+export function Updates(props: PlanningProps & { latest?: boolean }) {
+  const [editing, setEditing] = createSignal<string>();
+  const items = createMemo(() => new Map(props.plan.updates.toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .map(update => [update.id, update])));
+  const visible = () => [...items().keys()].slice(0, props.latest ? 1 : undefined);
+  return <>
+    <Show keyed when={editing()}>{id =>
+      <UpdateEditor {...props} id={id} item={items().get(id)} close={() => setEditing(undefined)} />
+    }</Show>
+    <Show when={!props.latest || items().size}>
+      <section class="project-updates" classList={{ "latest-update": props.latest }} aria-label={props.latest ? "Latest update" : "Project updates"}>
+        <div class="project-section-title">
+          <h2>{props.latest ? "Latest update" : "Updates"}</h2>
+          <Button class="project-inline" aria-label="New update" disabled={props.disabled || !!editing() || items().size >= 128}
+            onClick={() => setEditing(commandId())}><Icon name="edit" />Update</Button>
+        </div>
+        <For each={visible()} fallback={<p class="project-empty">No updates yet</p>}>{id =>
+          <Show when={items().get(id)}>{item =>
+            <article class="plan-update" data-update-id={id}>
+              <header>
+                <Show when={item().health}>{health =>
+                  <span class="plan-update-health"><HealthIcon value={health()} />{health()}</span>
+                }</Show>
+                <time dateTime={item().at}>{date.format(new Date(item().at))}</time>
+                <Button class="button icon-button text-button" aria-label="Edit update" disabled={props.disabled || !!editing()}
+                  onClick={() => setEditing(id)}><Icon name="edit" /></Button>
+              </header>
+              <p>{item().text}</p>
+            </article>
+          }</Show>
+        }</For>
+      </section>
+    </Show>
+  </>;
+}

@@ -14,6 +14,7 @@ import { NativeEventMapper } from "./native-events.js";
 import { NativeRecordDecoder, NativeJsonLimitError, NATIVE_JSON_BUFFER_BYTES, parseBufferedRecord, type ParsedNativeRecord } from "./native-json.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncPage, UserMessagesPage, UserMessageEntry } from "../storage/store.js";
 import { UserNavigationCollector, type UserOverview, type UserWindow } from "./user-navigation.js";
+import { navigationPreview } from "../protocol/navigation-protocol.js";
 import { NativeNavigationReader } from "./native-navigation.js";
 import { NativeImageReader } from "./native-images.js";
 import type { NativeBinaryRead } from "./native-json.js";
@@ -1437,7 +1438,7 @@ class PageCollector {
       const event = projection.event;
       const user: UserMessageEntry = {
         sequence, id: event.id, sessionId: event.sessionId, generation: event.generation,
-        timestamp: event.timestamp, preview: preview(projection.publicText),
+        timestamp: event.timestamp, ...navigationPreview(event.data, projection.publicText),
       };
       const bytes = Buffer.byteLength(JSON.stringify(user)) + 1;
       if (bytes > this.budget) throw new HistorySourceError("Native history event exceeds the reply budget", 502);

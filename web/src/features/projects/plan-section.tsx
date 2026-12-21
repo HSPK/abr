@@ -1,0 +1,36 @@
+import { Show, createSignal, createUniqueId, onCleanup, onMount, type JSX } from "solid-js";
+import { closeDialog, openDialog } from "../../app/state.ts";
+import { Button, Icon, Modal } from "../../components/index.ts";
+import { toggleInventorySection } from "../../components/inventory.tsx";
+
+export function PlanDialog(props: {
+  id: string; title: string; focus: string; close(): void; children: JSX.Element;
+  drawer?: boolean; actions?: JSX.Element; closeLabel?: string;
+}) {
+  onMount(() => openDialog(props.id));
+  onCleanup(() => closeDialog(props.id));
+  return <Modal id={props.id} class={props.drawer ? "plan-dialog plan-drawer" : "plan-dialog"}
+    title={props.title} initialFocus={props.focus} actions={props.actions} closeLabel={props.closeLabel ?? `Close ${props.title}`}
+    onRequestClose={props.close}>{props.children}</Modal>;
+}
+
+export function PlanSection(props: {
+  title: string; actions?: JSX.Element; children: JSX.Element;
+}) {
+  const [expanded, setExpanded] = createSignal(true);
+  const id = createUniqueId();
+  let body!: HTMLDivElement;
+  return <section class="plan-section" classList={{ "project-session-section": props.title === "Sessions" }}
+    aria-label={`Project ${props.title.toLowerCase()}`}>
+    <div class="project-section-title">
+      <h2 aria-label={props.title}><Button class="plan-toggle" aria-label={`Toggle ${props.title.toLowerCase()}`} aria-expanded={expanded()} aria-controls={id}
+        onClick={event => toggleInventorySection(body, event, () => setExpanded(value => !value))}>
+        {props.title}<Icon name="chevron" />
+      </Button></h2>
+      <Show when={props.actions}>{actions =>
+        <div class="plan-actions" onClick={() => setExpanded(true)}>{actions()}</div>
+      }</Show>
+    </div>
+    <div class="plan-section-body" ref={body} inert={!expanded()} id={id}>{props.children}</div>
+  </section>;
+}

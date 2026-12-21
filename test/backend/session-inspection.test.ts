@@ -63,6 +63,44 @@ test("detail text boundaries redact complete known and quoted credentials withou
   }
 });
 
+test("public panel labels and tool fields retain ordinary words and usage counters", () => {
+  const fields = { tokenCount: 16, passwordPolicy: "Basic rules", cookiePath: "/docs", secretName: "example" };
+  assert.deepEqual(JSON.parse(detailSnapshot(fields).text), fields);
+  const snapshot = projectInspection("tasks", { tasks: [{ id: "1", type: "shell", description: "Basic usage" }] });
+  assert.ok(snapshot.kind === "tasks");
+  assert.equal(snapshot.rows[0]?.description, "Basic usage");
+});
+
+test("shell reads isolate concurrent tasks, bound detached output and reject reused task IDs", async () => {
+  const tasks = ["one", "two", "reused"].map(id => ({ type: "shell", id, command: `echo ${id}`, startedAt: "first", attachmentMode: "detached" }));
+  const reads = createInspectionReads({ rpc: { tasks: {
+    list: async () => ({ tasks }),
+    getProgress: async ({ id }) => {
+      if (id === "one") throw new Error("Unavailable");
+      if (id === "reused") tasks[2]!.startedAt = "second";
+      return { progress: { type: "shell", recentOutput: `\x1b[32m${id}\x1b[0m` } };
+    },
+    readOutput: async ({ id, waitMs }) => {
+      assert.equal(id, "one"); assert.equal(waitMs, 0);
+      return { text: "a".repeat(20000), cursor: "private-cursor" };
+    },
+  } } });
+  const read = (id: string) => new Promise<InspectionResult>(resolve => reads.read({
+    type: "session-inspection-request", requestId: randomUUID(), sessionId: "fixture", generation: "one",
+    kind: "tasks", shell: { id, startedAt: "first" },
+  }, resolve));
+  const [first, second, reused] = await Promise.all([read("one"), read("two"), read("reused")]);
+  reads.close();
+  assert.ok(first.status === "ok" && first.snapshot.kind === "tasks");
+  assert.equal(first.snapshot.detail?.output?.text.length, 8192);
+  assert.equal(first.snapshot.detail?.output?.truncated, true);
+  assert.doesNotMatch(JSON.stringify(first), /private-cursor/);
+  assert.ok(second.status === "ok" && second.snapshot.kind === "tasks");
+  assert.equal(second.snapshot.detail?.output?.text, "two");
+  assert.equal(second.snapshot.detail?.command?.text, "echo two");
+  assert.equal(reused.status, "error");
+});
+
 test("context attribution preserves native rollups and parent identity without copying prompt bodies", () => {
   const source = contextAttribution();
   const snapshot = projectInspection("context", { contextAttribution: { ...source, prompt: "PRIVATE_PROMPT",

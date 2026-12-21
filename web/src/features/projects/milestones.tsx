@@ -1,0 +1,217 @@
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { milestoneProgress, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
+import { view } from "../../app/state.ts";
+import { Button, Icon } from "../../components/index.ts";
+import { InventoryRow } from "../../components/inventory.tsx";
+import { commandId } from "../../shared/command-id.ts";
+import { TargetDate } from "./plan-facts.tsx";
+import { PlanDialog, PlanSection } from "./plan-section.tsx";
+import type { PlanningProps } from "./plan.ts";
+
+function same(a?: ProjectMilestone, b?: ProjectMilestone) {
+  return a?.title === b?.title && a?.description === b?.description && a?.targetDate === b?.targetDate;
+}
+
+function MilestoneRow(props: PlanningProps & {
+  id: string; item?: ProjectMilestone; retain(): void; release(): void; focusAdd(): void;
+}) {
+  const empty = { id: props.id, title: "" };
+  const [draft, setDraft] = createSignal<ProjectMilestone>();
+  const value = (): ProjectMilestone => draft() ?? props.item ?? empty;
+  const [writing, setWriting] = createSignal<ProjectMilestone>();
+  const [queued, setQueued] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  const [editing, setEditing] = createSignal(!props.item);
+  const [confirm, setConfirm] = createSignal<"delete" | "discard">();
+  const [removing, setRemoving] = createSignal(false);
+  const progress = createMemo(() => milestoneProgress(props.plan, props.id));
+  let base = props.item;
+  // A later queued edit may still be displaying our optimistic value when a write fails.
+  const problem = () => !failed() ? undefined : same(base, props.item) ? "failed" : "changed";
+  let title!: HTMLTextAreaElement, description!: HTMLTextAreaElement;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(timer);
+    if (view.signedIn && draft() && !problem()) void commit();
+  });
+
+  function discard() {
+    clearTimeout(timer);
+    setQueued(false);
+    setFailed(false);
+    setDraft(undefined);
+    setConfirm(undefined);
+    props.release();
+  }
+  function close() {
+    if (removing()) return;
+    if (confirm()) { setConfirm(undefined); return; }
+    if (!value().title.trim()) {
+      if (props.item || value().description || value().targetDate || writing()) {
+        setConfirm("discard");
+        return;
+      }
+      discard();
+      props.focusAdd();
+    } else if (draft() && !problem()) queue(0);
+    setEditing(false);
+  }
+  function queue(delay = 500) {
+    clearTimeout(timer);
+    timer = setTimeout(() => setQueued(true), delay);
+  }
+  function edit(patch: Partial<ProjectMilestone>, composing = false) {
+    setConfirm(undefined);
+    if (!draft()) { base = props.item; props.retain(); }
+    setDraft({ ...value(), ...patch });
+    clearTimeout(timer);
+    setQueued(false);
+    if (!composing && !problem()) queue();
+  }
+  async function commit() {
+    setQueued(false);
+    const snapshot = draft();
+    if (!snapshot?.title.trim()) return;
+    // On navigation the last keystrokes can follow an optimistic write still in flight.
+    const expected = writing() ?? base;
+    const current = props.plan.milestones.find(item => item.id === props.id);
+    if (!same(expected, current)) { setFailed(true); return; }
+    const next = { ...snapshot, title: snapshot.title.trim(), description: snapshot.description?.trim() || undefined };
+    function finish() {
+      // Don't trim a trailing space under the caret or replace newer typing.
+      if (disposed || draft() !== snapshot || (!same(snapshot, next) && editing() && (title.matches(":focus") || description.matches(":focus")))) return;
+      setDraft(undefined);
+      props.release();
+    }
+    if (same(expected, next)) { finish(); return; }
+    const milestones = current ? props.plan.milestones.map(item => item.id === props.id ? next : item)
+      : [...props.plan.milestones, next];
+    setWriting(next);
+    const ok = await props.save({ ...props.plan, milestones });
+    if (disposed) return;
+    if (ok) {
+      base = next;
+      finish();
+    } else {
+      clearTimeout(timer);
+      setQueued(false);
+      setFailed(true);
+    }
+    setWriting(undefined);
+  }
+  createEffect(() => {
+    if (queued() && !writing() && !props.disabled && !problem()) untrack(() => void commit());
+  });
+  async function remove() {
+    if (props.disabled || writing() || draft()) return;
+    setRemoving(true);
+    props.retain();
+    const milestones = props.plan.milestones.filter(item => item.id !== props.id);
+    const issues = props.plan.issues.map(issue => issue.milestoneId === props.id ? { ...issue, milestoneId: undefined } : issue);
+    const saved = await props.save({ ...props.plan, milestones, issues });
+    setRemoving(false);
+    props.release();
+    if (saved) props.focusAdd();
+  }
+
+  const recovery = () => <Show when={problem()}>
+    <div class="project-problem" role="alert">
+      {problem() === "changed" ? "Milestone changed elsewhere. Copy your edits before discarding." : "Milestone not saved."}
+      <Show when={problem() === "failed"}>
+        <Button class="button" onClick={() => { setFailed(false); queue(0); }}>Retry</Button>
+      </Show>
+      <Button class="button" onClick={discard}>Discard</Button>
+    </div>
+  </Show>;
+  return <>
+    <Show when={props.item || draft()}>
+      <div class="plan-milestone" data-milestone-id={props.id} aria-busy={!!writing()}>
+        <InventoryRow class="milestone-open" title={value().title || "Untitled milestone"} aria-label={`Edit milestone ${value().title}`}
+          onClick={() => setEditing(true)} meta={<Icon name="chevron" />}
+          leading={<svg class="milestone-mark" viewBox="0 0 16 16" aria-hidden="true" data-complete={progress().percent === 100}>
+            <path d="M8 1.5 14 8 8 14.5 2 8Z" opacity=".28" />
+            <path d="M8 1.5 14 8 8 14.5 2 8Z" pathLength="100" stroke-dasharray={`${progress().percent} 100`} />
+          </svg>} />
+        <Show when={value().targetDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
+        <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
+          title={`View issues for ${value().title}`} onClick={() => props.filterMilestone(props.id)}>
+          {progress().total} {progress().total === 1 ? "issue" : "issues"}
+          <Show when={progress().total}> · {progress().percent}%</Show>
+        </Button>
+      </div>
+      <Show when={!editing()}>{recovery()}</Show>
+    </Show>
+    <Show when={editing()}>
+      <PlanDialog drawer id="project-milestone-dialog" title="Milestone" focus={props.item ? "milestone-editor" : "milestone-title"}
+        close={close} actions={<Show when={props.item && !confirm()}>
+          <Button class="button icon-button" aria-label="Delete milestone" disabled={props.disabled || !!draft() || !!writing()}
+            onClick={() => setConfirm("delete")}><Icon name="trash" /></Button>
+        </Show>}>
+        <div class="milestone-editor" id="milestone-editor" tabIndex={-1}>
+          <Show when={confirm()}>
+            <div class="milestone-confirm" role="alert">
+              <span>{confirm() === "delete" ? "Delete milestone? Issues will stay." : "Discard unsaved edits?"}</span>
+              <Button class="button text-button" disabled={removing()} onClick={() => setConfirm(undefined)}>Cancel</Button>
+              <Button class="button text-button" disabled={removing() || !!writing()}
+                aria-label={confirm() === "delete" ? "Confirm delete milestone" : "Discard milestone"}
+                onClick={() => {
+                  if (confirm() === "delete") void remove();
+                  else { discard(); setEditing(false); }
+                }}>{confirm() === "delete" ? "Delete" : "Discard"}</Button>
+            </div>
+          </Show>
+          <div inert={!!confirm()}>
+            <textarea class="editor-title" rows={1} id="milestone-title" aria-label="Milestone title" placeholder="Untitled milestone"
+              ref={title} maxLength={160} autocomplete="off" enterkeyhint="next" value={value().title}
+              onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") }, event.isComposing)}
+              onCompositionEnd={() => queue()} onKeyDown={event => {
+                if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                if (draft() && !problem()) queue(0);
+                description.focus();
+              }} />
+            <TargetDate label="Milestone target date" value={value().targetDate}
+              change={date => { edit({ targetDate: date || undefined }); queue(0); }} />
+            <textarea ref={description} aria-label="Milestone description" placeholder="Describe the outcome…" autocomplete="off"
+              rows={4} maxLength={4096} value={value().description ?? ""}
+              onInput={event => edit({ description: event.currentTarget.value }, event.isComposing)}
+              onCompositionEnd={() => queue()} />
+            {recovery()}
+          </div>
+        </div>
+      </PlanDialog>
+    </Show>
+  </>;
+}
+
+export function Milestones(props: PlanningProps) {
+  const [creating, setCreating] = createSignal<string>();
+  const [retained, setRetained] = createSignal<string[]>([]);
+  const items = createMemo(() => new Map(props.plan.milestones.map(item => [item.id, item])));
+  const ids = createMemo(() => [...new Set([...items().keys(), ...retained()])]);
+  let add!: HTMLButtonElement;
+  const focusAdd = () => queueMicrotask(() => add.focus({ preventScroll: true }));
+  createEffect(() => {
+    if (!props.disabled && props.milestoneId && !items().has(props.milestoneId)) props.filterMilestone();
+  });
+  return <PlanSection title="Milestones">
+    <div class="inventory-list milestone-list">
+      <For each={ids()}>{id =>
+        <MilestoneRow {...props} id={id} item={items().get(id)} focusAdd={focusAdd}
+          retain={() => setRetained(ids => ids.includes(id) ? ids : [...ids, id])}
+          release={() => {
+            if (creating() === id) setCreating(undefined);
+            setRetained(ids => ids.filter(key => key !== id));
+          }} />
+      }</For>
+      <InventoryRow ref={add} class="plan-add" aria-label="New milestone" title="Milestone" leading={<Icon name="plus" />}
+        disabled={props.disabled || !!creating() || items().size >= 64} onClick={() => {
+          const id = commandId();
+          setCreating(id);
+          setRetained(ids => [...ids, id]);
+        }} />
+    </div>
+  </PlanSection>;
+}

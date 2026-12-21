@@ -88,7 +88,7 @@ for (const width of [1440, 390, 320]) {
       await expect(count).toHaveText("1 / 3");
       await expect(pre.locator(".tool-find-match")).toHaveText("[42]");
       await dialog.getByRole("button", { name: "Copy output", exact: true }).click();
-      await expect(dialog.locator('[data-tool-field="output"] .tool-copy-feedback')).toHaveText("Output copied");
+      await expect(dialog.locator('[data-tool-field="output"] .tool-copy-feedback')).toBeHidden();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(output);
       await find.fill("not-present");
       await expect(count).toHaveText("No matches");
@@ -139,7 +139,7 @@ test("dense field matches create only one highlight and navigation reuses it wit
   expect(await pre.locator("mark").evaluate((element) => element.previousSibling.textContent.length)).toBe(16383);
   await expect(pre.locator("mark")).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "Copy output", exact: true }).click();
-  await expect(page.locator('[data-tool-field="output"] .tool-copy-feedback')).toHaveText("Output copied");
+  await expect(page.locator('[data-tool-field="output"] .tool-copy-feedback')).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(dense);
   expect(reads).toBe(before);
 });
@@ -218,6 +218,6 @@ test("search highlighting treats recorded HTML as text and preserves copy fideli
   await expect(pre.locator("script, b")).toHaveCount(0);
   expect(await page.evaluate(() => window.__fieldFindUnsafe)).toBeUndefined();
   await page.getByRole("button", { name: "Copy output", exact: true }).click();
-  await expect(page.locator('[data-tool-field="output"] .tool-copy-feedback')).toHaveText("Output copied");
+  await expect(page.locator('[data-tool-field="output"] .tool-copy-feedback')).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
 });

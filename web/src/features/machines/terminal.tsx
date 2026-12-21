@@ -68,7 +68,7 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
       input: (data, binary) => connection?.input(data, binary),
       results: (index, count) => setMatches(`${index < 0 ? 0 : index + 1} / ${count}`),
       selection: () => {},
-      copy: text => void props.actions.copy(text, "Selection copied"),
+      copy: text => void props.actions.copy(text),
       find: openFind,
       error: text => { setStatus("error"); setMessage(text); },
       resetting: () => {

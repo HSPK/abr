@@ -18,7 +18,7 @@ export function ConnectionsPage(props: { actions: () => ApplicationActions }) {
       <section id="connection-detail" class="connection-detail" aria-label="Connection details">
         <Show when={view.selectedAccount && controller().row(view.selectedAccount) && view.selectedAccount} keyed
           fallback={<EmptyState class="connection-empty" icon="plug" message="Select a connection" />}>
-          {id => <TeamsAccount controller={controller()} id={id} />}
+          {id => <TeamsAccount controller={controller()} id={id} copy={props.actions().copy} />}
         </Show>
       </section>
     </Show>
@@ -36,7 +36,7 @@ export function ConnectionBrowser(props: { actions: () => ApplicationActions }) 
 }
 function connectionLabel(controller: ConnectionsController, id: string) {
   const status = controller.status(id);
-  return controller.row(id)?.busy ? "Updating…" : status?.status === "connected" ? status.busy ? "Working" : "Connected"
+  return status?.status === "connected" ? status.busy ? "Working" : "Connected"
     : status?.status === "connecting" ? "Connecting…" : status?.status === "error" ? "Needs attention" : "Disconnected";
 }
 function ConnectionList(props: { controller: ConnectionsController; select(id: string): void }) {
@@ -54,35 +54,28 @@ function ConnectionList(props: { controller: ConnectionsController; select(id: s
   const accountNote = () => state().accounts?.error || (state().accounts?.status === "signed_out" ? "No cached account. Run az login on the abr server."
     : state().accounts?.status === "no_user" ? "No selectable user account. Sign in with your Teams account." : "");
   return <div id="connection-list-panel" class="connection-browser" aria-busy={state().loading}>
-        <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}
-          value={search()} onInput={event => setSearch(event.currentTarget.value)}>
-          <Button class="button icon-button" aria-label="Reload connections" disabled={state().loading}
-            aria-busy={state().loading}
-            onClick={() => void props.controller.refresh()}><Icon name="refresh" /></Button>
-        </InventoryToolbar>
-        <div class="registry-scroll" ref={inventoryScrollEdges}>
-          <section class="connection-group" aria-labelledby="teams-connector-heading">
-            <h2 id="teams-connector-heading" class="connection-group-heading">Teams</h2>
-            <div class="connection-list">
-              <For each={visible()}>{id => <InventoryRow id={`connection-account-${id}`} class="connection-select" data-account-id={id}
-                aria-label={`Open Teams connection ${props.controller.accountLabel(id)}`} title={props.controller.accountLabel(id)}
-                selected={view.page === "connections" && view.selectedAccount === id} onClick={() => props.select(id)}
-                avatar={<Icon name="plug" />} indicator={{
-                  state: props.controller.status(id)?.status === "connected" ? "working"
-                    : props.controller.status(id)?.status === "connecting" ? "waiting" : props.controller.status(id)?.status === "error" ? "attention" : "offline",
-                  label: connectionLabel(props.controller, id),
-                }} />}</For>
-            </div>
-            <Show when={!visible().length && !accountNote()}>
-              <EmptyState loading={state().loading} message={accounts().length ? "No matching connections" : "No connections"} />
-            </Show>
-          </section>
-          <Show when={state().error}><p class="connection-error" role="alert">{state().error}</p></Show>
-          <Show when={accountNote()}><p class="field-help" role="status">{accountNote()}</p></Show>
-        </div>
-    </div>;
+    <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}
+      value={search()} onInput={event => setSearch(event.currentTarget.value)} />
+    <div class="registry-scroll" ref={inventoryScrollEdges}>
+      <div class="inventory-list connection-list">
+        <For each={visible()}>{id => <InventoryRow id={`connection-account-${id}`} class="connection-select" data-account-id={id}
+          aria-label={`Open Teams connection ${props.controller.accountLabel(id)}`} title={props.controller.accountLabel(id)}
+          selected={view.page === "connections" && view.selectedAccount === id} onClick={() => props.select(id)}
+          indicator={{
+            state: props.controller.status(id)?.status === "connected" ? "working"
+              : props.controller.status(id)?.status === "connecting" ? "waiting" : props.controller.status(id)?.status === "error" ? "attention" : "offline",
+            label: connectionLabel(props.controller, id),
+          }} />}</For>
+      </div>
+      <Show when={!visible().length && !accountNote()}>
+        <EmptyState loading={state().loading} message={accounts().length ? "No matching connections" : "No connections"} />
+      </Show>
+      <Show when={state().error}><p class="connection-error" role="alert">{state().error}</p></Show>
+      <Show when={accountNote()}><p class="field-help" role="status">{accountNote()}</p></Show>
+    </div>
+  </div>;
 }
-function TeamsAccount(props: { controller: ConnectionsController; id: string }) {
+function TeamsAccount(props: { controller: ConnectionsController; id: string; copy: ApplicationActions["copy"] }) {
   const state = () => props.controller.view, row = () => props.controller.row(props.id), status = () => props.controller.status(props.id);
   const account = () => state().accounts?.accounts.find(account => account.id === props.id);
   const active = () => ["connecting", "connected"].includes(status()?.status ?? "");
@@ -103,6 +96,14 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string }) 
   const disabled = () => state().loading || !row() || row().busy || changed();
   const error = () => row()?.error || (changed() ? "Connection changed. Reload connections before continuing." : status()?.error);
   const label = () => props.controller.accountLabel(props.id);
+  const [showDetails, setShowDetails] = createSignal(false);
+  const identifiers = createMemo(() => [
+    { name: "Account ID", value: props.id },
+    { name: "Tenant", value: account()?.tenant },
+    { name: "Session ID", value: status()?.sessionId },
+    { name: "Generation", value: status()?.generation },
+    { name: "Revision", value: status()?.revision },
+  ].filter(item => item.value));
   return <article class="connection-content" aria-label={`Teams ${label()}`} data-account-id={props.id}>
     <header class="panel-header connection-account-heading">
       <h2 id="connection-detail-heading" tabIndex={-1} ref={textHint}>{label()}</h2>
@@ -112,43 +113,54 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string }) 
       </span>
     </header>
     <div class="connections-content">
-      <Show when={!account()}><p class="connection-error" role="alert">Account unavailable. Disconnect or sign in again.</p></Show>
-      <div class="connection-target">
-        <label for={`connection-session-${props.id}`}>Session</label>
-        <div class="connection-session-setting">
+      <div class="connection-body" aria-busy={state().loading || row()?.busy}>
+        <Show when={state().accounts && !account()}><p class="connection-error" role="alert">Account unavailable. Disconnect or sign in again.</p></Show>
+        <div class="connection-target">
+          <label for={`connection-session-${props.id}`}>Session</label>
           <SelectControl id={`connection-session-${props.id}`} label={`Session for ${label()}`} disabled={disabled()}
             value={selectionKey() || undefined} options={sessionOptions()}
             placeholder="Select a session" clearable onChange={value => props.controller.select(props.id, value ?? "")}
             popupOwner="connections-page" />
-          <Show when={status()?.sessionId && !sameTarget()}><p class="connection-bound-target"><span>Current session</span>
-            <strong>{state().sessions.find(session => session.id === status()?.sessionId && session.generation === status()?.generation)?.title ?? status()?.title ?? status()?.sessionId}</strong>
-          </p></Show>
           <div class="connection-actions">
-            <Button class="button primary" disabled={disabled() || !selectionAvailable() || !account() || active() && sameTarget()}
-              onClick={() => void props.controller.change(props.id, "connect")}>{active() ? "Switch session" : "Connect"}</Button>
+            <Show when={!active() || !sameTarget()}>
+              <Button class="button primary" disabled={disabled() || !selectionAvailable() || !account()}
+                onClick={() => void props.controller.change(props.id, "connect")}>{active() ? "Switch session" : "Connect"}</Button>
+            </Show>
             <Show when={status()?.sessionId}>
               <Button class="button secondary" disabled={disabled()} onClick={() => void props.controller.change(props.id, "disconnect")}>Disconnect</Button>
             </Show>
-            <Button class="button secondary" disabled={disabled()} onClick={() => void props.controller.check(props.id)}>Check</Button>
           </div>
-          <Show when={error()}><p class="connection-error" role="alert">{error()}</p></Show>
-          <Show when={row()?.health}>{health => <p class="field-help" role="status">
-            {health().status === "reachable" ? health().accountMatches === false ? "Account differs from the active connection." : "Teams service reachable."
-              : health().error ?? "Teams service unavailable."}
-          </p>}</Show>
+          <Show when={status()?.sessionId && !sameTarget()}><p class="connection-bound-target"><span>Current session</span>
+            <strong>{state().sessions.find(session => session.id === status()?.sessionId && session.generation === status()?.generation)?.title ?? status()?.title ?? status()?.sessionId}</strong>
+          </p></Show>
         </div>
+        <Show when={error()}><p class="connection-error" role="alert">{error()}</p></Show>
+        <div class="connection-server">
+          <span>Server</span>
+          <span ref={textHint}>{status()?.serverHost}</span>
+          <Button class="button text-button" disabled={disabled()} title="Check Teams service"
+            onClick={() => void props.controller.check(props.id)}>Check</Button>
+        </div>
+        <div class="connection-footer">
+          <Button class="button text-button" aria-expanded={showDetails()} aria-controls="connection-identifiers"
+            onClick={() => setShowDetails(!showDetails())}>Details<Icon name="chevron" /></Button>
+          <a class="button text-button" href={TEAMS_BOT_PACKAGE} target="_blank" rel="noopener noreferrer">
+            <Icon name="download" />Download Teams app
+          </a>
+        </div>
+        <dl id="connection-identifiers" class="connection-metadata" hidden={!showDetails()}>
+          <div><dt>Provider</dt><dd>Teams<Show when={account()?.current}><span class="teams-account-current">Current account</span></Show></dd></div>
+          <For each={identifiers()}>{item => <div>
+            <dt>{item.name}</dt>
+            <dd><code ref={textHint}>{item.value}</code>
+              <Button class="button icon-button" aria-label={`Copy ${item.name}`} onClick={() => void props.copy(item.value)}>
+                <Icon name="copy" />
+              </Button>
+            </dd>
+          </div>}</For>
+          <Show when={status()?.lastReceivedAt}><div><dt>Last received</dt><dd><time>{status()!.lastReceivedAt}</time></dd></div></Show>
+        </dl>
       </div>
-      <dl class="connection-metadata">
-        <div><dt>Provider</dt><dd>Teams</dd></div>
-        <div><dt>Server</dt><dd>{status()?.serverHost}</dd></div>
-        <div><dt>Account ID</dt><dd><code>{props.id}</code><Show when={account()?.current}><span class="teams-account-current">Current</span></Show></dd></div>
-        <Show when={account()?.tenant}><div><dt>Tenant</dt><dd><code>{account()!.tenant}</code></dd></div></Show>
-        <Show when={status()?.sessionId}><div><dt>Session ID</dt><dd><code>{status()!.sessionId}</code></dd></div>
-          <div><dt>Generation</dt><dd><code>{status()!.generation}</code></dd></div></Show>
-        <Show when={status()?.lastReceivedAt}><div><dt>Last received</dt><dd><time>{status()!.lastReceivedAt}</time></dd></div></Show>
-        <div><dt>Revision</dt><dd><code>{status()?.revision}</code></dd></div>
-        <div><dt>App</dt><dd><a href={TEAMS_BOT_PACKAGE} target="_blank" rel="noopener noreferrer">Download Teams app</a></dd></div>
-      </dl>
     </div>
   </article>;
 }

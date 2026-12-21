@@ -20,7 +20,7 @@ import { interactionSnapshotSchema } from "../protocol/interaction-protocol.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceCall } from "../protocol/machine-workspace-protocol.js";
 import { MAX_COMMAND_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
-import { inspectionKindSchema, inspectionSnapshotSchema } from "../protocol/session-inspection-protocol.js";
+import { inspectionKindSchema, inspectionSnapshotSchema, matchesInspection, type InspectionQuery } from "../protocol/session-inspection-protocol.js";
 import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, teamsAccountIdSchema, connectionsSchema, type TeamsService, type TeamsAccounts } from "../protocol/teams-protocol.js";
 import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
@@ -285,7 +285,7 @@ export function createHttpService(options: HttpOptions): Server {
       return json(response, 200, options.updates.status(), redact);
     }
     if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
-      const input = request.method === "GET" ? Object.fromEntries(url.searchParams) : await body(request, 320 * 1024);
+      const input = request.method === "GET" ? Object.fromEntries(url.searchParams) : await body(request, 832 * 1024);
       const parsed = request.method === "GET" ? projectTargetSchema.safeParse(input) : projectSchema.safeParse(input);
       if (!parsed.success) throw new HttpError(400, "Invalid project or document");
       const { machineId, cwd } = parsed.data;
@@ -301,8 +301,10 @@ export function createHttpService(options: HttpOptions): Server {
       const sessions = options.store.sessions().filter(session => session.adapter === "extension");
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
+      const colors = options.store.projectColors();
       const payload = { sessions, machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
-        projectColors: options.store.projectColors(),
+        // Older tabs strictly validate every inventory record, including folder colors.
+        projectColors: request.headers["x-abr-project-icons"] === "1" ? colors : colors.map(({ icon, ...color }) => color),
         ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
       const serialized = JSON.stringify(payload);
       const version = createHash("sha256").update(redact ? redact(serialized) : serialized).digest("hex").slice(0, 24);
@@ -317,9 +319,11 @@ export function createHttpService(options: HttpOptions): Server {
     }
     if (url.pathname === "/api/project-colors" && request.method === "PUT") {
       const parsed = projectColorMutationSchema.safeParse(await body(request, 128 * 1024));
-      if (!parsed.success) throw new HttpError(400, "Invalid project or folder color");
+      if (!parsed.success) throw new HttpError(400, "Invalid project, color or icon");
       if (!options.store.hasProject(parsed.data.machineId, parsed.data.cwd)) throw new HttpError(404, "Project is no longer available");
-      return json(response, 200, { projectColor: await options.store.setProjectColor(parsed.data) }, redact);
+      const { icon, ...color } = await options.store.setProjectColor(parsed.data);
+      const projectColor = request.headers["x-abr-project-icons"] === "1" || parsed.data.icon ? { ...color, icon } : color;
+      return json(response, 200, { projectColor }, redact);
     }
     if (url.pathname === "/api/inventory-aliases" && request.method === "PUT") {
       const parsed = inventoryAliasSchema.safeParse(await body(request, 128 * 1024));
@@ -541,12 +545,16 @@ export function createHttpService(options: HttpOptions): Server {
       const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
       const kind = inspectionKindSchema.safeParse(url.searchParams.get("kind"));
       if (!kind.success) throw new HttpError(400, "Invalid session data kind");
+      const taskId = optionalBounded(url.searchParams.get("taskId"), 256, "task ID");
+      const startedAt = optionalBounded(url.searchParams.get("startedAt"), 128, "task start");
+      if (taskId && kind.data !== "tasks" || startedAt && !taskId) throw new HttpError(400, "Invalid shell task request");
+      const query: InspectionQuery = taskId ? { kind: "tasks", shell: { id: taskId, startedAt } } : kind.data;
       const session = options.store.getSession(id);
       if (!session) throw new HttpError(404, "Session not found");
       if (!generation || generation !== session.generation || session.adapter !== "extension" || !session.connected ||
-          !session.capabilities.inspection?.includes(kind.data) || !options.inspectionRead) throw new HttpError(409, "Session data is unavailable; reload the updated extension");
-      const snapshot = inspectionSnapshotSchema.safeParse(await options.inspectionRead(session, kind.data));
-      if (!snapshot.success || snapshot.data.kind !== kind.data || Buffer.byteLength(JSON.stringify(snapshot.data)) > 128 * 1024) throw new HttpError(502, "Invalid session data response");
+          (taskId && !session.capabilities.shellDetails) || !session.capabilities.inspection?.includes(kind.data) || !options.inspectionRead) throw new HttpError(409, "Session data is unavailable; reload the updated extension");
+      const snapshot = inspectionSnapshotSchema.safeParse(await options.inspectionRead(session, query));
+      if (!snapshot.success || !matchesInspection(snapshot.data, query) || Buffer.byteLength(JSON.stringify(snapshot.data)) > 128 * 1024) throw new HttpError(502, "Invalid session data response");
       const current = options.store.getSession(id);
       if (!current?.connected || !current.capabilities.inspection?.includes(kind.data) || historyBinding(current) !== historyBinding(session)) throw new HttpError(409, "Session binding changed during read");
       json(response, 200, { sessionId: id, generation, snapshot: snapshot.data }, redact);

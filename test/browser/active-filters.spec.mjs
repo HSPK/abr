@@ -48,7 +48,9 @@ for (const width of [1440, 390, 320]) {
       await expect(chips).toHaveCount(4);
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
       await expect(page.locator("#age-scope-label")).toHaveText("Last 7 days");
-      await expect(page.locator("#machine-scope")).toHaveAttribute("title", MACHINE);
+      if (width > 820) await page.locator("#clear-machine-filter").hover();
+      await expect(page.locator("#machine-scope")).not.toHaveAttribute("title");
+      await expect(page.locator("#clear-machine-filter")).not.toHaveAttribute("title");
       await expect(page.locator("#starred-scope-label")).toHaveText("Starred");
       await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (4 active)");
       await expect(page.locator("#no-sessions")).toBeVisible();

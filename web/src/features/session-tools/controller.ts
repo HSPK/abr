@@ -1,7 +1,7 @@
 import { createEffect, onCleanup } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { createStore, reconcile, unwrap } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
-import { inspectionSnapshotSchema, type InspectionKind, type InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
+import { inspectionSnapshotSchema, matchesInspection, type InspectionKind, type InspectionSnapshot, type ShellTarget } from "../../../../src/protocol/session-inspection-protocol.ts";
 import { view, setView, isConversationPage, type SessionPanelKind } from "../../app/state.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import type { SessionPanelSettings } from "../../app/page-state-storage.ts";
@@ -12,6 +12,7 @@ import type { AgentSelectionTarget } from "./subagent-store.ts";
 import { SubagentHistoryController, type SubagentHistoryTarget } from "./subagent-history.ts";
 import { setSessionFileTarget } from "./file-state.ts";
 import type { MachineFileTarget } from "../machines/file-navigation.ts";
+import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 
 const LIVE_DEBOUNCE_MS = 600;
 const LIVE_COOLDOWN_MS = 1200;
@@ -27,11 +28,14 @@ export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | ""
 export const [sessionToolsView, setTools] = createStore({
   binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
   narrowConversation: false, collapsedConversation: false,
-  selectedAgent: null as AgentSelectionTarget | null,
+  shellDetails: false, selectedAgent: null as AgentSelectionTarget | null,
   models: [] as readonly { id: string; name: string }[],
   slots: slots(),
 });
 export class SessionToolsController {
+  private snapshots = new BoundedCache<string, Pick<Slot, "data" | "updatedAt">>(36, {
+    maxWeight: 4 * 1024 * 1024, weigh: estimatedBytes,
+  });
   private panels = new Map<string, SessionPanelSettings>();
   private lastPanel: SessionPanelKind = "files";
   private session: Session | null = null;
@@ -88,7 +92,13 @@ export class SessionToolsController {
     const binding = session ? `${session.id}\0${session.generation}` : "";
     if (binding !== sessionToolsView.binding) {
       const changed = session?.id !== this.session?.id;
-      this.clear();
+      // Keep only read-only panel data, never account state or command inputs.
+      const previous = unwrap(sessionToolsView);
+      for (const kind of ["todos", "tasks", "schedules", "skills", "mcp", "lsp"] as const) {
+        const { data, updatedAt } = previous.slots[kind];
+        if (data) this.snapshots.set(`${previous.binding}\0${kind}`, { data, updatedAt });
+      }
+      this.resetSession();
       setView("usagePage", "summary");
       if (changed) {
         const saved = session && this.panels.get(session.id);
@@ -102,6 +112,7 @@ export class SessionToolsController {
     this.ready = ready;
     setTools({ binding, machineId: session?.machineId ?? "", root: session?.cwd ?? "" });
     setTools("online", Boolean(session?.connected && ready));
+    setTools("shellDetails", Boolean(session?.capabilities.shellDetails));
     setTools("available", reconcile(session?.capabilities.inspection ?? []));
     setTools("models", reconcile((session?.models ?? []).map(({ id, name }) => ({ id, name })), { key: "id" }));
     this.subagentHistory.setSession(session);
@@ -208,6 +219,20 @@ export class SessionToolsController {
     const target = kind ?? inspectionForPanel(view.sessionPanel);
     if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, { announce: target !== "models", manual: true });
   }
+  async readShellDetail(shell: ShellTarget, signal: AbortSignal) {
+    const target = this.session, epoch = this.epoch;
+    if (!target?.capabilities.shellDetails || !this.wanted().includes("tasks")) return;
+    const query = new URLSearchParams({ generation: target.generation, kind: "tasks", taskId: shell.id });
+    if (shell.startedAt) query.set("startedAt", shell.startedAt);
+    try {
+      const reply = await this.request(`/api/sessions/${encodeURIComponent(target.id)}/inspect?${query}`, { signal });
+      if (signal.aborted || epoch !== this.epoch || !isRecord(reply) || reply.sessionId !== target.id || reply.generation !== target.generation) return;
+      const snapshot = inspectionSnapshotSchema.parse(reply.snapshot);
+      if (snapshot.kind === "tasks" && matchesInspection(snapshot, { kind: "tasks", shell })) return snapshot.detail;
+    } catch (error) {
+      if (!signal.aborted && epoch === this.epoch && error instanceof RequestFailure && error.kind === "auth") this.disconnect(failureMessage(error));
+    }
+  }
   invalidateAccount(target: Pick<Session, "id" | "generation">) {
     if (target.id !== this.session?.id || target.generation !== this.session.generation) return;
     for (const kind of ["models", "quota"] as const) {
@@ -259,6 +284,12 @@ export class SessionToolsController {
     if (!target || !this.ready) return;
     if (this.liveKind === kind) this.clearLiveActivity();
     const epoch = this.epoch, controller = new AbortController();
+    if (!this.lastRead.has(kind)) {
+      const key = `${sessionToolsView.binding}\0${kind}`;
+      const saved = this.snapshots.peek(key);
+      this.snapshots.delete(key);
+      if (saved) setTools("slots", kind, saved);
+    }
     this.lastRead.set(kind, performance.now());
     this.pending.set(kind, controller);
     setTools("slots", kind, { loading: true, refreshing: options.manual });
@@ -269,7 +300,7 @@ export class SessionToolsController {
       if (epoch !== this.epoch || controller.signal.aborted) return;
       if (!isRecord(reply) || reply.sessionId !== target.id || reply.generation !== target.generation) throw new RequestFailure("protocol");
       const parsed = inspectionSnapshotSchema.safeParse(reply.snapshot);
-      if (!parsed.success || parsed.data.kind !== kind || parsed.data.kind === "models" &&
+      if (!parsed.success || !matchesInspection(parsed.data, kind) || parsed.data.kind === "models" &&
           new Set(parsed.data.rows.map(row => row.id)).size !== parsed.data.rows.length) throw new RequestFailure("protocol");
       setTools("slots", kind, "data", reconcile(parsed.data));
       setTools("slots", kind, { error: "", updatedAt: Date.now() });
@@ -292,6 +323,10 @@ export class SessionToolsController {
     }
   }
   clear() {
+    this.snapshots.clear();
+    this.resetSession();
+  }
+  private resetSession() {
     this.epoch++;
     clearTimeout(this.timer);
     this.clearLiveActivity();

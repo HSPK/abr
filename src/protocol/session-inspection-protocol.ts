@@ -5,6 +5,14 @@ export type InspectionKind = z.infer<typeof inspectionKindSchema>;
 const text = (size: number) => z.string().max(size);
 const common = { truncated: z.boolean(), total: z.number().int().min(0) };
 const moment = text(128).optional();
+const shellTargetSchema = z.object({ id: text(256).min(1), startedAt: moment }).strict();
+export type ShellTarget = z.infer<typeof shellTargetSchema>;
+const shellText = z.object({ text: text(8192), truncated: z.boolean(), redacted: z.boolean() }).strict();
+const shellDetailSchema = shellTargetSchema.extend({
+  disabled: z.literal(true).optional(), command: shellText.optional(), output: shellText.optional(),
+  outputSource: z.enum(["recent", "log"]).optional(),
+}).strict();
+export type ShellDetail = z.infer<typeof shellDetailSchema>;
 const tokens = z.number().finite().nonnegative();
 export const accountOptionSchema = z.object({
   accountId: text(256).min(1).regex(/^[^\u0000-\u001f\u007f]+$/u).refine(id => id.trim() === id),
@@ -60,7 +68,7 @@ export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
     selfPaced: z.boolean().optional(), intervalMs: z.number().finite().min(0).optional(), cron: text(128).optional(),
     tz: text(128).optional(), nextRunAt: moment,
   }).strict()).max(128) }).strict(),
-  z.object({ kind: z.literal("tasks"), ...common, rows: z.array(z.object({
+  z.object({ kind: z.literal("tasks"), ...common, detail: shellDetailSchema.optional(), rows: z.array(z.object({
     id: text(256).min(1), type: z.enum(["agent", "shell", "client"]), displayName: text(256).optional(),
     description: text(1024).optional(), status: text(64), startedAt: moment, completedAt: moment,
     agentType: text(128).optional(), model: text(128).optional(), resolvedModel: text(128).optional(),
@@ -78,7 +86,14 @@ export const inspectionSnapshotSchema = z.discriminatedUnion("kind", [
   }).strict()).max(16) }).strict(),
 ]);
 export type InspectionSnapshot = z.infer<typeof inspectionSnapshotSchema>;
-const target = { requestId: z.string().uuid(), sessionId: text(512).min(1), generation: text(128).min(1), kind: inspectionKindSchema };
+export type InspectionQuery = InspectionKind | { kind: "tasks"; shell: ShellTarget };
+export function matchesInspection(snapshot: InspectionSnapshot, query: InspectionQuery) {
+  if (typeof query === "string") return snapshot.kind === query && (snapshot.kind !== "tasks" || !snapshot.detail);
+  return snapshot.kind === "tasks" && snapshot.rows.length === 0 && snapshot.detail?.id === query.shell.id &&
+    snapshot.detail.startedAt === query.shell.startedAt;
+}
+const target = { requestId: z.string().uuid(), sessionId: text(512).min(1), generation: text(128).min(1), kind: inspectionKindSchema,
+  shell: shellTargetSchema.optional() };
 export const inspectionRequestSchema = z.object({ type: z.literal("session-inspection-request"), ...target }).strict();
 export const inspectionResultSchema = z.discriminatedUnion("status", [
   z.object({ type: z.literal("session-inspection-result"), ...target, status: z.literal("ok"), snapshot: inspectionSnapshotSchema }).strict(),

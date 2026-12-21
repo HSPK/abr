@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import type { Duplex } from "node:stream";
 import { finished } from "node:stream/promises";
 import { parser, type Token } from "stream-json/parser.js";
-import { textSnapshot } from "../../extensions/copilot/tool-details.mjs";
+import { credentialField, textSnapshot } from "../../extensions/copilot/tool-details.mjs";
 
 export const NATIVE_JSON_BUFFER_BYTES = 256 * 1024;
 export const NATIVE_JSON_CHUNK_BYTES = 8 * 1024;
@@ -69,20 +69,16 @@ interface Frame {
   taskSummary?: TextInfo;
   attachments: number;
   keys?: Set<string>;
-  keySensitive?: boolean;
 }
 interface Scalar {
   slot: Slot; kind: "key" | "string" | "number"; prefix: string; length: number;
   policyTail?: string; private?: boolean;
   hasText?: boolean;
   number?: BoundedNumber;
-  keyTail?: string;
-  sensitiveKey?: boolean;
 }
 const emptyText = (): TextInfo => ({ prefix: "", length: 0, attachments: 0, hasText: false });
 const discard = (): Slot => ({ mode: "discard", limit: 0, contentDepth: 0, detailDepth: 0 });
 const hiddenDetail = /^(reasoning|reasoningText|reasoningBlocks|reasoningOpaque|encryptedContent|binaryResultsForLlm)$/i;
-const sensitiveDetail = /token|password|passwd|secret|authorization|cookie|private.?key|api.?key|connection.?string/i;
 const textTypes = new Set(["text", "input_text", "output_text"]);
 const attachmentTypes = new Set(["image", "image_url", "input_image", "file", "audio", "resource"]);
 const dataFields = new Set([
@@ -200,11 +196,6 @@ class NativeRecordBuilder {
         if (!scalar) throw new SyntaxError("Invalid native JSON scalar");
         scalar.length += token.value.length;
         if (scalar.slot.mode === "binary" && scalar.kind === "string") this.binary?.consume?.(token.value, false);
-        if (scalar.kind === "key" && this.frames.at(-1)?.slot.mode === "detail") {
-          const next = (scalar.keyTail ?? "") + token.value;
-          scalar.sensitiveKey ||= sensitiveDetail.test(next);
-          scalar.keyTail = next.slice(-32);
-        }
         if (["content", "text-value", "text-object"].includes(scalar.slot.mode)) scalar.hasText ||= /\S/u.test(token.value);
         scalar.number?.add(token.value);
         if (scalar.slot.mode === "phase" || scalar.slot.mode === "private-type") {
@@ -226,8 +217,7 @@ class NativeRecordBuilder {
         if (!scalar || !frame) throw new SyntaxError("Invalid native JSON key");
         const detailKey = frame.slot.mode === "detail";
         frame.key = detailKey ? scalar.prefix.slice(0, 128) : scalar.prefix;
-        frame.keyLength = detailKey ? Math.min(scalar.length, 128) : scalar.length;
-        frame.keySensitive = scalar.sensitiveKey === true;
+        frame.keyLength = scalar.length;
         if (detailKey && scalar.length > 128) this.truncated = true;
         this.scalar = undefined;
         break;
@@ -299,7 +289,7 @@ class NativeRecordBuilder {
       if (object(parent.value)) delete parent.value[key];
       return scalar(this.binary!.maxChars, "binary");
     };
-    if (mode === "discard" || mode === "redacted" || parent.keyLength > 256) return discard();
+    if (mode === "discard" || mode === "redacted" || parent.keyLength > (mode === "detail" ? 128 : 256)) return discard();
     if (mode === "content") {
       if (parent.kind === "array") return parent.slot.contentDepth >= 4 ? discard() :
         { ...parent.slot, contentDepth: parent.slot.contentDepth + 1 };
@@ -385,7 +375,7 @@ class NativeRecordBuilder {
         this.truncated = true;
         return discard();
       }
-      if (parent.kind === "object" && parent.keySensitive) { this.redacted = true; return scalar(0, "redacted"); }
+      if (parent.kind === "object" && credentialField.test(key)) { this.redacted = true; return scalar(0, "redacted"); }
       return { ...scalar(Math.min(toolLimit, detailChars - usage.chars), "detail"), detailDepth: parent.slot.detailDepth + 1 };
     }
     return discard();

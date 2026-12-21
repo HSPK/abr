@@ -1,12 +1,21 @@
 .session-launch-settings {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 14px 16px;
+  gap: 4px;
 }
 .session-launch-settings .tmux-target-fields { display: contents; }
-.session-launch-settings .new-session-field { display: grid; min-width: 0; gap: 6px; }
-.session-launch-settings > :is(.field-help, .button) { grid-column: 1 / -1; }
+.launch-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.launch-choices label { position: relative; display: grid; align-items: center; min-height: var(--field-height); cursor: pointer; }
+.launch-choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.launch-choices label span { min-width: 68px; padding: 5px 8px; border-radius: var(--radius); text-align: center; }
+.launch-choices input:checked + span { color: var(--text); background: var(--selected); }
+.launch-choices input:focus-visible + span { text-decoration: underline; text-underline-offset: 3px; }
+.launch-choices label:has(:disabled) { opacity: .55; cursor: not-allowed; }
+@media (hover: hover) and (pointer: fine) {
+  .launch-choices label:hover input:not(:disabled, :checked) + span { color: var(--text); background: var(--hover); }
+}
+@media (forced-colors: active) {
+  .launch-choices input:checked + span { border-bottom: 2px solid Highlight; }
+}
 .session-launch-settings > .button { justify-self: start; font-size: 13px; }
-.session-launch-settings > .secondary { background: var(--selected); min-height: var(--field-height); padding-inline: 14px; font-weight: 500; }
-.session-launch-settings > .secondary:disabled { background: var(--surface); color: var(--muted); opacity: 1; }

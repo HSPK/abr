@@ -63,7 +63,7 @@ export function TodoGraphList(props: { rows: readonly TodoRowInput[]; query: str
   });
   const groups = createMemo(() => layoutTodoGraph(filtered()));
 
-  return <Show when={groups().length} fallback={<EmptyState message={props.query.trim() ? "No matching items" : "No todo reported"} />}>
+  return <Show when={groups().length} fallback={<EmptyState message={props.query.trim() ? "No matching items" : "No plan reported"} />}>
     <div class="todo-graph" role="list" aria-label="Tasks">
       <div class="todo-graph-heading">Tasks</div>
       <For each={groups()}>{group =>

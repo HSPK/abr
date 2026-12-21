@@ -228,7 +228,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
             <p class="interaction-note interaction-warning" title={request().localReason}>{requestNotice(request())}</p>
           </Show>
           <Show when={hasForm(request())}>
-            <form id={`${id}-form`} noValidate onSubmit={event => { event.preventDefault(); submit(request()); }}>
+            <form id={`${id}-form`} autocomplete="off" noValidate onSubmit={event => { event.preventDefault(); submit(request()); }}>
               <Show when={request().kind === "question"} fallback={
                 <div class="interaction-fields"><For each={request().fields}>{(field, index) =>
                   <InteractionFieldInput field={field} id={`${id}-field-${index()}`} requestKey={active()} value={own(draft().values, field.name)}

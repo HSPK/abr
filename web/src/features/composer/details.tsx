@@ -6,7 +6,6 @@ import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import type { AgentMode } from "../../../../src/protocol.ts";
 import { formatClock, formatDuration, outputRate } from "../../shared/format.ts";
-import { COARSE_POINTER_QUERY } from "../../shared/viewport.ts";
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
@@ -86,7 +85,7 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
       <Popover.Portal>
         <Popover.Content id="composer-details" class={`composer-popover ${usage() ? "" : "model-popover"}`} aria-label={usage() ? "Context and usage" : "Model selection"}
           onOpenAutoFocus={event => {
-            if (!matchMedia(COARSE_POINTER_QUERY).matches || untrack(usage) || !(event.target instanceof HTMLElement)) return;
+            if (untrack(usage) || !(event.target instanceof HTMLElement)) return;
             event.preventDefault();
             event.target.focus({ preventScroll: true });
           }}

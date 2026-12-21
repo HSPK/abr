@@ -60,13 +60,19 @@
   .navigation-edge-loading > span:nth-child(3) { animation-delay: .24s; }
 }
 @keyframes navigation-dot-pulse { 0%, 70%, 100% { opacity: .4; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
-.user-message-markers { position: relative; flex: 1; min-height: 0; width: 100%; overflow-y: auto; overscroll-behavior: none; overflow-anchor: none; scrollbar-width: thin; }
+.user-message-markers { position: relative; flex: 1; min-height: 0; width: 100%; overflow-y: auto; overscroll-behavior: none; overflow-anchor: none; }
 .user-message-markers:focus-visible { background: var(--surface); outline: none; }
 .user-message-markers .virtual-item { padding: 0; }
 .message-marker { display: block; width: 100%; height: 78px; padding: 10px 12px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; }
 .message-marker:focus-visible, .message-marker[aria-current="location"] { background: var(--hover); outline: none; }
 @media (hover: hover) and (pointer: fine) { .message-marker:hover { background: var(--hover); outline: none; } }
-.marker-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.marker-body { display: flex; align-items: center; gap: 8px; }
+.marker-images { display: flex; flex: none; gap: 4px; }
+.marker-image { position: relative; display: grid; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: var(--radius); color: var(--muted); background: var(--surface); outline: 1px solid var(--line); outline-offset: -1px; }
+.marker-image img { width: 40px; height: 40px; object-fit: cover; }
+.marker-image .ui-icon { width: 16px; height: 16px; }
+.marker-image > span { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .55); color: white; font-size: 12px; font-weight: 500; }
+.marker-preview { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .marker-time { display: block; margin-bottom: 4px; color: var(--muted); font-size: 10px; line-height: 14px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .user-message-preview { position: fixed; z-index: 60; max-height: 160px; overflow: hidden; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.6; box-shadow: var(--panel-shadow); pointer-events: none; }
 .user-message-preview time { display: block; margin-bottom: 6px; font-size: 10px; color: var(--muted); }

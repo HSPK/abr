@@ -4,6 +4,7 @@ import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
 import { INPUT_CAPABILITIES } from "./fixtures.mjs";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
 import { imageToken, MAX_HISTORY_IMAGE_BYTES } from "../../extensions/copilot/message-images.mjs";
+import { openUserIndex } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -34,6 +35,39 @@ async function choose(page, buffer) {
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
 }
+
+for (const width of [1440, 390]) test(`Messages shows cached thumbnails beside searchable text at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 900 });
+  await setup(page, request);
+  const data = (await png(page, 120, 80)).toString("base64");
+  const attachments = Array.from({ length: 4 }, (_, index) => ({
+    type: "blob", displayName: `image-${index}-abcdefghijklmnopqrstuvwx-123456789`, mimeType: "image/png", data,
+  }));
+  await control(request, "events", { type: "user.message", data: {
+    content: attachments.map(image => imageToken(image.displayName)).join("") + "Check the spacing",
+    messageId: "thumbnail-test", attachments,
+  } });
+  const originals = page.locator("#events .message-picture img");
+  await expect(originals).toHaveCount(4);
+  const urls = await originals.evaluateAll(images => images.map(image => image.src));
+  const reads = [];
+  page.on("request", request => { if (request.url().includes("/images/")) reads.push(request.url()); });
+  await openUserIndex(page);
+  const row = page.locator(".message-marker").filter({ hasText: "Check the spacing" });
+  await expect(row.locator(".marker-preview")).toHaveText("Check the spacing");
+  await expect(row.locator(".marker-images")).toHaveText("+1");
+  await expect(row.locator("img")).toHaveCount(3);
+  await expect(row.locator("img").first()).toHaveJSProperty("naturalWidth", 120);
+  expect(await row.locator("img").evaluateAll(images => images.map(image => image.src))).toEqual(urls.slice(0, 3));
+  await expect(row).toHaveCSS("height", "78px");
+  await page.screenshot({ path: info.outputPath(`message-thumbnails-${width}.png`), animations: "disabled" });
+  await page.locator("#user-index-search").fill("spacing");
+  await expect(page.locator(".navigation-summary")).toHaveText("1 result");
+  await expect(row.locator("img")).toHaveCount(3);
+  expect(reads).toEqual([]);
+  await row.locator("img").first().click();
+  await expect(page.locator("#user-index-panel")).toBeHidden();
+});
 
 test("message images fit the reading column without enlarging small images or their links", async ({ page, request }, info) => {
   await setup(page, request);
@@ -163,7 +197,7 @@ for (const width of [1440, 390, 320]) test(`image picker compresses, previews an
   const { commands } = await control(request, "commands");
   expect(commands[0]).toMatchObject({ kind: "prompt", mode: "enqueue", sessionId: PAYMENTS });
   expect(commands[0].text).toContain("abr-image:");
-  expect(Buffer.from(commands[0].attachments[0].data, "base64").length).toBeLessThanOrEqual(256 * 1024);
+  expect(Buffer.from(commands[0].attachments[0].data, "base64").length).toBeLessThanOrEqual(512 * 1024);
   expect(imageInfo(Buffer.from(commands[0].attachments[0].data, "base64")).width).toBe(2048);
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
   await expect(page.locator("#events .message-picture img")).toBeVisible();
@@ -207,20 +241,26 @@ test("pasted images remain session-bound, cannot attach to slash commands and re
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
 });
 
-test("late image decoding cannot cross a selection and old extensions cannot accept images", async ({ page, request }) => {
-  await setup(page, request);
-  const buffer = await png(page);
+async function holdImageDecode(page) {
   await page.evaluate(() => {
     const decode = window.createImageBitmap.bind(window);
     window.createImageBitmap = async (...args) => {
+      window.focusAtDecode = document.activeElement.id;
       await new Promise(resolve => { window.releaseImageDecode = resolve; });
       return decode(...args);
     };
   });
+}
+
+test("late image decoding cannot cross a selection and old extensions cannot accept images", async ({ page, request }) => {
+  await setup(page, request);
+  const buffer = await png(page);
+  await holdImageDecode(page);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images", exact: true }).click();
   await (await chooser).setFiles({ name: "delayed.png", mimeType: "image/png", buffer });
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(1);
+  await page.waitForFunction(() => window.releaseImageDecode !== undefined);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await page.evaluate(() => window.releaseImageDecode());
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
@@ -256,13 +296,13 @@ test("model controls preserve image drafts and a new generation does not inherit
   await expect(page.locator("#message")).toHaveValue("My caption");
 });
 
-test("four photographic images compress into a bounded command larger than the old frame limit", async ({ page, request }) => {
+test("ten photographic images exceeding the history chunk size preview and send together", async ({ page, request }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await setup(page, request);
   const buffer = Buffer.from(await page.evaluate(() => {
-    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1000;
+    const canvas = document.createElement("canvas"); canvas.width = canvas.height = 840;
     const context = canvas.getContext("2d");
-    const pixels = context.createImageData(1000, 1000);
+    const pixels = context.createImageData(canvas.width, canvas.height);
     let seed = 7;
     for (let offset = 0; offset < pixels.data.length; offset += 4) {
       for (let channel = 0; channel < 3; channel++) {
@@ -276,17 +316,20 @@ test("four photographic images compress into a bounded command larger than the o
   }), "base64");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images", exact: true }).click();
-  await (await chooser).setFiles(Array.from({ length: 4 }, (_, index) => ({ name: `photo-${index}.png`, mimeType: "image/png", buffer })));
-  await expect(page.locator("#message-rich .rich-image")).toHaveCount(4);
+  await (await chooser).setFiles(Array.from({ length: 10 }, (_, index) => ({ name: `photo-${index}.png`, mimeType: "image/png", buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(10);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
   await page.locator("#message-rich").press("Enter");
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const { commands } = await control(request, "commands");
-  expect(commands[0].attachments).toHaveLength(4);
-  expect(JSON.stringify(commands[0]).length).toBeGreaterThan(1024 * 1024);
+  expect(commands[0].attachments).toHaveLength(10);
+  expect(Buffer.byteLength(JSON.stringify(commands[0]))).toBeLessThanOrEqual(8 * 1024 * 1024);
+  await expect(page.locator("#events .message-picture img")).toHaveCount(10);
   for (const image of commands[0].attachments) {
     expect(image.mimeType).toBe("image/jpeg");
-    expect(Buffer.from(image.data, "base64").length).toBeLessThanOrEqual(256 * 1024);
+    const size = Buffer.from(image.data, "base64").length;
+    expect(size).toBeGreaterThan(MAX_HISTORY_IMAGE_BYTES);
+    expect(size).toBeLessThanOrEqual(512 * 1024);
   }
 });
 
@@ -348,27 +391,51 @@ test("picker return while backgrounded still attaches and limit/busy failures to
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
   await expect(page.locator("#toast")).not.toContainText("Add images");
   await page.evaluate(() => {
+    document.activeElement.blur();
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
     document.dispatchEvent(new Event("visibilitychange"));
   });
+  await expect(page.locator("#message-rich")).toBeFocused();
 
-  // Pasting a 5th image reports the limit clearly instead of toasting the button tooltip "Add images".
+  // Pasting an 11th image reports the limit instead of the button tooltip.
   const moreChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images", exact: true }).click();
-  await (await moreChooser).setFiles(["p2.png", "p3.png", "p4.png"].map(name => ({ name, mimeType: "image/png", buffer })));
-  await expect(page.locator("#message-rich .rich-image")).toHaveCount(4);
+  await (await moreChooser).setFiles(Array.from({ length: 9 }, (_, i) => ({ name: `p${i}.png`, mimeType: "image/png", buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(10);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
   await page.locator("#message-rich").evaluate((editor, data) => {
     const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
     const clipboardData = new DataTransfer();
-    clipboardData.items.add(new File([bytes], "fifth.png", { type: "image/png" }));
+    clipboardData.items.add(new File([bytes], "extra.png", { type: "image/png" }));
     editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   }, buffer.toString("base64"));
-  await expect(page.locator("#toast")).toContainText("Attach up to four images.");
+  await expect(page.locator("#toast")).toContainText("Attach up to 10 images.");
 });
 
 test.describe("mobile image input", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  for (const button of ["Add images", "Take photo"]) test(`${button} returns the caret before decoding and preserves new typing`, async ({ page, request }) => {
+    await setup(page, request);
+    const buffer = await png(page);
+    await holdImageDecode(page);
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: button, exact: true }).tap();
+    await (await chooser).setFiles({ name: "delayed.png", mimeType: "image/png", buffer });
+    const editor = page.locator("#message-rich"), chip = editor.locator(".rich-image");
+    await expect.poll(() => page.evaluate(() => window.focusAtDecode)).toBe("message-rich");
+    await expect(chip).toHaveAttribute("data-preparing", "");
+    await page.keyboard.insertText("继续输入");
+    const token = imageToken(await chip.getAttribute("data-image-name"));
+    await expect(page.locator("#message")).toHaveValue(`${token}继续输入`);
+    await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+    await page.evaluate(() => window.releaseImageDecode());
+    await expect(page.locator("#send")).toBeEnabled();
+    await expect(editor).toBeFocused();
+    await page.keyboard.insertText("完成");
+    await expect(page.locator("#message")).toHaveValue(`${token}继续输入完成`);
+    expect((await control(request, "commands")).commands).toEqual([]);
+  });
+
   test("the first tap can start a new draft while the image request is still in flight", async ({ page, request }) => {
     await setup(page, request);
     await choose(page, await png(page));

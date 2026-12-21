@@ -126,7 +126,9 @@ export function FilePreview(props: {
       onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
   </footer></Show>;
   return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={hasSelection() || props.model.opening()} data-loading={props.model.opening()}>
-    <Show when={props.model.opening() && file()}><div class="file-document-progress" aria-hidden="true" /></Show>
+    <Show when={props.model.opening() && file()}>
+      <LoadingPlaceholder variant="overlay" class="file-document-progress" label={`Opening ${openingName()}`} />
+    </Show>
     <Show when={file()} fallback={
       <div class="file-document-empty">
         <Show when={props.model.fileProblem()} fallback={

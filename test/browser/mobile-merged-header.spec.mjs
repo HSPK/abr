@@ -26,6 +26,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(layout).toHaveClass(/mobile-merged-header/);
   await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#conversation-nav-toggle")).toBeVisible();
+  await expect(page.locator("#conversation-nav-toggle .icon-sidebar")).toBeVisible();
   for (const selector of ["#conversation-nav-toggle", "#session-actions-toggle"]) {
     await expect(page.locator(`${selector} svg`)).toHaveCSS("width", "16px");
     await expect(page.locator(selector)).toHaveCSS("height", "44px");
@@ -72,7 +73,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await page.locator("#message-panel-choice").click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   await expect(page.locator("#session-tools-nav-toggle")).toBeVisible();
-  await expect(page.locator("#session-tools-nav-toggle svg")).toHaveCSS("width", "16px");
+  await expect(page.locator("#session-tools-nav-toggle .icon-sidebar")).toHaveCSS("width", "16px");
   await expect(page.locator("#navigation-rail")).toBeHidden();
   const toolsHeading = await page.locator(".session-tools-heading").boundingBox();
   expect(toolsHeading.height).toBe(heading.height);
@@ -88,7 +89,7 @@ for (const width of [390, 320]) test(`mobile conversation merges abr header and 
   await expect(page.locator("#navigation-rail")).toBeHidden();
   await expect(page.locator("#machines-page")).toBeVisible();
 
-  await page.locator("#sidebar-trigger").click();
+  await page.locator("#sidebar-trigger .icon-sidebar").click();
   await expect(page.locator("#session-panel")).toBeVisible();
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(layout).toHaveClass(/mobile-merged-header/);

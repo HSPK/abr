@@ -25,7 +25,7 @@ export class InventoryRequest {
     const controller = new AbortController();
     const prepared: PreparedInventory = {
       epoch: this.state.epoch, controller, revalidate: false,
-      result: this.request("/api/sessions", { authorized: false, signal: controller.signal, retry: 1 }).then(
+      result: this.request("/api/sessions", { authorized: false, signal: controller.signal, retry: 1, headers: { "X-Abr-Project-Icons": "1" } }).then(
         data => ({ ok: true, data }), (error: unknown) => ({ ok: false, error })),
     };
     this.prepared = prepared;
@@ -76,7 +76,7 @@ export class InventoryRequest {
         cancel();
         const path = !manual && !this.state.authenticating && this.lastVersion
           ? `/api/sessions?version=${encodeURIComponent(this.lastVersion)}` : "/api/sessions";
-        data = await this.request(path, { signal, retry: 1 });
+        data = await this.request(path, { signal, retry: 1, headers: { "X-Abr-Project-Icons": "1" } });
       } else {
         signal.addEventListener("abort", cancel, { once: true });
         const result = await prepared.result;

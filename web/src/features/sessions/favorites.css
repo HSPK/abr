@@ -7,8 +7,11 @@
 .session-card .inventory-action-space { flex-basis: calc(var(--favorite-size) - 12px); }
 .favorite-toggle .ui-icon { width: 12px; height: 12px; }
 .favorite-toggle[aria-pressed="true"] .ui-icon { fill: currentColor; }
-.favorite-toggle:focus-visible { background: var(--hover); }
-@media (hover: hover) and (pointer: fine) { .favorite-toggle:hover { color: var(--text); background: var(--surface); } }
+.favorite-toggle:focus-visible { background: transparent; }
+.favorite-toggle:focus-visible .ui-icon { fill: none; stroke-width: 2.5; }
+@media (hover: hover) and (pointer: fine) {
+  .favorite-toggle:hover:not(:disabled) .ui-icon { fill: none; }
+}
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
 .starred-scope .icon-star { fill: currentColor; }
 .favorite-toggle:disabled { cursor: progress; }

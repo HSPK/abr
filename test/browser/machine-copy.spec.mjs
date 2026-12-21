@@ -45,7 +45,7 @@ for (const width of [1440, 390, 320]) {
         }
         await copy.tap();
       } else await copy.click();
-      await expect(page.locator("#toast")).toHaveText("Machine ID copied");
+      await expect(page.locator("#toast")).toBeHidden();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(OTHER_MACHINE);
       await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#machine-overview")).toBeVisible();
@@ -60,7 +60,7 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#machine-search").fill("");
       await openMachine(page, MACHINE);
       await page.getByRole("button", { name: `Copy machine ID ${MACHINE}`, exact: true }).click();
-      await expect(page.locator("#toast")).toHaveText("Machine ID copied");
+      await expect(page.locator("#toast")).toBeHidden();
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(MACHINE);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
@@ -98,7 +98,7 @@ test("clipboard denial is explicit and offline machine identifiers remain copyab
     delete window.originalClipboard;
   });
   await copy.click();
-  await expect(page.locator("#toast")).toHaveText("Machine ID copied");
+  await expect(page.locator("#toast")).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(OTHER_MACHINE);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });

@@ -57,11 +57,11 @@ export function FileActionsMenu(props: {
     if (action === "new-folder" && current.folder && canMutate()) { skipFocusRestore = true; props.createFolder?.(current.path); }
     if (action === "upload" && current.folder && canMutate()) props.uploadTo?.(current.path);
     if (action === "download" && !current.folder && props.model.capabilities().fileServing) void props.model.download(current.path);
-    if (action === "copy-path" && !current.workspace) void props.model.copy(current.path, "Path copied");
-    if (action === "copy-name" && !current.workspace) void props.model.copy(fileName(current.path), "Name copied");
+    if (action === "copy-path" && !current.workspace) void props.model.copy(current.path);
+    if (action === "copy-name" && !current.workspace) void props.model.copy(fileName(current.path));
     if (action === "copy-relative" && !current.workspace) {
       const path = relativePath();
-      if (path) void props.model.copy(path, "Relative path copied");
+      if (path) void props.model.copy(path);
     }
   }
   return <ContextMenu modal={false} fitViewport overflowPadding={8} overlap onOpenChange={setOpen}>

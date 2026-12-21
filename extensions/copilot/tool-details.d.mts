@@ -1,3 +1,4 @@
+export const credentialField: RegExp;
 export interface DetailSnapshot {
   text: string;
   truncated: boolean;

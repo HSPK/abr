@@ -58,7 +58,7 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   expect((await control(request, "commands")).inspectionReads).toHaveLength(0);
   await page.locator("#message").fill("Keep this draft");
   const initial = await page.locator(".history-panel").boundingBox();
-  await open(page, "TODO");
+  await open(page, "Plan");
   await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
   const panel = await page.locator("#session-tools-panel").boundingBox();
   const chat = await page.locator(".history-panel").boundingBox();
@@ -75,7 +75,7 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   await expect.poll(async () => (await page.locator("#session-tools-panel").boundingBox()).width).toBeGreaterThan(panel.width + 50);
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
   await page.screenshot({ path: info.outputPath("todo-panel-desktop.png"), animations: "disabled" });
-  await open(page, "Tasks");
+  await open(page, "Background");
   await expect(page.locator("#session-tools-panel")).toContainText("Build frontend");
   await expect(page.locator("#session-tools-panel .session-tool-row .todo-status-icon")).toHaveCount(2);
   await expect(page.locator("#session-tools-panel .session-tool-row .session-tool-dot")).toHaveCount(0);
@@ -96,21 +96,54 @@ test("session panels read on demand, separate agents and tasks, preserve drafts 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Back to all agents", exact: true }).click();
   await expect(page.locator("#session-tools-panel .agent-list-row")).toHaveCount(1);
-  await open(page, "Scheduled tasks");
+  await open(page, "Scheduled");
   await expect(page.locator("#session-tools-panel")).toContainText("Schedule #3");
   await page.getByRole("button", { name: "Close session tools", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
   await page.getByRole("button", { name: "Session tools", exact: true }).click();
-  await expect(page.locator("#session-tools-panel")).toHaveAccessibleName("Scheduled tasks");
+  await expect(page.locator("#session-tools-panel")).toHaveAccessibleName("Scheduled");
   await page.getByRole("button", { name: "Session tools", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) test(`Background reads shell details only while expanded at ${width}px`, async ({ page, request, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width, height: 840 });
+  await login(page, request);
+  const startedAt = "2026-11-08T01:00:00Z";
+  const shell = { id: "shell-1", type: "shell", status: "running", description: "Build frontend", startedAt };
+  const update = rows => control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", rows, total: rows.length, truncated: false } });
+  await update([shell, { id: "agent", type: "agent", status: "running", displayName: "Review" }]);
+  await open(page, "Background");
+  const panel = page.locator("#session-tools-panel");
+  const summary = panel.locator("summary").filter({ hasText: "Build frontend" });
+  const reads = async () => (await control(request, "commands")).inspectionReads.filter(read => read.shell);
+  await panel.locator("summary").filter({ hasText: "Review" }).click();
+  expect(await reads()).toHaveLength(0);
+  await summary.click();
+  await expect(panel).toContainText("Basic checks passed");
+  expect((await reads())[0].shell).toEqual({ id: shell.id, startedAt });
+  await panel.getByRole("button", { name: "Copy command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("npm run build");
+  await update([{ ...shell, status: "completed", completedAt: "2026-11-08T01:00:12Z" }]);
+  await panel.getByRole("button", { name: "Refresh session tools" }).click();
+  await expect(panel).toContainText("Duration: 12.0 s");
+  await expect(panel).toContainText("Basic checks passed");
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("background-details.png") });
+  await summary.click();
+  await expect(panel).not.toContainText("npm run build");
+  const count = (await reads()).length;
+  await panel.getByRole("button", { name: "Refresh session tools" }).click();
+  await expect(panel).toHaveAttribute("aria-busy", "false");
+  expect(await reads()).toHaveLength(count);
 });
 
 test("session tools cancel active resizing on close and single-panel transitions without losing the draft", async ({ page, request }, info) => {
   await login(page, request);
   await page.locator("#message").fill("Keep the draft while cancelling resize");
-  await open(page, "TODO");
+  await open(page, "Plan");
   const panel = page.locator("#session-tools-panel"), handle = page.getByRole("separator", { name: "Resize session tools" });
   const initial = await panel.boundingBox(), grip = await handle.boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
@@ -138,7 +171,7 @@ test("session tools cancel active resizing on close and single-panel transitions
   await page.mouse.up();
   await expect(panel).toHaveCount(0);
   await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
-  await open(page, "TODO");
+  await open(page, "Plan");
   await expect.poll(async () => (await panel.boundingBox()).width).toBe(initial.width);
   const reopened = await handle.boundingBox();
   await page.mouse.move(reopened.x + reopened.width / 2, reopened.y + reopened.height / 2);
@@ -153,7 +186,7 @@ test("session tools cancel active resizing on close and single-panel transitions
   await open(page, "Messages");
   await expect(page.locator("#message")).toHaveValue("Keep the draft while cancelling resize");
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await open(page, "TODO");
+  await open(page, "Plan");
   await expect.poll(async () => (await panel.boundingBox()).width).toBe(initial.width);
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
@@ -169,7 +202,16 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
     { id: "blocked", title: "Blocked work", status: "blocked" },
     { id: "next", title: "Next work", status: "pending", dependsOn: ["blocked"] },
   ] } });
-  await open(page, "TODO");
+  await page.getByRole("button", { name: "Choose session panel" }).click();
+  const longest = page.getByRole("menuitem", { name: "Background", exact: true });
+  await expect(longest).toBeInViewport({ ratio: 1 });
+  const extraWidth = await longest.evaluate(item => {
+    const text = document.createRange();
+    text.selectNodeContents(item.lastChild);
+    return item.getBoundingClientRect().right - text.getBoundingClientRect().right - parseFloat(getComputedStyle(item).paddingRight);
+  });
+  expect(Math.abs(extraWidth)).toBeLessThan(1);
+  await page.getByRole("menuitem", { name: "Plan", exact: true }).click();
   const panel = page.locator("#session-tools-panel"), header = panel.locator("header");
   await expect(panel.locator(".session-tool-row")).toHaveCount(6);
   await expect(panel.locator(".todo-parallel-card")).toHaveCount(1);
@@ -185,7 +227,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
     expect(Math.abs(toolsHeader.height - convHeader.height)).toBeLessThan(1);
     expect(Math.abs(toolsHeader.height - sidebarHeader.height)).toBeLessThan(1);
   }
-  expect(await header.locator(".session-panel-choice > span").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await header.getByRole("heading", { name: "Plan", exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(panel.locator("#session-tools-search")).toHaveCount(0);
   for (const name of ["Search session tools", "Refresh session tools", ...(width === 1440 ? ["Close session tools"] : [])]) {
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
@@ -201,7 +243,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   await panel.locator('.todo-item-expandable summary').first().click();
   await page.screenshot({ path: info.outputPath("compact-todo-panel.png"), animations: "disabled" });
   await header.getByRole("button", { name: "Search session tools", exact: true }).click();
-  const search = panel.getByRole("searchbox", { name: "Search TODO", exact: true });
+  const search = panel.getByRole("searchbox", { name: "Search Plan", exact: true });
   await expect(search).toBeFocused();
   await search.fill("Updating");
   await expect(panel.locator(".session-tool-row")).toHaveCount(1);
@@ -211,7 +253,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   await expect(panel.locator(".session-tool-row")).toHaveCount(6);
   await expect(header.getByRole("button", { name: "Search session tools", exact: true })).toBeFocused();
   await expect(search).toHaveCount(0);
-  await open(page, "Scheduled tasks");
+  await open(page, "Scheduled");
   if (width === 1440) {
     await page.getByRole("separator", { name: "Resize session tools" }).focus();
     await page.keyboard.press("Home");
@@ -236,7 +278,7 @@ test("the desktop title opens a panel directly and leaves one panel picker", asy
   expect((await picker.boundingBox()).x - title.x - title.width).toBeCloseTo(4, 1);
   await page.screenshot({ path: info.outputPath("desktop-header.png") });
   await picker.press("Enter");
-  await page.getByRole("menuitem", { name: "TODO", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: "Plan", exact: true }).press("Enter");
   await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
   await expect(picker).toHaveAttribute("id", "session-tools-choice");
   await expect(picker).toBeFocused();
@@ -249,13 +291,13 @@ test("the session title highlight leaves room above and below without shrinking 
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, request);
   const trigger = page.getByRole("button", { name: "Choose session panel" });
-  for (const [id, next] of [["message-panel-choice", "TODO"], ["session-tools-choice", "Messages"]]) {
+  for (const [id, next] of [["message-panel-choice", "Plan"], ["session-tools-choice", "Messages"]]) {
     await expect(trigger).toHaveAttribute("id", id);
     await trigger.hover();
     const sample = button => {
       const box = button.getBoundingClientRect(), header = button.closest(".conversation-heading, .session-tools-heading").getBoundingClientRect();
       const surface = getComputedStyle(button, "::before");
-      return { button: getComputedStyle(button).backgroundColor, highlight: surface.backgroundColor, hitHeight: box.height,
+      return { button: getComputedStyle(button).backgroundColor, highlight: surface.backgroundColor, hitHeight: box.height, width: surface.width, height: surface.height,
         top: box.top + parseFloat(surface.top) - header.top, bottom: header.bottom - box.bottom + parseFloat(surface.bottom) };
     };
     const hover = await trigger.evaluate(sample);
@@ -264,12 +306,13 @@ test("the session title highlight leaves room above and below without shrinking 
     expect(hover.bottom).toBeGreaterThanOrEqual(7);
     expect(hover.button).toBe("rgba(0, 0, 0, 0)");
     expect(hover.highlight).not.toBe(hover.button);
+    expect(hover.width).toBe(hover.height);
     await trigger.click({ position: { x: 8, y: 2 } });
     const menu = page.getByRole("menu", { name: "Choose session panel" });
     await expect(menu).toBeVisible();
     await menu.hover();
     expect(await trigger.evaluate(sample)).toEqual(hover);
-    if (next === "TODO") await page.screenshot({ path: info.outputPath("session-title-menu.png"), animations: "disabled" });
+    if (next === "Plan") await page.screenshot({ path: info.outputPath("session-title-menu.png"), animations: "disabled" });
     await menu.getByRole("menuitem", { name: next, exact: true }).click();
   }
 });
@@ -323,7 +366,7 @@ test("mobile panel switches retain the reading anchor and pause hidden history r
     const row = [...element.querySelectorAll(".event[data-entry-key]")].find(node => node.getBoundingClientRect().bottom > top + 20);
     return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
   });
-  await open(page, "TODO");
+  await open(page, "Plan");
   await expect(page.locator("#session-tools-panel")).toContainText("Review payments");
   const historyRequests = [];
   page.on("request", request => { if (/\/(?:bootstrap|sync|events|user-messages|user-overview)(?:\/|$)/.test(new URL(request.url()).pathname)) historyRequests.push(request.url()); });
@@ -342,6 +385,47 @@ test("mobile panel switches retain the reading anchor and pause hidden history r
   await page.screenshot({ path: info.outputPath("shared-panel-restored-history.png"), animations: "disabled" });
 });
 
+test("session tools restore only the matching session while fresh data is in flight", async ({ page, request }) => {
+  await login(page, request);
+  await open(page, "Plan");
+  const panel = page.locator("#session-tools-panel");
+  await expect(panel).toContainText("Review payments");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(panel).toContainText("Review docs");
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "todos", total: 1, truncated: false,
+    rows: [{ id: "review", title: "Updated review", status: "done" }] } });
+  const held = Promise.withResolvers();
+  await page.route("**/inspect?**", async route => { await held.promise; await route.continue(); });
+  try {
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await expect(panel).toContainText("Review payments");
+    await expect(panel).not.toContainText("Review docs");
+    await expect(panel.locator(".list-loading")).toHaveCount(0);
+  } finally { held.resolve(); }
+  await expect(panel).toContainText("Updated review");
+});
+
+test("a new generation never displays the previous binding's cached TODOs", async ({ page, request }) => {
+  await login(page, request);
+  await open(page, "Plan");
+  const panel = page.locator("#session-tools-panel");
+  await expect(panel).toContainText("Review payments");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(panel).toContainText("Review docs");
+  await control(request, "session", { id: PAYMENTS, patch: { generation: "next-generation" } });
+  const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
+  await expect(card).toHaveAttribute("data-generation", "next-generation");
+  const held = Promise.withResolvers();
+  await page.route("**/inspect?**", async route => { await held.promise; await route.continue(); });
+  try {
+    const pending = page.waitForRequest(/inspect\?generation=next-generation&kind=todos/);
+    await card.click();
+    await pending;
+    await expect(panel).not.toContainText("Review payments");
+    await expect(panel).not.toContainText("Review docs");
+  } finally { held.resolve(); }
+});
+
 test("late session data cannot replace a newly selected binding", async ({ page, request }) => {
   await login(page, request);
   let release, blocked = false;
@@ -353,7 +437,7 @@ test("late session data cannot replace a newly selected binding", async ({ page,
     await new Promise(resolve => { release = resolve; });
     await route.fulfill({ response: reply });
   });
-  await open(page, "TODO");
+  await open(page, "Plan");
   await expect.poll(() => blocked).toBe(true);
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(page.locator("#session-tools-panel")).toContainText("Review docs");
@@ -435,7 +519,7 @@ test("unsupported environment capabilities are unavailable rather than an empty 
   await page.keyboard.press("Escape");
 });
 
-test("task panel tabs and files views reuse the shared machine-list loading animation", async ({ page, request }) => {
+test("task panel tabs and files show delayed progress without covering content", async ({ page, request }) => {
   await login(page, request);
   const panel = page.locator("#session-tools-panel");
   let releaseInspect = () => {};
@@ -449,33 +533,33 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
   const holdInspect = () => {
     inspectHeld = new Promise(resolve => { releaseInspect = () => { inspectHeld = null; resolve(); }; });
   };
-  const expectSharedSkeleton = async (locator, expectSidebarCenter = true) => {
+  const expectProgress = async (locator, sidebar = true) => {
     await expect(locator).toBeVisible();
     await expect(locator).toHaveText("");
     const geometry = await locator.evaluate((element, sidebar) => {
       const shape = getComputedStyle(element, "::before");
-      const base = { animation: shape.animationName, height: shape.height, pointerEvents: getComputedStyle(element).pointerEvents };
+      const base = { delay: shape.animationDelay, height: element.offsetHeight, pointerEvents: getComputedStyle(element).pointerEvents };
       if (!sidebar) return base;
       const parent = element.closest(".inventory-sidebar").getBoundingClientRect();
       const bounds = element.getBoundingClientRect();
       const headerHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-header-height")) || 48;
       return { ...base, x: bounds.x + bounds.width / 2 - parent.x - parent.width / 2,
-        y: bounds.y + bounds.height / 2 - parent.y - (parent.height + headerHeight) / 2 };
-    }, expectSidebarCenter);
-    expect(geometry).toMatchObject({ animation: "history-placeholder", height: "44px", pointerEvents: "none" });
-    if (expectSidebarCenter) {
+        y: bounds.y - parent.y - headerHeight };
+    }, sidebar);
+    expect(geometry).toMatchObject({ delay: "0.25s", height: 2, pointerEvents: "none" });
+    if (sidebar) {
       expect(Math.abs(geometry.x)).toBeLessThan(2);
       expect(Math.abs(geometry.y)).toBeLessThan(2);
     }
   };
 
   try {
-    for (const tab of ["TODO", "Scheduled tasks", "Tasks", "MCP", "LSP", "Skills"]) {
+    for (const tab of ["Plan", "Scheduled", "Background", "MCP", "LSP", "Skills"]) {
       holdInspect();
       await open(page, tab);
       await expect(panel).toHaveAttribute("aria-busy", "true");
       const loading = panel.locator(".list-loading[role='status']");
-      await expectSharedSkeleton(loading, true);
+      await expectProgress(loading);
       releaseInspect();
       await expect(panel).toHaveAttribute("aria-busy", "false");
       await expect(loading).toHaveCount(0);
@@ -485,7 +569,7 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
     holdInspect();
     await panel.getByRole("button", { name: "Refresh session tools", exact: true }).click();
     await expect(panel).toHaveAttribute("aria-busy", "true");
-    await expectSharedSkeleton(panel.locator(".list-loading[role='status']"), true);
+    await expectProgress(panel.locator(".list-loading[role='status']"));
     releaseInspect();
     await expect(panel).toHaveAttribute("aria-busy", "false");
     await expect(panel.locator(".list-loading[role='status']")).toHaveCount(0);
@@ -509,19 +593,17 @@ test("task panel tabs and files views reuse the shared machine-list loading anim
   };
 
   try {
-    holdWorkspace("git-status");
+    holdWorkspace("directory");
     await open(page, "Files");
-    const changesLoading = panel.locator(".session-files-list .list-loading[role='status']");
-    await expectSharedSkeleton(changesLoading, false);
+    const treeLoading = panel.locator(".file-tree-host .list-loading[role='status']");
+    await expectProgress(treeLoading, false);
     releaseWorkspace();
-    await expect(changesLoading).toHaveCount(0);
+    await expect(treeLoading).toHaveCount(0);
 
-    await panel.getByRole("button", { name: "Repository", exact: true }).click();
     const folder = panel.getByRole("treeitem", { name: "src", exact: true });
     await expect(folder).toBeVisible();
     holdWorkspace("directory");
     await panel.getByRole("button", { name: "Session working folder", exact: true }).click();
-    const treeLoading = panel.locator(".file-tree-host .list-loading[role='status']");
     await expect(panel.getByRole("tree")).toHaveAttribute("aria-busy", "true");
     await expect(folder).toBeVisible();
     await expect(treeLoading).toHaveCount(0);
@@ -557,8 +639,8 @@ test("empty list panels share the centered EmptyState layout", async ({ page, re
 
   await open(page, "MCP");
   await expectCentered(panel, "No mcp reported");
-  await open(page, "TODO");
-  await expectCentered(panel, "No todo reported");
+  await open(page, "Plan");
+  await expectCentered(panel, "No plan reported");
 });
 
 test("session files repository preserves expanded folders across refresh and page reload", async ({ page, request }) => {

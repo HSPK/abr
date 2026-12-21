@@ -19,7 +19,7 @@
 .context-menu {
   min-width: min(184px, calc(100vw - 16px));
   max-height: min(var(--kb-popper-content-available-height, 100dvh), calc(var(--viewport-height, 100dvh) - 16px));
-  overflow: auto; overscroll-behavior: none; scrollbar-width: thin;
+  overflow: auto; overscroll-behavior: none;
 }
 .context-item, .select-control-option {
   display: flex; align-items: center; gap: 8px; min-height: var(--menu-row-height); padding: 6px 9px;

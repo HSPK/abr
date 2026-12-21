@@ -64,7 +64,7 @@ for (const width of [1440, 390, 320]) {
       await expect(dialog.locator('[data-tool-field="arguments"]')).toBeVisible();
       await expect(dialog.locator('[data-tool-field="error"]')).toBeVisible();
       await expect(dialog.locator(".tool-capture-note")).toContainText("truncated");
-      await expect(dialog.locator(".tool-capture-note")).toContainText("redacted");
+      await expect(dialog.locator(".tool-capture-note")).not.toContainText("redacted");
       const widths = await dialog.evaluate((element) => {
         const body = element.querySelector("#tool-dialog-body");
         const style = getComputedStyle(body);
@@ -77,7 +77,7 @@ for (const width of [1440, 390, 320]) {
       await expect(field.locator(".tool-field-meta")).toHaveText("120 lines");
       await page.screenshot({ path: info.outputPath("compact-output-light.png") });
       await field.getByRole("button", { name: "Copy output", exact: true }).click();
-      await expect(field.locator(".tool-copy-feedback")).toHaveText("Output copied");
+      await expect(field.locator(".tool-copy-feedback")).toBeHidden();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(output);
       expect(reads).toBe(readsBefore);
       expect(await geometry()).toEqual(before);

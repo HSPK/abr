@@ -66,10 +66,10 @@ test("a departing dialog never takes focus from a newly opened model picker", as
     document.getElementById("inspector-close").click();
     document.getElementById("model-settings").click();
   });
-  const search = page.getByRole("searchbox", { name: "Search models", exact: true });
-  await expect(search).toBeFocused();
+  const picker = page.locator(".model-popover");
+  await expect(picker).toBeFocused();
   await expect(page.locator("#inspector-dialog")).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(picker).toBeFocused();
 });
 
 for (const width of [1440, 320]) {
@@ -88,6 +88,8 @@ for (const width of [1440, 320]) {
     await page.getByRole("option", { name: "Last updated" }).click();
     await page.locator("#filter-toggle").click();
     await page.locator('.project-group[data-project="/workspace/docs"] .project-toggle').press("Tab");
+    await expect(page.locator('.project-group[data-project="/workspace/docs"] .project-open')).toBeFocused();
+    await page.keyboard.press("Tab");
     const docs = page.locator(`.session-card[data-session-id="${DOCS}"]`);
     await expect(docs).toBeFocused();
     const list = page.locator("#session-browser .registry-scroll");
@@ -103,7 +105,7 @@ for (const width of [1440, 320]) {
     await expect(list).toHaveJSProperty("scrollTop", scrollTop);
     await page.screenshot({ path: info.outputPath("keyboard-after-reorder.png") });
     await page.keyboard.press("Tab");
-    await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-open')).toBeFocused();
+    await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-toggle')).toBeFocused();
 
     await page.locator("#session-search").focus();
     await update(DOCS, 1);
@@ -260,7 +262,7 @@ test("one timeline renders sanitized messages together with tool calls and their
   await expect(page.locator(".markdown a").filter({ hasText: "unsafe" })).toHaveCount(0);
   expect(await page.evaluate(() => window.__injected)).toBeUndefined();
   await page.getByRole("button", { name: "Copy code", exact: true }).click();
-  await expect(page.locator("#toast")).toHaveText("Code copied");
+  await expect(page.locator("#toast")).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("const retryBudget = 3;");
   await expect(page.locator("#events").getByRole("tab")).toHaveCount(0);
   await expect(page.locator(".tool-call")).toHaveCount(1);

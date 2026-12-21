@@ -1,6 +1,6 @@
 import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { BrandMark, Button, Icon } from "../components/index.ts";
-import { inventoryScrollEdges } from "../components/inventory.tsx";
+import { inventoryScrollEdges, toggleInventorySection } from "../components/inventory.tsx";
 import { openNewSessionDialog } from "../features/sessions/create.tsx";
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
@@ -9,14 +9,16 @@ import { updateAvailable } from "../features/settings/updates.ts";
 export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element }) {
   const expanded = () => view.sidebarGroups[props.name];
   let group!: HTMLElement;
+  let body!: HTMLDivElement;
+  const reveal = () => group.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   createEffect(on(expanded, open => {
-    if (open) group.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    if (open && !body.hasAttribute("data-folding")) reveal();
   }, { defer: true }));
   return <section ref={group} class="navigation-group">
     <Button id={`${props.name}-tab`} class="button group-toggle" aria-expanded={expanded()}
-      aria-controls={`${props.name}-group`} onClick={() => {
+      aria-controls={`${props.name}-group`} onClick={event => {
         // Releasing a long press can also dispatch a click on the group.
-        if (!view.contextOpen) setView("sidebarGroups", props.name, !expanded());
+        if (!view.contextOpen) toggleInventorySection(body, event, () => setView("sidebarGroups", props.name, !expanded()), reveal);
       }}>
       <span>{props.label}</span><Icon name="chevron" />
     </Button>
@@ -24,7 +26,7 @@ export function NavigationGroup(props: { name: SidebarGroup; label: string; chil
       <Button id="session-add" class="button icon-button group-action" aria-label="New session" title="New session"
         onClick={openNewSessionDialog}><Icon name="plus" /></Button>
     </Show>
-    <div id={`${props.name}-group`} class="group-body" inert={!expanded()}>
+    <div ref={body} id={`${props.name}-group`} class="group-body" inert={!expanded()}>
       <div>{props.children}</div>
     </div>
   </section>;
@@ -62,9 +64,9 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
     <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={el => { navigation = el; inventoryScrollEdges(el); }}>
       {props.children}
     </nav>
-    <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" aria-pressed={view.page === "settings"}
+    <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"}
       aria-controls="settings-page" onClick={() => props.actions().openWorkspace("settings")}>
-      <Icon name="settings" />Settings
+      <Icon name="settings" />
       <Show when={updateAvailable()}><span class="settings-update-badge">Update</span></Show>
     </Button>
   </>;

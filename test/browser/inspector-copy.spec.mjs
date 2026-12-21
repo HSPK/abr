@@ -26,7 +26,7 @@ test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 for (const width of [1440, 844, 390, 320]) {
   test.describe(`session detail copy at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, hasTouch: width !== 1440, isMobile: width !== 1440 });
-    test("workspace and session copies give visible local feedback without changing selection", async ({ page, context, request }, info) => {
+    test("workspace and session copies stay silent without changing selection", async ({ page, context, request }, info) => {
       const cwd = "/workspace/project with spaces/service-api";
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await control(request, "session", { id: PAYMENTS, patch: { cwd } });
@@ -35,11 +35,11 @@ for (const width of [1440, 844, 390, 320]) {
       if (width !== 1440) expect((await copy.boundingBox()).height).toBeGreaterThanOrEqual(44);
       await copy.click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(cwd);
-      await expect(page.locator("#workspace-copy-feedback")).toHaveText("Workspace path copied");
+      await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
       await expect(page.locator("#toast")).toBeHidden();
       await page.locator("#copy-session").click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAYMENTS);
-      await expect(page.locator("#session-copy-feedback")).toHaveText("Session ID copied");
+      await expect(page.locator("#session-copy-feedback")).toBeHidden();
       await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
       await page.screenshot({ path: info.outputPath("inspector-copy-feedback.png"), fullPage: true });
       await expect(page.locator("#message")).toHaveValue("Keep the selected draft.");
@@ -68,9 +68,12 @@ test("clipboard denial is inside the inspector and absent workspace data has no 
 
 test("late copy feedback cannot cross close/reopen or a changed workspace binding", async ({ page, request }) => {
   await login(page);
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-    writeText: () => new Promise(resolve => { window.finishInspectorCopy = resolve; }),
-  } }));
+  await page.evaluate(() => {
+    document.execCommand = () => false;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: () => new Promise((_, reject) => { window.finishInspectorCopy = reject; }),
+    } });
+  });
   await page.locator("#copy-session").click();
   await page.locator("#inspector-close").click();
   await openInspector(page);
@@ -88,8 +91,9 @@ test("a newer copy owns the feedback when clipboard completions arrive late", as
   await login(page);
   await page.evaluate(() => {
     window.inspectorCopies = [];
+    document.execCommand = () => false;
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-      writeText: () => new Promise(resolve => window.inspectorCopies.push(resolve)),
+      writeText: () => new Promise((_, reject) => window.inspectorCopies.push(reject)),
     } });
   });
   await page.locator("#copy-session").click();
@@ -98,5 +102,5 @@ test("a newer copy owns the feedback when clipboard completions arrive late", as
   await expect(page.locator("#session-copy-feedback")).toBeHidden();
   await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
   await page.evaluate(() => window.inspectorCopies[1]());
-  await expect(page.locator("#workspace-copy-feedback")).toHaveText("Workspace path copied");
+  await expect(page.locator("#workspace-copy-feedback")).toContainText("Clipboard access was denied");
 });

@@ -28,7 +28,6 @@ interface Connection {
   revision: string;
   sessionId: string;
   generation: string;
-  title: string;
   controller: AbortController;
   transport: TeamsTransport;
   agent: string;
@@ -96,14 +95,15 @@ export class TeamsConnector implements TeamsService {
         : "Saved Teams connection state could not be read. Check private metadata permissions and file contents." });
     }
   }
-  private availableTarget(): Session | undefined {
-    const session = this.intent && this.options.store.getSession(this.intent.sessionId);
-    return session?.connected && session.adapter === "extension" && session.capabilities.read && session.capabilities.prompt &&
-      sessionKey(session.machineId, session.adapter, session.nativeSessionId) === this.intent?.sessionId ? session : undefined;
-  }
   private reconcile() {
-    if (this.closed || this.changing || this.blocked || !this.intent) return;
-    const session = this.availableTarget();
+    if (this.closed || this.changing || !this.intent) return;
+    const { sessionId } = this.intent;
+    const target = this.options.store.getSession(sessionId);
+    const title = this.options.store.sessionName(sessionId) || target?.title.slice(0, 256) || this.intent.title;
+    if (title !== this.snapshot.title) this.update({ title });
+    if (this.blocked) return;
+    const session = target?.connected && target.adapter === "extension" && target.capabilities.read && target.capabilities.prompt &&
+      sessionKey(target.machineId, target.adapter, target.nativeSessionId) === sessionId ? target : undefined;
     if (!session || this.bootstrap && this.snapshot.generation !== session.generation) {
       this.bootstrap?.abort();
       this.active?.controller.abort();
@@ -117,7 +117,6 @@ export class TeamsConnector implements TeamsService {
     const controller = new AbortController();
     this.bootstrap = controller;
     this.update({ status: "connecting", error: undefined, busy: false, generation: session.generation,
-      title: session.title.slice(0, 256),
       ...(session.generation !== this.snapshot.generation ? { revision: randomUUID() } : {}) });
     const revision = this.snapshot.revision;
     const job = Promise.allSettled([...this.jobs]).then(() => this.start(session, revision, controller)).finally(() => {
@@ -302,7 +301,7 @@ export class TeamsConnector implements TeamsService {
       signal.throwIfAborted();
       this.intent = state.binding;
       const connection: Connection = { revision, sessionId: session.id, generation: session.generation,
-        title: session.title.slice(0, 128), controller, transport, state, agent: `abr-${state.mailbox}`, owner,
+        controller, transport, state, agent: `abr-${state.mailbox}`, owner,
         pending: 0, ...(account ? { account } : {}) };
       signal.throwIfAborted();
       this.target(connection);
@@ -326,7 +325,7 @@ export class TeamsConnector implements TeamsService {
         state.binding.resetMailbox = false;
         await this.file.save(state);
         signal.throwIfAborted();
-        await transport.send(connection.agent, `Connected to ${connection.title} through abr. Send a text message. Approvals stay in abr or the local CLI.`, undefined, signal);
+        await transport.send(connection.agent, `Connected to ${this.snapshot.title?.slice(0, 128)} through abr. Send a text message. Approvals stay in abr or the local CLI.`, undefined, signal);
       }
       signal.throwIfAborted();
       this.target(connection);
@@ -336,7 +335,8 @@ export class TeamsConnector implements TeamsService {
       if (signal.aborted || revision !== this.snapshot.revision) return;
       this.update({ status: "error", busy: false, error: error instanceof TeamsError || error instanceof HttpError || error instanceof AccountReadError
         ? error.message.slice(0, 512) : "Teams connection failed. Check Azure login, CorpNet/VPN and private abr metadata permissions." });
-      this.blocked = error instanceof TeamsBindingError || !(error instanceof TeamsError || error instanceof AccountReadError || error instanceof HttpError);
+      this.blocked = error instanceof TeamsBindingError || (error instanceof TeamsError && error.httpStatus === 409) ||
+        !(error instanceof TeamsError || error instanceof AccountReadError || error instanceof HttpError);
       if (!this.blocked) {
         const wait = Math.min(30000, (this.options.intervalMs ?? 1000) * 2 ** Math.min(this.failures++, 5));
         this.retryTimer = setTimeout(() => { this.retryTimer = undefined; this.reconcile(); }, wait);
@@ -385,7 +385,7 @@ export class TeamsConnector implements TeamsService {
   private async reply(connection: Connection, message: TeamsMessage, text: string) {
     if (!this.current(connection)) return;
     try {
-      await connection.transport.send(connection.agent, `${connection.title}\n\n${text}`.slice(0, 8192),
+      await connection.transport.send(connection.agent, `${this.snapshot.title?.slice(0, 128)}\n\n${text}`.slice(0, 8192),
         message.replyActivityId, connection.controller.signal);
     } catch {
       if (this.current(connection)) this.update({ error: "Teams reply delivery unconfirmed. No automatic resend." });

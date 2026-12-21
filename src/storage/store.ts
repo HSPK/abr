@@ -9,6 +9,7 @@ import {
 } from "../protocol.js";
 import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageText, preview, projectEvent, publicEvent } from "../history/event-public.js";
 import { foldExcludedToolEvents } from "../history/tool-groups.js";
+import { navigationPreview } from "../protocol/navigation-protocol.js";
 import { responseIdentity } from "../../extensions/copilot/input.mjs";
 import { messageControlIdentity } from "../../extensions/copilot/message-controls.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
@@ -104,6 +105,7 @@ export interface UserMessageEntry {
   generation: string;
   timestamp: string;
   preview: string;
+  imageIndices?: number[];
 }
 export interface UserMessagesPage {
   messages: UserMessageEntry[];
@@ -180,7 +182,7 @@ export class BridgeStore {
       ["favorites", "length(body)"],
       ["session_read_markers", "length(session_id)+length(body)"],
       ["inventory_aliases", "length(body)"],
-      ["project_colors", "length(machine_id)+length(cwd)+length(color)"],
+      ["project_colors", "length(machine_id)+length(cwd)+length(color)+length(icon)"],
       ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
       ["browser_sessions", "length(session_hash)+length(credential_fingerprint)+length(expires_at)"],
     ]) {
@@ -260,11 +262,14 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS favorites (key TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS inventory_aliases (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS project_colors (machine_id TEXT NOT NULL, cwd TEXT NOT NULL, color TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(machine_id, cwd));
+      CREATE TABLE IF NOT EXISTS project_colors (machine_id TEXT NOT NULL, cwd TEXT NOT NULL, color TEXT NOT NULL, revision INTEGER NOT NULL, icon TEXT NOT NULL DEFAULT 'cube', PRIMARY KEY(machine_id, cwd));
       CREATE TABLE IF NOT EXISTS projects (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       DROP TABLE IF EXISTS focus_receipts;
       DROP TABLE IF EXISTS focus_state;
     `);
+    if (!this.db.prepare("PRAGMA table_info(project_colors)").all().some(column => column.name === "icon")) {
+      this.db.exec("ALTER TABLE project_colors ADD COLUMN icon TEXT NOT NULL DEFAULT 'cube'");
+    }
     if (options.history !== false) this.db.exec(`
       CREATE TABLE IF NOT EXISTS events (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
@@ -420,6 +425,10 @@ export class BridgeStore {
       .map((row) => sessionSchema.parse(JSON.parse(String(row.body))));
   }
 
+  sessionName(id: string): string | undefined {
+    return this.statement("SELECT json_extract(body,'$.name') AS name FROM session_annotations WHERE session_id=?").get(id)?.name as string | undefined;
+  }
+
   annotations(): Record<string, SessionAnnotations> {
     return Object.fromEntries(this.db.prepare("SELECT session_id,json_remove(body,'$.notifyWhenFinish') AS body FROM session_annotations").all()
       .map(row => [String(row.session_id), sessionAnnotationsSchema.parse(JSON.parse(String(row.body)))]));
@@ -440,6 +449,23 @@ export class BridgeStore {
   setProject(input: Project): Project | undefined {
     const next = projectSchema.parse({ ...input, revision: input.revision + 1 });
     const key = projectKey(next.machineId, next.cwd);
+    const previous = this.getProject({ machineId: next.machineId, cwd: next.cwd });
+    if (previous.revision !== input.revision) return undefined;
+    // A delayed launch must never attach to a recycled issue number.
+    const cursor = previous.plan?.nextIssue ?? 1;
+    if (previous.plan && (!next.plan || next.plan.nextIssue < cursor)) return undefined;
+    const known = new Map(previous.plan?.issues.map(item => [item.id, new Set(item.sessionIds)]));
+    const checked = new Set<string>();
+    for (const issue of next.plan?.issues ?? []) {
+      const links = known.get(issue.id);
+      if (!links && issue.id < cursor) return undefined;
+      for (const id of issue.sessionIds) {
+        if (links?.has(id) || checked.has(id)) continue;
+        const session = this.getSession(id);
+        if (!session || session.adapter !== "extension" || projectKey(session.machineId, session.cwd) !== key) return undefined;
+        checked.add(id);
+      }
+    }
     const result = input.revision === 0
       ? this.run("INSERT INTO projects(key,body,revision) VALUES (?,?,1) ON CONFLICT DO NOTHING", key, JSON.stringify(next))
       : this.run("UPDATE projects SET body=?,revision=? WHERE key=? AND revision=?", JSON.stringify(next), next.revision, key, input.revision);
@@ -449,15 +475,16 @@ export class BridgeStore {
   }
 
   projectColors() {
-    return projectColorsSchema.parse(this.statement("SELECT machine_id AS machineId,cwd,color,revision FROM project_colors ORDER BY machine_id,cwd").all());
+    return projectColorsSchema.parse(this.statement("SELECT machine_id AS machineId,cwd,color,icon,revision FROM project_colors ORDER BY machine_id,cwd").all());
   }
 
   setProjectColor(input: ProjectColorMutation) {
     const value = projectColorMutationSchema.parse(input);
-    const row = this.statement(`INSERT INTO project_colors(machine_id,cwd,color,revision) VALUES (?,?,?,1)
-      ON CONFLICT(machine_id,cwd) DO UPDATE SET color=excluded.color,revision=revision+1 RETURNING revision`)
-      .get(value.machineId, value.cwd, value.color);
-    const next = projectColorSchema.parse({ ...value, revision: row?.revision });
+    const row = this.statement(`INSERT INTO project_colors(machine_id,cwd,color,icon,revision) VALUES (?,?,?,?,1)
+      ON CONFLICT(machine_id,cwd) DO UPDATE SET color=coalesce(?,color),icon=coalesce(?,icon),revision=revision+1
+      RETURNING machine_id AS machineId,cwd,color,icon,revision`)
+      .get(value.machineId, value.cwd, value.color ?? "default", value.icon ?? "cube", value.color ?? null, value.icon ?? null);
+    const next = projectColorSchema.parse(row);
     this.changed({ type: "sessions" });
     return next;
   }
@@ -727,8 +754,8 @@ export class BridgeStore {
     return {
       messages: page.events.map(({ sequence, event }) => ({
         sequence, id: event.id, sessionId: event.sessionId, generation: event.generation,
-        timestamp: event.timestamp, preview: preview(messageText(event.data)),
-      })).filter((message) => message.preview.length > 0),
+        timestamp: event.timestamp, ...navigationPreview(event.data, messageText(event.data)),
+      })).filter(message => message.preview.length > 0 || message.imageIndices?.length),
       cursor: page.cursor,
       oldestCursor: page.oldestCursor,
       hasEarlier: page.hasEarlier,

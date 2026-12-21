@@ -120,6 +120,7 @@ test("session changes and open tabs download the right-clicked file", async ({ p
     : route.continue());
   await page.getByRole("link", { name: "Open report" }).click();
   const tab = page.getByRole("tab", { name: "interactive.html", exact: true });
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   const row = page.locator(".session-change-row").filter({ hasText: "small.txt" });
   for (const [target, file] of [[row, other], [tab, path]]) {
     await target.click({ button: "right" });
@@ -213,6 +214,7 @@ test("sending leaves Session Files untouched and a resumed diff stays visible un
   });
   await page.route("**/api/commands", async route => { await command.promise; await route.continue(); });
   await page.getByRole("link", { name: "Open report" }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.getByRole("button", { name: "Diff", exact: true }).click();
   const diff = page.getByRole("textbox", { name: "Git diff" }), row = page.locator(".session-change-row");
   await expect(diff).toHaveText("+diff version 0");
@@ -304,6 +306,7 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   });
   await page.getByRole("link", { name: "Open report" }).click();
   const strip = page.getByRole("tablist", { name: "Open session files" });
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   const row = name => page.locator(".session-change-row").filter({ hasText: name });
   const report = strip.getByRole("tab", { name: "interactive.html" });
   await report.click({ button: "right" });
@@ -541,15 +544,43 @@ test("session file tabs, active file and sidebar preferences survive refresh and
 
 for (const width of [1440, 390]) test.describe(`Files title at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, hasTouch: width < 820 });
-  test("clicking Files again closes the panel menu without changing the open file", async ({ page, request }) => {
+  test("the Files title stays plain and its arrow toggles the menu without changing the open file", async ({ page, request }, info) => {
+    await page.emulateMedia({ colorScheme: "dark" });
     await setup(page, request, "relative");
+    const arrowGap = async (title, trigger) => {
+      const textEnd = await title.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect().right;
+      });
+      return (await trigger.boundingBox()).x - textEnd;
+    };
+    const conversationGap = await arrowGap(page.locator(".session-title-size"), page.locator("#message-panel-choice"));
+    const typography = title => title.evaluate(el => {
+      const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(el);
+      return { fontFamily, fontSize, fontWeight, lineHeight };
+    });
+    const conversationTypography = await typography(page.locator(".conversation-heading h1"));
     await page.getByRole("link", { name: "Open report", exact: true }).click();
+    const title = page.getByRole("heading", { name: "Files", exact: true });
     const trigger = page.locator("#session-tools-choice"), menu = page.getByRole("menu", { name: "Choose session panel", exact: true });
+    expect(await arrowGap(title, trigger)).toBeCloseTo(conversationGap, 1);
+    expect(await typography(title)).toEqual(conversationTypography);
+    const highlight = button => getComputedStyle(button, "::before").backgroundColor;
+    if (width === 1440) {
+      await title.hover();
+      expect(await trigger.evaluate(highlight)).toBe("rgba(0, 0, 0, 0)");
+      await title.click();
+      await expect(menu).toHaveCount(0);
+      await trigger.hover();
+      expect(await trigger.evaluate(highlight)).not.toBe("rgba(0, 0, 0, 0)");
+    }
     const click = () => width < 820 ? trigger.tap() : trigger.click();
     for (let index = 0; index < 3; index++) {
       await click();
       await expect(menu).toBeVisible();
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      if (index === 0) await page.screenshot({ path: info.outputPath("files-arrow-menu.png"), animations: "disabled" });
       await click();
       await expect(menu).toHaveCount(0);
       await expect(trigger).toHaveAttribute("aria-expanded", "false");

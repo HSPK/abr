@@ -1,6 +1,7 @@
-import { For, Show, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
+import { For, Show, createEffect, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
+import { projectFolderName } from "../domain/project-groups.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
@@ -19,7 +20,7 @@ import { createDocumentWorkspace } from "../features/projects/document-draft.ts"
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
-import { SessionToolsToggle, SessionToolsPanel, SessionPanelChoice } from "../features/session-tools/panel.tsx";
+import { SessionToolsToggle, SessionToolsPanel, SessionPanelHeading } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
 import { CameraCapture, ImagePicker } from "../features/composer/images.tsx";
@@ -38,8 +39,27 @@ import "../features/machines/explorer.css";
 import "../features/sessions/favorites.css";
 import "../styles/workspace.css";
 
+function workspaceTitle() {
+  if (!view.signedIn) return;
+  switch (view.page) {
+    case "sessions": return view.activeCreation ? "New session" : view.selected ? view.target.title : undefined;
+    case "project": {
+      const project = view.projectSessions[0];
+      return project ? project.projectAlias || projectFolderName(project.cwd) : "Projects";
+    }
+    case "machines": {
+      const machine = view.machine.all.find(item => item.id === view.selectedMachine);
+      return machine ? machine.alias || machine.hostname || "Unnamed machine" : "Machines";
+    }
+    case "connections": return "Connections";
+    case "settings": return "Settings";
+  }
+}
+
 export function App() {
   let actions: ApplicationActions;
+  const title = createMemo(workspaceTitle);
+  createEffect(() => { document.title = title() || "Agent Bridge"; });
   const documents = createDocumentWorkspace();
   let sessionViewport!: HTMLDivElement;
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
@@ -49,7 +69,8 @@ export function App() {
   const mobileMergedHeader = () => view.compact && view.page === "sessions" && (view.selected || Boolean(view.activeCreation));
   const owner = getOwner();
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport, documents.confirmSignOut); })));
-  const callbacks: Pick<ApplicationActions, "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
+  const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
+    get aliases() { return actions.aliases; },
     openProject: id => {
       if (view.page === "project" && view.projectId === id) documents.get(id)?.requestReturn();
       actions.openProject(id);
@@ -60,7 +81,7 @@ export function App() {
     browseMachine: (id: string) => actions.browseMachine(id),
     setMachineStatus: (status: string | undefined) => actions.setMachineStatus(status),
     machineRequest: (id, query, signal) => actions.machineRequest(id, query, signal),
-    copy: (value: unknown, label?: string) => actions.copy(value, label),
+    copy: (value, onError) => actions.copy(value, onError),
     notify: (message: string) => actions.notify(message),
     contextFor: (target: Element | null) => actions.contextFor(target),
     contextAction: (action: ContextAction, context: ContextTarget) => actions.contextAction(action, context),
@@ -98,7 +119,7 @@ export function App() {
       <ContextSurface actions={callbacks} class={`app-shell app-layout${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
           <Button id="sidebar-trigger" class="button icon-button mobile-nav-toggle" aria-label="Open sidebar" aria-controls="session-panel"
             aria-expanded={view.sidebarExpanded} hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)}
-            inert={view.sidebar} onClick={() => actions.showSidebar()}><Icon name={view.compact ? "menu" : "sidebar"} /></Button>
+            inert={view.sidebar} onClick={() => actions.showSidebar()}><Icon name="sidebar" /></Button>
           <Show when={!view.compact && !view.sidebarCollapsed}><SidebarPin actions={() => actions} /></Show>
           <div id="sidebar-backdrop" aria-hidden="true" />
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Navigation" tabIndex="-1">
@@ -112,7 +133,7 @@ export function App() {
               <SessionFilters onChange={callbacks.setSessionFilter} />
               <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters}>
                 <For each={["status", "starred", "age", "machine", "tag"]}>{name =>
-                  <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]} title={name === "machine" ? view.registry.machineId : undefined}>
+                  <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]}>
                     <Button id={`clear-${name}-filter`} class="button active-filter-chip" aria-label={`Clear ${name} filter`}>
                       <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>
                       <Show when={name === "starred"}><Icon name="star" /></Show>
@@ -161,23 +182,20 @@ export function App() {
                   <div class="panel-header conversation-heading">
                     <Button id="conversation-nav-toggle" class="button icon-button mobile-nav-toggle" hidden={!mobileMergedHeader()}
                       aria-label="Open sidebar" aria-expanded={view.sidebar} aria-controls="session-panel"
-                      onClick={() => actions.showSidebar()}><Icon name="menu" /></Button>
-                    <div class="conversation-identity">
-                      <h1 title={view.activeCreation ? undefined : view.target.path} aria-label={view.activeCreation ? "New session" : view.target.title}>
-                        <Show keyed when={!view.activeCreation && view.target.sdk && view.selectedId} fallback={view.activeCreation ? "New session" : view.target.title}>
-                          {id => <SessionTitle id={id} actions={() => actions} />}
-                        </Show>
-                      </h1>
-                      <Show when={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}>
-                        <SessionPanelChoice actions={() => actions} id="message-panel-choice" />
-                      </Show>
-                      <span class="conversation-status" title={statusText()}>
+                      onClick={() => actions.showSidebar()}><Icon name="sidebar" /></Button>
+                    <SessionPanelHeading actions={() => actions} kind="conversation" path={view.activeCreation ? undefined : view.target.path}
+                      label={view.activeCreation ? "New session" : view.target.title}
+                      showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}
+                      trailing={<span class="conversation-status" title={statusText()}>
                         <Show when={sessionToolsView.singlePanel || showStatus()}>
                           <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
                         </Show>
                         <span role="status" aria-label="Session status" classList={{ "visually-hidden": !showStatus() }}>{statusText()}</span>
-                      </span>
-                    </div>
+                      </span>}>
+                      <Show keyed when={!view.activeCreation && view.target.sdk && view.selectedId} fallback={view.activeCreation ? "New session" : view.target.title}>
+                        {id => <SessionTitle id={id} actions={() => actions} />}
+                      </Show>
+                    </SessionPanelHeading>
                     <div class="history-status-slot">
                       <div id="history-loading" class="history-loading" role="status" hidden><span class="visually-hidden">Loading conversation…</span></div>
                       <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
@@ -219,7 +237,7 @@ export function App() {
                   <Notice id="command-feedback" class="field-help command-feedback" />
                   <p id="character-count" class="field-help" hidden={!view.controls.showCharacters}>{view.controls.charactersLeft} characters left</p>
                 </aside>
-                <form id="message-form" class="composer" data-can-send={Boolean(view.controls.canSend)} aria-busy={Boolean(view.controls.sending)} aria-label={view.selected ? `Message ${view.target.title}` : undefined}
+                <form id="message-form" class="composer" autocomplete="off" data-can-send={Boolean(view.controls.canSend)} aria-busy={Boolean(view.controls.sending)} aria-label={view.selected ? `Message ${view.target.title}` : undefined}
                   onKeyDown={event => {
                     if (!event.defaultPrevented && event.key === "Escape" && view.composerPanel) {
                       event.preventDefault(); event.stopPropagation(); actions.closeComposerPanel();

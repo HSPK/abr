@@ -70,7 +70,7 @@
 }
 .auth-entry input:placeholder-shown + #connect:not(:focus-visible, :active) { color: var(--muted); }
 .auth-entry input:placeholder-shown + #connect:not(:focus-visible, :active)::before { background: var(--selected); }
-.auth-entry #connect:focus-visible::before { outline: 2px solid var(--muted); outline-offset: 2px; }
+.auth-entry #connect:focus-visible::before { background: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
   .auth-entry #connect:hover:not(:disabled)::before { opacity: .8; }
 }

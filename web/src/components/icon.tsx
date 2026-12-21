@@ -5,7 +5,14 @@ export function BrandMark() {
 }
 
 const paths: Record<string, string> = {
-  menu: "M4 6h16M4 12h16M4 18h16",
+  calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18",
+  milestone: "M10.6 3.4a2 2 0 0 1 2.8 0l7.2 7.2a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0l-7.2-7.2a2 2 0 0 1 0-2.8Z",
+  link: "m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3",
+  "add-file": "M12 21H5V3h9l5 5v4m-5-9v5h5m-1 6v8m-4-4h8",
+  "add-link": "m8 16 7-7m-4-3 2-2a5 5 0 0 1 7 7l-1 1m-7 7-1 1a5 5 0 0 1-7-7l3-3m11 4v8m-4-4h8",
+  pulse: "M2 12h5l3-8 4 16 3-8h5",
+  image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 4-5 5 6M15 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0",
+  cube: "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10",
   camera: "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
   sidebar: "M5.5 3.75h13A2.75 2.75 0 0 1 21.25 6.5v11a2.75 2.75 0 0 1-2.75 2.75h-13a2.75 2.75 0 0 1-2.75-2.75v-11A2.75 2.75 0 0 1 5.5 3.75ZM9 4v16",
   "panel-left": "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16",
@@ -42,6 +49,7 @@ const paths: Record<string, string> = {
   download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   upload: "M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   copy: "M9 9h11v11H9zM5 15H3V3h12v2",

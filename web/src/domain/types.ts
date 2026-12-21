@@ -204,6 +204,7 @@ export interface UserMessage {
   sessionId: string;
   sequence: number;
   preview: string;
+  imageIndices?: number[];
   timestamp?: string;
   generation?: string;
 }

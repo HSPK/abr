@@ -40,7 +40,7 @@ export function InlineMessageEditor(props: { controller: MessageControls }) {
     onCleanup(() => cancelAnimationFrame(frame));
   });
   createEffect(() => { state.text; resize(); });
-  return <form ref={form} class="inline-message-editor" aria-label={edit() ? "Edit sent message" : "Rewind message"}
+  return <form ref={form} class="inline-message-editor" aria-busy={state.busy} aria-label={edit() ? "Edit sent message" : "Rewind message"}
     onSubmit={event => { event.preventDefault(); void props.controller.confirm(); }}
     onKeyDown={event => {
       if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); props.controller.cancelHistory(); }
@@ -53,7 +53,6 @@ export function InlineMessageEditor(props: { controller: MessageControls }) {
         readOnly={state.busy || state.unknown} onInput={event => props.controller.setText(event.currentTarget.value)} />
       <p class="field-help">Replaces this message and later turns. Project files and your composer draft stay unchanged.</p>
     </Show>
-    <Show when={state.busy}><p role="status">{state.loading ? "Reading native message state…" : edit() ? "Saving edit…" : "Rewinding…"}</p></Show>
     <Show when={state.error}><p class="notice danger" role="alert">{state.error}</p></Show>
     <div class="inline-message-actions">
       <Button ref={cancel} type="button" class="button compact" disabled={state.busy || state.unknown}

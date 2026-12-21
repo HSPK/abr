@@ -1,4 +1,4 @@
-.conversation-identity:not(:has(.session-panel-choice)) h1:has(.session-title) { flex: 1; }
+.session-panel-identity:not(:has(.session-panel-choice)) .session-panel-title:has(.session-title) { flex: 1; }
 .session-title {
   position: relative;
   display: block;
@@ -9,7 +9,6 @@
 .session-title-size {
   visibility: hidden;
   white-space: pre;
-  padding-inline-end: 2px;
 }
 .session-title > input {
   position: absolute;
@@ -41,10 +40,4 @@
     transform: scale(var(--title-scale));
     transform-origin: top left;
   }
-}
-.conversation-identity > .session-panel-choice {
-  flex: 0 0 32px;
-  justify-content: center;
-  /* Leave room for the working indicator's 3.5px pulse. */
-  margin-inline: -4px 2px;
 }

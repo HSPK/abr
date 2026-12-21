@@ -10,6 +10,7 @@ import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
+import { projectAppearance } from "../features/sessions/project-colors.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
 const tabBars = '#navigation-rail,.sidebar-destination,.group-toggle[aria-expanded="false"],[role=tablist]';
@@ -62,12 +63,12 @@ function MenuLifecycle(props: { onInteractOutside: () => void; opener: () => HTM
 }
 
 function ProjectColorMenu(props: { projectId: string; run: (action: ContextAction) => void }) {
-  return <ContextMenu.RadioGroup class="folder-palette" aria-label="Folder color" value={view.projectColors[props.projectId]?.color ?? "default"}>
+  return <ContextMenu.RadioGroup class="folder-palette" aria-label="Folder color" value={projectAppearance(props.projectId).color}>
     <For each={folderColors}>{color => {
       const label = color[0]!.toUpperCase() + color.slice(1);
       return <ContextMenu.RadioItem class="folder-swatch" value={color}
-        aria-label={`${label} folder color`} title={label} textValue={label} data-folder-color={color}
-        disabled={view.projectColorBusy.includes(props.projectId)} closeOnSelect onSelect={() => props.run({ folderColor: color })}>
+        aria-label={`${label} folder color`} textValue={label} data-folder-color={color}
+        closeOnSelect onSelect={() => props.run({ folderColor: color })}>
         <span class="folder-color-dot" aria-hidden="true"><ContextMenu.ItemIndicator><Icon name="check" /></ContextMenu.ItemIndicator></span>
       </ContextMenu.RadioItem>;
     }}</For>
@@ -121,7 +122,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "switch-user", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message"].includes(action)) deferredAction = { action, target: captured };
+    if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "switch-user", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message", "create-issue"].includes(action)) deferredAction = { action, target: captured };
     else props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
@@ -130,6 +131,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
   const group = () => { const current = context(); return current?.kind === "group" ? current.name : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
+  const issueSource = () => { const current = context(); return current?.kind === "message" && current.source; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} fitViewport overflowPadding={8}
     placement={headerMenu() ? "bottom-end" : "right-start"} gutter={headerMenu() ? 4 : 2}
@@ -197,6 +199,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Separator class="context-separator" />
         </Show>
         <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
+        <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue from message</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Rewind from here</ContextMenu.Item>

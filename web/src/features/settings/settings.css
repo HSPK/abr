@@ -16,6 +16,7 @@
   line-height: 18px;
 }
 .settings-update .settings-action { margin-inline-start: auto; }
+.settings-update [role="status"] { min-height: 1lh; }
 .settings-scroll {
   flex: 1 1 0;
   min-height: 0;

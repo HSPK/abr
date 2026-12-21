@@ -1,4 +1,4 @@
-import { userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/protocol/navigation-protocol.ts";
+import { navigationPreview, userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import type { TimelineController } from "./controller.ts";
 import { isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";
@@ -18,7 +18,7 @@ const date = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
 });
 const item = (entry: NavigationEntry): UserMessageItem => ({
-  ...entry, key: `user:${entry.id}`, revision: JSON.stringify([entry.id, entry.ordinal, entry.preview]),
+  ...entry, key: `user:${entry.id}`, revision: JSON.stringify([entry.id, entry.ordinal, entry.preview, entry.imageIndices]),
 });
 type WindowJob = { offset: number; q: string; ordinal?: number; commit: boolean; show: boolean; intent: number; preserve?: boolean; merge?: WindowMerge };
 type Drag = { id: number; top: number; height: number; total: number; start: number; moved: boolean };
@@ -293,7 +293,7 @@ export class UserNavigation implements UserNavigationActions {
     const available = this.timeline.users.entries.length ? this.timeline.users.entries :
       this.timeline.window.entries.filter(entry => isUserMessage(entry.event)).map(({ event, sequence }) => ({
         sequence, id: event.id, sessionId: event.sessionId, generation: event.generation, timestamp: event.timestamp,
-        preview: messageText(event.data).replace(/\s+/g, " ").trim().slice(0, 240), key: `user:${event.id}`, revision: event.id,
+        ...navigationPreview(event.data, messageText(event.data)), key: `user:${event.id}`, revision: event.id,
       }));
     const entries = this.recent.entries ?? available.slice(-NAVIGATION_PAGE_SIZE);
     this.timeline.userList.setItems(entries, { follow: false });
@@ -622,7 +622,8 @@ export class UserNavigation implements UserNavigationActions {
     clearTimeout(this.hideTimer);
     const ui = this.timeline.ui;
     ui["user-preview-time"].textContent = `#${view.previewOrdinal ?? entry?.ordinal ?? ""}${entry ? ` · ${date.format(new Date(entry.timestamp))}` : ""}`;
-    ui["user-preview-text"].textContent = entry?.preview ?? (locating ? "Locating question…" : view.dragging ? "Release to jump" : "Loading preview…");
+    ui["user-preview-text"].textContent = entry ? entry.preview || "Image" :
+      locating ? "Locating question…" : view.dragging ? "Release to jump" : "Loading preview…";
     ui["user-message-preview"].hidden = false;
     this.position();
   }

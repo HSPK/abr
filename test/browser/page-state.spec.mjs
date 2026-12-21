@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME, expandSessionProjects, serverReadMarker } from "./fixtures.mjs";
 import { openMachine, openSidebar, showMachineList, sidebarAction } from "./panels.mjs";
 
 const key = "abr.page-state.v1";
@@ -23,6 +23,38 @@ async function select(page, id) {
   await card.click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+for (const width of [1440, 390]) test(`browser title follows the active workspace and clears on sign-out at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "teams", { accounts: [{ name: "active@example.com", type: "user", current: true }] });
+  await login(page);
+  await expect(page).toHaveTitle("Payments API");
+  await openSidebar(page);
+  await page.locator('#session-list [data-project="/workspace/docs"] .project-open').click();
+  await expect(page).toHaveTitle("docs");
+  const name = page.getByLabel("Project name", { exact: true });
+  await name.fill("Docs project");
+  await name.press("Enter");
+  await expect(page).toHaveTitle("Docs project");
+  await page.reload();
+  await expect(page).toHaveTitle("Docs project");
+  await openMachine(page, MACHINE);
+  await expect(page).toHaveTitle(MACHINE_HOSTNAME);
+  const alias = page.getByLabel("Machine alias", { exact: true });
+  await alias.fill("Main desk");
+  await alias.press("Enter");
+  await expect(page).toHaveTitle("Main desk");
+  await openSidebar(page);
+  await page.locator("#connections-tab").click();
+  await expect(page).toHaveTitle("Main desk");
+  await page.getByRole("button", { name: "Open Teams connection active@example.com" }).click();
+  await expect(page).toHaveTitle("Connections");
+  await openSidebar(page);
+  await page.locator("#workspace-menu-toggle").click();
+  await expect(page).toHaveTitle("Settings");
+  await page.locator("#disconnect").click();
+  await expect(page).toHaveTitle("Agent Bridge");
+});
 
 for (const width of [1440, 390]) test(`projects start collapsed, filters reveal matches, and only manual expansion persists at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });

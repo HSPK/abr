@@ -3,6 +3,13 @@ import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
 
 const tableText = "| Check | Result |\n| --- | --- |\n| Idempotency key | Preserved |\n| Retry budget | 3 attempts |";
+async function expectCopyInset(table, button) {
+  const header = await table.locator("thead").boundingBox();
+  const copy = await button.boundingBox();
+  expect(copy.y - header.y).toBeGreaterThanOrEqual(3);
+  expect(header.y + header.height - copy.y - copy.height).toBeGreaterThanOrEqual(3);
+  await expect(button).toHaveCSS("box-shadow", "none");
+}
 async function login(page) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
@@ -26,10 +33,11 @@ test("table copy appears on hover or keyboard focus without moving the message",
   await table.hover();
   await expect(button).toHaveCSS("opacity", "1");
   await expect(button.locator("svg")).toHaveCSS("fill", "none");
+  await expectCopyInset(table, button);
   expect(await table.boundingBox()).toEqual(before);
   await page.screenshot({ path: info.outputPath("table-hover.png"), fullPage: true });
   await button.click();
-  await expect(page.locator("#toast")).toHaveText("Table copied");
+  await expect(page.locator("#toast")).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(tableText);
   await page.mouse.move(0, 0);
   await page.locator("#message").focus();
@@ -72,7 +80,7 @@ for (const mode of ["missing", "denied"]) test(`native copy fallback works when 
   await page.locator("#message").evaluate(element => { element.focus(); element.setSelectionRange(2, 9, "backward"); });
   await page.locator(".markdown-table").hover();
   await button.click();
-  await expect(page.locator("#toast")).toHaveText("Table copied");
+  await expect(page.locator("#toast")).toBeHidden();
   expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(tableText);
   await expect(page.locator("#message")).toBeFocused();
   await expect(page.locator("#message")).toHaveValue("Preserve my draft and selection.");
@@ -92,7 +100,7 @@ test("fallback also copies within the focus-trapped session dialog", async ({ pa
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   });
   await page.locator("#copy-session").click();
-  await expect(page.locator("#session-copy-feedback")).toHaveText("Session ID copied");
+  await expect(page.locator("#session-copy-feedback")).toBeHidden();
   expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(PAYMENTS);
   await expect(page.locator("#copy-session")).toBeFocused();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
@@ -119,7 +127,7 @@ test("tables copy on an actual insecure HTTP origin without Clipboard API access
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator(".markdown-table").hover();
   await page.getByRole("button", { name: "Copy table", exact: true }).click();
-  await expect(page.locator("#toast")).toHaveText("Table copied");
+  await expect(page.locator("#toast")).toBeHidden();
   await context.grantPermissions(["clipboard-read"], { origin: fixtureOrigin });
   const reader = await context.newPage();
   await reader.goto(`${fixtureOrigin}/health`);
@@ -139,6 +147,7 @@ test.describe("touch tables", () => {
     await table.locator("td").first().tap();
     await expect(button).toHaveCSS("opacity", "1");
     await expect(button).toHaveCSS("pointer-events", "auto");
+    await expectCopyInset(table, button);
     await expect(page.getByRole("menu", { name: "Actions", exact: true })).toBeHidden();
     await button.tap();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(tableText);

@@ -63,7 +63,7 @@ test("local search and selection reuse inventory projections while fresh snapsho
   expect(result.sessionsAfterReset).toBe(150);
 });
 
-test("session pulses pause during scrolling and resume only on visible rows", async ({ page, request }) => {
+test("working dots stay static across long lists and activity changes", async ({ page, request }) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 100 },
   });
@@ -75,24 +75,12 @@ test("session pulses pause during scrolling and resume only on visible rows", as
   const viewport = page.locator("#session-browser .registry-scroll");
   const running = viewport.locator('.session-indicator[data-state="working"]');
   await expect(running).toHaveCount(100);
-  const animating = row => row.evaluate(el => el.getAnimations({ subtree: true }).some(a => a.effect.getTiming().iterations === Infinity));
-  await expect.poll(() => animating(running.first())).toBe(true);
-  expect(await animating(running.last())).toBe(false);
-  const moving = await viewport.evaluate(async el => {
-    const samples = [];
-    const first = el.querySelector('.session-indicator[data-state="working"]');
-    const color = getComputedStyle(first).backgroundColor;
-    for (let i = 1; i <= 8; i++) {
-      el.scrollTop = i * 48;
-      await new Promise(requestAnimationFrame);
-      samples.push(el.getAnimations({ subtree: true }).some(a => a.effect.getTiming().iterations === Infinity));
-    }
-    return { pulsing: samples.some(Boolean), colorPreserved: getComputedStyle(first).backgroundColor === color };
-  });
-  expect(moving).toEqual({ pulsing: false, colorPreserved: true });
+  const pulsing = () => running.evaluateAll(dots => dots.some(dot =>
+    dot.getAnimations({ subtree: true }).some(animation => animation.effect.getTiming().iterations === Infinity)));
+  await expect(running.first()).toBeInViewport();
+  expect(await pulsing()).toBe(false);
   await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await expect.poll(() => animating(running.last())).toBe(true);
-  await expect.poll(() => animating(running.first())).toBe(false);
+  await expect(running.last()).toBeInViewport();
   const last = viewport.locator(".session-card").last();
   const id = await last.getAttribute("data-session-id");
   for (const activity of ["idle", "running"]) {
@@ -101,8 +89,8 @@ test("session pulses pause during scrolling and resume only on visible rows", as
     });
     expect(response.ok()).toBe(true);
     await expect(last).toHaveAttribute("data-state", activity === "running" ? "active" : "idle");
-    await expect.poll(() => animating(last)).toBe(activity === "running");
     await expect(last).toBeInViewport();
+    expect(await pulsing()).toBe(false);
   }
 });
 

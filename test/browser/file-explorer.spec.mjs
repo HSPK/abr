@@ -225,6 +225,7 @@ for (const width of [1440, 390, 320]) test(`double-click selection and editor-lo
   await source.press("Control+f");
   const find = page.getByRole("search", { name: "Find in file" }), input = find.getByRole("textbox");
   await expect(input).toBeFocused();
+  if (width < 820) await expect(input).toHaveCSS("font-size", "16px");
   await expect(input).toHaveValue("shared_token");
   await expect(find.locator("output")).toHaveText("1 / 4");
   await find.getByRole("button", { name: "Match whole word" }).click();
@@ -322,7 +323,7 @@ test("automatic file refresh preserves source selection and scrolling and pauses
   await expect(source).toContainText("version 1");
   expect(await page.evaluate(() => getSelection()?.toString())).toBe(selected);
   expect(await scroller.evaluate(element => element.scrollTop)).toBe(top);
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   const before = [reads, checks];
   await page.clock.fastForward(61100);
   expect([reads, checks]).toEqual(before);
@@ -415,7 +416,7 @@ test("switching files immediately identifies the target while retaining the prev
     await expect(page.locator(".file-document-progress")).toBeVisible();
     await expect(page.locator(".file-document-name")).toHaveText("Opening README.txt…");
     await expect(source).toContainText("Preview guide");
-    await expect(page.locator(".file-source-view")).toHaveCSS("opacity", "0.65");
+    await expect(page.locator(".file-source-view")).toHaveCSS("opacity", "1");
     release();
     await expect(page.locator(".file-document-name")).toHaveText("README.txt");
     await expect(source).toContainText("Machine workspace fixture");
@@ -616,6 +617,7 @@ for (const width of [1440, 390]) test(`Git gutter renders compact million-line c
   await openSessionFiles(page);
   await expect(page.locator('[role="menu"][aria-label="Session panels"]')).toHaveCount(0);
   if (width === 1440) await page.getByRole("separator", { name: "Resize session tools", exact: true }).press("End");
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await page.locator(".session-change-row").filter({ hasText: "range.ts" }).click();
   await expect(page.locator(".cm-git-deleted")).toHaveCount(1);
   await expect(page.locator(".cm-git-modified")).toHaveCount(2);
@@ -637,6 +639,7 @@ for (const width of [1440, 390]) test(`file browsing and search can leave Home a
   await login(page);
   const path = page.getByRole("textbox", { name: "Workspace folder", exact: true }), home = await path.inputValue();
   const external = join(dirname(home), `external-${MACHINE}`);
+  if (width === 390) await expect(path).toHaveCSS("font-size", "16px");
   await path.fill(external); await path.press("Enter");
   await expect(page.getByRole("treeitem", { name: "outside.txt", exact: true })).toBeVisible();
   await expect(path).toHaveValue(external);
@@ -834,7 +837,7 @@ test("large trees virtualize rows, paginate with the keyboard and defer hidden d
   expect(await page.getByRole("treeitem").count()).toBeLessThan(80);
   await tree.press("Home");
   await expect.poll(() => tree.evaluate(element => Boolean(document.getElementById(element.getAttribute("aria-activedescendant"))))).toBe(true);
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
   await expect(page.getByLabel("Show hidden files")).toBeChecked();
   await page.getByLabel("Show hidden files").uncheck();
   await page.waitForTimeout(100);

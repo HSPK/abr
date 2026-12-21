@@ -27,7 +27,7 @@ async function copy(page, formula, format) {
   await formula.hover();
   await formula.getByRole("button", { name: "Formula actions", exact: true }).click();
   await page.getByRole("menuitem", { name: `Copy formula as ${format}`, exact: true }).click();
-  await expect(page.locator("#toast")).toHaveText(`Formula copied as ${format}`);
+  await expect(page.locator("#toast")).toBeHidden();
   return page.evaluate(() => navigator.clipboard.readText());
 }
 

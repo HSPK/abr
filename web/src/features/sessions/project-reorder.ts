@@ -17,7 +17,6 @@ interface SortableSpec {
   keyOf: (el: HTMLElement) => string | undefined;
   anchorHalf: (el: HTMLElement) => number;
   threshold: (sibling: HTMLElement, direction: -1 | 1) => number;
-  clampToVisible: boolean;
   reorder: (visible: readonly string[], saved: readonly string[], sourceId: string, targetId: string, position: "before" | "after") => string[];
 }
 
@@ -27,7 +26,6 @@ const projectSpec: SortableSpec = {
   keyOf: el => el.dataset.projectKey,
   anchorHalf: el => Math.min((el.querySelector<HTMLElement>(".project-heading")?.offsetHeight || el.offsetHeight) / 2, 18),
   threshold: sibling => sibling.offsetTop + Math.min((sibling.querySelector<HTMLElement>(".project-heading")?.offsetHeight || sibling.offsetHeight) / 2, 18),
-  clampToVisible: false,
   reorder: reorderProjectIds,
 };
 
@@ -38,7 +36,6 @@ const sessionSpec: SortableSpec = {
   anchorHalf: el => el.offsetHeight / 2,
   // Trigger at ~50% overlap with a 2px deadzone so equal-height rows swap responsively before hitting bucket clamp bounds.
   threshold: (sibling, direction) => direction < 0 ? sibling.offsetTop + sibling.offsetHeight - 2 : sibling.offsetTop + 2,
-  clampToVisible: true,
   reorder: reorderSessionIds,
 };
 
@@ -130,27 +127,38 @@ function startSortableDrag(
   if (!item || item.parentElement !== container || spec.keyOf(item) !== id) return;
   activeSettle.get(item)?.();
   const scrollContainer = container.closest<HTMLElement>(".registry-scroll");
+  const navigation = scrollContainer?.closest<HTMLElement>(".workspace-navigation");
   const startX = event.clientX, startY = event.clientY;
   let initialOrder: string[], anchorHalf: number, grabOffset: number;
   let active = false, changed = false, lastY = startY, scrollFrame = 0, holdTimer = 0;
 
-  function clampedOffset(elements: Map<string, HTMLElement>, visible: readonly string[]) {
-    const containerTop = container.getBoundingClientRect().top;
-    const rawDy = lastY - grabOffset - (containerTop + item!.offsetTop);
-    if (!spec.clampToVisible || visible.length === 0) return { containerTop, dy: rawDy };
-    const first = elements.get(visible[0]), last = elements.get(visible[visible.length - 1]);
-    if (!first || !last) return { containerTop, dy: rawDy };
-    const minTop = first.offsetTop;
-    const maxTop = Math.max(minTop, last.offsetTop + last.offsetHeight - item!.offsetHeight);
-    const targetTop = Math.min(maxTop, Math.max(minTop, item!.offsetTop + rawDy));
-    return { containerTop, dy: targetTop - item!.offsetTop };
+  function viewportBounds() {
+    const scroll = (scrollContainer ?? container).getBoundingClientRect();
+    const outer = navigation?.getBoundingClientRect() ?? scroll;
+    return { top: Math.max(scroll.top, outer.top), bottom: Math.min(scroll.bottom, outer.bottom) };
   }
 
-  function applyTransform(lifted = true) {
+  function listBounds() {
+    const list = container.getBoundingClientRect();
+    if (spec === projectSpec) return { top: list.top, bottom: list.bottom, containerTop: list.top };
     const visible = options.getVisibleIds();
     const elements = new Map(sortableElements(container, spec).map(el => [spec.keyOf(el)!, el]));
-    const { dy } = clampedOffset(elements, visible);
-    item!.style.transform = lifted ? `translate3d(0, ${dy}px, 0) scale(1.01)` : `translate3d(0, ${dy}px, 0)`;
+    const first = elements.get(visible[0]), last = elements.get(visible[visible.length - 1]);
+    if (!first || !last) return;
+    return { top: list.top + first.offsetTop, bottom: list.top + last.offsetTop + last.offsetHeight, containerTop: list.top };
+  }
+
+  function applyTransform() {
+    const list = listBounds(), viewport = viewportBounds();
+    if (!list) return 0;
+    const height = item!.offsetHeight;
+    // A group taller than the scrollport can only keep its heading fully visible.
+    const visibleHeight = height > viewport.bottom - viewport.top ? anchorHalf * 2 : height;
+    const minTop = Math.max(list.top, viewport.top);
+    const maxTop = Math.min(list.bottom - height, viewport.bottom - visibleHeight);
+    const targetTop = Math.max(minTop, Math.min(maxTop, lastY - grabOffset));
+    const dy = targetTop - list.containerTop - item!.offsetTop;
+    item!.style.transform = `translate3d(0, ${dy}px, 0)`;
     return dy;
   }
 
@@ -159,8 +167,10 @@ function startSortableDrag(
     const dragIndex = visible.indexOf(id);
     if (dragIndex < 0) return;
     const elements = new Map(sortableElements(container, spec).map(el => [spec.keyOf(el)!, el]));
-    const { containerTop, dy } = clampedOffset(elements, visible);
-    const draggedCenter = containerTop + item!.offsetTop + dy + anchorHalf;
+    const containerTop = container.getBoundingClientRect().top;
+    // A tall folder must still be able to cross a shorter sibling at either edge.
+    const viewport = viewportBounds();
+    const draggedCenter = Math.max(viewport.top, Math.min(viewport.bottom, lastY - grabOffset + anchorHalf));
     let targetId: string | undefined;
     let position: "before" | "after" | undefined;
     if (direction <= 0) {
@@ -190,10 +200,16 @@ function startSortableDrag(
   function stepScroll() {
     scrollFrame = 0;
     if (!active || !scrollContainer) return;
-    const bounds = scrollContainer.getBoundingClientRect();
+    const list = listBounds(), viewport = viewportBounds();
+    if (!list) return;
+    const step = (distance: number, remaining: number) =>
+      Math.min(MAX_SCROLL_STEP, remaining, Math.ceil(distance / EDGE_ZONE * MAX_SCROLL_STEP));
     let delta = 0;
-    if (lastY < bounds.top + EDGE_ZONE) delta = -Math.ceil(((bounds.top + EDGE_ZONE - lastY) / EDGE_ZONE) * MAX_SCROLL_STEP);
-    else if (lastY > bounds.bottom - EDGE_ZONE) delta = Math.ceil(((lastY - (bounds.bottom - EDGE_ZONE)) / EDGE_ZONE) * MAX_SCROLL_STEP);
+    if (lastY < viewport.top + EDGE_ZONE && list.top < viewport.top) {
+      delta = -step(viewport.top + EDGE_ZONE - lastY, viewport.top - list.top);
+    } else if (lastY > viewport.bottom - EDGE_ZONE && list.bottom > viewport.bottom) {
+      delta = step(lastY - viewport.bottom + EDGE_ZONE, list.bottom - viewport.bottom);
+    }
     if (delta === 0) return;
     const previous = scrollContainer.scrollTop;
     scrollContainer.scrollTop += delta;
@@ -239,7 +255,7 @@ function startSortableDrag(
       animateFlip(container, spec, () => options.onOrderChange(initialOrder), id);
       changed = false;
     }
-    const remaining = applyTransform(false);
+    const remaining = applyTransform();
     let settled = false;
     let timer = 0;
     const onEnd = (transition: TransitionEvent) => {
@@ -262,7 +278,7 @@ function startSortableDrag(
       activeSettle.set(item!, finalize);
       void item!.getBoundingClientRect();
       item!.style.transition = `transform ${SETTLE_MS}ms ${FLIP_EASING}`;
-      item!.style.transform = "translate3d(0, 0, 0) scale(1)";
+      item!.style.transform = "translate3d(0, 0, 0)";
       item!.addEventListener("transitionend", onEnd);
       timer = window.setTimeout(finalize, SETTLE_MS + 50);
     }

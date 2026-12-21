@@ -7,7 +7,7 @@ import type { AgentRecord, Session, TimelineItem, TurnProgress, UserMessageItem 
 import { BoundedCache } from "./state.ts";
 import { automaticInput, type AutomaticInput } from "./automatic-input.ts";
 import "./automatic-input.css";
-import { ImageMessage } from "./message-images.tsx";
+import { ImageMessage, MarkerImages } from "./message-images.tsx";
 import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
 import { Button, Icon, Modal } from "../../components/index.ts";
@@ -89,16 +89,15 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     if (value !== undefined) element.textContent = safe(value);
     return element;
   }
-  async function copy(value: unknown, label = "Copied to clipboard", announce = notify) {
+  async function copy(value: unknown, onError = notify) {
     try { await copyText(safe(value)); }
-    catch { announce("Clipboard access was denied. Select and copy the text manually."); return; }
-    announce(label);
+    catch { onError("Clipboard access was denied. Select and copy the text manually."); }
   }
   async function copyFormula(formula: Formula, format: FormulaFormat) {
     let value: string;
     try { value = await exportFormula(formula, format); }
-    catch { return; }
-    await copy(value, `Formula copied as ${format === "latex" ? "LaTeX" : format === "markdown" ? "Markdown" : format === "mathml" ? "MathML" : "HTML"}`);
+    catch { notify("Could not export the formula."); return; }
+    await copy(value);
   }
   function plainMessage(text: string) {
     return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
@@ -127,7 +126,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
       pre.replaceWith(wrapper);
-      const toolbar = <div class="code-toolbar"><span>Code</span><button type="button" class="copy-button" onClick={() => copy(pre.textContent, "Code copied")}>Copy code</button></div>;
+      const toolbar = <div class="code-toolbar"><span>Code</span><button type="button" class="copy-button" onClick={() => copy(pre.textContent)}>Copy code</button></div>;
       if (toolbar instanceof HTMLElement) wrapper.append(toolbar, pre);
     }
     for (const table of fragment.querySelectorAll("table")) {
@@ -137,11 +136,11 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       table.replaceWith(wrapper);
       const button = <button type="button" class="copy-button table-copy" aria-label="Copy table" title="Copy table as Markdown"
         onClick={() => {
-          if (source !== undefined) { void copy(source, "Table copied"); return; }
+          if (source !== undefined) { void copy(source); return; }
           const rows = [...table.rows].map(row => `| ${[...row.cells].map(cell =>
             (cell.textContent ?? "").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>")).join(" | ")} |`);
           if (rows.length) rows.splice(1, 0, `| ${[...table.rows[0]!.cells].map(() => "---").join(" | ")} |`);
-          void copy(rows.join("\n"), "Table copied");
+          void copy(rows.join("\n"));
         }}><Icon name="copy" /></button>;
       if (button instanceof HTMLElement) wrapper.append(table, button);
     }
@@ -344,13 +343,14 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     if (!(element instanceof HTMLElement)) return null;
     const entry = roots.get(element)?.read?.();
     if (!entry || !["assistant.message", "user.message"].includes(entry.event.type)) return null;
-    return messageContents.get(element)?.text() ?? null;
+    const text = messageContents.get(element)?.text();
+    return text == null ? null : { text, sessionId: entry.event.sessionId };
   }
   function messageTarget(element: HTMLElement) {
     const entry = roots.get(element)?.read();
     if (!entry?.isUserMessage || entry.localCommandId || entry.event.type !== "user.message" ||
         entry.event.data.agentId || entry.event.data.parentToolCallId) return undefined;
-    const text = messageFor(element) ?? "";
+    const text = messageFor(element)?.text ?? "";
     if (messageContents.get(element)?.automatic()) return undefined;
     return { sessionId: entry.event.sessionId, eventId: entry.event.id, text,
       editable: text.length > 0 && text.length <= 65536 && !entry.event.data.contentTruncated && !entry.event.data.contentRedacted &&
@@ -371,13 +371,21 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     if (previous) { previous.update(() => item); return existing; }
     return createRoot(dispose => {
       const [current, update] = createSignal(item);
+      const description = () => {
+        const count = current().imageIndices?.length;
+        return [count && `${count} image${count === 1 ? "" : "s"}`, safe(current().preview)].filter(Boolean).join(", ");
+      };
       let button!: HTMLButtonElement;
       const element = <button ref={button} type="button" class="message-marker" data-user-sequence={current().sequence}
-        aria-label={`Jump to user message: ${safe(current().preview)} (${current().time.label})`}
+        aria-label={`Jump to user message: ${description()} (${current().time.label})`}
         onClick={() => handlers.jump(current().sequence)}
         onPointerEnter={event => { if (event.pointerType !== "touch") handlers.preview(button, current()); }}
         onPointerLeave={handlers.hide} onFocus={() => handlers.preview(button, current())} onBlur={handlers.hide}>
-        <time class="marker-time" dateTime={current().time.dateTime}>{current().time.label}</time><span class="marker-preview">{safe(current().preview)}</span>
+        <time class="marker-time" dateTime={current().time.dateTime}>{current().time.label}</time>
+        <span class="marker-body">
+          <Show when={readImage && current().imageIndices?.length}><MarkerImages entry={current()} read={readImage!} /></Show>
+          <span class="marker-preview">{safe(current().preview)}</span>
+        </span>
       </button>;
       if (!(element instanceof HTMLElement)) { dispose(); throw new Error("Message marker did not render an HTML element"); }
       markerRoots.set(element, { update, dispose, read: current });
@@ -429,7 +437,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     async function copyField() {
       const value = content();
       setFeedback("");
-      await copy(value, `${props.title} copied`, message => {
+      await copy(value, message => {
         if (pre.isConnected && content() === value) setFeedback(message);
       });
     }
@@ -441,7 +449,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
         url = URL.createObjectURL(new Blob([content()], { type: "text/plain;charset=utf-8" }));
         link.href = url;
         link.click();
-        setFeedback(`${props.title} download requested`);
+        setFeedback("");
       } catch (error) {
         if (!(error instanceof DOMException)) throw error;
         setFeedback("The browser could not start the download. Use Copy to keep the text.");
@@ -485,7 +493,6 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     else if (tool.detailsCaptured === false) warnings.push("Tool detail reading is disabled on this machine. Enable it with abr ext details on, then retry.");
     else if (tool.arguments === undefined && tool.output === undefined && tool.error === undefined) warnings.push("No input or output details were recorded for this call.");
     if (tool.detailsTruncated) warnings.push("Details were truncated at the capture limit.");
-    if (tool.detailsRedacted) warnings.push("Sensitive values were redacted.");
     return warnings.join(" ");
   }
   function ToolOverview() {

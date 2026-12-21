@@ -2,7 +2,6 @@ import { batch, createEffect, createSignal, on } from "solid-js";
 import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "../../../../src/protocol/local-report-protocol.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
-import { fileName } from "./file-model.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 import { machineError, type MachineActions } from "./types.ts";
 
@@ -257,7 +256,7 @@ export function createFileUploader(options: {
       while (!disposed && queue.length) {
         const job = queue.shift()!;
         const totalBytes = job.items.reduce((sum, item) => sum + item.file.size, 0);
-        let completedBytes = 0, uploadedCount = 0, lastUploadedName = "", replaceAll = false, cancelled = false;
+        let completedBytes = 0, replaceAll = false, cancelled = false;
         const touchedDirs = new Set<string>();
         const controller = new AbortController();
         activeController = controller;
@@ -276,8 +275,6 @@ export function createFileUploader(options: {
               const writtenPath = await sendFile(job.targetDir, item, overwrite, controller.signal, written => {
                 setProgress({ current: item.relativePath, index: index + 1, total: job.items.length, bytes: completedBytes + written, totalBytes, targetDir: job.targetDir });
               });
-              uploadedCount++;
-              lastUploadedName = fileName(writtenPath);
               touchedDirs.add(job.targetDir);
               let walk = parentFolder(writtenPath, job.targetDir);
               while (walk !== job.targetDir && walk.startsWith(job.targetDir)) {
@@ -309,13 +306,9 @@ export function createFileUploader(options: {
         }
         if (activeController === controller) activeController = undefined;
         setProgress(undefined);
-        if (uploadedCount > 0 && !disposed) {
+        if (touchedDirs.size && !disposed) {
           options.model.revealDirectories(touchedDirs, job.targetDir);
           options.onUploaded?.(touchedDirs);
-          const folderLabel = fileName(job.targetDir) || job.targetDir;
-          options.actions.notify(uploadedCount === 1
-            ? `Uploaded ${lastUploadedName} to ${folderLabel}`
-            : `Uploaded ${uploadedCount} files to ${folderLabel}`);
         }
         if (cancelled) queue.length = 0;
       }
@@ -380,7 +373,6 @@ export function createFileUploader(options: {
       }
       options.model.revealDirectories(touched, directory);
       options.onUploaded?.(touched);
-      options.actions.notify(`Created folder ${fileName(reply.path) || name}`);
       return true;
     } catch (failure) {
       if (!disposed) setNewFolderError(machineError(failure));

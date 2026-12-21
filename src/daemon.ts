@@ -6,7 +6,7 @@ import { RuntimeUpdate } from "./updates/runtime.js";
 import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
-import { InteractionProxy, InspectionProxy } from "./sessions/session-read-rpc.js";
+import { InteractionProxy, InspectionProxy, type InspectionRead } from "./sessions/session-read-rpc.js";
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
 import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
@@ -101,9 +101,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => extensions.get(session.id));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => extensions.get(session.id));
-  const readInspection = async (session: Session, kind: InspectionRequest["kind"]) => {
-    const snapshot = await inspectionProxy.read(session, kind);
-    return kind === "todos" && snapshot.kind === "todos" ? enrichNativeTodos(session.nativeSessionId, snapshot) : snapshot;
+  const readInspection: InspectionRead = async (session, query) => {
+    if (typeof query !== "string" && !(await loadExtensionSettings(options.home)).captureToolDetails) {
+      return { kind: "tasks", rows: [], total: 0, truncated: false, detail: { ...query.shell, disabled: true } };
+    }
+    const snapshot = await inspectionProxy.read(session, query);
+    return query === "todos" && snapshot.kind === "todos" ? enrichNativeTodos(session.nativeSessionId, snapshot) : snapshot;
   };
   const server = createHttpService({
     token: options.token, store, submit, historyRead: readHistory,
@@ -130,7 +133,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       const session = store.getSession(request.sessionId);
       if (!session || session.generation !== request.generation) throw new HttpError(409, inspection ? "Session binding changed" : "Interaction binding changed");
       if (request.type === "session-inspection-request") {
-        const snapshot = await readInspection(session, request.kind);
+        if (request.shell && request.kind !== "tasks") throw new HttpError(409, "Invalid shell task request");
+        const snapshot = await readInspection(session, request.shell ? { kind: "tasks", shell: request.shell } : request.kind);
         if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "session-inspection-result", status: "ok", snapshot });
       } else {
         const snapshot = await interactionProxy.read(session);
@@ -478,7 +482,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
       };
-      const budget = Math.floor(MAX_COMMAND_BYTES * 0.75);
+      // Keep inventory snapshots compatible with servers using the original 2 MiB frame limit.
+      const budget = 1536 * 1024;
       let used = Buffer.byteLength(JSON.stringify(base));
       const overflow: Session[] = [];
       for (const session of allSessions) {

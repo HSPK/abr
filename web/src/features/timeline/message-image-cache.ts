@@ -1,18 +1,20 @@
 import type { TimelineItem } from "../../domain/model.ts";
 import type { Request } from "../../shared/request.ts";
 import { getNetworkProfile } from "../../shared/network-profile.ts";
-import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
-import { binaryBytes, imageInfo, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
+import { binaryBytes, imageInfo, MAX_IMAGE_BYTES, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 
 export interface Picture { url: string; width: number; height: number; bytes: number }
+type ImageSource = Pick<TimelineItem, "sequence" | "localCommandId"> & { event: Pick<TimelineItem["event"], "sessionId" | "id"> };
+type ImageIndex = Pick<MessageImage, "index">;
 interface ImageResponse {
   historyEpoch: string; status: string; before?: number; data?: string; mimeType?: string;
   offset?: number; byteLength?: number; width?: number; height?: number;
 }
-function imageBytes(data: string) {
-  if (data.length > MAX_HISTORY_IMAGE_BASE64 || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("Invalid image encoding");
+function imageBytes(data: string, limit: number) {
+  if (data.length > Math.ceil(limit / 3) * 4 || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error("Invalid image encoding");
   const binary = atob(data);
-  if (binary.length > MAX_HISTORY_IMAGE_BYTES || btoa(binary) !== data) throw new Error("Invalid image encoding");
+  if (binary.length > limit || btoa(binary) !== data) throw new Error("Invalid image encoding");
   return binaryBytes(binary);
 }
 class PictureCache {
@@ -23,8 +25,7 @@ class PictureCache {
     if (value) { this.entries.delete(key); this.entries.set(key, value); }
     return value;
   }
-  add(key: string, data: string | Uint8Array<ArrayBuffer>, mimeType: string) {
-    const bytes = typeof data === "string" ? imageBytes(data) : data;
+  add(key: string, bytes: Uint8Array<ArrayBuffer>, mimeType: string) {
     const info = imageInfo(bytes);
     if (!info || info.mimeType !== mimeType) throw new Error("Invalid image");
     const cached = this.get(key);
@@ -41,7 +42,7 @@ class PictureCache {
 }
 const outgoing = new PictureCache();
 export function rememberOutgoingImages(commandId: string, images: readonly ImageAttachment[]) {
-  images.forEach((image, index) => outgoing.add(`${commandId}:${index}`, image.data, image.mimeType));
+  images.forEach((image, index) => outgoing.add(`${commandId}:${index}`, imageBytes(image.data, MAX_IMAGE_BYTES), image.mimeType));
 }
 export class MessageImageReader {
   private cache = new PictureCache();
@@ -75,7 +76,7 @@ export class MessageImageReader {
       this.drain();
     });
   }
-  read(entry: TimelineItem, image: MessageImage, historyEpoch: string | null, signal: AbortSignal): Picture | Promise<Picture> {
+  read(entry: ImageSource, image: ImageIndex, historyEpoch: string | null, signal: AbortSignal): Picture | Promise<Picture> {
     signal.throwIfAborted();
     if (entry.localCommandId) {
       const value = outgoing.get(`${entry.localCommandId}:${image.index}`);
@@ -88,7 +89,7 @@ export class MessageImageReader {
     if (cached) return cached;
     return this.load(entry, image, historyEpoch, signal, key);
   }
-  private async load(entry: TimelineItem, image: MessageImage, historyEpoch: string, signal: AbortSignal, key: string) {
+  private async load(entry: ImageSource, image: ImageIndex, historyEpoch: string, signal: AbortSignal, key: string) {
     const epoch = this.epoch;
     const waiting = this.acquire(signal, epoch);
     if (waiting) await waiting;
@@ -113,7 +114,7 @@ export class MessageImageReader {
         if (value.status === "ready" || value.status === "chunk") {
           if (typeof value.data !== "string" || typeof value.mimeType !== "string" ||
               !["image/png", "image/jpeg", "image/webp"].includes(value.mimeType)) throw new Error("Invalid image response");
-          const bytes = imageBytes(value.data);
+          const bytes = imageBytes(value.data, MAX_HISTORY_IMAGE_BYTES);
           if (value.status === "ready") {
             if (offset) throw new Error("Image transfer changed");
             return this.cache.add(key, bytes, value.mimeType);
@@ -149,4 +150,4 @@ export class MessageImageReader {
   }
   clear() { this.epoch++; this.cache.clear(); outgoing.clear(); this.drain(); }
 }
-export type ReadMessageImage = (entry: TimelineItem, image: MessageImage, signal: AbortSignal) => Picture | Promise<Picture>;
+export type ReadMessageImage = (entry: ImageSource, image: ImageIndex, signal: AbortSignal) => Picture | Promise<Picture>;

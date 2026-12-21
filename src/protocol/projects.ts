@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { imageAttachmentsSchema } from "../protocol.js";
 import { projectPath } from "./favorites.js";
 
 export const projectTargetSchema = z.object({
@@ -6,6 +7,102 @@ export const projectTargetSchema = z.object({
   cwd: z.string().min(1).max(4096).transform(projectPath),
 }).strict();
 export const projectStatuses = ["Planned", "In progress", "Paused", "Completed", "Canceled"] as const;
+export const projectHealth = ["On track", "At risk", "Off track"] as const;
+export const issueStatuses = ["Backlog", "Todo", "In progress", "In review", "Done", "Canceled"] as const;
+export const issuePriorities = ["None", "Urgent", "High", "Medium", "Low"] as const;
+export const issueRelations = ["Blocked by", "Related", "Duplicate"] as const;
+const title = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001f\u007f]+$/);
+const issueId = z.number().int().positive().max(999999999);
+const health = z.enum(projectHealth).optional();
+const resourceUrl = z.url({ protocol: /^https?$/ }).max(2048).refine(value => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+}, "Use an HTTP or HTTPS URL without credentials.");
+const milestoneSchema = z.object({
+  id: z.uuid(), title, description: z.string().max(4096).optional(), targetDate: z.iso.date().optional(),
+}).strict();
+const updateSchema = z.object({
+  id: z.uuid(), at: z.iso.datetime(), text: z.string().trim().min(1).max(8192), health,
+}).strict();
+export const projectIssueSchema = z.object({
+  id: issueId, title, description: z.string().max(32768), status: z.enum(issueStatuses), priority: z.enum(issuePriorities),
+  images: imageAttachmentsSchema.optional(),
+  labels: z.array(title.max(40)).max(20), parentId: issueId.optional(), milestoneId: z.uuid().optional(),
+  dueDate: z.iso.date().optional(), sessionIds: z.array(z.string().min(1).max(512)).max(64),
+  relations: z.array(z.object({ type: z.enum(issueRelations), issueId }).strict()).max(64),
+  activity: z.array(z.object({
+    at: z.iso.datetime(), text: z.string().trim().min(1).max(4096), kind: z.enum(["comment", "change"]),
+  }).strict()).max(100),
+}).strict();
+export type ProjectIssue = z.infer<typeof projectIssueSchema>;
+export type ProjectMilestone = z.infer<typeof milestoneSchema>;
+export type ProjectUpdate = z.infer<typeof updateSchema>;
+
+function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], nextIssue: number) {
+  const ids = new Set(issues.map(item => item.id));
+  const stages = new Set(milestones.map(item => item.id));
+  if (ids.size !== issues.length || stages.size !== milestones.length) return false;
+  const parents = new Set(issues.map(item => item.parentId));
+  const blocked = new Map<number, number[]>();
+  for (const item of issues) {
+    if (item.id >= nextIssue || item.milestoneId && !stages.has(item.milestoneId) ||
+        item.parentId && (!ids.has(item.parentId) || parents.has(item.id)) ||
+        new Set(item.sessionIds).size !== item.sessionIds.length || new Set(item.labels).size !== item.labels.length ||
+        new Set(item.relations.map(link => link.issueId)).size !== item.relations.length) return false;
+    const dependencies: number[] = [];
+    for (const link of item.relations) {
+      if (!ids.has(link.issueId) || link.issueId === item.id) return false;
+      if (link.type === "Blocked by") dependencies.push(link.issueId);
+    }
+    blocked.set(item.id, dependencies);
+  }
+  const visiting = new Set<number>();
+  function cyclic(id: number): boolean {
+    if (visiting.has(id)) return true;
+    const next = blocked.get(id);
+    if (!next) return false;
+    visiting.add(id);
+    if (next.some(cyclic)) return true;
+    visiting.delete(id);
+    blocked.delete(id);
+    return false;
+  }
+  return !issues.some(item => cyclic(item.id));
+}
+
+export const projectPlanSchema = z.object({
+  nextIssue: issueId, issues: z.array(projectIssueSchema).max(500), milestones: z.array(milestoneSchema).max(64),
+  updates: z.array(updateSchema).max(128), health, targetDate: z.iso.date().optional(),
+  resources: z.array(z.object({ title, url: resourceUrl }).strict()).max(32),
+}).strict().refine(plan => new Set(plan.updates.map(update => update.id)).size === plan.updates.length &&
+  validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies and milestone links.")
+  .refine(plan => new TextEncoder().encode(JSON.stringify(plan)).length <= 512 * 1024, "Project planning data exceeds 512 KB.");
+export type ProjectPlan = z.infer<typeof projectPlanSchema>;
+
+export function emptyProjectPlan(): ProjectPlan {
+  return { nextIssue: 1, issues: [], milestones: [], updates: [], resources: [] };
+}
+
+export function issueKey(project: ProjectTarget, id: number) {
+  const name = projectPath(project.cwd).split(/[\\/]/).pop() ?? "";
+  const prefix = name.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase();
+  return `${prefix || "ISSUE"}-${id}`;
+}
+
+export function milestoneProgress(plan: ProjectPlan, id?: string) {
+  const parents = new Map(plan.issues.map(issue => [issue.id, issue]));
+  const hasChildren = new Set(plan.issues.map(issue => issue.parentId));
+  let done = 0, total = 0;
+  for (const issue of plan.issues) {
+    if (hasChildren.has(issue.id) || issue.status === "Canceled") continue;
+    const parent = issue.parentId ? parents.get(issue.parentId) : undefined;
+    if (id && (issue.milestoneId ?? parent?.milestoneId) !== id) continue;
+    total++;
+    if (issue.status === "Done") done++;
+  }
+  return { done, total, percent: total ? Math.round(done / total * 100) : 0 };
+}
 export const projectDocumentSchema = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(128).regex(/^[^\u0000-\u001f\u007f]+$/),
@@ -16,6 +113,7 @@ export const projectSchema = projectTargetSchema.extend({
   summary: z.string().trim().max(280).regex(/^[^\r\n]*$/).optional(),
   status: z.enum(projectStatuses),
   progress: z.number().int().min(0).max(100),
+  plan: projectPlanSchema.optional(),
   documents: z.array(projectDocumentSchema).max(32).refine(docs => new Set(docs.map(doc => doc.id)).size === docs.length),
 }).refine(value => new TextEncoder().encode(JSON.stringify(value.documents)).length <= 256 * 1024);
 

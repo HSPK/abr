@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, PAYMENTS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { TEST_TOKEN, CONTROL_URL, MACHINE, PAYMENTS } from "./fixtures.mjs";
+import { chooseSessionFilter, openUserIndex } from "./panels.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -76,6 +76,42 @@ test("the session list scrolls normally and contains swipes at its boundaries", 
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
+for (const input of ["wheel", "touch"]) test(`${input} over filtered sessions reaches the last session and then the lower groups`, async ({ page, context, request }, info) => {
+  await page.setViewportSize({ width: input === "wheel" ? 1280 : 390, height: 720 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const response = await request.post(`${CONTROL_URL}/reset`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 40, projectGroups: 4 },
+  });
+  expect(response.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expect(page.locator("#app")).toBeVisible();
+  await chooseSessionFilter(page, "machine", MACHINE);
+  await page.keyboard.press("Escape");
+  await page.locator("#machines-tab").click();
+  const nav = page.locator("#workspace-tabs");
+  const list = page.locator("#session-browser .registry-scroll");
+  await expect(nav.locator("[data-folding]")).toHaveCount(0);
+  await nav.evaluate(el => { el.scrollTop = 0; });
+  await list.evaluate(el => { el.scrollTop = 0; });
+  const down = async () => {
+    if (input === "touch") return swipe(context, page, list, -110);
+    await list.hover();
+    await page.mouse.wheel(0, 240);
+  };
+  await page.screenshot({ path: info.outputPath("filtered-sidebar.png"), animations: "disabled" });
+  await down();
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(nav).toHaveJSProperty("scrollTop", 0);
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(list.locator(".session-card").last()).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#connections-tab")).not.toBeInViewport({ ratio: 1 });
+  await down();
+  await expect(page.locator("#connections-tab")).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
 for (const input of ["wheel", "touch"]) test(`${input} over the first project can reveal the clipped Projects toolbar`, async ({ page, context, request }) => {
   await page.setViewportSize({ width: input === "wheel" ? 1280 : 390, height: 776 });
   const response = await request.post(`${CONTROL_URL}/reset`, {
@@ -89,6 +125,7 @@ for (const input of ["wheel", "touch"]) test(`${input} over the first project ca
   await page.locator("#machines-tab").click();
   const navigation = page.locator("#workspace-tabs");
   const projects = page.locator("#session-browser .registry-scroll");
+  await expect(navigation.locator("[data-folding]")).toHaveCount(0);
   await navigation.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await projects.evaluate(el => { el.scrollTop = 0; });
   await expect(page.locator("#sessions-tab")).not.toBeInViewport({ ratio: 1 });
@@ -102,7 +139,7 @@ for (const input of ["wheel", "touch"]) test(`${input} over the first project ca
   await expect(page.locator("#sessions-tab")).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#session-add")).toBeInViewport({ ratio: 1 });
   await expect(projects).toHaveJSProperty("scrollTop", 0);
-  await expect(projects).toHaveCSS("overscroll-behavior-y", "none");
+  await expect(navigation).toHaveCSS("overscroll-behavior-y", "none");
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
@@ -166,8 +203,8 @@ test("navigation, search, menus and project lists suppress bounce without trappi
   await page.locator("#project-status").tap();
   await expect(page.getByRole("listbox", { name: "Project status" })).toHaveCSS("overscroll-behavior-y", "none");
   await page.keyboard.press("Escape");
-  await page.getByLabel("Project actions").tap();
-  await expect(page.getByRole("menu")).toHaveCSS("overscroll-behavior-y", "none");
+  await page.locator(".project-header .project-emblem").tap();
+  await expect(page.getByRole("dialog", { name: "Project appearance" })).toHaveCSS("overscroll-behavior-y", "none");
   await page.keyboard.press("Escape");
   const bottom = await project.evaluate(el => el.scrollHeight - el.clientHeight);
   expect(bottom).toBeGreaterThan(0);

@@ -19,13 +19,14 @@ function project(page, machineId, cwd) {
 async function edit(page, target, action) {
   await target.click({ button: "right" });
   await page.getByRole("menuitem", { name: action, exact: true }).click();
-  await expect(page.locator("#inventory-alias-name")).toBeFocused();
-  await expect(page.locator("#inventory-alias-dialog .field-help, #inventory-alias-dialog .dialog-target")).toHaveCount(0);
+  await expect(page.locator("#session-panel .alias-input")).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 async function save(page, name) {
-  await page.locator("#inventory-alias-name").fill(name);
-  await page.locator("#inventory-alias-dialog").getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.locator("#inventory-alias-dialog")).toHaveCount(0);
+  const inline = page.locator("#session-panel .alias-input");
+  await inline.fill(name);
+  await inline.press("Enter");
+  await expect(inline).toHaveCount(0);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
@@ -39,9 +40,11 @@ test("folder colors follow the exact project across browsers and can be reset on
   await toggle.click({ button: "right" });
   const palette = page.getByRole("group", { name: "Folder color", exact: true });
   await expect(palette).toHaveText("");
+  await expect(palette.locator("[title]")).toHaveCount(0);
   const selected = palette.getByRole("menuitemradio", { name: "Default folder color" });
   await expect(selected).toBeChecked();
   await expect(selected.locator(".icon-check")).toBeVisible();
+  await expect(selected.locator(".folder-color-dot")).toHaveCSS("background-color", original);
   const blue = palette.getByRole("menuitemradio", { name: "Blue folder color" });
   const swatch = await blue.locator(".folder-color-dot").evaluate(el => getComputedStyle(el).backgroundColor);
   expect(swatch).not.toBe(original);
@@ -103,7 +106,7 @@ test("project and machine aliases persist across browsers without retargeting dr
   await page.locator("#message").fill("Keep this Payments draft.");
   const docs = project(page, MACHINE, "/workspace/docs");
   await edit(page, docs.locator(".project-toggle"), "Set project alias");
-  await expect(page.locator("#inventory-alias-name")).toHaveValue("docs");
+  await expect(docs.locator(".project-rename input")).toHaveValue("docs");
   await save(page, "Docs <review>");
   await expect(docs.locator(".project-name")).toHaveText("Docs <review>");
   await expect(docs.locator("review")).toHaveCount(0);
@@ -159,12 +162,14 @@ test("concurrent alias edits require explicit reload before overwriting a newer 
   await edit(page, project(page, MACHINE, "/workspace/docs").locator(".project-toggle"), "Set project alias");
   await edit(other, project(other, MACHINE, "/workspace/docs").locator(".project-toggle"), "Set project alias");
   await save(page, "First alias");
-  await other.locator("#inventory-alias-name").fill("Stale alias");
-  await other.locator("#inventory-alias-dialog").getByRole("button", { name: "Save", exact: true }).click();
-  await expect(other.locator("#inventory-alias-dialog [role=alert]")).toContainText("Reload");
-  await expect(other.locator("#inventory-alias-dialog").getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  const input = other.locator(".project-rename input");
+  await input.fill("Stale alias");
+  await input.press("Enter");
+  await expect(other.locator(".project-rename [role=alert]")).toContainText("Reload");
+  await expect(input).not.toBeEditable();
   await other.getByRole("button", { name: "Reload latest", exact: true }).click();
-  await expect(other.locator("#inventory-alias-name")).toHaveValue("First alias");
+  await edit(other, project(other, MACHINE, "/workspace/docs").locator(".project-toggle"), "Set project alias");
+  await expect(input).toHaveValue("First alias");
   await save(other, "Updated alias");
   await expect(project(page, MACHINE, "/workspace/docs").locator(".project-name")).toHaveText("Updated alias");
   await other.close();
@@ -172,31 +177,41 @@ test("concurrent alias edits require explicit reload before overwriting a newer 
 
 for (const width of [1440, 390]) test.describe(`machine alias at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, hasTouch: width < 820 });
-  test("machine menu saves and restores an alias without extra descriptions", async ({ page }, testInfo) => {
+  test("machine aliases edit in place in the sidebar and overview", async ({ page }, testInfo) => {
     await login(page);
     await page.locator("#machines-tab").click();
     const machine = page.locator(`.machine-row[data-machine-id="${MACHINE}"]`);
     await edit(page, machine.locator(".machine-select"), "Set machine alias");
-    await expect(page.locator("#inventory-alias-name")).toHaveValue(MACHINE_HOSTNAME);
-    await page.screenshot({ path: testInfo.outputPath("machine-alias-dialog.png"), animations: "disabled" });
+    await expect(machine.getByLabel("Machine alias")).toHaveValue(MACHINE_HOSTNAME);
+    await page.screenshot({ path: testInfo.outputPath("machine-alias-inline.png"), animations: "disabled" });
     await save(page, "Desk");
     await expect(machine.locator(".machine-name")).toHaveText("Desk");
     const heading = page.locator("#machine-overview .machine-heading");
     await openMachine(page, MACHINE);
-    await expect(heading.getByRole("heading")).toHaveText("Desk");
-    await expect(heading.locator(".machine-hostname")).toHaveText(MACHINE_HOSTNAME);
+    const alias = heading.getByLabel("Machine alias");
+    await expect(alias).toHaveValue("Desk");
+    const hostname = page.locator(".machine-summary dt", { hasText: "Hostname" }).locator("+ dd");
+    await expect(hostname).toHaveText(MACHINE_HOSTNAME);
+    await expect(alias).toHaveCSS("border-width", "0px");
+    await alias.fill("Discard");
+    await expect(alias).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await alias.press("Escape");
+    await expect(alias).toHaveValue("Desk");
+    await alias.fill("Main desk");
+    await alias.blur();
+    await expect(heading.getByRole("heading", { name: "Main desk" })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("machine-alias-hostname.png"), animations: "disabled" });
     await page.reload();
     await expect(page.locator("#machines-page")).toBeVisible();
     await showMachineList(page);
-    await expect(machine.locator(".machine-name")).toHaveText("Desk");
+    await expect(machine.locator(".machine-name")).toHaveText("Main desk");
     await edit(page, machine.locator(".machine-select"), "Set machine alias");
-    await expect(page.locator("#inventory-alias-name")).toHaveValue("Desk");
+    await expect(machine.getByLabel("Machine alias")).toHaveValue("Main desk");
     await save(page, "");
     await expect(machine.locator(".machine-name")).toHaveText(MACHINE_HOSTNAME);
     await openMachine(page, MACHINE);
-    await expect(heading.getByRole("heading")).toHaveText(MACHINE_HOSTNAME);
-    await expect(heading.locator(".machine-hostname")).toHaveCount(0);
+    await expect(alias).toHaveValue(MACHINE_HOSTNAME);
+    await expect(hostname).toHaveText(MACHINE_HOSTNAME);
   });
 });
 
@@ -210,18 +225,20 @@ test("a late save cannot close or overwrite a reopened alias editor", async ({ p
   await page.route("**/api/inventory-aliases", async route => { started(); await held; await route.continue(); });
   try {
     await edit(page, toggle, "Set project alias");
-    await page.locator("#inventory-alias-name").fill("Late saved alias");
-    await page.locator("#inventory-alias-dialog").getByRole("button", { name: "Save", exact: true }).click();
+    const input = docs.locator(".project-rename input");
+    await input.fill("Late saved alias");
+    await input.press("Enter");
     await pending;
-    await page.getByRole("button", { name: "Close Project alias", exact: true }).click();
+    await input.press("Escape");
     await edit(page, toggle, "Set project alias");
-    await page.locator("#inventory-alias-name").fill("New unsaved alias");
+    await input.fill("New unsaved alias");
     const response = page.waitForResponse("**/api/inventory-aliases");
     release();
     await response;
+    await expect(input).toHaveValue("New unsaved alias");
+    await expect(input).toBeEditable();
+    await input.press("Escape");
     await expect(docs.locator(".project-name")).toHaveText("Late saved alias");
-    await expect(page.locator("#inventory-alias-name")).toHaveValue("New unsaved alias");
-    await expect(page.locator("#inventory-alias-name")).toBeEnabled();
   } finally { release(); }
 });
 
@@ -241,7 +258,7 @@ test.describe("touch alias editing", () => {
       await expect(page.getByRole("menuitem", { name: "Set machine alias", exact: true })).toHaveCount(0);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await page.getByRole("menuitem", { name: "Set project alias", exact: true }).tap();
-      await expect(page.locator("#inventory-alias-name")).toBeFocused();
+      await expect(page.locator(".project-rename input")).toBeFocused();
       await save(page, "Mobile docs");
       await expect(project(page, MACHINE, "/workspace/docs").locator(".project-name")).toHaveText("Mobile docs");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

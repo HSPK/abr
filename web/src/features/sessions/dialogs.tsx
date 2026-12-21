@@ -4,11 +4,11 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { SessionUserSwitchDialog } from "./user-switch.tsx";
 import { TeamsDialog } from "./teams.tsx";
 import { SessionCloseDialog } from "./close-confirmation.tsx";
-import { InventoryAliasDialog } from "./inventory-aliases.tsx";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { sessionLaunchSchema, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
+import { MessageIssueDialog, SessionIssues } from "../projects/session-issues.tsx";
 
 export interface SessionDialogsProps { actions: () => ApplicationActions }
 
@@ -40,6 +40,7 @@ function InspectorDialog(props: SessionDialogsProps) {
       <dl class="session-info-fields">
         <div><dt>Name</dt><dd id="inspector-session-title">{view.inspector.title}</dd></div>
         <div><dt>Status</dt><dd id="inspector-session-status">{view.inspector.status}</dd></div>
+        <SessionIssues actions={props.actions} />
         <div><dt>User</dt><dd id="inspector-session-user">{view.inspector.user}</dd></div>
         <div><dt>Source</dt><dd id="target-source">{view.inspector.source}</dd></div>
         <div><dt>Extension</dt><dd id="inspector-extension-version">{view.inspector.extensionVersion}</dd></div>
@@ -82,14 +83,15 @@ function AnnotationDialog(props: SessionDialogsProps) {
       <input id="session-tags" maxLength={270} autocomplete="off" hidden={view.editor.mode !== "tags"} placeholder="work, review" disabled={view.editor.busy} />
       {view.editor.mode === "tags" && <p class="field-help">Up to 8 tags, separated by commas.</p>}
       <Notice id="annotation-error" class="notice danger" alert />
-      <div class="dialog-actions"><Button class="button secondary" hidden={!view.editor.conflict} onClick={() => props.actions().reloadAnnotations()}>Reload latest</Button><Button class="button primary" type="submit" disabled={view.editor.busy || view.editor.conflict}>{view.editor.busy ? "Saving…" : "Save"}</Button></div>
+      <div class="dialog-actions"><Button class="button secondary" hidden={!view.editor.conflict} onClick={() => props.actions().reloadAnnotations()}>Reload latest</Button><Button class="button primary" type="submit" disabled={view.editor.busy || view.editor.conflict}>Save</Button></div>
     </form>
   </Modal>;
 }
 
 export function SessionDialogs(props: SessionDialogsProps) {
   return <><InspectorDialog actions={props.actions} />
-    <AnnotationDialog actions={props.actions} /><InventoryAliasDialog controller={props.actions().aliases} />
+    <MessageIssueDialog actions={props.actions} />
+    <AnnotationDialog actions={props.actions} />
     <SessionUserSwitchDialog controller={props.actions().sessionUserSwitch} />
     <SessionCloseDialog notify={message => props.actions().notify(message)} />
     <TeamsDialog controller={props.actions().teamsConnection} /></>;

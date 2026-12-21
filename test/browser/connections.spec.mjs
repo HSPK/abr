@@ -45,7 +45,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   if (width <= 820) await page.locator("#conversation-nav-toggle").click();
   await page.locator("#connections-tab").click();
   const first = card(page, "active@example.com"), second = card(page, "other@example.com");
-  await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+  await expect(page.locator("#connections-group").getByRole("heading")).toHaveCount(0);
   await expect(item(page, "active@example.com")).toBeVisible();
   await expect(item(page, "other@example.com")).toBeVisible();
   await expect(page.locator("#connection-search")).toHaveValue("");
@@ -74,16 +74,24 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await second.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(second.locator(".connection-state")).toHaveText("Connected");
   await expect(status(page, "active@example.com")).toHaveAttribute("aria-label", "Connected");
+  await expect(second.locator(".connection-metadata")).toBeHidden();
+  await second.getByRole("button", { name: "Details" }).click();
+  await expect(second.locator(".connection-metadata")).toBeVisible();
   await expect(second.locator(".connection-metadata")).toContainText(PAYMENTS);
   await expect(sessionControl(second)).toContainText("Payments API");
+  const checked = page.waitForResponse(response => response.url().includes("/api/teams/check?"));
   await second.getByRole("button", { name: "Check", exact: true }).click();
-  await expect(second).toContainText("Teams service reachable");
+  expect((await checked).ok()).toBe(true);
+  await expect(second.locator(".connection-body")).toHaveAttribute("aria-busy", "false");
+  await expect(second).not.toContainText("Teams service reachable");
+  await expect(page.locator("#toast")).toBeHidden();
   const activity = await control(request, "commands");
   expect(activity.commands).toHaveLength(0);
   expect(activity.teamsSends).toHaveLength(2);
   expect(new Set(activity.teamsSends.map(send => send.accountId)).size).toBe(2);
   await open(page, "active@example.com");
   await expect(sessionControl(first)).toContainText("Documentation build");
+  await expect(first.locator(".connection-metadata")).toBeHidden();
   await expect(first.locator("dl")).toContainText("generation-1");
   await expect(first.locator("dl")).toContainText(DOCS);
   await page.locator(".connections-content").evaluate(element => { element.scrollTop = 0; });
@@ -111,6 +119,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await open(page, "active@example.com");
   await first.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(first.locator(".connection-state")).toHaveText("Disconnected");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(status(page, "other@example.com")).toHaveAttribute("aria-label", "Connected");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await openSidebar(page);
@@ -181,6 +190,7 @@ test("account-scoped conflicts and failures do not disable another account's con
   await select(second, DOCS);
   await second.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(second.getByRole("alert")).toContainText("Only the second account failed");
+  await expect(page.locator("#toast")).toContainText("Only the second account failed");
   await open(page, "active@example.com");
   await expect(first.getByRole("alert")).toHaveCount(0);
   await expect(first.locator(".connection-state")).toHaveText("Connected");
@@ -298,26 +308,28 @@ for (const width of [1440, 390, 320]) test(`connection settings use the shared s
   await expect(trigger).toHaveAttribute("data-value", JSON.stringify([PAYMENTS, "generation-1"]));
   await row.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(row.locator(".connection-state")).toHaveText("Connected");
+  await expect(row.locator(".connection-metadata")).toBeHidden();
+  await expect(row.getByRole("button", { name: "Switch session" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("connection-settings-dark.png"), fullPage: true, animations: "disabled" });
+  await row.getByRole("button", { name: "Details" }).click();
+  await expect(row.getByRole("button", { name: "Copy Session ID" })).toBeVisible();
   const boxes = await row.evaluate(element => {
     const field = element.querySelector(".select-control-trigger").getBoundingClientRect();
     const actions = element.querySelector(".connection-actions").getBoundingClientRect();
-    const buttons = [...element.querySelectorAll(".connection-actions > button")].map(button => button.getBoundingClientRect());
     const values = element.querySelector(".connection-metadata dd").getBoundingClientRect();
-    return { fieldX: field.x, actionsX: actions.x, valueX: values.x, width: field.width,
-      gap: actions.y - field.bottom, top: buttons.map(button => button.top),
-      buttonGaps: buttons.slice(1).map((button, index) => button.left - buttons[index].right) };
+    return { fieldX: field.x, valueX: values.x, right: field.right - actions.right,
+      below: actions.y - field.bottom, beside: actions.x - field.right, top: actions.top - field.top };
   });
-  expect(Math.abs(boxes.fieldX - boxes.actionsX)).toBeLessThan(1);
-  expect(boxes.gap).toBeGreaterThanOrEqual(6);
-  expect(boxes.gap).toBeLessThanOrEqual(12);
-  expect(new Set(boxes.top).size).toBe(1);
-  for (const gap of boxes.buttonGaps) expect(gap).toBeLessThanOrEqual(8);
   if (width > 820) {
-    expect(boxes.width).toBeLessThanOrEqual(520);
+    expect(boxes.beside).toBe(12);
+    expect(Math.abs(boxes.top)).toBeLessThan(1);
     expect(Math.abs(boxes.fieldX - boxes.valueX)).toBeLessThan(1);
+  } else {
+    expect(boxes.below).toBe(8);
+    expect(Math.abs(boxes.right)).toBeLessThan(1);
   }
   await expect(row.locator(".connection-bound-target")).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath("connection-settings-dark.png"), fullPage: true, animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("connection-details-dark.png"), fullPage: true, animations: "disabled" });
   await trigger.click();
   await page.getByRole("option", { name: "Select a session", exact: true }).click();
   await expect(row.getByRole("button", { name: "Switch session", exact: true })).toBeDisabled();

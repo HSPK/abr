@@ -1,6 +1,7 @@
-const sensitive = /token|password|passwd|secret|authorization|cookie|private.?key|api.?key|connection.?string/i;
+export const credentialField = /(?:token|password|passwd|secret|authorization|cookie|private[_.-]?key|api[_.-]?key|connection[_.-]?string)$/i;
 const hidden = /^(reasoningText|reasoningBlocks|reasoningOpaque|encryptedContent)$/i;
-const authorization = /\b(Bearer|Basic)[ \t]+[^\s"'<>;,]+/gi;
+const authorization = /\b(Bearer|Authorization:[ \t]*Basic)[ \t]+[^\s"'<>;,]+/gi;
+const basicAuth = /\bBasic[ \t]+([a-z\d+/]+=*)/gi;
 const privateKey = /-----BEGIN(?: [A-Z0-9]+)* PRIVATE KEY-----[\s\S]*?(?:-----END(?: [A-Z0-9]+)* PRIVATE KEY-----|$)/g;
 const credential = /\b((?:[a-z][\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key))\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi;
 const highSurrogate = /[\uD800-\uDBFF]$/;
@@ -18,6 +19,7 @@ export function textSnapshot(value, secrets = [], limit = 65536) {
   for (const secret of secrets) if (clean.includes(secret)) clean = clean.split(secret).join("[redacted]");
   clean = clean
     .replace(authorization, "$1 [redacted]")
+    .replace(basicAuth, (value, encoded) => Buffer.from(encoded, "base64").includes(58) ? "Basic [redacted]" : value)
     .replace(privateKey, "[redacted private key]")
     .replace(credential, "$1=[redacted]");
   let text = clean.slice(0, limit);
@@ -71,7 +73,7 @@ export function detailSnapshot(value, secrets = [], options = {}) {
       if (count++ >= maxItems || remaining <= 0) { truncated = true; break; }
       const name = key.slice(0, 128);
       remaining -= name.length;
-      if (sensitive.test(key)) { result[name] = "[redacted]"; redacted = true; }
+      if (credentialField.test(key)) { result[name] = "[redacted]"; redacted = true; }
       else {
         const cleaned = clean(value[key], depth + 1);
         if (cleaned !== undefined) result[name] = cleaned;

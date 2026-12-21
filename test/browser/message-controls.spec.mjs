@@ -49,6 +49,7 @@ for (const width of [1440, 390]) test(`sent messages edit inline and send once w
   await expect(dialog(page)).toHaveCount(0);
   const editor = message.getByRole("textbox", { name: "Edit message" });
   await expect(editor).toBeFocused();
+  if (width === 390) await expect(editor).toHaveCSS("font-size", "16px");
   await editor.fill("Edited historical prompt");
   await page.screenshot({ path: info.outputPath("inline-edit.png"), animations: "disabled" });
   await message.getByRole("button", { name: "Save and send" }).click();

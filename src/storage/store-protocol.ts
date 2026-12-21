@@ -60,7 +60,7 @@ export function isReceiptRead(method: keyof StoreCalls): method is ReceiptReadMe
 export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
-export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
+export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors"> & {
   [K in "getProject" | "setProject" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor"]:

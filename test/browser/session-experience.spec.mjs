@@ -32,7 +32,7 @@ test("background work uses Waiting until it settles without retaining the foregr
   await expect(page.getByRole("img", { name: "Copilot is working" })).toHaveCount(0);
   await page.getByRole("button", { name: "Session tools", exact: true }).click();
   await page.getByRole("button", { name: "Choose session panel" }).click();
-  await page.getByRole("menuitem", { name: "Tasks", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Background", exact: true }).click();
   await expect(page.locator("#session-tools-panel")).toContainText("Build frontend");
   await expect(page.locator('#session-tools-panel [data-tool-status="running"]')).not.toHaveCount(0);
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
@@ -109,6 +109,14 @@ test("untracked files, including hidden files, show green U badges in both views
   await login(page);
   await page.getByRole("button", { name: "Session actions" }).click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const repository = page.getByRole("button", { name: "Repository", exact: true });
+  const changes = page.getByRole("button", { name: "Changes", exact: true });
+  await expect(repository).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("tree", { name: "Files", exact: true })).toBeVisible();
+  await expect.poll(() => repository.evaluate(el => getComputedStyle(el, "::before").width)).toBe("22px");
+  await changes.hover();
+  expect(await changes.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await changes.click();
   const change = page.locator(".session-change-row").filter({ hasText: ".new.ts" });
   await expect(change.locator("abbr")).toHaveText("U");
   await expect(change.locator("abbr")).toHaveAccessibleName("Untracked");
@@ -156,6 +164,7 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
   await page.locator("#message").fill("Keep this draft through Git refreshes");
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   const rows = page.locator(".session-change-row");
   await expect(rows).toHaveCount(names.length);
   await expect(page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
@@ -467,6 +476,16 @@ for (const width of [1440, 390]) test(`tabs, hover bounds and model effort layou
   expect(button.y - tip.y - tip.height).toBeLessThanOrEqual(32);
   const models = await page.locator(".model-options").boundingBox(), efforts = await page.locator(".reasoning-options").boundingBox();
   expect(efforts.x).toBeGreaterThan(models.x + models.width);
+  for (const selector of [".model-option", ".effort-option"]) {
+    const choices = page.locator(selector);
+    await choices.nth(1).hover();
+    const gaps = await choices.evaluateAll(items => items.slice(0, 2).map(item => {
+      const style = getComputedStyle(item);
+      return style.backgroundClip === "padding-box" ? parseFloat(style.borderBlockStartWidth) : 0;
+    }));
+    expect(gaps).toEqual([1, 1]);
+  }
+  await page.getByRole("radio", { name: "medium", exact: true }).hover();
   await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.getByRole("button", { name: "Use model", exact: true }).evaluate(element => {
     const box = element.getBoundingClientRect(), panel = element.closest(".composer-popover").getBoundingClientRect();

@@ -9,14 +9,14 @@ const [ask, setAsk] = createSignal(true);
 const [pending, setPending] = createSignal<{ title: string; confirm(): void }>();
 export { ask as confirmSessionClose };
 
-export function setConfirmSessionClose(value: boolean, _notify?: (message: string) => void) {
+export function setConfirmSessionClose(value: boolean, notify?: (message: string) => void) {
   setAsk(value);
   try {
     if (value) localStorage.removeItem(key);
     else localStorage.setItem(key, "false");
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
-    console.warn("[abr] Browser storage unavailable; close confirmation applies to this tab only.");
+    notify?.("Could not save the close confirmation preference. It applies to this tab only.");
   }
 }
 

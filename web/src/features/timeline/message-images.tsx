@@ -1,9 +1,45 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
-import type { TimelineItem } from "../../domain/model.ts";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { Icon } from "../../components/index.ts";
+import type { TimelineItem, UserMessageItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { messageImages, splitImageText, type MessageImage } from "../../../../extensions/copilot/message-images.mjs";
 import type { Picture, ReadMessageImage } from "./message-image-cache.ts";
 import "./message-images.css";
+
+export function MarkerImages(props: { entry: UserMessageItem; read: ReadMessageImage }) {
+  let strip!: HTMLSpanElement;
+  const [visible, setVisible] = createSignal(false);
+  onMount(() => {
+    const observer = new IntersectionObserver(entries => setVisible(entries.at(-1)!.isIntersecting));
+    observer.observe(strip);
+    onCleanup(() => observer.disconnect());
+  });
+  const indices = () => props.entry.imageIndices ?? [];
+  return <span class="marker-images" ref={strip} aria-hidden="true">
+    <For each={indices().slice(0, 3)}>{(index, position) => {
+      const [url, setUrl] = createSignal<string>();
+      createEffect(() => {
+        setUrl(undefined);
+        if (!visible()) return;
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        const entry = props.entry;
+        const load = async () => {
+          const picture = await props.read({ event: entry, sequence: entry.sequence }, { index }, controller.signal);
+          if (!controller.signal.aborted) setUrl(picture.url);
+        };
+        void load().catch(() => { /* Keep the image icon when history bytes are unavailable. */ });
+      });
+      return <span class="marker-image">
+        <Show when={url()} fallback={<Icon name="image" />}>{src =>
+          <img src={src()} alt="" decoding="async" draggable={false} onError={() => setUrl(undefined)} />
+        }</Show>
+        <Show when={position() === 2 && indices().length > 3}><span>+{indices().length - 3}</span></Show>
+      </span>;
+    }}</For>
+  </span>;
+}
+
 export function ImageMessage(props: { entry: TimelineItem; text: string; renderText?: (text: string) => JSX.Element; read: ReadMessageImage; onAuthError?: () => void }) {
   const images = createMemo(() => messageImages(props.entry.event.data), [], {
     equals: (a, b) => a.length === b.length && a.every((image, index) => image.index === b[index]?.index &&

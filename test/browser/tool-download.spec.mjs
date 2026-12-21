@@ -69,7 +69,7 @@ for (const width of [1440, 390, 320]) {
       await download.saveAs(path);
       expect(await download.failure()).toBeNull();
       expect(await readFile(path, "utf8")).toBe(displayed);
-      await expect(section.locator(".tool-copy-feedback")).toHaveText("Output download requested");
+      await expect(section.locator(".tool-copy-feedback")).toBeHidden();
       await expect(pre.locator("mark")).toHaveCount(1);
       await expect(page.locator("#tool-find-input")).toHaveValue("Result 4");
       expect(reads).toBe(before);
@@ -163,6 +163,6 @@ test("browser preparation errors remain explicit and leave Copy available", asyn
   await expect(section.locator("pre")).toHaveText(displayed);
   await page.screenshot({ path: info.outputPath("field-save-unavailable.png") });
   await page.getByRole("button", { name: "Copy output", exact: true }).click();
-  await expect(section.locator(".tool-copy-feedback")).toHaveText("Output copied");
+  await expect(section.locator(".tool-copy-feedback")).toBeHidden();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(displayed);
 });

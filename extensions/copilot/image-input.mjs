@@ -1,6 +1,6 @@
-export const MAX_IMAGES = 4;
-export const MAX_IMAGE_BYTES = 256 * 1024;
-export const MAX_COMMAND_BYTES = 2 * 1024 * 1024;
+export const MAX_IMAGES = 10;
+export const MAX_IMAGE_BYTES = 512 * 1024;
+export const MAX_COMMAND_BYTES = 8 * 1024 * 1024;
 export const MAX_PENDING_INPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_IMAGE_EDGE = 2048;
 export const imageMimeTypes = ["image/png", "image/jpeg"];
@@ -51,7 +51,7 @@ export function imageInfo(bytes) {
 }
 
 export function imageInputError(images) {
-  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_IMAGES) return "Choose between one and four images.";
+  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_IMAGES) return `Choose between 1 and ${MAX_IMAGES} images.`;
   for (const image of images) {
     if (!image || typeof image !== "object" || Object.keys(image).some(key => !["mimeType", "data", "name"].includes(key)) ||
         !imageMimeTypes.includes(image.mimeType) || typeof image.data !== "string" ||

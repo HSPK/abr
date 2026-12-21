@@ -1,13 +1,12 @@
 #machines-page.machine-workspace { position: relative; overflow: hidden; }
 .machine-detail { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .machine-filters { padding: 8px; border-bottom: 1px solid var(--line); }
-.machine-list { display: grid; gap: 2px; }
 .machine-row { min-width: 0; border-radius: var(--radius); }
 .machine-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
 .machine-tabbar { --action-highlight-size: 28px; gap: 4px; min-width: 0; padding-inline: var(--panel-header-toolbar-x); }
 .machine-tabs {
   display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0;
-  overflow-x: auto; overscroll-behavior-x: none; scrollbar-width: thin;
+  overflow-x: auto; overscroll-behavior-x: none;
   padding-inline-end: 2px; scroll-padding-inline-end: 2px;
 }
 .machine-tab {
@@ -21,7 +20,7 @@
 .machine-tab-close { position: relative; display: grid; place-items: center; width: var(--close-width); height: 30px; border: 0; border-radius: var(--radius); color: var(--muted); background: transparent; }
 .machine-tab-close:focus-visible { background: var(--hover); color: var(--text); }
 .machine-tab-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.machine-overview, .machine-settings {
+.machine-overview {
   container: machine / inline-size;
   flex: 1;
   min-height: 0;
@@ -29,18 +28,18 @@
   overscroll-behavior: none;
 }
 .machine-body {
+  --machine-label-width: 132px;
   width: min(100%, 744px);
   margin-inline: auto;
-  padding: clamp(36px, 6cqw, 72px) 40px 56px;
-  font-size: 14px;
+  padding: clamp(24px, 4cqw, 48px) 40px 36px;
+  font-size: 13px;
   line-height: 20px;
 }
-.machine-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-bottom: 24px; }
-.machine-heading h2 { font-size: 26px; line-height: 1.28; font-weight: 600; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.machine-hostname { flex-basis: 100%; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.machine-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 12px; }
+.machine-heading h2 { min-width: 0; flex: 1; font-size: 19px; line-height: 1.28; font-weight: 600; letter-spacing: -.025em; }
 .machine-heading .machine-target-status { font-size: 13px; color: var(--muted); gap: 6px; }
 .machine-heading .machine-target-status > span { width: 7px; height: 7px; }
-.machine-body h3 { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -.02em; margin-bottom: 14px; }
+.machine-body h3 { font-size: 14px; line-height: 20px; font-weight: 500; margin-bottom: 10px; }
 .machine-body .machine-browse {
   display: flex;
   width: calc(100% + 16px);
@@ -59,39 +58,55 @@
 .machine-target-status { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .machine-target-status > span { width: 5px; height: 5px; border: 1px solid var(--muted); border-radius: 50%; }
 .machine-target-status[data-online="true"] > span { border-color: var(--connected); background: var(--connected); }
-.machine-summary { display: grid; gap: 8px; margin: 8px 0 0; padding-top: 16px; border-top: 1px solid var(--chrome-line); }
-.machine-summary > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; }
+.machine-summary { display: grid; gap: 2px; margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--chrome-line); }
+.machine-summary > div { display: grid; grid-template-columns: var(--machine-label-width) minmax(0, 1fr); gap: 12px; }
 .machine-summary dt { color: var(--muted); font-size: 13px; padding-block: 5px; }
 .machine-summary dd { position: relative; min-width: 0; margin: 0; padding-block: 5px; overflow-wrap: anywhere; }
 .machine-summary code { display: block; font-size: 12.5px; }
+.machine-summary[data-pending="true"] dd:not(.machine-hostname, :has(time, .overview-copy)) { visibility: hidden; }
+.machine-path-value { white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
 .machine-summary dd:has(.overview-copy) { justify-self: start; padding-right: 36px; }
 .machine-summary .overview-copy { position: absolute; right: -6px; top: 0; width: 30px; height: 30px; min-height: 30px; }
-.machine-open-terminals, .machine-launch-settings { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--chrome-line); }
+.machine-open-terminals, .machine-preferences, .machine-launch-settings { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--chrome-line); }
 .machine-terminal-entry { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; }
 .machine-terminal-entry .text-button { padding-left: 0; color: var(--text); }
 .terminal-entry-path { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); color: var(--muted); }
-.machine-settings label { font-size: 14px; }
-.machine-directory { display: grid; gap: 6px; margin-bottom: 10px; }
-.machine-settings .field-help { font-size: 12px; overflow-wrap: anywhere; }
-.machine-preferences > .field-help { margin-top: 10px; }
-.machine-preference { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
-.machine-preference:has(input) { cursor: pointer; }
-.machine-preference input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; }
-.machine-preference input:focus-visible { outline: 2px solid var(--muted); outline-offset: 3px; }
-.machine-preference .select-control { width: 92px; }
-.machine-settings :is(input:not([type="checkbox"]), .select-control-trigger) {
-  min-height: var(--field-height);
-  padding: 6px var(--field-padding);
-  border: 0;
-  border-radius: var(--radius);
-  color: var(--text);
-  background: var(--surface);
-  font-size: 14px;
+.machine-body .field-help { font-size: 12px; overflow-wrap: anywhere; }
+.machine-preference, .machine-body .session-launch-settings .new-session-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 4px 12px; min-height: var(--field-height); color: var(--muted);
 }
-.machine-settings :is(input:not([type="checkbox"]), .select-control-trigger):is(:focus-visible, [data-expanded]) {
-  background: var(--selected);
+.machine-body label { font-size: inherit; }
+.machine-preference + .machine-preference { margin-top: 4px; }
+label.machine-preference { cursor: pointer; }
+.machine-preference input[role="switch"] {
+  appearance: none; width: 30px; height: 18px; padding: 3px; margin: 0; border: 0; border-radius: 9px;
+  background: color-mix(in srgb, var(--muted) 55%, var(--panel)); cursor: pointer;
 }
-.machine-settings .select-control-trigger .ui-icon { color: var(--muted); }
+.machine-preference input[role="switch"]::before {
+  content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--panel);
+}
+.machine-preference input[role="switch"]:checked { background: var(--text); }
+.machine-preference input[role="switch"]:checked::before { transform: translateX(12px); }
+label.machine-preference:has(:focus-visible) {
+  color: var(--text); text-decoration: underline; text-underline-offset: 3px;
+}
+.machine-font-stepper { display: flex; align-items: center; gap: 4px; color: var(--text); }
+.machine-font-stepper output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+.machine-font-stepper .button { width: var(--field-height); min-height: var(--field-height); padding: 0; color: var(--muted); }
+.machine-font-stepper .button:focus-visible { background: var(--selected); color: var(--text); }
+.machine-font-stepper .ui-icon { width: 15px; height: 15px; }
+.machine-directory, .machine-body .session-launch-settings .new-session-field:has(> input) {
+  grid-template-columns: var(--machine-label-width) minmax(0, 1fr);
+}
+.machine-body input:not([type="checkbox"], [type="radio"], .inline-text) {
+  justify-self: end; width: min(100%, 360px); min-height: var(--field-height);
+  padding: 6px var(--field-padding); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); text-overflow: ellipsis; font-size: 13px;
+}
+.machine-body input:not([type="checkbox"], [type="radio"], .inline-text):focus {
+  border-color: var(--muted); background: var(--panel); text-overflow: clip;
+}
 .machine-tab-panel { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .machine-error { margin: 10px 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .machine-error .button { margin-left: 8px; }
@@ -100,7 +115,7 @@
 .machine-terminal .button { color: #a7afbd; }
 .machine-terminal .button:focus-visible { background: #2a303b; color: #fff; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) {
-  .machine-settings :is(input:not([type="checkbox"]), .select-control-trigger):hover:not(:focus-visible, :disabled, [data-expanded]) { background: var(--hover); }
+  .machine-body input:not([type="checkbox"], [type="radio"], .inline-text):hover:not(:disabled, :focus) { border-color: var(--field-edge); }
   .machine-tab-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
   .machine-terminal .button:hover:not(:disabled) { background: #2a303b; color: #fff; text-decoration: none; }
 }
@@ -119,15 +134,20 @@
 #machines-page[data-compact="true"] .machine-detail-heading { padding: 0 var(--panel-header-toolbar-x, 8px) 0 var(--panel-header-padding-x, 10px); }
 @container machine (max-width: 600px) {
   .machine-body { padding: 22px 20px 36px; }
-  .machine-heading { margin-bottom: 18px; }
-  .machine-heading h2 { font-size: 21px; letter-spacing: -.025em; }
   .machine-summary > div { grid-template-columns: 88px minmax(0, 1fr); gap: 8px; }
   .machine-summary > div:has(code) { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .machine-summary dd:has(code) { padding-top: 0; }
   .machine-summary .overview-copy { width: 44px; height: 44px; top: -10px; right: -12px; }
 }
-@media (pointer: coarse) {
-  .machine-settings input:not([type="checkbox"]) { font-size: 16px; }
+@container machine (max-width: 440px) {
+  .machine-directory, .machine-body .session-launch-settings .new-session-field:has(> input) { grid-template-columns: 112px minmax(0, 1fr); }
+}
+@media (any-pointer: coarse), (max-width: 820px) {
+  .machine-body input:not([type="checkbox"], [type="radio"], .inline-text), .terminal-find input { font-size: 16px; }
+}
+@media (forced-colors: active) {
+  .machine-preference input[role="switch"] { appearance: auto; }
+  .machine-preference input[role="switch"]::before { display: none; }
 }
 #machines-page[data-compact="true"] .machine-tab { padding-inline: 6px; }
 #machines-page[data-compact="true"] .terminal-screen { padding: 10px 8px; }

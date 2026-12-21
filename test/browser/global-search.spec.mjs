@@ -57,6 +57,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     }
     expect(await results.first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(results.first().locator(":scope > :first-child")).toHaveAccessibleName("Working");
+    await expect(results.first().locator(".session-indicator")).toHaveCSS("animation-name", "none");
     await expect(results.locator("svg")).toHaveCount(0);
     await expect(input).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(input).toHaveCSS("border-top-width", "0px");

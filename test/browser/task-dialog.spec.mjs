@@ -81,8 +81,7 @@ test("recorded tool fields copy their full displayed text without extra reads or
       expect(displayed).not.toContain(TEST_TOKEN);
     }
     await section.getByRole("button", { name: `Copy ${field}`, exact: true }).click();
-    await expect(section.locator(".tool-copy-feedback")).toHaveText(`${field[0].toUpperCase()}${field.slice(1)} copied`);
-    await expect(section.locator(".tool-copy-feedback")).toBeVisible();
+    await expect(section.locator(".tool-copy-feedback")).toBeHidden();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(displayed);
   }
   expect(detailReads).toBe(reads);
@@ -185,7 +184,7 @@ for (const width of [1440, 960, 390, 320]) {
     await expect.poll(() => outputPre.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     await expect.poll(() => outputPre.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
     await dialog.getByRole("button", { name: "Copy output", exact: true }).click();
-    await expect(dialog.locator('[data-tool-field="output"] .tool-copy-feedback')).toHaveText("Output copied");
+    await expect(dialog.locator('[data-tool-field="output"] .tool-copy-feedback')).toBeHidden();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(output);
     await page.locator("#tool-dialog-close").click();
     await openWorkspaceControls(page);
@@ -315,8 +314,7 @@ test.describe("mobile task details", () => {
     expect(bounds.width).toBeGreaterThanOrEqual(44);
     expect(bounds.height).toBeGreaterThanOrEqual(44);
     await copy.tap();
-    await expect(section.locator(".tool-copy-feedback")).toHaveText("Output copied");
-    await expect(section.locator(".tool-copy-feedback")).toBeVisible();
+    await expect(section.locator(".tool-copy-feedback")).toBeHidden();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Completed output for view");
     await page.screenshot({ path: info.outputPath("tool-copy-mobile.png") });
   });

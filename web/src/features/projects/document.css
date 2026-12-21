@@ -6,7 +6,6 @@
   outline: none;
 }
 .project-page .document-header { gap: 6px; }
-.project-page .document-header > .icon-button { margin-left: 0; }
 .document-header .document-back {
   max-width: 38%;
   padding-inline: 6px;
@@ -25,11 +24,10 @@
   font-weight: 500;
 }
 #document-crumb .ui-icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
-.document-status { margin-left: auto; padding-inline: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .document-confirm { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 6px 16px; background: var(--surface); }
 .document-confirm span { margin-right: auto; overflow-wrap: anywhere; }
 .context-menu .document-delete { width: 100%; border: none; color: inherit; background: transparent; }
-.document-scroll.registry-scroll { padding: 0; scrollbar-color: var(--line) transparent; }
+.document-scroll.registry-scroll { padding: 0; }
 .document-content {
   display: flex;
   flex-direction: column;
@@ -52,7 +50,7 @@
   field-sizing: content;
   outline: none;
   box-shadow: none;
-  overscroll-behavior: none;
+  overscroll-behavior-x: none;
 }
 .document-content #document-title {
   min-height: 38px;
@@ -86,10 +84,11 @@
 .project-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
 .project-markdown a { text-decoration: underline; text-underline-offset: 3px; }
 .project-markdown code { font-size: .9em; background: var(--surface); padding: 2px 4px; border-radius: 4px; }
-.project-markdown pre { overflow: auto; overscroll-behavior: none; padding: 12px; background: var(--surface); border-radius: var(--radius); }
+.project-markdown :is(pre, table) { overflow-x: auto; overscroll-behavior-x: none; }
+.project-markdown pre { padding: 12px; background: var(--surface); border-radius: var(--radius); }
 .project-markdown pre code { padding: 0; }
 .project-markdown blockquote { margin-inline: 0; padding-inline-start: 14px; border-left: 3px solid var(--line); color: var(--muted); }
-.project-markdown table { display: block; overflow: auto; overscroll-behavior: none; border-collapse: collapse; }
+.project-markdown table { display: block; border-collapse: collapse; }
 .project-markdown :is(td,th) { border: 1px solid var(--line); padding: 4px 8px; }
 @container project (max-width: 600px) {
   .document-content { padding: 24px 20px 18px; }
@@ -97,5 +96,4 @@
   .document-header .document-back { max-width: 52%; min-height: var(--panel-header-action-size); padding-left: 0; color: var(--text); }
   .document-back .icon-back { display: block; }
   .document-back .project-mark, .document-header > .icon-forward, #document-crumb { display: none; }
-  .document-status { font-size: 11px; }
 }

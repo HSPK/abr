@@ -1,15 +1,29 @@
 import { defineConfig } from "vite";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import solid from "vite-plugin-solid";
 import manifest from "./package.json" with { type: "json" };
 
 const backend = process.env.ABR_DEV_SERVER ?? "http://127.0.0.1:7789";
 const buildTime = new Date();
+function gitVersion() {
+  const git = (...args: string[]) => execFileSync("git", args, {
+    cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+  try {
+    const dirty = Boolean(git("status", "--porcelain", "--untracked-files=normal"));
+    const commit = git("log", "-1", "--format=%h");
+    return `${commit}${dirty ? "-dirty" : ""}`;
+  } catch {
+    // Source archives and release packages may not include a Git checkout.
+    return undefined;
+  }
+}
 
 export default defineConfig({
   root: "web",
   define: {
-    __ABR_WEB_BUILD__: JSON.stringify({ version: manifest.version, builtAt: buildTime.toISOString() }),
+    __ABR_WEB_BUILD__: JSON.stringify({ version: manifest.version, git: gitVersion(), builtAt: buildTime.toISOString() }),
   },
   experimental: {
     // Already-installed workers cache the exact URL; a fresh HTML navigation must select the new bundle immediately.

@@ -1,11 +1,31 @@
 import { z } from "zod";
+import { messageImages, splitImageText } from "../../extensions/copilot/message-images.mjs";
 
 const sequence = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-export const navigationEntrySchema = z.object({
-  ordinal: sequence.min(1), sequence: sequence.min(1), id: z.string().min(1).max(128),
+export const userMessageEntrySchema = z.object({
+  sequence: sequence.min(1), id: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
   timestamp: z.string().datetime(), preview: z.string().max(4096),
+  imageIndices: z.array(z.number().int().min(0).max(15)).max(16).optional(),
 }).strict();
+export const navigationEntrySchema = userMessageEntrySchema.extend({ ordinal: sequence.min(1) });
+
+type NavigationPreview = { preview: string; imageIndices?: number[] };
+export function navigationPreview(data: unknown, text: string, limit?: number): NavigationPreview;
+export function navigationPreview(data: unknown, text: string, limit: number, query: string): NavigationPreview | undefined;
+export function navigationPreview(data: unknown, text: string, limit = 240, query = ""): NavigationPreview | undefined {
+  const images = messageImages(data);
+  if (images.length) {
+    // Remove only references to real attachments, before search and truncation can split a token.
+    text = splitImageText(text, images.map(image => image.name))
+      .map(part => part.type === "text" ? part.text : " ").join("");
+  }
+  const match = query ? text.toLocaleLowerCase().indexOf(query) : 0;
+  if (match < 0) return;
+  const preview = text.slice(Math.max(0, match - 60)).replace(/\s+/g, " ").trim().slice(0, limit);
+  return images.length ? { preview, imageIndices: images.map(image => image.index) } : { preview };
+}
+
 export const userOverviewSchema = z.object({
   total: sequence, highWatermark: sequence, samples: z.array(navigationEntrySchema).max(48),
   complete: z.boolean().optional(), scannedThrough: sequence.optional(),

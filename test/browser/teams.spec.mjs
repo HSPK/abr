@@ -269,12 +269,18 @@ test("Teams inbox routes through the real abr command path and sends only the co
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const command = (await control(request, "commands")).commands[0];
   expect(command).toMatchObject({ sessionId: DOCS, generation: "generation-1", kind: "prompt", mode: "immediate", text: "Describe this session" });
+  const renamed = await page.request.put(`/api/sessions/${encodeURIComponent(DOCS)}/annotations`, {
+    headers: { origin: new URL(page.url()).origin }, data: { name: "Docs review", tags: [], revision: 0 },
+  });
+  expect(renamed.ok()).toBe(true);
+  expect((await (await page.request.get("/api/teams")).json()).title).toBe("Docs review");
   await control(request, "events", { id: DOCS, type: "user.message", data: { content: command.text, messageId: `native-${command.id}`, turnId: "0" } });
   await control(request, "events", { id: DOCS, type: "assistant.message", data: { phase: "analysis", content: "PRIVATE_REASONING" } });
   await control(request, "events", { id: DOCS, type: "assistant.message", data: { phase: "final_answer", turnId: "3", content: "Public reply from the selected session." } });
   await expect.poll(async () => (await control(request, "commands")).teamsSends.some(item => item.text.includes("Public reply from the selected session."))).toBe(true);
   const sends = (await control(request, "commands")).teamsSends;
   expect(sends.at(-1).activityId).toBe("teams-activity");
+  expect(sends.at(-1).text).toBe("Docs review\n\nPublic reply from the selected session.");
   expect(JSON.stringify(sends)).not.toContain("PRIVATE_REASONING");
   await expect.poll(async () => (await (await page.request.get("/api/teams")).json()).busy).toBe(false);
 });

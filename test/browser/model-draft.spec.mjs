@@ -244,7 +244,7 @@ async function largeCatalog(request) {
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "models", rows, total: rows.length, truncated: false } });
 }
 
-test("opening reveals the current model in the refreshed catalog without stealing search focus", async ({ page, request }) => {
+test("opening reveals the current model in the refreshed catalog without focusing search", async ({ page, request }) => {
   await setup(page, request);
   const rows = Array.from({ length: 24 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }));
   rows[18] = { id: "gpt-fixture", name: "Fixture model" };
@@ -254,7 +254,7 @@ test("opening reveals the current model in the refreshed catalog without stealin
   await expect(list.getByRole("button")).toHaveCount(rows.length);
   await expect(list).toHaveAttribute("aria-busy", "false");
   await expect(list.getByRole("button", { name: "Fixture model", pressed: true })).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("searchbox", { name: "Search models" })).toBeFocused();
+  await expect(page.locator(".model-popover")).toBeFocused();
   await expect(page.getByRole("button", { name: "Use model" })).toBeDisabled();
 });
 
@@ -291,6 +291,10 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]])
     const reasoning = page.getByRole("button", { name: "Reasoning model", exact: true });
     await reasoning.click({ trial: true });
     const initial = await page.locator(".model-popover").boundingBox();
+    const search = await page.locator(".model-search").boundingBox();
+    const first = await page.locator(".model-option").first().boundingBox();
+    expect(first.y - search.y - search.height).toBeCloseTo(4, 0);
+    expect(first.y).toBeCloseTo((await page.locator(".model-picker-grid .model-unavailable").boundingBox()).y, 0);
     await reasoning.click();
     expect(await page.locator(".model-popover").boundingBox()).toEqual(initial);
     const options = page.locator(".model-options"), efforts = page.getByRole("radiogroup", { name: "Reasoning effort", exact: true });
@@ -330,6 +334,8 @@ test("model search matches names and IDs without changing selection, effort, con
   await page.locator("#input-mode").click();
   await page.locator("#model-settings").click();
   const search = page.getByRole("searchbox", { name: "Search models" });
+  await expect(page.locator(".model-popover")).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(search).toBeFocused();
   await expect(page.locator(".model-option")).toHaveCount(32);
   const listHeight = await page.locator(".model-options").evaluate(el => el.clientHeight);

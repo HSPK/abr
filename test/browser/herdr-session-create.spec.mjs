@@ -20,6 +20,14 @@ async function setup(page, request) {
   await page.getByRole("option", { name: "Herdr", exact: true }).click();
   await expect(page.locator("#herdr-space")).toBeEnabled();
 }
+async function reopenHerdr(page) {
+  for (const name of ["tmux", "Herdr"]) {
+    await page.locator("#new-session-launcher").click();
+    await page.getByRole("option", { name, exact: true }).click();
+  }
+  await expect(page.locator("#herdr-session")).toBeEnabled();
+  await expect(page.locator("#herdr-space")).toBeEnabled();
+}
 test.describe("phone launch dropdowns", () => {
   test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
   test("options stay inside the dialog and remain tappable when the viewport shrinks", async ({ page, request }) => {
@@ -45,6 +53,7 @@ for (const width of [1440, 390, 320]) {
   test(`compact Herdr creation supports blank default session and custom Space/tab at ${width}px`, async ({ page, request }, info) => {
     await page.setViewportSize({ width, height: 900 }); await setup(page, request);
     await expect(page.locator("#herdr-session")).toHaveText("Default session");
+    await expect(page.locator(".herdr-target-fields .icon-refresh, .herdr-target-fields .field-help")).toHaveCount(0);
     await expect(page.locator("#herdr-session-name")).toHaveCount(0);
     await page.locator("#herdr-space-name").fill("Feature work");
     await page.locator("#herdr-tab").fill("Copilot review");
@@ -96,7 +105,7 @@ test("Space reads cannot carry a previous session or machine choice into a new t
     await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
     await page.locator("#herdr-session").click(); await page.getByRole("option", { name: "saved · Stopped", exact: true }).click();
     release(); release = undefined;
-    await expect(page.locator(".herdr-target-fields")).toContainText("This session is stopped");
+    await expect(page.locator("#herdr-session")).toHaveText("saved · Stopped");
     await page.locator("#herdr-space").click();
     await expect(page.getByRole("option", { name: "Stale space" })).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -117,7 +126,7 @@ test("a removed Space stays unavailable instead of silently choosing another", a
     if (query.operation !== "herdr-workspaces") return route.continue();
     return route.fulfill({ json: { operation: query.operation, session: query.session, running: true, spaces: [] } });
   });
-  await page.getByRole("button", { name: "Refresh Herdr spaces" }).click();
+  await reopenHerdr(page);
   await expect(page.locator("#herdr-space")).toContainText("Unavailable");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
 });
@@ -165,17 +174,18 @@ test("refresh never silently replaces a removed selected session and default rem
     if (route.request().postDataJSON()?.operation !== "herdr-sessions") return route.continue();
     return route.fulfill({ json: { operation: "herdr-sessions", sessions: [{ name: "", running: true }] } });
   });
-  await page.getByRole("button", { name: "Refresh Herdr sessions" }).click();
+  await reopenHerdr(page);
   await expect(page.locator("#herdr-session")).toHaveText("Unavailable session");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
-  await page.locator("#herdr-session").click(); await page.getByRole("option", { name: "New session", exact: true }).click();
+  await page.locator("#herdr-session").click();
+  await page.getByRole("option", { name: "New session", exact: true }).click();
   await page.locator("#herdr-session-name").fill("other");
   await page.locator("#herdr-session").click(); await page.getByRole("option", { name: "Default session", exact: true }).click();
   await expect(page.locator("#herdr-session-name")).toHaveCount(0);
   await expect(page.locator("#herdr-session")).toHaveText("Default session");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
 });
-test("session-list errors block creation and refresh recovers explicitly", async ({ page, request }) => {
+test("session-list errors block creation and offer a retry only on failure", async ({ page, request }) => {
   await page.route("**/api/machines/*/workspace", route => {
     if (route.request().postDataJSON()?.operation !== "herdr-sessions") return route.continue();
     return route.fulfill({ status: 502, json: { code: "machine_workspace", error: "Cannot list Herdr sessions" } });
@@ -184,6 +194,7 @@ test("session-list errors block creation and refresh recovers explicitly", async
   await expect(page.locator(".herdr-target-fields")).toContainText("Cannot list Herdr sessions");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
   await page.unroute("**/api/machines/*/workspace");
-  await page.getByRole("button", { name: "Refresh Herdr sessions" }).click();
+  await page.locator(".herdr-target-fields").getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
+  await expect(page.locator(".herdr-target-fields [role=alert]")).toHaveCount(0);
 });

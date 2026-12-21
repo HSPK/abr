@@ -17,7 +17,7 @@ import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
-import type { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
+import { setRenaming, type InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { MessageControls } from "../features/messages/controller.ts";
 import { createTargetedSubmit } from "./targeted-commands.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
@@ -25,8 +25,8 @@ import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
-import { projectFolderName } from "../domain/project-groups.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
+import { issueFromMessage } from "../features/projects/session-issues.tsx";
 import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
 import type { ProjectColorMutation } from "../../../src/protocol/project-colors.ts";
@@ -81,12 +81,12 @@ export function createSessionActions(context: SessionActionsContext) {
           state.sessions.some(s => s.id === target.id && s.generation === target.generation)) selectSession(target.id);
     };
   }
-  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify,
+  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify, persist,
     projectAlias: (machineId, cwd) => aliases.name({ kind: "project", machineId, cwd }),
     markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; layout.resizeComposer(); } });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
-  const teamsConnection = new TeamsConnection({ state, request, disconnect });
+  const teamsConnection = new TeamsConnection({ state, request, disconnect, notify });
   const sessionUserSwitch = new SessionUserSwitch({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.refreshAccount });
   const editSubmission = createTargetedSubmit({ state, request, update: context.updateCommand,
@@ -298,7 +298,7 @@ export function createSessionActions(context: SessionActionsContext) {
           teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
       }
     }
-    const project = target?.closest<HTMLElement>(".project-group, [data-project-menu]");
+    const project = target?.closest<HTMLElement>(".project-group");
     if (project?.dataset.machineId && project.dataset.project !== undefined) {
       return { ...base, kind: "project", cwd: project.dataset.project, machineId: project.dataset.machineId,
         canMoveUp: view.registry.sort === "manual" && Boolean(project.previousElementSibling?.matches(".project-group")),
@@ -308,10 +308,13 @@ export function createSessionActions(context: SessionActionsContext) {
     if (machine?.dataset.machineId) return { ...base, kind: "machine", machineId: machine.dataset.machineId };
     const message = target?.closest<HTMLElement>(".event");
     if (message) {
-      const text = render.messageFor(message);
+      const content = render.messageFor(message);
+      const source = content && state.sessions.find(item => item.id === content.sessionId && item.id === state.selection?.id &&
+        item.generation === state.selection.generation && item.cwd);
       const entry = messageControls.historyLocked ? undefined : render.messageTarget(message);
       const code = target?.closest(".code-block pre");
-      if (text !== null) return { ...base, kind: "message", text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
+      if (content) return { ...base, kind: "message", text: content.text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
+        ...(source && content.text.trim() ? { source: { id: source.id, generation: source.generation, cwd: source.cwd, machineId: source.machineId } } : {}),
         ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
     }
     const tool = target?.closest<HTMLElement>(".tool-call");
@@ -336,6 +339,10 @@ export function createSessionActions(context: SessionActionsContext) {
       return;
     }
     const format = formulaFormats.find(format => action === `copy-formula-${format}`);
+    if (action === "create-issue" && context.kind === "message" && context.source) {
+      issueFromMessage(context.source, context.selection?.().trim() || context.text);
+      return;
+    }
     if (format && context.kind === "message" && context.formula) { void render.copyFormula(context.formula, format); return; }
     if ((action === "edit-message" || action === "withdraw-message") && context.kind === "message" && context.target) {
       messageControls.openHistory(context.target, action === "edit-message"); return;
@@ -343,10 +350,11 @@ export function createSessionActions(context: SessionActionsContext) {
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
     else if (action === "copy-code" && context.kind === "message") void render.copy(context.code?.());
     else if (action === "copy-selection") void render.copy(context.selection?.());
-    else if (action === "copy-id" && context.kind === "session") void render.copy(context.id, "Session ID copied");
-    else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd, "Workspace path copied");
+    else if (action === "copy-id" && context.kind === "session") void render.copy(context.id);
+    else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd);
     else if (action === "project-alias" && context.kind === "project") {
-      aliases.open({ kind: "project", machineId: context.machineId, cwd: context.cwd }, projectFolderName(context.cwd));
+      const id = projectKey(context.machineId, context.cwd);
+      if (sidebarProjects().has(id)) setRenaming({ kind: "project", id, controller: aliases });
     }
     else if ((action === "project-move-up" || action === "project-move-down") && context.kind === "project") {
       if (view.registry.sort !== "manual") return;
@@ -369,7 +377,9 @@ export function createSessionActions(context: SessionActionsContext) {
       persist();
     }
     else if (action === "machine-alias" && context.kind === "machine") {
-      aliases.open({ kind: "machine", machineId: context.machineId }, state.inventory.machineById.get(context.machineId)?.hostname || context.machineId);
+      if (view.machine.rows.some(row => row.id === context.machineId)) {
+        setRenaming({ kind: "machine", id: context.machineId, controller: aliases });
+      }
     }
     else if ((action === "rename" || action === "tags") && context.kind === "session") editSession(context.id, action === "rename" ? "name" : "tags");
     else if (action === "open" && context.kind === "session") selectSession(context.id);

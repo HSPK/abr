@@ -1,4 +1,4 @@
-import { preview } from "./event-public.js";
+import { navigationPreview } from "../protocol/navigation-protocol.js";
 import type { StoredEvent } from "../storage/store.js";
 import type { NavigationEntry, UserOverview, UserWindow, UserWindowOptions } from "../protocol/navigation-protocol.js";
 export type { NavigationEntry, UserOverview, UserWindow, UserWindowOptions } from "../protocol/navigation-protocol.js";
@@ -30,14 +30,14 @@ export class UserNavigationCollector {
 
   add(stored: StoredEvent, text: string) {
     const ordinal = ++this.total;
-    const match = this.query ? text.toLocaleLowerCase().indexOf(this.query) : 0;
-    if (match >= 0) this.matched++;
-    const selected = this.options && match >= 0 &&
-      this.matched > this.options.offset && this.entries.length < this.limit;
+    const preview = this.query ? navigationPreview(stored.event.data, text, 200, this.query) : undefined;
+    if (this.query && !preview) return;
+    this.matched++;
+    const selected = this.options && this.matched > this.options.offset && this.entries.length < this.limit;
     const sampled = !this.options && (ordinal - 1) % this.stride === 0;
     if (!this.options) this.last = { stored, text, ordinal };
     if (!selected && !sampled) return;
-    const entry = this.entry(stored, text, ordinal, match);
+    const entry = this.entry(stored, text, ordinal, preview);
     if (selected) this.entries.push(entry);
     if (sampled) {
       this.samples.push(entry);
@@ -48,12 +48,12 @@ export class UserNavigationCollector {
     }
   }
 
-  private entry(stored: StoredEvent, text: string, ordinal: number, match = 0): NavigationEntry {
+  private entry(stored: StoredEvent, text: string, ordinal: number, preview = navigationPreview(stored.event.data, text, 200)): NavigationEntry {
     return {
       ordinal, sequence: stored.sequence, id: stored.event.id,
       sessionId: stored.event.sessionId, generation: stored.event.generation,
       timestamp: stored.event.timestamp,
-      preview: preview(text.slice(Math.max(0, match - 60)), 200),
+      ...preview,
     };
   }
 

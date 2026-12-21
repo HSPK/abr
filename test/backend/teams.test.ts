@@ -128,6 +128,30 @@ test("Teams forwards one exact prompt and only its public native answer, keeping
   assert.deepEqual(await readdir(f.home), ["teams-state.json"]);
 });
 
+test("Teams follows the bound session's display name without reconnecting or changing the native title", async t => {
+  const f = await fixture(t), target = f.sessions[0]!;
+  f.store.setAnnotations(target.id, { name: "Coordinator", tags: [], revision: 0 });
+  await f.connect();
+  await until(() => f.connector.status().status === "connected");
+  const { revision, title } = f.connector.status();
+  assert.equal(title, "Coordinator");
+  assert.match(f.transport.sends[0]!.text, /^Connected to Coordinator through abr/);
+  f.onSubmit((_command, messageId) => {
+    f.store.setAnnotations(target.id, { name: "统筹 Agent", tags: [], revision: 1 });
+    f.emit(target, "user.message", { content: "hello", messageId });
+    f.emit(target, "assistant.message", { content: "answer", phase: "final" });
+    f.emit(target, "assistant.turn_end", {});
+  });
+  f.transport.inbox.push({ cursor: "001", text: "hello" });
+  await until(() => f.transport.sends.length === 2);
+  assert.equal(f.transport.sends[1]!.text, "统筹 Agent\n\nanswer");
+  assert.equal(f.connector.status().title, "统筹 Agent");
+  f.store.setAnnotations(target.id, { name: "", tags: [], revision: 2 });
+  assert.equal(f.connector.status().title, target.title);
+  assert.equal(f.connector.status().revision, revision);
+  assert.equal(f.transport.registrations.length, 1);
+});
+
 test("uncertain Teams delivery is never resubmitted, including a duplicate inbox row", async t => {
   const f = await fixture(t);
   f.outcome("delivery_unknown");
@@ -629,6 +653,30 @@ test("Teams transport pins account identity, bounds responses and never follows 
   assert.equal(calls, 2);
   const bounded = new TeamsClient(credential, async () => new Response(" ".repeat(256 * 1024 + 1)));
   await assert.rejects(bounded.poll("abr-fixture", "", [], 0, signal), /size limit/);
+});
+
+test("Teams registration conflicts stay paused until an explicit reconnect", async t => {
+  const f = await fixture(t);
+  let attempts = 0;
+  f.transport.register = async () => {
+    if (++attempts === 1) throw new TeamsError("registration conflict", false, 409);
+  };
+  await f.connect();
+  await until(() => f.connector.status().status === "error");
+  await delay(50);
+  assert.equal(attempts, 1);
+  await f.connect();
+  await until(() => f.connector.status().status === "connected");
+  assert.equal(attempts, 2);
+});
+
+test("Teams does not count empty JSON acknowledgements as sent", async () => {
+  const token = `header.${Buffer.from(JSON.stringify({ oid, tid: tenant, exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.signature`;
+  const responses = ["null", "{}", "[]", '{"ok":true}'];
+  const client = new TeamsClient(async () => token, async () => new Response(responses.shift()));
+  const send = () => client.send("fixture", "check", undefined, new AbortController().signal);
+  for (let i = 0; i < 3; i++) await assert.rejects(send(), /not confirmed/);
+  await send();
 });
 
 test("Teams conflicts identify the failed operation without leaking upstream error bodies or retrying", async () => {

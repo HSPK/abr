@@ -9,8 +9,8 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
 
-declare const __ABR_WEB_BUILD__: { version: string; builtAt: string };
-const { version, builtAt } = __ABR_WEB_BUILD__;
+declare const __ABR_WEB_BUILD__: { version: string; git?: string; builtAt: string };
+const { version, git, builtAt } = __ABR_WEB_BUILD__;
 
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
   const setTimeZone = bindSearchTimeZone(message => props.actions().notify(message));
@@ -75,9 +75,9 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
                   <strong>Web version</strong>
                   <p class="settings-desc">Built <time dateTime={builtAt}>{builtAt.slice(0, 19).replace("T", " ")} UTC</time></p>
                 </div>
-                <code class="settings-code">v{version}</code>
+                <code class="settings-code">v{version}{git && ` · ${git}`}</code>
               </div>
-              <UpdateRow request={action => props.actions().updateRequest(action)} webVersion={version} />
+              <UpdateRow request={action => props.actions().updateRequest(action)} webVersion={version} notify={message => props.actions().notify(message)} />
               <div class="settings-row">
                 <div class="settings-row-copy">
                   <strong>Install abr</strong>

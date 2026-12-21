@@ -6,7 +6,7 @@ import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } from "../protocol/favorites.js";
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
-import { projectColorMutationSchema, type ProjectColor, type ProjectColorMutation } from "../protocol/project-colors.js";
+import { folderColors, projectIcons, projectColorMutationSchema, type ProjectColor, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { Project, ProjectTarget } from "../protocol/projects.js";
 
@@ -86,6 +86,7 @@ export class RuntimeStore {
     return false;
   }
   machines() { return [...this.machineCache.values()].sort((a, b) => a.id.localeCompare(b.id)).map(value => ({ ...value })); }
+  sessionName(id: string) { return this.annotationCache.get(id)?.name; }
   annotations() { return structuredClone(Object.fromEntries(this.annotationCache)); }
   readMarkers() { return structuredClone(Object.fromEntries(this.readMarkerCache)); }
   setReadMarker(input: ReadMarkerMutation) {
@@ -104,7 +105,11 @@ export class RuntimeStore {
   setProjectColor(input: ProjectColorMutation) {
     const value = projectColorMutationSchema.parse(input), key = projectKey(value.machineId, value.cwd);
     if (!this.projectColorCache.has(key) && this.projectColorCache.size + this.reservedRows >= 10000) throw new PersistenceError("Too many project colors.");
-    const settled = this.reserveCache("p:" + key, { ...value, revision: Number.MAX_SAFE_INTEGER });
+    // A queued edit can change the other field before this patch reaches SQLite.
+    const settled = this.reserveCache("p:" + key, {
+      ...value, color: value.color ?? folderColors.reduce((a, b) => a.length > b.length ? a : b),
+      icon: value.icon ?? projectIcons.reduce((a, b) => a.length > b.length ? a : b), revision: Number.MAX_SAFE_INTEGER,
+    });
     return this.persistence.call("setProjectColor", [value], result => {
       this.cache(this.projectColorCache, "p:", key, result);
       this.changed({ type: "sessions" });

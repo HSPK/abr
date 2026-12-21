@@ -25,48 +25,855 @@ async function openProjectDirectory(page, directory) {
 
 async function openProject(page) {
   const project = await openProjectDirectory(page, cwd);
-  await expect(page.locator("#project-heading")).toHaveText("payments-api");
-  await expect(page.getByRole("button", { name: "Project progress, 0%" })).toBeVisible();
+  await expect(project.getByLabel("Project name")).toHaveValue("payments-api");
+  await expect(project.locator("#project-status")).toBeVisible();
   return project;
 }
 
-async function adjustProgress(page, key) {
-  await page.getByRole("button", { name: /Project progress/ }).click();
-  const slider = page.getByRole("slider", { name: "Progress" });
-  await slider.press(key);
-  await expect(slider).toBeHidden();
-  await expect(page.getByRole("button", { name: /Project progress/ })).toBeEnabled();
-  await expect(page.getByRole("button", { name: /Project progress/ })).toBeFocused();
+async function changeStatus(page, status) {
+  await page.locator("#project-status").click();
+  await page.getByRole("option", { name: status, exact: true }).click();
+  await expect(page.locator("#project-status")).toHaveText(status);
 }
 
-test("keyboard edits return focus to the corresponding project control", async ({ page }) => {
+async function newDocument(page) {
+  await page.getByRole("button", { name: "Add resource" }).click();
+  await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+}
+
+async function expectEditor(page, dialog) {
+  await expect(dialog).toBeVisible();
+  const { width, height } = page.viewportSize();
+  const box = await dialog.boundingBox();
+  expect(box.y).toBe(0);
+  expect(box.height).toBe(height);
+  expect(box.x + box.width).toBeCloseTo(width, 0);
+  if (width <= 820) expect(box.x).toBe(0);
+  else expect(box.x).toBeGreaterThan(width / 2);
+  expect(await dialog.evaluate(el => [el, el.lastElementChild].every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+}
+
+test("a message becomes a linked issue only on confirmation and navigates both ways without losing the composer", async ({ page, request }, info) => {
   const project = await openProject(page);
-  const edit = project.getByLabel("Edit summary");
-  await edit.press("Enter");
+  await project.locator(".session-card").click();
+  const composer = page.locator("#message");
+  await composer.fill("Preserve this draft");
+  await page.locator(".event.assistant .markdown p").first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Create issue from message" }).click();
+  const dialog = page.locator("#message-issue-dialog");
+  await expect(dialog.getByLabel("Issue title")).toBeFocused();
+  await expect(dialog.getByLabel("Issue description")).toHaveValue(/Retry strategy/);
+  await dialog.getByLabel("Issue title").fill("Check retries");
+  await page.screenshot({ path: info.outputPath("from-message.png"), animations: "disabled" });
+  const read = async () => (await request.get(projectUrl, { headers })).json();
+  expect((await read()).plan).toBeUndefined();
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await read()).plan.issues).toMatchObject([{ title: "Check retries", sessionIds: [PAYMENTS] }]);
+  await page.locator("#session-actions-toggle").click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
+  await page.locator("#inspector-dialog").getByRole("button", { name: "PAYMENTS-1 Check retries" }).click();
+  const issue = page.locator("#project-issue-dialog");
+  await expect(issue.getByLabel("Issue title")).toHaveValue("Check retries");
+  await expect(issue.locator(".issue-description h2")).toHaveText("Retry strategy");
+  await issue.getByRole("button", { name: "Open session Payments API" }).click();
+  await expect(composer).toHaveValue("Preserve this draft");
+  expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
+});
+
+test("issue edits preserve concurrent work, links, comments and dependencies through review", async ({ page, request }) => {
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const button = name => page.getByRole("button", { name, exact: true });
+  const issue = page.locator("#project-issue-dialog");
+  const read = async () => (await request.get(projectUrl, { headers })).json();
+  const saved = () => expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  for (const title of ["Design", "Build"]) {
+    await button("New issue").click();
+    const dialog = page.getByRole("dialog", { name: "New issue" });
+    await dialog.getByLabel("Issue title").fill(title);
+    await dialog.getByRole("button", { name: "Create issue" }).click();
+    await saved();
+  }
+  await button("Open issue Build").click();
+  await issue.locator("#issue-relation").fill("Design");
+  await page.getByRole("option", { name: /Design/ }).click();
+  await issue.locator("#issue-status").click();
+  await page.getByRole("option", { name: "In review", exact: true }).click();
+  await button("Save issue").click();
+  await saved();
+  await issue.locator("#issue-session").fill("Payments");
+  await page.getByRole("option", { name: /Payments API/ }).click();
+  await saved();
+  await expect(button("Open session Payments API")).toBeVisible();
+  await issue.getByLabel("Issue comment").fill("Ready to verify");
+  const posting = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await posting.promise; await route.continue(); }, { times: 1 });
+  try {
+    await button("Comment").click();
+    await expect(button("Comment")).toBeDisabled();
+    await expect(project.locator("#project-health")).toBeEnabled();
+    await issue.getByLabel("Issue comment").press("Control+Enter");
+  } finally { posting.resolve(); }
+  await saved();
+  await expect(issue.locator(".issue-activity").getByText("Ready to verify")).toHaveCount(1);
+  const data = await read();
+  expect(data.plan.issues[1]).toMatchObject({ sessionIds: [PAYMENTS], status: "In review", relations: [{ type: "Blocked by", issueId: 1 }] });
+  await issue.getByLabel("Issue title").fill("My draft");
+  data.plan.issues[1].title = "Concurrent edit";
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  await expect(issue.getByRole("alert")).toContainText("issue changed");
+  await expect(issue.getByLabel("Issue title")).toHaveValue("My draft");
+  await expect(button("Save issue")).toBeDisabled();
+  await button("Reload issue").click();
+  await expect(issue.getByLabel("Issue title")).toHaveValue("Concurrent edit");
+  await button("Unlink session Payments API").click();
+  await saved();
+  await button("Back to issues").click();
+  await button("Open issue Design").click();
+  await expect(issue.locator("#issue-relation")).toBeDisabled();
+  await button("Delete issue").click();
+  await button("Delete").click();
+  await saved();
+  expect((await read()).plan.issues).toMatchObject([{ id: 2, title: "Concurrent edit", sessionIds: [], relations: [] }]);
+});
+
+for (const width of [1440, 320]) test.describe(`project overview at ${width}px`, () => {
+  const phone = width === 320;
+  test.use({ viewport: { width, height: phone ? 740 : 900 }, hasTouch: phone, isMobile: phone, colorScheme: "dark" });
+
+  test("health can be unset and priority icons follow the issue from creation to list", async ({ page }, info) => {
+    if (phone) await page.emulateMedia({ colorScheme: "light" });
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const option = name => page.getByRole("option", { name, exact: true });
+    const health = project.locator("#project-health");
+    await activate(health);
+    await expect(page.getByRole("option")).toHaveText(["On track", "At risk", "Off track"]);
+    await activate(option("On track"));
+    await expect(health.locator("[data-health='On track']")).toBeVisible();
+    await activate(health);
+    await expect(page.getByRole("option").last()).toHaveText("Not set");
+    await page.screenshot({ path: info.outputPath("health.png"), fullPage: true, animations: "disabled" });
+    await activate(option("Not set"));
+    await expect(health).toHaveText("Health");
+    await expect(health).toBeEnabled();
+    await page.reload();
+    await expect(health).toHaveText("Health");
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    await activate(project.getByLabel("New issue"));
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Issue title").fill("Polish the release");
+    const priority = dialog.locator("#issue-priority");
+    await activate(priority);
+    await expect(page.getByRole("option").locator("svg[data-priority]")).toHaveCount(5);
+    await activate(option("High"));
+    await expect(priority.locator("[data-priority='High']")).toBeVisible();
+    await activate(priority);
+    await expect.poll(() => page.getByRole("listbox").evaluate(el => el.scrollHeight - el.clientHeight)).toBe(0);
+    await page.screenshot({ path: info.outputPath("priority.png"), fullPage: true, animations: "disabled" });
+    await activate(option("Medium"));
+    await activate(dialog.getByRole("button", { name: "Create issue" }));
+    await expect(project.locator("#issue-priority-1 [data-priority='Medium']")).toBeVisible();
+    await activate(project.getByRole("tab", { name: "Overview" }));
+    const add = project.getByRole("button", { name: "New session in project", exact: true });
+    const heading = await project.getByLabel("Toggle sessions").boundingBox();
+    const hit = await add.boundingBox();
+    expect(hit.x - heading.x - heading.width).toBeGreaterThan(2);
+    expect(hit.x - heading.x - heading.width).toBeLessThan(8);
+    if (phone) {
+      expect(hit.width).toBeGreaterThanOrEqual(44);
+    } else {
+      const surface = button => button.evaluate(el => {
+        const style = getComputedStyle(el, "::before");
+        return [style.width, style.height, style.backgroundColor, getComputedStyle(el.querySelector("svg")).width];
+      });
+      const sidebar = page.locator("#session-add");
+      await sidebar.hover();
+      const reference = await surface(sidebar);
+      await add.hover();
+      expect(await surface(add)).toEqual(reference);
+    }
+    await page.screenshot({ path: info.outputPath("project-sections.png"), fullPage: true, animations: "disabled" });
+  });
+
+  test("milestones, issues and sessions share the sidebar row geometry", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestones = [
+      { id: crypto.randomUUID(), title: "基础 Agent 对话服务器/client 实现", targetDate: "2027-06-10" },
+      { id: crypto.randomUUID(), title: "前端优化" },
+    ];
+    const issues = milestones.map(({ id, title }, index) => ({
+      id: index + 1, title, milestoneId: id, status: "Todo", priority: "None",
+      description: "", labels: [], sessionIds: [], relations: [], activity: [],
+    }));
+    data.plan = { nextIssue: 3, milestones, issues, resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const metrics = row => row.evaluate(el => {
+      const title = getComputedStyle(el.querySelector(".inventory-title, .project-name"));
+      return [el.offsetHeight, title.fontSize, title.lineHeight, getComputedStyle(el).borderRadius];
+    });
+    const session = project.locator(".session-card").first();
+    const reference = await metrics(session);
+    const first = project.locator(".milestone-open").first();
+    if (!phone) {
+      expect(await metrics(page.locator("#session-list .project-open").first())).toEqual(reference);
+      await first.hover();
+    }
+    expect(await metrics(first)).toEqual(reference);
+    expect(await metrics(project.getByLabel("New milestone"))).toEqual(reference);
+    const gap = await session.evaluate(el => getComputedStyle(el.closest(".project-sessions")).rowGap);
+    await expect(project.locator(".milestone-list")).toHaveCSS("row-gap", gap);
+    await expect(project.locator(".plan-milestone-progress").first()).toHaveCSS("height", `${reference[0]}px`);
+    expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await page.screenshot({ path: info.outputPath("inventory-rows.png"), fullPage: true, animations: "disabled" });
+    await project.getByRole("tab", { name: "Issues" }).click();
+    expect(await metrics(project.locator(".issue-open").first())).toEqual(reference);
+    await expect(project.locator(".issue-list")).toHaveCSS("row-gap", gap);
+  });
+
+  test("issue detail fits short descriptions and groups consecutive changes by minute", async ({ page, request }, info) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestone = { id: crypto.randomUUID(), title: "Frontend" };
+    const issue = {
+      id: 1, title: "UI 优化", description: "调整标题和 Add 按钮之间的间距。",
+      status: "In progress", priority: "High", milestoneId: milestone.id, labels: [], sessionIds: [], relations: [],
+      activity: ["Created issue", "Changed priority from None to High", "Changed status from Todo to In progress"]
+        .map((text, i) => ({ kind: "change", text, at: `2024-12-21T10:28:0${i}Z` })),
+    };
+    data.plan = { nextIssue: 2, milestones: [milestone], issues: [issue], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    await activate(project.getByRole("button", { name: `Open issue ${issue.title}` }));
+    const dialog = page.locator("#project-issue-dialog");
+    await expectEditor(page, dialog);
+    await expect(dialog.locator(".issue-activity li span")).toHaveText(issue.activity.map(entry => entry.text));
+    await expect(dialog.locator(".issue-activity time")).toHaveCount(1);
+    await expect(dialog.getByLabel("Save issue")).toBeHidden();
+    await page.evaluate(() => document.fonts.ready);
+    const bottom = await dialog.locator(".project-markdown p").evaluate(el => el.getBoundingClientRect().bottom);
+    expect((await dialog.locator("#issue-status").boundingBox()).y - bottom).toBeLessThan(40);
+    await page.screenshot({ path: info.outputPath("issue-detail.png"), fullPage: true, animations: "disabled" });
+    const picker = page.waitForEvent("filechooser");
+    await activate(dialog.getByLabel("Add issue images"));
+    expect((await picker).isMultiple()).toBe(true);
+    await activate(dialog.getByLabel("Edit description"));
+    await dialog.getByLabel("Issue description").fill("New description");
+    await activate(dialog.getByLabel("Save issue"));
+    await expect(dialog.getByLabel("Save issue")).toBeHidden();
+    await expect(dialog.locator(".issue-activity time")).toHaveCount(2);
+  });
+
+  test("update actions stay beside their headings in Activity and Overview", async ({ page }, info) => {
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const action = project.getByRole("button", { name: "New update" });
+    async function checkHeading(heading) {
+      const title = project.getByRole("heading", { name: heading, exact: true });
+      await expect(title).toBeVisible();
+      const label = await title.boundingBox();
+      const hit = await action.boundingBox();
+      expect(hit.x - label.x - label.width).toBeGreaterThan(2);
+      expect(hit.x - label.x - label.width).toBeLessThan(8);
+      await page.screenshot({ path: info.outputPath(`${heading}.png`), fullPage: true, animations: "disabled" });
+    }
+    await activate(project.getByRole("tab", { name: "Activity" }));
+    await page.evaluate(() => document.fonts.ready);
+    await checkHeading("Updates");
+    await activate(action);
+    await page.getByLabel("Update text").fill("Ready for review");
+    await activate(page.getByLabel("Save update"));
+    await activate(project.getByRole("tab", { name: "Overview" }));
+    await checkHeading("Latest update");
+  });
+
+  test("creation dialogs keep the overview in place and protect unfinished edits", async ({ page }, info) => {
+    const project = await openProject(page);
+    const activate = async name => {
+      const button = page.getByRole("button", { name, exact: true });
+      if (phone) await button.tap();
+      else await button.click();
+    };
+    await page.evaluate(() => document.fonts.ready);
+    const tabs = project.getByRole("tab");
+    await expect(tabs).toHaveText(["Overview", "Activity", "Issues"]);
+    expect(await tabs.evaluateAll(items => items.every(item =>
+      item.clientWidth >= item.scrollWidth && item.offsetTop === items[0].offsetTop))).toBe(true);
+    await page.screenshot({ path: info.outputPath("overview.png"), animations: "disabled" });
+    const milestoneSave = Promise.withResolvers();
+    await page.route("**/api/project", async route => { await milestoneSave.promise; await route.continue(); }, { times: 1 });
+    await activate("New milestone");
+    await page.getByLabel("Milestone title").fill("Beta");
+    await activate("Close Milestone");
+    const row = project.locator(".session-card").first();
+    const before = await row.boundingBox();
+    await project.getByRole("tab", { name: "Issues" }).click();
+    await activate("New issue");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Issue title")).toBeFocused();
+    await expectEditor(page, dialog);
+    if (phone) {
+      await expect(dialog.getByLabel("Issue title")).toHaveCSS("font-size", "22px");
+      await expect(dialog.getByLabel("Issue labels")).toHaveCSS("font-size", "16px");
+    }
+    await expect(dialog.getByText("Due date")).toBeVisible();
+    await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
+    await expect(dialog.getByLabel("Issue title")).toBeEditable();
+    await dialog.getByLabel("Issue title").fill("Preview release");
+    await expect(dialog.getByRole("button", { name: "Create issue" })).toBeDisabled();
+    milestoneSave.resolve();
+    await expect(dialog.getByRole("button", { name: "Create issue" })).toBeEnabled();
+    await page.screenshot({ path: info.outputPath("new-issue.png"), animations: "disabled" });
+    await expect(row).toBeHidden();
+    await dialog.getByLabel("Due date").fill("2027-06-10");
+    await dialog.locator("#issue-status").click();
+    await page.getByRole("option", { name: "In progress" }).click();
+    await expect(dialog.locator(".select-control-content")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("alert")).toContainText("Discard");
+    await activate("Cancel");
+    await expect(dialog.getByLabel("Issue title")).toHaveValue("Preview release");
+    await activate("Close New issue");
+    await activate("Discard");
+    await expect(dialog).toHaveCount(0);
+    await project.getByRole("tab", { name: "Activity" }).click();
+    await activate("New update");
+    await expect(dialog.getByLabel("Update text")).toBeFocused();
+    await page.screenshot({ path: info.outputPath("new-update.png"), animations: "disabled" });
+    await expect(row).toBeHidden();
+    await dialog.getByLabel("Update text").fill("Pending");
+    await page.keyboard.press("Escape");
+    await activate("Discard update");
+    await expect(dialog).toHaveCount(0);
+    await project.getByRole("tab", { name: "Overview" }).click();
+    await expect(project.getByLabel("Edit milestone Beta")).toBeVisible();
+    expect(await row.boundingBox()).toEqual(before);
+  });
+
+  test("milestone editor saves changes without shifting the overview", async ({ page, request }, info) => {
+    const project = await openProject(page);
+    const button = name => page.getByRole("button", { name, exact: true });
+    const activate = name => phone ? button(name).tap() : button(name).click();
+    const positions = () => Promise.all(["New milestone", "Toggle sessions"].map(async name => (await button(name).boundingBox()).y));
+    const dialog = page.locator("#project-milestone-dialog");
+    const title = dialog.getByLabel("Milestone title");
+    const description = dialog.getByLabel("Milestone description");
+    const read = async () => (await (await request.get(projectUrl, { headers })).json()).plan?.milestones[0];
+    await page.evaluate(() => document.fonts.ready);
+    const before = await positions();
+    await activate("New milestone");
+    await expect(title).toBeFocused();
+    await expectEditor(page, dialog);
+    await expect(description).toBeVisible();
+    await expect(button("Save milestone")).toHaveCount(0);
+    expect((await title.boundingBox()).width).toBeGreaterThan(100);
+    await page.screenshot({ path: info.outputPath("quick-entry.png"), animations: "disabled", fullPage: true });
+    await title.press("Escape");
+    await expect(button("New milestone")).toBeFocused();
+    expect(await positions()).toEqual(before);
+    await activate("New milestone");
+    await title.fill("Beta");
+    const row = await title.boundingBox();
+    await expect.poll(read).toMatchObject({ title: "Beta" });
+    await expect(title).toBeFocused();
+    expect(await title.boundingBox()).toEqual(row);
+    expect((await description.boundingBox()).x).toBe(row.x);
+    if (phone) await description.tap();
+    else await description.click();
+    await expect(description).toBeFocused();
+    if (phone) await expect(description).toHaveCSS("font-size", "16px");
+    await description.fill("Invite the preview group");
+    await expect.poll(read).toMatchObject({ description: "Invite the preview group" });
+    await title.fill("Release");
+    await title.press("Enter");
+    await expect.poll(read).toMatchObject({ title: "Release" });
+    await dialog.getByLabel("Milestone target date").fill("2027-06-10");
+    await expect.poll(read).toMatchObject({ targetDate: "2027-06-10" });
+    await page.reload();
+    await expect(project.locator(".plan-milestone time")).toHaveAttribute("datetime", "2027-06-10");
+    await activate("Edit milestone Release");
+    await expect(description).toHaveValue("Invite the preview group");
+    await expect(dialog.locator(".project-due span")).toBeVisible();
+    expect((await title.boundingBox()).width).toBeGreaterThan(100);
+    await page.screenshot({ path: info.outputPath("edit.png"), animations: "disabled", fullPage: true });
+    expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await activate("Delete milestone");
+    await activate("Cancel");
+    await expect(title).toHaveValue("Release");
+    await activate("Delete milestone");
+    await activate("Confirm delete milestone");
+    await expect.poll(read).toBeUndefined();
+  });
+});
+
+test("milestone typing during a slow save keeps the latest value without overwriting remote edits", async ({ page, request }) => {
+  const project = await openProject(page);
+  const title = page.getByLabel("Milestone title");
+  const read = async () => (await request.get(projectUrl, { headers })).json();
+  const held = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  await project.getByLabel("New milestone").click();
+  await title.fill("First");
+  await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
+  await title.fill("Latest");
+  await title.press("Enter");
+  held.resolve();
+  await expect.poll(async () => (await read()).plan?.milestones[0]?.title).toBe("Latest");
+  const data = await read();
+  data.plan.milestones[0].title = "External";
+  await title.fill("My draft");
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  await expect(page.getByRole("alert")).toContainText("changed elsewhere");
+  await expect(title).toHaveValue("My draft");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(title).toHaveValue("External");
+  const leaving = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await leaving.promise; await route.continue(); }, { times: 1 });
+  await title.fill("Saving");
+  await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
+  await title.fill("Before navigating");
+  await page.getByLabel("Close Milestone").click();
+  await page.locator('#session-list [data-project="/workspace/docs"] .project-open').click();
+  await expect(title).toHaveCount(0);
+  leaving.resolve();
+  await expect.poll(async () => (await read()).plan.milestones[0].title).toBe("Before navigating");
+  await expect(project.locator("#project-status")).toBeVisible();
+});
+
+test("overview keeps project dates and links editable alongside documents", async ({ page }, info) => {
+  const project = await openProject(page);
+  const date = project.getByLabel("Project target date");
+  await date.fill("2027-06-10");
+  await project.getByLabel("Add resource").click();
+  await page.getByRole("menuitem", { name: "Link…" }).click();
+  const dialog = page.locator("#project-link-dialog");
+  await dialog.getByLabel("Link title").fill("Design");
+  await dialog.getByLabel("Link URL").fill("https://example.org/design");
+  await dialog.getByLabel("Save link").click();
+  await expect(project.getByRole("link", { name: "Design" })).toHaveAttribute("href", "https://example.org/design");
+  await expect(project.getByLabel("Add resource")).toBeFocused();
+  await page.reload();
+  await expect(date).toHaveValue("2027-06-10");
+  await expect(project.getByLabel("Add resource")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("overview.png"), animations: "disabled" });
+  await project.getByLabel("Edit link Design").click();
+  await dialog.getByLabel("Link title").press("Escape");
+  await expect(project.getByRole("link", { name: "Design" })).toBeVisible();
+  await date.fill("");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await page.reload();
+  await expect(date).toHaveValue("");
+});
+
+test("planning retains failed edits, counts inherited work once and generates an editable update", async ({ page, request }, info) => {
+  const project = await openProject(page);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const saved = () => expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await button("New milestone").click();
+  await page.route("**/api/project", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }), { times: 1 });
+  await page.getByLabel("Milestone title").fill("Release");
+  await page.getByLabel("Milestone target date").fill("2027-06-10");
+  await expect(page.locator("#toast")).toContainText("storage");
+  await expect(page.getByLabel("Milestone title")).toHaveValue("Release");
+  await button("Retry").click();
+  await button("Close Milestone").click();
+  await expect(button("New milestone")).toBeEnabled();
+  await button("View issues for Release").click();
+  await expect(project.getByRole("tab", { name: "Issues" })).toHaveAttribute("aria-selected", "true");
+  await expect(button("Clear milestone filter")).toContainText("Release");
+  await button("New issue").click();
+  const dialog = page.locator("#project-issue-dialog");
+  await dialog.getByLabel("Issue title").fill("Rollout");
+  await dialog.getByLabel("Issue labels").fill("release, api");
+  await dialog.getByRole("button", { name: "Create issue" }).click();
+  await button("Open issue Rollout").click();
+  await button("Add sub-issue").click();
+  await dialog.getByLabel("Issue title").fill("Smoke test");
+  await dialog.getByLabel("Issue title").press("Enter");
+  await saved();
+  await button("Back to issues").click();
+  await project.getByRole("tab", { name: "Overview" }).click();
+  await expect(project.locator(".plan-milestone-progress")).toHaveText("1 issue · 0%");
+  await button("View issues for Release").click();
+  await project.locator("#issue-status-2").click();
+  await page.getByRole("option", { name: "Done", exact: true }).click();
+  await saved();
+  await project.getByRole("tab", { name: "Overview" }).click();
+  await expect(project.locator(".plan-milestone-progress")).toHaveText("1 issue · 100%");
+  await project.getByRole("tab", { name: "Activity" }).click();
+  await button("New update").click();
+  const update = page.locator("#project-update-dialog");
+  await update.getByRole("button", { name: "Generate draft" }).click();
+  const text = update.getByLabel("Update text");
+  await expect(text).toHaveValue(/Done.*Smoke test/);
+  await text.fill("Smoke test passed. Review rollout.");
+  await update.locator("#update-health").click();
+  await page.getByRole("option", { name: "On track", exact: true }).click();
+  await update.getByLabel("Save update").click();
+  await saved();
+  await page.reload();
+  await expect(project.locator("#project-health")).toHaveText("On track");
+  await expect(project.locator(".plan-update p")).toHaveText("Smoke test passed. Review rollout.");
+  await expect(project.locator(".issue-row")).toHaveCount(0);
+  const data = await (await request.get(projectUrl, { headers })).json();
+  expect(data.plan.issues).toMatchObject([{ labels: ["release", "api"], status: "Todo" }, { parentId: 1, status: "Done" }]);
+  await page.screenshot({ path: info.outputPath("project-plan.png"), animations: "disabled" });
+  await button("New update").click();
+  await text.fill("Rollout complete.");
+  await update.getByLabel("Save update").click();
+  await saved();
+  await expect(project.locator(".latest-update p")).toHaveText(["Rollout complete."]);
+  await project.getByRole("tab", { name: "Activity" }).click();
+  await expect(project.getByRole("tabpanel").locator(".plan-update p")).toHaveText(["Rollout complete.", "Smoke test passed. Review rollout."]);
+  await project.getByRole("tab", { name: "Issues" }).press("Enter");
+  await expect(project.locator(".issue-row")).toHaveCount(2);
+  await button("Board").click();
+  await expect(project.locator('.issue-column[data-status="Done"]')).toContainText("Smoke test");
+  await page.screenshot({ path: info.outputPath("project-board.png"), animations: "disabled" });
+});
+
+for (const width of [1440, 390]) test(`project status options match their inline icons at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const project = await openProject(page);
+  const trigger = project.locator("#project-status");
+  await trigger.click();
+  const icons = page.getByRole("option").locator(".project-status-icon");
+  await expect(icons).toHaveCount(5);
+  await page.screenshot({ path: info.outputPath("status-options.png"), animations: "disabled" });
+  for (const status of ["Planned", "In progress", "Paused", "Completed", "Canceled"]) {
+    const option = page.getByRole("option", { name: status, exact: true });
+    const icon = option.locator(".project-status-icon");
+    await expect(icon).toBeVisible();
+    await expect(icon).toHaveAttribute("data-status", status);
+    const row = await option.boundingBox(), mark = await icon.boundingBox();
+    expect(Math.abs(mark.y + mark.height / 2 - row.y - row.height / 2)).toBeLessThan(2);
+    const color = await icon.evaluate(el => getComputedStyle(el).color);
+    await option.click();
+    await expect(trigger.locator(".project-status-icon")).toHaveAttribute("data-status", status);
+    await expect(trigger.locator(".project-status-icon")).toHaveCSS("color", color);
+    if (status !== "Canceled") await trigger.click();
+  }
+});
+
+for (const width of [1440, 320]) test(`project appearance edits directly beside the title at ${width}px`, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 844 });
+  await page.emulateMedia({ colorScheme: width === 320 ? "light" : "dark" });
+  const project = await openProject(page);
+  await expect(project.getByRole("button", { name: /^(Projects|Close project|Project actions|Overview|Sessions)$/ })).toHaveCount(0);
+  await expect(project.getByRole("region", { name: "Project sessions" })).toBeVisible();
+  await expect(project.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
+  const header = project.locator(".project-header");
+  await expect(header.locator(".icon-chevron")).toHaveCount(0);
+  await expect(header.getByRole("textbox")).toHaveValue("payments-api");
+  const trigger = header.locator(".project-emblem");
+  const emblem = await trigger.boundingBox(), name = await header.getByRole("textbox").boundingBox();
+  expect(name.x - emblem.x - emblem.width).toBeGreaterThanOrEqual(6);
+  const bodyIcon = project.locator(".project-intro .project-emblem");
+  const folder = page.locator(`#session-list [data-project="${cwd}"] .project-leading svg`);
+  const gray = await folder.evaluate(el => getComputedStyle(el).color);
+  await expect(trigger.locator(".icon-cube")).toHaveCSS("color", gray);
+  await expect(bodyIcon.locator(".icon-cube")).toHaveCSS("color", gray);
+  await expect(bodyIcon).toBeInViewport({ ratio: 1 });
+  const bodyTitle = project.getByLabel("Project name");
+  expect((await bodyTitle.boundingBox()).y).toBeGreaterThan((await bodyIcon.boundingBox()).y + (await bodyIcon.boundingBox()).height);
+  const picker = page.getByRole("dialog", { name: "Project appearance" });
+  const held = Promise.withResolvers();
+  await page.route("**/api/project-colors", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  const saved = page.waitForResponse(response => response.url().endsWith("/api/project-colors") && response.request().postDataJSON().icon === "code");
+  try {
+    await trigger.click();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    await expect(project.locator(".project-emblem[title]")).toHaveCount(0);
+    await picker.getByRole("radio", { name: "Folder" }).hover();
+    await expect(picker.locator("[title]")).toHaveCount(0);
+    await expect(picker.getByRole("radio", { name: "Cube" })).toBeChecked();
+    await expect(picker.locator(".icon-cube")).toHaveCSS("color", gray);
+    const defaultSwatch = picker.locator('[data-folder-color="default"] .folder-color-dot');
+    await expect(defaultSwatch).toHaveCSS("background-color", gray);
+    await picker.screenshot({ path: info.outputPath("folder-hover.png"), animations: "disabled" });
+    await picker.getByRole("radio", { name: "Purple" }).check();
+    await expect(defaultSwatch).toHaveCSS("background-color", gray);
+    const purple = await picker.locator('[data-folder-color="purple"] .folder-color-dot').evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(trigger.locator(".icon-cube")).toHaveCSS("color", purple);
+    await picker.getByRole("radio", { name: "Code" }).check();
+    await expect(trigger.locator(".icon-code")).toBeVisible();
+    await expect(project).toHaveAttribute("data-folder-color", "purple");
+    await page.screenshot({ path: info.outputPath("project-appearance.png"), animations: "disabled" });
+  } finally { held.resolve(); }
+  expect((await saved).ok()).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(page.locator("#toast")).toBeHidden();
+  await page.reload();
+  await expect(trigger.locator(".icon-code")).toBeVisible();
+  await expect(project).toHaveAttribute("data-folder-color", "purple");
+  if (width > 320) {
+    await expect(bodyIcon.locator(".icon-code")).toBeVisible();
+    await expect(page.locator(`#session-list [data-project="${cwd}"] .project-toggle .icon-code`)).toBeVisible();
+    await expect(page.locator('#session-list [data-project="/workspace/docs"] .project-toggle .icon-code')).toHaveCount(0);
+  }
+  await trigger.press("Enter");
+  await expect(picker.getByRole("radio", { name: "Code" })).toBeChecked();
+  await page.route("**/api/project-colors", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }));
+  await picker.getByRole("radio", { name: "Star" }).click();
+  await expect(page.locator("#toast")).toContainText("not saved");
+  await expect(picker.getByRole("radio", { name: "Code" })).toBeChecked();
+  await expect(trigger.locator(".icon-code")).toBeVisible();
+});
+
+test("returning to a project shows its saved snapshot while refreshing without replacing a draft", async ({ page, request }) => {
+  const project = await openProject(page);
   const summary = project.getByLabel("Project summary");
-  await summary.fill("Keyboard update");
+  await summary.fill("Saved summary");
   await summary.press("Enter");
-  await expect(edit).toHaveText("Keyboard update");
-  await expect(edit).toBeFocused();
-  await edit.press("Enter");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await page.locator('#session-list [data-project="/workspace/docs"] .project-open').click();
+  await expect(summary).toHaveValue("");
+  await expect(project.locator("#project-status")).toBeVisible();
+  const saved = await (await request.get(projectUrl, { headers })).json();
+  expect((await request.put("/api/project", { headers, data: { ...saved, summary: "Newer summary", status: "Paused" } })).ok()).toBe(true);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); });
+  try {
+    await page.locator(`#session-list [data-project="${cwd}"] .project-open`).click();
+    await expect(summary).toHaveValue("Saved summary");
+    await expect(project.locator("#project-status")).toHaveText("Planned");
+    await summary.fill("Draft during refresh");
+  } finally { held.resolve(); }
+  await expect(project.locator("#project-status")).toHaveText("Paused");
+  await expect(summary).toHaveValue("Draft during refresh");
+  await expect(project.getByRole("alert")).toContainText("changed elsewhere");
   await summary.press("Escape");
-  await expect(edit).toBeFocused();
-  await adjustProgress(page, "End");
-  await expect(project.locator("output")).toHaveText("100%");
-  await adjustProgress(page, "Home");
-  await expect(project.locator("output")).toHaveText("0%");
+  await expect(summary).toHaveValue("Newer summary");
+});
+
+test("signing out clears project snapshots before another login", async ({ page }) => {
+  const project = await openProject(page);
+  const summary = project.getByLabel("Project summary");
+  await summary.fill("Previously saved");
+  await summary.press("Enter");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#disconnect").click();
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  const held = Promise.withResolvers();
+  await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); });
+  try {
+    await page.locator(`#session-list [data-project="${cwd}"] .project-open`).click();
+    await expect(summary).toBeDisabled();
+    await expect(summary).toHaveValue("");
+  } finally { held.resolve(); }
+  await expect(summary).toHaveValue("Previously saved");
+});
+
+for (const width of [1440, 320]) test(`project details fill in without moving sessions at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 850 });
+  const initial = await (await request.get(projectUrl, { headers })).json();
+  const data = { ...initial, summary: "Project notes", status: "In progress", progress: 42,
+    documents: [{ id: crypto.randomUUID(), title: "Release plan", markdown: "" }] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); });
+  const project = await openProjectDirectory(page, cwd);
+  const row = project.locator(".session-card").first();
+  await expect(row).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await row.boundingBox();
+  await expect(project).not.toContainText("Loading project");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "true");
+  await page.screenshot({ path: info.outputPath("pending-project.png"), animations: "disabled" });
+  held.resolve();
+  await expect(project.getByLabel("Project summary")).toHaveValue("Project notes");
+  await expect(project.getByText("Release plan")).toBeVisible();
+  expect(await row.boundingBox()).toEqual(before);
+  await page.screenshot({ path: info.outputPath("loaded-project.png"), animations: "disabled" });
+});
+
+test("editing status while a summary is saving preserves stored progress and uses the confirmed revision", async ({ page, request }) => {
+  const initial = await (await request.get(projectUrl, { headers })).json();
+  expect((await request.put("/api/project", { headers, data: { ...initial, progress: 42 } })).ok()).toBe(true);
+  const project = await openProject(page);
+  const held = Promise.withResolvers(), writes = [];
+  await page.route("**/api/project", async route => {
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) await held.promise;
+    await route.continue();
+  });
+  const summary = project.getByLabel("Project summary");
+  await expect(project.locator('input[type="range"], output')).toHaveCount(0);
+  await expect(project).not.toContainText("42%");
+  try {
+    await summary.fill("In review");
+    await changeStatus(page, "Completed");
+    await expect(summary).toHaveValue("In review");
+    await expect.poll(() => writes.length).toBe(1);
+  } finally { held.resolve(); }
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  expect(writes).toHaveLength(2);
+  expect(writes[1].revision).toBe(writes[0].revision + 1);
+  expect(await (await request.get(projectUrl, { headers })).json()).toMatchObject({ summary: "In review", status: "Completed", progress: 42 });
+});
+
+test("status and milestone saves keep unrelated controls active and preserve queued edits", async ({ page, request }, info) => {
+  const read = async () => (await request.get(projectUrl, { headers })).json();
+  const plan = {
+    nextIssue: 1, issues: [], updates: [], health: "At risk",
+    resources: [{ title: "Notes", url: "https://example.org/notes" }],
+    milestones: [{ id: crypto.randomUUID(), title: "Beta" }],
+  };
+  const response = await request.put("/api/project", { headers, data: { ...await read(), plan } });
+  expect(response.ok()).toBe(true);
+  const { revision } = await response.json();
+  const project = await openProject(page);
+  const held = Promise.withResolvers(), writes = [];
+  await page.route("**/api/project", async route => {
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) await held.promise;
+    await route.continue();
+  });
+  const link = project.getByLabel("Edit link Notes");
+  const health = project.locator("#project-health");
+  const disabled = project.locator(":is(#project-health, #project-target-date, .project-add-resource, .plan-add, .project-web-link button):disabled");
+  try {
+    await changeStatus(page, "In progress");
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(disabled).toHaveCount(0);
+    await project.getByLabel("Edit milestone Beta").click();
+    const title = page.getByLabel("Milestone title");
+    await title.fill("Release");
+    await title.press("Enter");
+    await page.getByLabel("Close Milestone").click();
+    await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
+    await expect(disabled).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("pending-milestone.png"), animations: "disabled", fullPage: true });
+    await health.click();
+    await page.getByRole("option", { name: "On track" }).click();
+    await expect(health).toHaveText("On track");
+    await link.focus();
+    expect(writes).toHaveLength(1);
+  } finally { held.resolve(); }
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await expect(link).toBeFocused();
+  expect(writes.map(write => write.revision)).toEqual([revision, revision + 1, revision + 2]);
+  expect(await read()).toMatchObject({ status: "In progress", plan: { health: "On track", milestones: [{ title: "Release" }] } });
+});
+
+test("a failed milestone save remains retryable after a queued health change rolls back", async ({ page, request }) => {
+  const project = await openProject(page);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project", async route => {
+    await held.promise;
+    await route.fulfill({ status: 503, json: { code: "storage_unavailable" } });
+  }, { times: 1 });
+  await project.getByLabel("New milestone").click();
+  const title = page.getByLabel("Milestone title");
+  try {
+    await title.fill("Release");
+    await title.press("Enter");
+    await page.getByLabel("Close Milestone").click();
+    await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
+    await project.locator("#project-health").click();
+    await page.getByRole("option", { name: "At risk" }).click();
+    await expect(project.locator("#project-health")).toHaveText("At risk");
+  } finally { held.resolve(); }
+  await expect(project.locator("#project-health")).toHaveText("Health");
+  await expect(project.getByLabel("Edit milestone Release")).toBeVisible();
+  await project.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan?.milestones[0]?.title).toBe("Release");
+});
+
+test("a rejected first edit cannot rebase queued changes onto another browser's revision", async ({ page, request }) => {
+  const project = await openProject(page);
+  const held = Promise.withResolvers(), writes = [];
+  await page.route("**/api/project", async route => {
+    writes.push(route.request().postDataJSON());
+    await held.promise;
+    await route.continue();
+  });
+  const summary = project.getByLabel("Project summary");
+  try {
+    await summary.fill("My draft");
+    await changeStatus(page, "Completed");
+    await expect.poll(() => writes.length).toBe(1);
+    const data = { ...writes[0], summary: "Other browser", status: "Paused" };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  } finally { held.resolve(); }
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await expect(project.getByRole("alert")).toContainText("changed elsewhere");
+  await summary.press("Enter");
+  await expect(summary).toHaveValue("My draft");
+  await project.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(summary).toHaveValue("Other browser");
+  await expect(project.locator("#project-status")).toHaveText("Paused");
+  expect(writes).toHaveLength(1);
+});
+
+test("project name and summary edit in place, commit on Enter or blur and cancel on Escape", async ({ page }) => {
+  const project = await openProject(page);
+  const title = project.getByLabel("Project name");
+  const summary = project.getByLabel("Project summary");
+  for (const field of [title, summary]) {
+    await expect(field).toHaveAttribute("autocomplete", "off");
+    await expect(field).toHaveCSS("border-width", "0px");
+    await field.focus();
+    await expect(field).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+  const before = await project.locator(".session-card").boundingBox();
+  await title.fill("Payments");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await summary.fill("Keyboard update");
+  await expect(page.locator(`#session-list [data-project="${cwd}"] .project-name`)).toHaveText("Payments");
+  await summary.press("Enter");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+  await summary.fill("Discard");
+  await summary.press("Escape");
+  await expect(summary).toHaveValue("Keyboard update");
+  await title.fill("Discard");
+  await title.press("Escape");
+  await expect(title).toHaveValue("Payments");
+  expect(await project.locator(".session-card").boundingBox()).toEqual(before);
+  await page.reload();
+  await expect(title).toHaveValue("Payments");
+  await expect(summary).toHaveValue("Keyboard update");
+});
+
+test("narrowing a Markdown document keeps vertical scrolling over code, tables and source", async ({ page, request }) => {
+  const original = await (await request.get(projectUrl, { headers })).json();
+  const markdown = `\`\`\`\n${"x".repeat(90)}\n\`\`\`\n\n|${" W |".repeat(24)}\n|${" --- |".repeat(24)}\n\n${"Paragraph.\n\n".repeat(100)}`;
+  const data = { ...original, documents: [{ id: crypto.randomUUID(), title: "Guide", markdown }] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("button", { name: "Guide" }).click();
+  const scroll = project.locator(".document-scroll");
+  const before = (await scroll.boundingBox()).width;
+  await page.setViewportSize({ width: 880, height: 700 });
+  await expect.poll(async () => (await scroll.boundingBox()).width).toBeLessThan(before);
+  for (const block of [project.locator(".project-markdown pre"), project.locator(".project-markdown table")]) {
+    await block.hover();
+    await page.mouse.wheel(100, 0);
+    await expect.poll(() => block.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+  }
+  await project.getByText("Paragraph.", { exact: true }).first().click();
+  await project.getByLabel("Document Markdown").hover({ position: { x: 20, y: 40 } });
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 });
 
 test("project properties and Markdown persist; previews are sanitized and deletion requires confirmation", async ({ page }, info) => {
   await page.route("**/sw.js", route => route.abort());
   const project = await openProject(page);
-  await project.getByLabel("Edit summary").click();
   await project.getByLabel("Project summary").fill("Improve payment reliability and simplify retries.");
-  await project.getByLabel("Save summary").click();
-  await project.locator("#project-status").click();
-  await page.getByRole("option", { name: "In progress" }).click();
-  await adjustProgress(page, "PageUp");
-  await project.getByRole("button", { name: "New document" }).click();
+  await changeStatus(page, "In progress");
+  await newDocument(page);
   const doc = project.locator("#project-document");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator("#session-panel")).not.toHaveJSProperty("inert", true);
@@ -77,24 +884,21 @@ test("project properties and Markdown persist; previews are sanitized and deleti
   await doc.getByLabel("Document Markdown").blur();
   await expect(doc.locator(".project-markdown h1")).toHaveText("Milestones");
   await expect(doc.locator(".project-markdown img, .project-markdown script")).toHaveCount(0);
-  await expect(doc.getByRole("status")).toHaveText("Saved");
+  await expect(doc).toHaveAttribute("data-dirty", "false");
   await doc.getByLabel("Close document").click();
   await expect(project.getByText("Release notes")).toBeVisible();
   await page.reload();
-  await expect(project.getByLabel("Edit summary")).toHaveText("Improve payment reliability and simplify retries.");
+  await expect(project.getByLabel("Project summary")).toHaveValue("Improve payment reliability and simplify retries.");
   await expect(project.locator("#project-status")).toContainText("In progress");
-  await expect(project.locator("output")).toHaveText("10%");
   await page.screenshot({ path: info.outputPath("project-overview.png"), animations: "disabled" });
-  await project.getByRole("button", { name: "Sessions", exact: true }).click();
-  await expect(project.getByLabel("Edit summary")).toBeHidden();
+  await expect(project.getByLabel("Project summary")).toBeVisible();
   await expect(project.locator(".session-card")).toHaveCount(1);
-  await project.getByRole("button", { name: "Overview" }).click();
   await project.getByText("Release notes").click();
   await doc.getByText("Milestones", { exact: true }).click();
   await expect(doc.getByLabel("Document Markdown")).toBeFocused();
   await doc.getByLabel("Document title").fill("Updated notes");
   await doc.getByLabel("Document title").press("Control+s");
-  await expect(doc.getByRole("status")).toHaveText("Saved");
+  await expect(doc).toHaveAttribute("data-dirty", "false");
   await page.keyboard.press("Escape");
   await expect(project.getByRole("button", { name: "Updated notes" })).toBeFocused();
   await project.getByText("Updated notes").click();
@@ -105,26 +909,30 @@ test("project properties and Markdown persist; previews are sanitized and deleti
   await expect(doc.getByRole("alert")).toContainText("storage");
   await doc.getByRole("button", { name: "Retry delete" }).click();
   await expect(project.getByText("Updated notes")).toHaveCount(0);
-  await expect(project.getByText("Add document")).toBeVisible();
-  await expect(project.locator("output")).toHaveText("10%");
+  await expect(project.getByLabel("Add resource")).toBeVisible();
+  await expect(project.locator("#project-status")).toHaveText("In progress");
+  const add = await project.getByLabel("Add resource").boundingBox();
+  const status = await project.locator("#project-status").boundingBox();
+  expect(Math.abs(add.y + add.height / 2 - status.y - status.height / 2)).toBeLessThan(1);
 });
 
 test("concurrent changes preserve the local draft and reject stale or invalid writes", async ({ page, request }) => {
   const project = await openProject(page);
-  await adjustProgress(page, "ArrowRight");
-  await project.getByLabel("Edit summary").click();
+  await changeStatus(page, "In progress");
+  await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
   await project.getByLabel("Project summary").fill("Local draft");
   const original = await (await request.get(projectUrl, { headers })).json();
   const save = data => request.put("/api/project", { headers, data });
-  expect((await save({ ...original, progress: 67 })).status()).toBe(200);
+  expect((await save({ ...original, status: "Paused" })).status()).toBe(200);
   expect((await save(original)).status()).toBe(409);
   expect((await save({ ...original, progress: 101 })).status()).toBe(400);
   expect((await save({ ...original, cwd: "/unknown" })).status()).toBe(404);
   await expect(project.getByRole("alert")).toContainText("changed elsewhere");
   await expect(project.getByLabel("Project summary")).toHaveValue("Local draft");
-  await expect(project.getByLabel("Save summary")).toBeDisabled();
-  await project.getByLabel("Cancel summary").click();
-  await expect(project.locator("output")).toHaveText("67%");
+  await project.getByLabel("Project summary").press("Enter");
+  await expect(project.getByLabel("Project summary")).toHaveValue("Local draft");
+  await project.getByLabel("Project summary").press("Escape");
+  await expect(project.locator("#project-status")).toHaveText("Paused");
 });
 
 test("a slow status save permits writing a document and a failed document save keeps its draft", async ({ page }) => {
@@ -139,16 +947,17 @@ test("a slow status save permits writing a document and a failed document save k
   });
   await project.locator("#project-status").click();
   await page.getByRole("option", { name: "Paused" }).click();
-  await project.getByLabel("New document").click();
+  await newDocument(page);
   const dialog = page.locator("#project-document");
   await dialog.getByLabel("Document title").fill("Next steps");
   await dialog.getByLabel("Document body").fill("Waiting for review.");
-  await expect(dialog.getByRole("status")).toHaveText("Saving…");
+  await expect(dialog).toHaveAttribute("aria-busy", "true");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
   resolve();
   await expect(dialog.getByRole("alert")).toContainText("storage");
   await expect(dialog.getByLabel("Document body")).toHaveText("Waiting for review.");
   await dialog.getByRole("button", { name: "Retry" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Saved");
+  await expect(dialog).toHaveAttribute("data-dirty", "false");
   await dialog.getByLabel("Close document").click();
   await expect(project.getByText("Next steps")).toBeVisible();
   await page.reload();
@@ -166,7 +975,7 @@ test("a delayed document save does not overwrite later typing or close the edito
     if (writes.length === 1) await held.promise;
     await route.continue();
   });
-  await project.getByLabel("New document").click();
+  await newDocument(page);
   const doc = project.locator("#project-document");
   const body = doc.getByLabel("Document body");
   try {
@@ -185,7 +994,7 @@ test("a delayed document save does not overwrite later typing or close the edito
     await expect(body).toBeFocused();
     expect(writes).toHaveLength(1);
   } finally { held.resolve(); }
-  await expect(doc.getByRole("status")).toHaveText("Saved");
+  await expect(doc).toHaveAttribute("data-dirty", "false");
   expect(writes.map(item => item.revision)).toEqual([0, 1]);
   const saved = await (await request.get(projectUrl, { headers })).json();
   expect(saved.documents[0].markdown).toBe("woc\n\n## 进度\n\n- Reviewed");
@@ -204,30 +1013,30 @@ test("switching projects retains a failed draft only on its original project", a
   await page.route("**/sw.js", route => route.abort());
   const project = await openProject(page);
   await page.route("**/api/project", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }), { times: 1 });
-  await project.getByLabel("New document").click();
+  await newDocument(page);
   const doc = project.locator("#project-document");
   await doc.getByLabel("Document title").fill("Unpublished");
   await doc.getByLabel("Document body").fill("Only for payments");
   await page.locator('#session-list [data-project="/workspace/docs"] .project-open').click();
-  await expect(project.locator("#project-heading")).toHaveText("docs");
+  await expect(project.getByLabel("Project name")).toHaveValue("docs");
   await expect(doc).toBeHidden();
   await expect(page.getByText(/Document not saved/)).toBeVisible();
   await page.locator(`#session-list [data-project="${cwd}"] .project-open`).click();
   await expect(doc.getByLabel("Document title")).toHaveValue("Unpublished");
   await expect(doc.locator(".project-markdown")).toHaveText("Only for payments");
   await doc.getByRole("button", { name: "Retry" }).click();
-  await expect(doc.getByRole("status")).toHaveText("Saved");
+  await expect(doc).toHaveAttribute("data-dirty", "false");
 });
 
 test("a remote revision cannot overwrite local edits or be overwritten by a stale save", async ({ page, request }) => {
   const project = await openProject(page);
-  await project.getByLabel("New document").click();
+  await newDocument(page);
   const doc = project.locator("#project-document");
   await doc.getByLabel("Document title").fill("Plan");
   const body = doc.getByLabel("Document body");
   await body.fill("Shared text");
   await body.press("Control+s");
-  await expect(doc.getByRole("status")).toHaveText("Saved");
+  await expect(doc).toHaveAttribute("data-dirty", "false");
   const original = await (await request.get(projectUrl, { headers })).json();
   await doc.getByLabel("Document title").fill("");
   await body.fill("Private draft");
@@ -248,7 +1057,7 @@ test("leaving for a session saves the document; Settings and sign out protect un
   const project = await openProject(page);
   const group = page.locator(`#session-list [data-project="${cwd}"]`);
   await group.locator(".project-toggle").click();
-  await project.getByLabel("New document").click();
+  await newDocument(page);
   await project.getByLabel("Document title").fill("Roadmap");
   const body = project.getByLabel("Document body");
   await body.fill("First release");
@@ -284,13 +1093,13 @@ test("leaving for a session saves the document; Settings and sign out protect un
 
 test("return and Escape protect untitled edits and restore the document opener", async ({ page }) => {
   const project = await openProject(page);
-  const open = project.getByLabel("New document");
+  const open = project.getByLabel("Add resource");
   const dialog = page.locator("#project-document");
-  await open.click();
+  await newDocument(page);
   await expect(dialog.getByLabel("Document title")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
-  await open.click();
+  await newDocument(page);
   await dialog.getByLabel("Document body").fill("Unsaved");
   await dialog.getByLabel("Close document").click();
   await dialog.getByText("Cancel").click();
@@ -302,7 +1111,7 @@ test("return and Escape protect untitled edits and restore the document opener",
   await page.keyboard.press("Escape");
   await dialog.getByText("Discard", { exact: true }).click();
   await expect(open).toBeFocused();
-  await open.click();
+  await newDocument(page);
   await expect(dialog.getByLabel("Document title")).toHaveValue("");
   await dialog.getByLabel("Close document").click();
   await expect(dialog).toBeHidden();
@@ -310,6 +1119,71 @@ test("return and Escape protect untitled edits and restore the document opener",
 
 test.describe("project phone", () => {
   test.use({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true });
+
+  test("milestone editor keeps both gutters with the phone keyboard open", async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const project = await openProject(page);
+    await project.getByLabel("New milestone").tap();
+    await page.setViewportSize({ width: 402, height: 320 });
+    const dialog = page.locator("#project-milestone-dialog");
+    const title = dialog.getByLabel("Milestone title");
+    await expect(title).toBeFocused();
+    await expectEditor(page, dialog);
+    const description = dialog.getByLabel("Milestone description");
+    await expect(description).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("milestone-keyboard.png"), fullPage: true, animations: "disabled" });
+    await description.tap();
+    await description.fill("描述".repeat(40));
+    await title.tap();
+    await title.fill("Release ".repeat(18));
+    await expect(title).toBeFocused();
+    const box = await title.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(16);
+    expect(box.x + box.width).toBeLessThanOrEqual(402 - 16);
+    await dialog.getByLabel("Close Milestone").tap();
+    expect(await project.evaluate(el => [document.documentElement, el, el.querySelector(".project-scroll")]
+      .every(node => node.scrollWidth <= node.clientWidth && node.scrollLeft === 0))).toBe(true);
+  });
+
+  test("phone planning keeps long content inside the panel and confines horizontal scrolling to the board", async ({ page }, info) => {
+    const project = await openProject(page);
+    const tap = name => page.getByRole("button", { name, exact: true }).tap();
+    const title = "移动端布局" + "X".repeat(120);
+    await project.getByRole("tab", { name: "Issues" }).tap();
+    await tap("New issue");
+    const dialog = page.locator("#project-issue-dialog");
+    await dialog.getByLabel("Issue title").fill(title);
+    await dialog.getByLabel("Issue description").fill("Preview **this** ![remote](https://example.invalid/no.png)");
+    const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+    await dialog.getByLabel("Choose issue images").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await expect(dialog.locator(".issue-images img")).toBeVisible();
+    await dialog.getByRole("button", { name: "Create issue" }).tap();
+    await expect(project.locator(".issue-row")).toHaveCount(1);
+    await page.reload();
+    await project.getByRole("tab", { name: "Issues" }).tap();
+    await tap(`Open issue ${title}`);
+    await expectEditor(page, dialog);
+    await expect(dialog.locator(".issue-description strong")).toHaveText("this");
+    await expect(dialog.locator(".issue-description img")).toHaveCount(1);
+    await expect(dialog.locator(".issue-images img")).toHaveJSProperty("naturalWidth", 300);
+    await tap("Remove image 1");
+    await tap("Save issue");
+    await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+    const fits = () => expect.poll(() => project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await fits();
+    await page.screenshot({ path: info.outputPath("phone-detail.png"), animations: "disabled" });
+    await tap("Back to issues");
+    await tap("Board");
+    await page.setViewportSize({ width: 320, height: 740 });
+    await fits();
+    const board = project.locator(".issue-board");
+    await board.evaluate(el => { el.scrollLeft = el.clientWidth; });
+    await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath("phone-board.png"), animations: "disabled" });
+    await tap("List");
+    await expect(project.locator(".issue-name")).toHaveText(title);
+    await fits();
+  });
 
   test("empty planned project shows its single session without horizontal scrolling", async ({ page, request }, info) => {
     const directory = "/home/dev/hangxing/abr";
@@ -323,15 +1197,18 @@ test.describe("project phone", () => {
     }
 
     const project = await openProjectDirectory(page, directory);
-    await expect(project.getByText("hx/abr", { exact: true })).toBeVisible();
-    await expect(project.getByText("lz", { exact: true })).toBeVisible();
+    await expect(project.getByLabel("Project name")).toHaveValue("hx/abr");
+    await expect(project.locator("#project-heading")).toHaveAttribute("title", `lz · ${directory}`);
+    await expect(project.getByRole("group", { name: "Project properties" })).not.toContainText(directory);
     const session = project.locator(".session-card");
     await expect(session).toHaveText("ABR 开发");
-    await expect(project.getByLabel("Project summary")).toBeHidden();
-    await expect(project.getByLabel("New document")).toBeVisible();
-    await expect(project.getByRole("group", { name: "Project view" })).toBeHidden();
+    await expect(project.getByLabel("Project summary")).toBeEditable();
+    await expect(project.getByLabel("Add resource")).toBeVisible();
+    await expect(project.getByRole("tablist", { name: "Project view" })).toBeVisible();
+    await expect(project.locator(".project-intro .project-emblem")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    expect((await session.boundingBox()).y).toBeLessThan(page.viewportSize().height / 3);
+    await expect(project.locator(".project-updates")).toHaveCount(0);
+    await expect(session).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath("project-phone.png"), fullPage: true, animations: "disabled" });
     expect(await project.evaluate(el => {
       const scrollers = [...el.querySelectorAll("*")].filter(node => ["auto", "scroll"].includes(getComputedStyle(node).overflowX));
@@ -339,23 +1216,18 @@ test.describe("project phone", () => {
     })).toBe(true);
     await project.locator("#project-status").tap();
     await page.getByRole("option", { name: "In progress" }).tap();
-    await expect(project.getByLabel("New document")).toBeEnabled();
+    await expect(project.getByLabel("Add resource")).toBeEnabled();
     await session.tap();
     await expect(page.locator("#events")).toContainText("Retry strategy");
     await openSidebar(page);
     await page.locator(`#session-list [data-project="${directory}"] .project-open`).tap();
     await expect(project.locator("#project-status")).toHaveText("In progress");
-    await project.getByRole("button", { name: /Project progress/ }).tap();
-    const slider = page.getByRole("slider");
-    await slider.tap();
-    await expect(slider).toBeHidden();
-    await expect(project.locator("output")).toHaveText("50%");
-    await project.getByLabel("Edit summary").tap();
+    await expect(project.getByRole("slider")).toHaveCount(0);
+    await project.getByLabel("Project summary").tap();
     await expect(project.getByLabel("Project summary")).toBeFocused();
     await project.getByLabel("Project summary").fill("整理项目文档与开发计划");
-    await project.getByLabel("Save summary").tap();
-    await expect(project.getByText("整理项目文档与开发计划")).toBeVisible();
-    await project.getByLabel("New document").tap();
+    await project.getByLabel("Add resource").tap();
+    await page.getByRole("menuitem", { name: "Document", exact: true }).tap();
     const dialog = page.locator("#project-document");
     await dialog.getByLabel("Document title").fill("项目计划");
     await dialog.getByLabel("Document title").press("Enter");
@@ -378,9 +1250,12 @@ test.describe("project phone", () => {
     await page.screenshot({ path: info.outputPath("document-preview.png"), animations: "disabled" });
     await dialog.getByLabel("Close document").tap();
     await expect(dialog).toBeHidden();
+    await expect(project.getByLabel("Project summary")).toHaveValue("整理项目文档与开发计划");
     await expect(project.getByText("项目计划")).toBeVisible();
     await page.screenshot({ path: info.outputPath("project-populated.png"), animations: "disabled" });
-    await project.getByText("项目计划").tap();
+    await project.getByLabel("Add resource").tap();
+    await page.screenshot({ path: info.outputPath("resource-menu.png"), animations: "disabled" });
+    await page.getByRole("menuitem", { name: "项目计划" }).tap();
     await body.locator("li").first().tap();
     await expect(body).toBeFocused();
     await expect(body.locator("h2")).toHaveText("开发计划");
@@ -391,7 +1266,7 @@ test.describe("project phone", () => {
     });
     await dialog.getByLabel("Document actions").tap();
     await page.getByRole("menuitem", { name: "Copy as Markdown" }).tap();
-    await expect(dialog.getByRole("status")).toHaveText("Copied");
+    await expect(dialog.getByRole("status")).toHaveCount(0);
     await expect(page.locator("#toast")).toBeHidden();
     expect(await page.evaluate(() => window.copiedDocument)).toBe("# 项目计划\n\n## 开发计划\n\n- 整理文档\n- 进度同步");
     await dialog.getByLabel("Document actions").tap();
@@ -408,21 +1283,18 @@ test("mobile project sessions keep their actions and creation directory", async 
   await page.setViewportSize({ width: 390, height: 844 });
   const project = await openProject(page);
   await expect(project.locator(".session-card")).toHaveCount(2);
+  await expect(project.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("mobile-project.png"), animations: "disabled" });
   await page.setViewportSize({ width: 320, height: 720 });
   await page.emulateMedia({ colorScheme: "dark" });
-  await project.getByRole("button", { name: /Project progress/ }).click();
-  await expect(page.getByRole("slider")).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("slider")).toBeHidden();
+  await expect(project.locator("#project-status")).toBeInViewport({ ratio: 1 });
   expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  const status = await project.locator("#project-status").boundingBox();
-  expect((await project.getByLabel("New document").boundingBox()).y).toBeCloseTo(status.y, 0);
+  await expect(project.getByLabel("Add resource")).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath("narrow-project-dark.png"), animations: "disabled" });
-  await project.getByRole("button", { name: "Project actions" }).click();
-  await expect(page.getByRole("menuitem", { name: "Set project alias" })).toBeVisible();
+  await project.getByLabel("Project name").click();
+  await expect(project.getByLabel("Project name")).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(project.getByLabel("Project summary")).toBeHidden();
+  await expect(project.getByLabel("Project summary")).toBeVisible();
   await expect(project.locator(".session-card")).toHaveCount(2);
   await project.getByLabel("New session in project").click();
   await expect(page.locator("#new-session-directory")).toHaveValue(cwd);
@@ -449,7 +1321,7 @@ test("sidebar filtering does not limit project sessions or retarget a project re
   await expect(cards.last()).toHaveAttribute("data-session-id", first);
   await page.locator("#session-search").fill("");
   await page.locator('#session-list [data-project="/workspace/archive"] .project-open').click();
-  await expect(project.locator(".project-identity")).toContainText("/workspace/archive");
+  await expect(project.locator(".project-title")).toHaveAttribute("title", /\/workspace\/archive$/);
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("Archive cleanup");
 });

@@ -1,19 +1,31 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { Tabs } from "@kobalte/core/tabs";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { view } from "../../app/state.ts";
+import { setView, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
-import { openContextMenu } from "../../shared/menu-trigger.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { openNewSessionDialog } from "../sessions/create.tsx";
+import { AliasInput } from "../sessions/inventory-aliases.tsx";
+import { projectAppearance } from "../sessions/project-colors.ts";
 import { SessionList, type SessionListProps } from "../sessions/list.tsx";
 import { DocumentPage } from "./document.tsx";
 import type { createDocumentWorkspace, DocumentDraft } from "./document-draft.ts";
-import { ProjectMark, ProjectProperties } from "./properties.tsx";
+import { ProjectAppearance, ProjectProperties } from "./properties.tsx";
 import type { ProjectRequest } from "./client.ts";
+import { PlanSection } from "./plan-section.tsx";
+import { PlanResources, PlanTiming } from "./plan-facts.tsx";
+import { Milestones } from "./milestones.tsx";
+import { Issues } from "./issues.tsx";
+import { Updates } from "./updates.tsx";
+import { startIssueSession } from "./issue-launch.ts";
+import type { PlanningProps } from "./plan.ts";
 import "./projects.css";
+
+const projectTabs = ["Overview", "Activity", "Issues"] as const;
+type ProjectTab = typeof projectTabs[number];
 
 export function ProjectPage(props: SessionListProps & {
   id: string; app: ApplicationActions; documents: ReturnType<typeof createDocumentWorkspace>;
@@ -22,6 +34,15 @@ export function ProjectPage(props: SessionListProps & {
   const key = props.id;
   const [editor, setEditor] = createSignal(props.documents.get(key));
   const [returned, setReturned] = createSignal<Project>();
+  const [tab, setTab] = createSignal<ProjectTab>("Overview");
+  const scroll = { Overview: 0, Activity: 0, Issues: 0 };
+  function selectTab(next: ProjectTab, reset = false) {
+    if (viewport) scroll[tab()] = viewport.scrollTop;
+    setTab(next);
+    queueMicrotask(() => {
+      if (viewport?.isConnected && tab() === next) viewport.scrollTop = reset ? 0 : scroll[next];
+    });
+  }
   let opener: HTMLElement | undefined;
   onCleanup(() => { if (editor() && view.signedIn) void props.documents.leave(key, props.app.notify); });
   function closeDocument() {
@@ -33,56 +54,50 @@ export function ProjectPage(props: SessionListProps & {
       target?.focus({ preventScroll: true });
     });
   }
-  const [sessionsOnly, setSessionsOnly] = createSignal(false);
-  const listOnly = () => sessionsOnly() && !view.compact;
-  function switchView(only: boolean) {
-    setSessionsOnly(only);
-    viewport.scrollTop = 0;
-  }
   const first = createMemo(() => view.inventorySessions.find(s => projectKey(s.machineId, s.cwd) === props.id));
   const title = () => first()?.projectAlias || projectFolderName(first()?.cwd ?? "");
+  const location = () => [first()?.machineName, first()?.cwd].filter(Boolean).join(" · ");
+  const appearance = () => projectAppearance(key);
+  const sessions = () => <PlanSection title="Sessions" actions={
+    <Button class="button icon-button" aria-label="New session in project" title="New session in project"
+      disabled={!first()?.machineConnected || !first()?.cwd} onClick={openNewSessionDialog}><Icon name="plus" /></Button>
+  }>
+    <div class="session-list">
+      <SessionList projectId={props.id} viewport={viewport} actions={props.actions} selectCreation={props.selectCreation} />
+    </div>
+  </PlanSection>;
   return <section id="project-page" class="page-panel project-page" aria-labelledby={editor() ? "document-crumb" : "project-heading"}
-    data-folder-color={view.projectColors[props.id]?.color ?? "default"}>
+    data-folder-color={appearance().color}>
     <Show keyed when={editor()}>{draft =>
-      <DocumentPage draft={draft} projectName={title()} close={closeDocument} copy={props.app.copy} />
+      <DocumentPage draft={draft} projectName={title()} projectIcon={appearance().icon} close={closeDocument} copy={props.app.copy} />
     }</Show>
-    <header class="panel-header inventory-heading project-header" hidden={Boolean(editor())}>
-      <div class="project-breadcrumb">
-        <Button class="project-inline project-root" onClick={() => props.app.showSessions()}>Projects</Button>
-        <Show when={!view.compact}>
-          <Icon name="chevron" />
-          <ProjectMark />
-          <span class="project-crumb-title" id={listOnly() && first() ? "project-heading" : undefined} tabIndex="-1">{title()}</span>
-        </Show>
-        <Show when={first()}>{session =>
-          <Button class="button icon-button" aria-label="Project actions" title="Project actions" aria-haspopup="menu"
-            data-project-menu="" data-project={session().cwd} data-machine-id={session().machineId}
-            onClick={event => openContextMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
-        }</Show>
-      </div>
-      <Show when={!view.compact}>
-        <div class="project-views" role="group" aria-label="Project view">
-          <Button class="project-inline" aria-pressed={!sessionsOnly()} onClick={() => switchView(false)}><Icon name="file" />Overview</Button>
-          <Button class="project-inline" aria-pressed={sessionsOnly()} onClick={() => switchView(true)}><Icon name="messages" />Sessions</Button>
-        </div>
-      </Show>
-      <Button class="button icon-button" aria-label="Close project" onClick={() => props.app.openWorkspace("sessions")}><Icon name="close" /></Button>
+    <header class="panel-header project-header" hidden={Boolean(editor())}>
+      <Show when={first()}>{session => <>
+        <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
+        <h1 class="project-header-title" id="project-heading" tabIndex="-1" aria-label={title()} title={location()}>
+          <AliasInput controller={props.app.aliases} target={{ kind: "project", machineId: session().machineId, cwd: session().cwd }}
+            title={title()} label="Rename project" />
+        </h1>
+      </>}</Show>
     </header>
-    <div class="project-scroll registry-scroll" ref={viewport} hidden={Boolean(editor())}>
-      <Show when={first()} fallback={<h1 class="project-empty" id="project-heading" tabIndex="-1">This project is no longer available.</h1>}>{session =>
-        <div class="project-body" data-sessions-only={listOnly()}>
-          <div class="project-overview" hidden={listOnly()}>
-            <div class="project-intro">
-              <div class="project-emblem"><ProjectMark /></div>
-              <h1 class="project-title" id={listOnly() ? undefined : "project-heading"} tabIndex="-1">
-                <Button title="Set project alias" onClick={() => props.app.aliases.open({
-                  kind: "project", machineId: session().machineId, cwd: session().cwd,
-                }, projectFolderName(session().cwd))}>{title()}</Button>
-              </h1>
-            </div>
-            <Show when={session().cwd} fallback={<p class="project-empty">A working directory is required to save project details.</p>}>
+    <Show when={first()} fallback={<h1 class="project-empty" id="project-heading" tabIndex="-1">This project is no longer available.</h1>}>{session =>
+      <Tabs class="project-views" hidden={Boolean(editor())} value={tab()} onChange={value => {
+        const next = projectTabs.find(item => item === value);
+        if (next && next !== tab()) selectTab(next);
+      }}>
+        <Tabs.List class="project-tabs" aria-label="Project view" hidden={!session().cwd}>
+          <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
+        </Tabs.List>
+        <div class="project-scroll registry-scroll" ref={viewport}>
+          <div class="project-body" data-tab={tab()}>
+            <Show when={session().cwd} fallback={<>
+              <p class="project-empty">A working directory is required to save project details.</p>
+              {sessions()}
+            </>}>
               <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
-                editor={editor()} returned={returned()} openDocument={(project, doc, pending, trigger) => {
+                initial={props.app.projectRequest.cached(key)} selectSession={props.actions.selectSession}
+                tab={tab()} selectTab={selectTab} editor={editor()} returned={returned()} notify={props.app.notify}
+                openDocument={(project, doc, pending, trigger) => {
                   const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
                   if (!next) {
                     props.app.notify("Save or discard a pending project draft before opening another document.");
@@ -91,52 +106,44 @@ export function ProjectPage(props: SessionListProps & {
                   opener = trigger;
                   setEditor(next);
                 }}
-                machine={session().machineName} copyPath={() => void props.app.copy(session().cwd, "Workspace path copied")} />
+                intro={<div class="project-intro">
+                  <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
+                  <div class="project-title" title={location()}>
+                    <AliasInput controller={props.app.aliases} target={{ kind: "project", machineId: session().machineId, cwd: session().cwd }} title={title()} />
+                  </div>
+                </div>}>
+                {sessions()}
+              </ProjectInfo>
             </Show>
           </div>
-          <section class="project-session-section" aria-label="Project sessions">
-            <div class="project-section-title">
-              <h2>Sessions <Show when={!view.compact || view.projectSessions.length > 1}><span>{view.projectSessions.length}</span></Show></h2>
-              <Button class="button icon-button" aria-label="New session in project" title="New session in project"
-                disabled={!session().machineConnected || !session().cwd} onClick={openNewSessionDialog}><Icon name="plus" /></Button>
-            </div>
-            <div class="session-list">
-              <SessionList projectId={props.id} viewport={viewport} actions={props.actions} selectCreation={props.selectCreation} />
-            </div>
-          </section>
         </div>
-      }</Show>
-    </div>
+      </Tabs>
+    }</Show>
   </section>;
 }
 
 function ProjectInfo(props: {
-  target: ProjectTarget; request: ProjectRequest; machine: string; copyPath(): void;
-  editor: DocumentDraft | undefined; returned: Project | undefined;
+  target: ProjectTarget; request: ProjectRequest; notify(message: string): void;
+  tab: ProjectTab; selectTab(tab: ProjectTab, reset?: boolean): void; intro: JSX.Element; children: JSX.Element;
+  selectSession(id: string): void;
+  editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
   openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger: HTMLElement): void;
 }) {
-  const [project, setProject] = createSignal<Project>();
-  const [draft, setDraft] = createSignal<Project>();
+  const [project, setProject] = createSignal(props.initial);
+  const [draft, setDraft] = createSignal<{ summary: string; revision: number }>();
   const [error, setError] = createSignal("");
+  const [conflict, setConflict] = createSignal(false);
   const [pending, setPending] = createSignal<Project>();
   let writing: Promise<Project> | undefined;
   const busy = () => Boolean(pending());
   const current = () => pending() ?? project();
-  const documentsById = createMemo(() => new Map(current()?.documents.map(doc => [doc.id, doc])));
   const stale = () => {
     const editing = draft();
-    return !busy() && editing !== undefined && editing.revision !== project()?.revision;
+    return conflict() || !busy() && editing !== undefined && editing.revision !== project()?.revision;
   };
   let read: AbortController | undefined, disposed = false;
-  let summaryTrigger: HTMLButtonElement | undefined;
-  function cancel() {
-    setDraft(undefined);
-    setError("");
-    queueMicrotask(() => {
-      if (!disposed && document.activeElement === document.body) summaryTrigger?.focus({ preventScroll: true });
-    });
-  }
   onCleanup(() => {
+    if (view.signedIn && !problem()) commitSummary();
     disposed = true;
     read?.abort();
   });
@@ -162,97 +169,127 @@ function ProjectInfo(props: {
     if (latest) props.editor?.receive(latest);
   });
 
-  async function save(next: Project) {
-    if (busy() || stale()) return;
-    if (next.revision !== project()?.revision) {
+  async function save(next: Project, planning = false): Promise<boolean> {
+    if (stale()) return false;
+    if (next.revision !== current()?.revision) {
       setError("This project changed elsewhere. Check the latest values before editing again.");
-      return;
+      return false;
     }
     const parsed = projectSchema.safeParse(next);
     if (!parsed.success) {
-      setError("Check the progress, document titles and size (256 KB total).");
-      return;
+      const message = planning ? parsed.error.issues[0]!.message : "Check the project details, document titles and size (256 KB total).";
+      if (planning) props.notify(message);
+      else setError(message);
+      return false;
     }
-    const editing = Boolean(draft());
-    setPending(parsed.data);
+    // Each edit builds on the optimistic snapshot but must wait for its confirmed revision.
+    const previous = writing, target = props.target;
+    const write = previous ? previous.then(saved => props.request(target, { ...parsed.data, revision: saved.revision }))
+      : props.request(target, parsed.data);
+    writing = write;
+    setPending({ ...parsed.data, revision: next.revision + 1 });
     setError("");
     try {
-      writing = props.request(props.target, parsed.data);
-      const saved = await writing;
-      if (disposed) return;
+      const saved = await write;
+      if (disposed) return true;
       if (saved.revision >= (project()?.revision ?? 0)) setProject(saved);
-      if (editing) cancel();
+      return true;
     } catch (reason) {
-      if (disposed) return;
+      if (writing !== write) return false;
+      if (disposed) { if (view.signedIn) props.notify("Project changes were not saved."); return false; }
+      if (!draft() && next.summary !== project()?.summary) {
+        setDraft({ summary: next.summary ?? "", revision: next.revision });
+      }
       if (reason instanceof RequestFailure && reason.status === 409) {
+        // A queued draft's predicted revision can coincide with another browser's write.
+        setConflict(!planning || Boolean(draft()));
+        if (planning) props.notify("Project changed elsewhere. Check your edits before saving again.");
         await load();
-        if (!stale() && !error()) setError("This project changed elsewhere. Check the latest values before editing again.");
-      } else setError(failureMessage(reason));
-    } finally { writing = undefined; setPending(undefined); }
+      } else if (planning) props.notify(failureMessage(reason));
+      else setError(failureMessage(reason));
+      return false;
+    } finally {
+      if (writing === write) { writing = undefined; setPending(undefined); }
+    }
   }
-  const problem = () => stale()
-    ? "This project changed elsewhere. Copy your changes before closing to see the latest version."
-    : error();
+  function commitSummary() {
+    const next = draft(), base = current();
+    if (!next || !base || stale()) return;
+    if (next.summary.trim() !== (base.summary ?? "")) void save({ ...base, summary: next.summary });
+    setDraft(undefined);
+  }
+  function discard() {
+    setDraft(undefined); setConflict(false); setError("");
+  }
+  const problem = () => stale() ? (draft() ? "This project changed elsewhere. Copy your edits before reloading."
+    : "This project changed elsewhere. Reload before editing.") : error();
+  const [milestoneId, filterMilestone] = createSignal<string>();
+  const [issueId, openIssue] = createSignal<number>();
+  const [visitedIssues, setVisitedIssues] = createSignal(false);
+  createEffect(() => { if (props.tab === "Issues") setVisitedIssues(true); });
+  function showIssues(milestone?: string, issue?: number) {
+    props.selectTab("Issues", true);
+    filterMilestone(milestone);
+    openIssue(issue);
+  }
+  createEffect(() => {
+    if (view.projectIssueId && view.projectId === projectKey(props.target.machineId, props.target.cwd) && current()) {
+      showIssues(undefined, view.projectIssueId);
+      setView("projectIssueId", undefined);
+    }
+  });
+  const empty = emptyProjectPlan();
+  const planning: PlanningProps = {
+    get project() { return current()!; },
+    get plan() { return current()?.plan ?? empty; },
+    get disabled() { return !current() || Boolean(problem()); },
+    get saving() { return busy(); },
+    get issueId() { return issueId(); }, openIssue,
+    get milestoneId() { return milestoneId(); },
+    filterMilestone: id => id ? showIssues(id) : filterMilestone(undefined),
+    save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
+    selectSession: props.selectSession,
+    startSession: issue => startIssueSession(current()!, issue),
+  };
   return <>
-    <Show when={!draft() && problem()}>
+    <Show when={problem()}>
       <div class="project-problem" role="alert">{problem()}
-        <Show when={!stale()}><Button class="button text-button" onClick={() => void load()}>Reload</Button></Show>
+        <Button class="button text-button" onClick={() => { discard(); void load(); }}>Reload</Button>
       </div>
     </Show>
-    <Show when={current()} fallback={<Show when={!error()}><p class="project-empty" role="status">Loading project…</p></Show>}>{value => <>
-      <Show when={draft()} fallback={
-        <Button ref={summaryTrigger} class="project-summary-text" aria-label="Edit summary" title="Edit summary" disabled={busy()}
-          data-empty={!value().summary} onClick={() => {
-            setDraft(value());
-            window.document.getElementById("project-summary")?.focus();
-          }}>
-          {value().summary || <Show when={!view.compact}>Add summary</Show>}<Icon name="edit" />
-        </Button>
-      }>
-        <form class="project-summary-editor" onSubmit={event => {
-          event.preventDefault();
-          const next = draft();
-          if (next) void save(next);
-        }}>
-          <input class="project-summary" id="project-summary" aria-label="Project summary" placeholder="Add summary" maxLength={280}
-            value={draft()?.summary ?? ""} disabled={busy()} onInput={event => setDraft({ ...draft()!, summary: event.currentTarget.value })}
-            onKeyDown={event => {
-              if (!event.isComposing && event.key === "Escape" && !busy()) { event.preventDefault(); cancel(); }
-            }} />
-          <Button class="button icon-button" aria-label="Cancel summary" disabled={busy()} onClick={cancel}><Icon name="close" /></Button>
-          <Button class="button icon-button" aria-label="Save summary" type="submit" disabled={busy() || stale()}><Icon name="check" /></Button>
-        </form>
-        <Show when={problem()}><div class="project-problem" role="alert">{problem()}</div></Show>
-      </Show>
-      <div class="project-details">
-        <ProjectProperties value={value()} busy={busy() || Boolean(draft())} save={save} />
-        <div class="project-facts project-identity">
-          <span class="project-label">Workspace</span>
-          <Button class="project-inline project-location" onClick={props.copyPath} title={`Copy path: ${props.target.cwd}`} aria-label={`Copy path: ${props.target.cwd}`}>
-            <Icon name="folder" /><span>{props.machine}</span>
-            <span class="project-path">
-              <For each={props.target.cwd.split(/(?<=[/\\])/)}>{part => <>{part}<wbr /></>}</For>
-            </span>
-            <Icon name="copy" />
-          </Button>
-        </div>
-        <section class="project-facts project-documents" aria-label="Project documents" data-empty={!value().documents.length}>
-          <span class="project-label">Resources</span>
-          <div class="project-values project-resources">
-            <For each={[...documentsById().keys()]}>{id =>
-              <Button class="project-inline project-document-row" disabled={Boolean(draft())}
-                onClick={event => props.openDocument(project()!, documentsById().get(id), writing, event.currentTarget)}>
-                <Icon name="file" /><span>{documentsById().get(id)?.title}</span>
-              </Button>
-            }</For>
-            <Button class="project-inline project-add-resource" aria-label="New document" title="New document"
-              disabled={Boolean(draft()) || value().documents.length >= 32}
-              onClick={event => props.openDocument(project()!, undefined, writing, event.currentTarget)}>
-              <Icon name="plus" /><Show when={!value().documents.length}>{view.compact ? "Document" : "Add document"}</Show>
-            </Button>
-          </div>
-        </section>
+    <Tabs.Content value="Overview" class="project-overview" forceMount hidden={props.tab !== "Overview"}>
+      {props.intro}
+      <input class="project-summary inline-text" id="project-summary" aria-label="Project summary" placeholder={current() ? "Add a short summary…" : ""} maxLength={280}
+        value={draft()?.summary ?? current()?.summary ?? ""} title={current()?.summary} autocomplete="off" enterkeyhint="done"
+        disabled={!current()} onInput={event => setDraft({ revision: draft()?.revision ?? current()!.revision, summary: event.currentTarget.value })}
+        onBlur={commitSummary} onKeyDown={event => {
+          if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.key === "Escape") discard();
+          event.currentTarget.blur();
+        }} />
+      <div class="project-details" aria-busy={!current() && !error() || busy()}>
+        <PlanResources {...planning} documents={current()?.documents ?? []}
+          openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
+          <Show when={current()} fallback={<div class="project-properties-placeholder" aria-hidden="true" />}>{value =>
+            <ProjectProperties value={value()} busy={Boolean(problem())} save={save} />
+          }</Show>
+          <PlanTiming {...planning} />
+        </PlanResources>
       </div>
-    </>}</Show>
+      <Updates {...planning} latest />
+      <Show when={current()} fallback={<div class="milestone-placeholder" aria-hidden="true" />}>
+        <Milestones {...planning} />
+      </Show>
+      {props.children}
+    </Tabs.Content>
+    <Tabs.Content value="Activity">
+      <Show when={current()}><Updates {...planning} /></Show>
+    </Tabs.Content>
+    <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
+      <Show when={current() && visitedIssues()}>
+        <Issues {...planning} />
+      </Show>
+    </Tabs.Content>
   </>;
 }

@@ -1,8 +1,18 @@
 import { createEffect, on, onCleanup } from "solid-js";
 import { view, setView, isConversationPage } from "../../app/state.ts";
-import { draftKey, MAX_PENDING_COMMANDS, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
+import { draftKey, restoreDraft, MAX_PENDING_COMMANDS, type NamedSession, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
+import { sessionKey } from "../../../../src/protocol.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
+import type { ProjectRequest } from "../projects/client.ts";
+import { linkIssueSession, type IssueLaunch } from "../projects/issue-launch.ts";
 import { sessionToolsView } from "../session-tools/controller.ts";
+
+interface PendingIssue {
+  target: IssueLaunch;
+  request: ProjectRequest;
+  text: string | undefined;
+  confirmed?: boolean;
+}
 
 interface Context {
   state: RuntimeState;
@@ -12,16 +22,17 @@ interface Context {
   markUnread(target: SessionTarget): void;
   projectAlias(machineId: string, cwd: string): string | undefined;
   renderSessions(): void;
+  persist(): void;
   selectSession(id: string): void;
   notify(message: string): void;
 }
 
 export class SessionCreations {
-  private readonly attempts = new Map<string, { restore?: () => void }>();
+  private readonly attempts = new Map<string, { restore?: () => void; issue?: PendingIssue }>();
   constructor(private readonly context: Context) {
     const clear = () => this.attempts.clear();
     createEffect(on(() => view.signedIn, signedIn => { if (!signedIn) clear(); }));
-    createEffect(on(() => view.inventoryRevision, () => {
+    createEffect(on([() => view.inventoryRevision, () => view.auth.signingOut], () => {
       // Inventory publication is batched; finish selection after its renderer returns.
       if (this.attempts.size) queueMicrotask(() => this.reconcile());
     }));
@@ -34,14 +45,17 @@ export class SessionCreations {
     if (previous) attempt.restore = this.context.release(previous);
     if (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation) setView("sessionPanel", "");
     setView("activeCreation", id);
-    this.context.showDraft(this.context.state.drafts.get(this.draftKey(id))?.text ?? "");
+    this.context.showDraft(attempt.issue?.text ?? this.context.state.drafts.get(this.draftKey(id))?.text ?? "");
     this.context.closeSidebar();
     this.context.renderSessions();
   }
   // Only for local drafts until the exact launch ID registers a real generation.
   private draftKey(id: string) { return draftKey({ id, generation: "pending-launch" }); }
   storeDraft(id: string, text: string) {
-    if (!this.attempts.has(id)) return;
+    const attempt = this.attempts.get(id);
+    if (!attempt) return;
+    // Do not let inventory rendering migrate an issue draft to an unverified registration.
+    if (attempt.issue) { attempt.issue.text = text; return; }
     const key = this.draftKey(id);
     if (text) this.context.state.drafts.set(key, { text });
     else this.context.state.drafts.delete(key);
@@ -50,9 +64,9 @@ export class SessionCreations {
     const key = projectKey(machineId, cwd);
     if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
   }
-  begin(id: string, machineId: string, cwd: string) {
+  begin(id: string, machineId: string, cwd: string, issue?: PendingIssue) {
     if (this.attempts.size >= MAX_PENDING_COMMANDS || this.attempts.has(id)) return false;
-    this.attempts.set(id, {});
+    this.attempts.set(id, { issue });
     setView("sidebarGroups", "sessions", true);
     this.expandProject(machineId, cwd);
     setView("creations", rows => [{ id, machineId, cwd, projectAlias: this.context.projectAlias(machineId, cwd) }, ...rows]);
@@ -64,7 +78,13 @@ export class SessionCreations {
     });
     return true;
   }
-  confirmDirectory(id: string, cwd: string) {
+  confirm(id: string, cwd: string) {
+    const issue = this.attempts.get(id)?.issue;
+    if (!issue) { this.confirmDirectory(id, cwd); return; }
+    issue.confirmed = true;
+    this.reconcile();
+  }
+  private confirmDirectory(id: string, cwd: string) {
     const row = view.creations.find(item => item.id === id);
     if (!row || projectKey(row.machineId, row.cwd) === projectKey(row.machineId, cwd)) return;
     if (this.current(id)) this.expandProject(row.machineId, cwd);
@@ -78,11 +98,40 @@ export class SessionCreations {
   private current(id: string) {
     return view.signedIn && isConversationPage(view.page) && view.activeCreation === id && !this.context.state.selection;
   }
+  private prepareIssue(issue: PendingIssue, session: NamedSession) {
+    const { state, notify } = this.context;
+    const { target } = issue;
+    const { id, generation } = session;
+    const matches = (candidate: NamedSession) => candidate.id === id && candidate.generation === generation &&
+      candidate.connected && candidate.adapter === "extension" && sessionKey(candidate.machineId, "extension", candidate.nativeSessionId) === id &&
+      projectKey(candidate.machineId, candidate.cwd) === projectKey(target.machineId, target.cwd);
+    if (!matches(session)) return false;
+    const text = issue.text ?? target.draft;
+    if (text && state.selection?.id !== id && !restoreDraft(state.drafts, session)) {
+      state.drafts.set(draftKey(session), { text });
+      this.context.persist();
+      if (!this.current(id)) this.context.renderSessions();
+    }
+    const epoch = state.epoch;
+    const active = () => state.authenticated && !state.signingOut && state.epoch === epoch;
+    void linkIssueSession(target, id, issue.request, () => active() && state.sessions.some(matches)).catch(() => {
+      if (active()) notify("Session started, but the issue link could not be confirmed. Check linked sessions on the issue.");
+    });
+    return true;
+  }
   private reconcile() {
-    for (const id of this.attempts.keys()) {
+    if (!view.signedIn || this.context.state.signingOut) return;
+    for (const [id, attempt] of this.attempts) {
+      if (attempt.issue && !attempt.issue.confirmed) continue;
       const session = this.context.state.sessions.find(s => s.id === id && s.connected);
       if (!session) continue;
       const selected = this.current(id);
+      if (attempt.issue && !this.prepareIssue(attempt.issue, session)) {
+        this.remove(id);
+        if (selected) attempt.restore?.();
+        this.context.notify("The session registered outside this project. No issue draft or link was added.");
+        continue;
+      }
       if (selected) {
         this.confirmDirectory(id, session.cwd);
         this.context.selectSession(id);
@@ -98,6 +147,7 @@ export class SessionCreations {
     const selected = this.current(id) && !Object.values(view.dialogs).some(Boolean);
     this.remove(id);
     if (selected) attempt.restore?.();
+    else if (attempt.issue && view.signedIn && !this.context.state.signingOut) this.context.notify(message);
     return selected;
   }
 }

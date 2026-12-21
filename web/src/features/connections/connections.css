@@ -1,35 +1,55 @@
-.connection-group { display: flex; flex-direction: column; }
-.connection-group:has(> .empty-state) { flex: 1 0 auto; }
-.connection-group-heading { display: flex; align-items: center; min-height: var(--sidebar-row-height); margin: 0 0 var(--row-gap); padding: 0 8px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
-.connection-list { display: grid; gap: 2px; }
-/* Reveal the first account with its heading even before the initial fetch resolves. */
-.connection-browser[aria-busy="true"] .connection-list:empty { min-height: var(--sidebar-row-height); }
-.connection-detail { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.connection-detail { container: connection / inline-size; display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .connection-empty { padding: 24px; }
 .connection-content { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .connection-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .connection-state[data-state="connected"] .connection-state-dot { background: var(--connected); }
 .connection-state[data-state="connecting"] .connection-state-dot { background: light-dark(#2563eb, #60a5fa); }
 .connection-state[data-state="error"] .connection-state-dot { background: light-dark(#dc2626, #f87171); }
-.connections-content { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 16px 20px; }
-.connections-content > * { max-width: 636px; }
-.connection-target { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: start; gap: 16px; font-size: 12px; }
-.connection-target > label { padding-top: 9px; color: var(--muted); }
-.connection-session-setting { display: grid; gap: 10px; min-width: 0; }
-.connection-session-setting > p { margin: 0; }
-.connection-bound-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
-.connection-bound-target > span { color: var(--muted); }
-.connection-bound-target strong { min-width: 0; font-weight: 400; }
-.connection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.connection-error { color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.connection-metadata { display: grid; gap: 0; margin: 20px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
-.connection-metadata > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; padding: 7px 0; }
-.connection-metadata dt { color: var(--muted); }
-.connection-metadata dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.connection-metadata code { min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
-#connections-page[data-compact="true"] .connections-content { padding: 16px; }
-#connections-page[data-compact="true"] .connection-target { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-#connections-page[data-compact="true"] .connection-target > label { padding-top: 0; }
-#connections-page[data-compact="true"] .connection-metadata > div { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }
+.connections-content { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; }
+.connection-body {
+  --connection-label: 96px;
+  width: min(100%, 744px);
+  padding: clamp(24px, 4cqw, 48px) 40px;
+  margin-inline: auto;
+  font-size: 13px;
+  line-height: 20px;
+}
+.connection-target, .connection-server, .connection-metadata > div {
+  display: grid;
+  grid-template-columns: var(--connection-label) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.connection-target label, .connection-bound-target span, .connection-server > span:first-child, .connection-metadata dt {
+  color: var(--muted);
+}
+.connection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.connection-actions .button { min-height: var(--field-height); }
+.connection-bound-target { grid-column: 2 / -1; margin: 0; overflow-wrap: anywhere; }
+.connection-bound-target strong { margin-left: 8px; font-weight: 400; }
+.connection-error { color: light-dark(#b33f38, #f39d98); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.connection-server { margin-block: 16px; }
+.connection-server > span + span, .connection-metadata code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.connection-footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  border-top: 1px solid var(--chrome-line); padding-top: 10px;
+}
+.connection-body .text-button { display: inline-flex; align-items: center; gap: 6px; font-size: inherit; text-decoration: none; }
+.connection-footer .text-button:first-child { margin-left: -8px; }
+.connection-footer a, .connection-server .text-button { margin-right: -8px; }
+.connection-footer .ui-icon { width: 14px; height: 14px; }
+.connection-footer [aria-expanded="false"] .icon-chevron { transform: rotate(-90deg); }
+.connection-metadata { margin: 8px 0 0; }
+.connection-metadata > div { grid-template-columns: var(--connection-label) minmax(0, 1fr); min-height: 36px; }
+.connection-metadata dd { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }
+.connection-metadata code { font-size: 12px; }
+.connection-metadata .icon-button { flex: none; color: var(--muted); }
+@container connection (max-width: 660px) {
+  .connection-body { padding: 20px; --connection-label: 80px; }
+  .connection-target { grid-template-columns: minmax(0, 1fr); }
+  .connection-bound-target { grid-column: 1; }
+  .connection-actions { justify-content: flex-end; }
+  .connection-metadata .icon-button { margin-left: auto; }
+}

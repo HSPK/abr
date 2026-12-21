@@ -32,6 +32,7 @@ export const capabilitiesSchema = z.object({
   input: inputCapabilitiesSchema.optional(),
   interactions: z.boolean().optional(),
   inspection: z.array(inspectionKindSchema).max(inspectionKindSchema.options.length).optional(),
+  shellDetails: z.boolean().optional(),
 });
 export const sessionUserSchema = z.object({
   login: z.string().min(1).max(128).regex(/^[a-z\d](?:[a-z\d_.-]*[a-z\d])?$/i),
@@ -129,7 +130,7 @@ const commandTargetSchema = z.object({
   sessionId: z.string().min(1).max(512),
   generation: z.string().min(1).max(128),
 });
-const imageAttachmentsSchema = z.array(z.object({
+export const imageAttachmentsSchema = z.array(z.object({
   mimeType: z.enum(["image/png", "image/jpeg"]),
   data: z.string().max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),
   name: z.string().min(1).max(128).optional(),

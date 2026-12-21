@@ -51,7 +51,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#session-browser")).toBeVisible();
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", OTHER_MACHINE);
-      await expect(page.locator("#machine-scope")).toHaveAttribute("title", OTHER_MACHINE);
+      await expect(page.locator("#machine-scope")).not.toHaveAttribute("title");
       await expect(page.locator("#machine-scope-label")).toContainText("review-node");
       await expect(page.locator("#session-search")).toHaveValue("");
       await expect(page.locator('[data-status="all"]')).toHaveAttribute("aria-pressed", "true");

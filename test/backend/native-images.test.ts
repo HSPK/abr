@@ -8,8 +8,9 @@ import { NativeImageBytes } from "../../dist/history/native-image-bytes.js";
 import { sessionKey, type Session } from "../../dist/protocol.js";
 import { HISTORY_REPLY_BUDGET, type HistoryImageResult } from "../../dist/history/history-source.js";
 import { validateHistoryReply } from "../../dist/history/history-rpc.js";
-import { MAX_HISTORY_IMAGE_BYTES } from "../../extensions/copilot/message-images.mjs";
-import type { HistoryPage } from "../../dist/storage/store.js";
+import { imageToken, MAX_HISTORY_IMAGE_BYTES } from "../../extensions/copilot/message-images.mjs";
+import type { HistoryPage, UserMessagesPage } from "../../dist/storage/store.js";
+import type { UserOverview, UserWindow } from "../../dist/protocol/navigation-protocol.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=", "base64");
 const event = (type: string, data: unknown) => ({ data, timestamp: "2026-11-08T02:00:00.000Z", id: randomUUID(), type });
@@ -49,6 +50,26 @@ test("zero-offset native images reuse the bounded format prefix instead of copyi
       retainedCopies: copies.mock.calls.slice(beforeCopies).filter(call => Buffer.isBuffer(call.arguments[0])).length,
       concatenations: concatenations.mock.callCount() - beforeConcatenations,
     }, { retainedCopies: 1, concatenations: 1 });
+  }
+});
+
+test("message navigation strips known image tokens before clipping and preserves sparse attachment indices", async context => {
+  const name = `image-${randomUUID()}`;
+  const message = event("user.message", {
+    content: `${imageToken(name).repeat(5)}Inspect this`,
+    attachments: [{ type: "file", mimeType: "text/plain" },
+      { type: "blob", displayName: name, mimeType: "image/png", data: png.toString("base64") }],
+  });
+  const f = await fixture(context, [message]);
+  for (const query of [{ operation: "user-messages", options: { limit: 10 } }, { operation: "user-overview" },
+    { operation: "user-window", options: { offset: 0, q: "inspect" } }] as const) {
+    const reply = await f.reader.read(f.session, query);
+    validateHistoryReply(f.session, query, reply);
+    const data = reply.data as UserMessagesPage | UserOverview | UserWindow;
+    const row = ("messages" in data ? data.messages : "samples" in data ? data.samples : data.entries)[0]!;
+    assert.equal(row.preview, "Inspect this");
+    assert.deepEqual(row.imageIndices, [1]);
+    assert.doesNotMatch(JSON.stringify(row), /abr-image:|iVBOR/);
   }
 });
 

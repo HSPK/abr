@@ -5,21 +5,22 @@ import { Button } from "../../components/index.ts";
 import { setUpdates, updateAvailable, updates, type UpdateRequest } from "./updates.ts";
 
 const progress = {
-  checking: "Checking GitHub Releases…",
+  checking: "",
   preparing: "Preparing and verifying the release…",
   daemons: "Waiting for daemons to reconnect…",
   server: "Restarting the server…",
   failed: "", idle: "",
 };
 
-export function UpdateRow(props: { request: UpdateRequest; webVersion: string }) {
+export function UpdateRow(props: { request: UpdateRequest; webVersion: string; notify(message: string): void }) {
   const [pending, setPending] = createSignal(false);
   const [warning, setWarning] = createSignal("");
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deadline = 0;
   let expected: string | undefined;
-  const busy = () => pending() || Boolean(progress[updates()?.phase ?? "idle"]);
+  const running = (phase: UpdateStatus["phase"]) => phase === "checking" || Boolean(progress[phase]);
+  const busy = () => pending() || running(updates()?.phase ?? "idle");
   const reload = () => updates()?.current && updates()?.current !== props.webVersion;
 
   async function refresh(action?: UpdateAction) {
@@ -31,7 +32,8 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string })
       const status = await props.request(action);
       if (id !== sequence) return;
       setUpdates(status);
-      retry = Boolean(progress[status.phase]);
+      retry = running(status.phase);
+      if (action && status.error) props.notify(status.error);
       if (action?.action === "install" && status.current !== action.version) expected = action.version;
       setWarning(!retry && !status.error && expected && expected !== status.current
         ? `Server did not switch to v${expected}. Check the service log.` : "");
@@ -41,6 +43,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string })
       if (id !== sequence) return;
       retry = deadline > Date.now();
       setWarning(retry ? "Reconnecting to the server…" : "Could not confirm update status. Check again.");
+      if (action && !retry) props.notify(warning());
       if (!retry) setUpdates(undefined);
     } finally {
       if (id === sequence) {
@@ -74,7 +77,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string })
 
   function description(status?: UpdateStatus) {
     if (warning()) return warning();
-    if (!status) return "Checking for updates…";
+    if (!status) return "";
     if (progress[status.phase]) return progress[status.phase];
     if (status.error) return status.error;
     const count = status.daemons.length;
@@ -89,7 +92,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string })
     else if (reload()) location.reload();
     else void refresh({ action: "check" });
   }
-  return <div class="settings-row settings-update">
+  return <div class="settings-row settings-update" aria-busy={busy()}>
     <div class="settings-row-copy">
       <strong>Software update</strong>
       <p class="settings-desc" role="status">{description(updates())}</p>
@@ -98,7 +101,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string })
       </Show>
     </div>
     <Button class="button secondary settings-action" disabled={busy()} onClick={click}>
-      {busy() ? "Please wait…" : updateAvailable() ? `Update to v${updates()?.latest}` : reload() ? "Reload Web" : "Check for updates"}
+      {updateAvailable() ? `Update to v${updates()?.latest}` : reload() ? "Reload Web" : "Check for updates"}
     </Button>
   </div>;
 }

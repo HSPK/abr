@@ -250,11 +250,11 @@ for (const width of [1440, 390]) test(`Info fields stay anchored through loading
   expect(Math.abs((await page.locator("#target-pid").boundingBox()).y - before.y)).toBeLessThan(.5);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } }));
   await page.locator("#copy-workspace").click();
-  await expect(page.locator("#workspace-copy-feedback")).toHaveText("Workspace path copied");
+  await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
   expect(Math.abs((await page.locator("#target-pid").boundingBox()).y - before.y)).toBeLessThan(.5);
   await page.locator("#copy-session").click();
   await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
-  await expect(page.locator("#session-copy-feedback")).toHaveText("Session ID copied");
+  await expect(page.locator("#session-copy-feedback")).toBeHidden();
 });
 
 test("Info read failures require explicit retry and dismissed reads never leak to another session", async ({ page, request }) => {
@@ -532,12 +532,11 @@ for (const width of [1440, 390, 320]) test(`background startup waits quietly bef
 test("machine launch defaults persist and are used by new session creation", async ({ page, request }) => {
   await setup(page, request);
   await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await page.locator("#machine-settings .tmux-target-fields .select-control-trigger").click();
-  await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
+  await page.getByRole("radio", { name: "Shared tmux session" }).check();
+  const saved = page.waitForResponse(response => response.url().endsWith("/workspace") &&
+    response.request().postDataJSON()?.settings?.tmux?.session === "work");
   await page.getByLabel("Target session", { exact: true }).fill("work");
-  await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Save launch settings", exact: true })).toBeDisabled();
+  expect((await saved).ok()).toBe(true);
   await page.getByRole("button", { name: "New session", exact: true }).click();
   await expect(page.locator("#new-session-dialog").getByLabel("Target session", { exact: true })).toHaveValue("work");
   await expect(page.locator("#new-session-dialog").getByLabel("Socket name", { exact: true })).toHaveValue("default");
@@ -546,12 +545,13 @@ test("machine launch defaults persist and are used by new session creation", asy
 test("saved default launcher survives refresh and a create override does not leak into Fork", async ({ page, request }) => {
   await setup(page, request);
   await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: /^Default launcher / }).click();
-  await page.getByRole("option", { name: "Herdr", exact: true }).click();
-  await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Save launch settings", exact: true })).toBeDisabled();
+  const saved = page.waitForResponse(response => response.url().endsWith("/workspace") &&
+    response.request().postDataJSON()?.settings?.defaultLauncher === "herdr");
+  await page.getByRole("radio", { name: "Herdr" }).check();
+  expect((await saved).ok()).toBe(true);
   await page.reload();
+  await expect(page.getByRole("radio", { name: "Herdr" })).toBeChecked();
+  await expect(page.locator("#machine-overview .tmux-target-fields")).toHaveCount(0);
   await page.getByRole("button", { name: "New session", exact: true }).click();
   const launcher = page.locator("#new-session-launcher");
   await expect(launcher).toHaveText("Herdr");
@@ -592,12 +592,9 @@ test("legacy daemon launch settings remain editable without sending a new launch
     return route.fulfill({ json: data });
   });
   await page.locator("#machines-tab").click(); await openMachine(page, MACHINE);
-  await page.getByRole("tab", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("button", { name: /^Default launcher / })).toBeDisabled();
-  await page.locator("#machine-settings .tmux-target-fields .select-control-trigger").click();
-  await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Herdr" })).toBeDisabled();
   const saved = page.waitForRequest(request => request.postDataJSON()?.operation === "session-launch-settings");
-  await page.getByRole("button", { name: "Save launch settings", exact: true }).click();
+  await page.getByRole("radio", { name: "Shared tmux session" }).check();
   expect((await saved).postDataJSON().settings.defaultLauncher).toBeUndefined();
 });
 

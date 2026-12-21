@@ -390,6 +390,7 @@ export async function startBridge({
   }
   const inspectionReads = createInspectionReads(session, secrets, metadataTimeoutMs, acceptModels);
   if (inspectionReads.kinds.length) registration.capabilities.inspection = inspectionReads.kinds;
+  if (inspectionReads.kinds.includes("tasks")) registration.capabilities.shellDetails = true;
 
   function currentMetadata() {
     return {

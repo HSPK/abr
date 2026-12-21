@@ -14,6 +14,7 @@ import { startServer } from "../../dist/server.js";
 import { BridgeStore } from "../../dist/storage/store.js";
 import { HistorySourceError } from "../../dist/history/history-source.js";
 import { UserNavigationCollector } from "../../dist/history/user-navigation.js";
+import { messageText } from "../../extensions/copilot/message-content.mjs";
 import { MachineWorkspace } from "../../dist/workspace/machine-workspace.js";
 import { HttpError } from "../../dist/shared/service.js";
 import { TeamsError } from "../../dist/teams/teams-client.js";
@@ -145,11 +146,8 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     const collector = new UserNavigationCollector(query.operation === "user-window" ? query.options : undefined);
     let after = 0, page;
     do {
-      page = journal.userMessages(session.id, { after, limit: 1000 });
-      for (const message of page.messages) collector.add({ sequence: message.sequence, event: {
-        id: message.id, sessionId: message.sessionId, generation: message.generation,
-        timestamp: message.timestamp, type: "user.message", data: {},
-      } }, message.preview);
+      page = journal.history(session.id, { after, limit: 1000, view: "user", visible: true, compact: true });
+      for (const entry of page.events) collector.add(entry, messageText(entry.event.data));
       after = page.cursor;
     } while (page.hasMore);
     data = query.operation === "user-overview" ? collector.overview(page.highWatermark) : collector.window(page.highWatermark);
@@ -173,6 +171,13 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
   return { historyEpoch, data };
 }, interactionRead: async session => ({ requests: pendingInteractions.get(session.id) ?? [], incomplete: false }),
   inspectionRead: async (session, kind) => {
+    if (kind.shell) {
+      inspectionReads.push({ sessionId: session.id, kind: kind.kind, shell: kind.shell });
+      return { kind: "tasks", total: 0, truncated: false, rows: [], detail: {
+        ...kind.shell, command: { text: "npm run build", redacted: false, truncated: false },
+        output: { text: "Basic checks passed\n" + "x".repeat(160), redacted: false, truncated: false }, outputSource: "recent",
+      } };
+    }
     inspectionReads.push({ sessionId: session.id, kind });
     const saved = inspectionSnapshots.get(`${session.id}:${kind}`);
     if (saved) return saved;

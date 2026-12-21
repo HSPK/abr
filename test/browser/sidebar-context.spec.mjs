@@ -129,13 +129,16 @@ test("inline session title edits preserve the caret, draft and original session 
   await title.fill("支付 / Review");
   await title.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   await expect(title).toBeFocused();
+  await expect(page).toHaveTitle("Payments API");
   expect(writes).toEqual([]);
   await title.press("Enter");
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("支付 / Review");
+  await expect(page).toHaveTitle("支付 / Review");
   await expect(page.locator("#message")).toHaveValue("Unsent draft");
   await title.fill("  ");
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
   await expect(title).toHaveValue("Documentation build");
+  await expect(page).toHaveTitle("Documentation build");
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"] .card-title`)).toHaveText("Payments API");
   expect(writes).toEqual([{ name: "支付 / Review", tags: [], revision: 0 }, { name: "", tags: [], revision: 1 }]);
 });
@@ -275,6 +278,38 @@ test("same-named project folders stay separate without adding path prefixes", as
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-name')).toHaveText("payments-api");
   expect(await original.evaluate(element => element === window.originalProjectCard)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("pointer toggles animate sidebar groups and folders in both directions unless motion is reduced", async ({ page }) => {
+  await login(page);
+  for (const [toggle, body] of [
+    ["#machines-tab", "#machines-group"],
+    [".project-toggle", ".project-sessions"],
+  ]) {
+    const button = page.locator(toggle).first(), list = page.locator(body).first();
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      await page.emulateMedia({ reducedMotion });
+      for (let i = 0; i < 2; i++) {
+        await list.evaluate(element => {
+          window.addEventListener("click", () => {
+            const animation = element.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.height));
+            window.foldHeights = animation?.effect.getKeyframes().map(frame => parseFloat(frame.height)) ?? [];
+          }, { once: true });
+        });
+        await button.click();
+        const open = await button.getAttribute("aria-expanded") === "true";
+        const heights = await page.evaluate(() => window.foldHeights);
+        if (reducedMotion === "reduce") expect(heights).toEqual([]);
+        else {
+          expect(heights[open ? 0 : 1]).toBe(0);
+          expect(heights[open ? 1 : 0]).toBeGreaterThan(0);
+        }
+        await expect(list).not.toHaveAttribute("data-folding");
+        if (open) await expect(list).toBeVisible();
+        else await expect(list).toBeHidden();
+      }
+    }
+  }
 });
 
 test("keyboard expansion reveals the full list immediately without animating its height", async ({ page }) => {

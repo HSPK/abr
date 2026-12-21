@@ -10,10 +10,11 @@ import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { MachineList } from "./list.tsx";
-import { MachineHeading, MachineOverview } from "./overview.tsx";
+import { MachineOverview, OpenTerminals } from "./overview.tsx";
 import { MachineFiles } from "./files.tsx";
 import { MachineTerminal } from "./terminal.tsx";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
+import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import { machineError, machineTabLabel, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
 
 type Info = Extract<WorkspaceReply, { operation: "info" }>;
@@ -50,6 +51,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
   const [activeTabs, setActiveTabs] = createSignal(new Map<string, string>());
   const [settings, setSettings] = createSignal(new Map<string, MachineSettings>());
   const [info, setInfo] = createSignal<{ id: string; data: Info }>();
+  const summaries = new BoundedCache<string, Info>(24, { maxWeight: 512 * 1024, weigh: estimatedBytes });
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
   const [newTabOpen, setNewTabOpen] = createSignal(false);
@@ -58,9 +60,12 @@ export function MachinesPage(props: { actions: MachineActions }) {
   const [closingError, setClosingError] = createSignal("");
   let version = 0, infoController: AbortController | undefined;
   const machine = createMemo(() => view.machine.all.find(item => item.id === selected()));
+  const onlineId = createMemo(() => view.signedIn && view.page === "machines" && machine()?.connected ? selected() : undefined);
   const details = createMemo(() => info()?.id === selected() ? info()?.data : undefined);
+  const summary = createMemo(() => details() ?? (view.signedIn && selected() ? summaries.get(selected()!) : undefined));
   const currentTab = () => activeTabs().get(selected() ?? "") ?? "overview";
   const machineSettings = (id: string) => settings().get(id) ?? defaults;
+  const fontSize = () => machineSettings(selected()!).fontSize;
   function revealTab(machineId: string, focus = false) {
     queueMicrotask(() => {
       if (view.page !== "machines" || selected() !== machineId) return;
@@ -91,7 +96,11 @@ export function MachinesPage(props: { actions: MachineActions }) {
     setError(""); setLoading(true);
     try {
       const reply = await props.actions.machineRequest(id, { operation: "info" }, infoController.signal);
-      if (requestVersion === version && reply.operation === "info") setInfo({ id, data: reply });
+      if (requestVersion === version && reply.operation === "info") {
+        // Only live info can supply terminal actions and new tab paths.
+        summaries.set(id, { ...reply, terminals: [] });
+        setInfo({ id, data: reply });
+      }
     } catch (failure) { if (requestVersion === version && !infoController.signal.aborted) setError(machineError(failure)); }
     finally { if (requestVersion === version) setLoading(false); }
   }
@@ -151,13 +160,17 @@ export function MachinesPage(props: { actions: MachineActions }) {
     } finally { if (closing() === target || !closing()) setClosingBusy(false); }
   }
   createEffect(() => {
-    const id = selected(), page = view.page, online = machine()?.connected;
+    const id = onlineId();
     view.machineRefresh;
-    if (id && online && page === "machines") void loadInfo(id);
-    else { version++; infoController?.abort(); setLoading(false); }
+    if (id) void loadInfo(id);
+    else { version++; infoController?.abort(); setInfo(undefined); setLoading(false); }
   });
   createEffect(() => {
-    if (!view.signedIn) { version++; infoController?.abort(); setTabs([]); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError(""); setClosing(undefined); setClosingBusy(false); setClosingError(""); closeDialog("close-terminal-dialog"); }
+    if (!view.signedIn) {
+      version++; infoController?.abort(); summaries.clear();
+      setTabs([]); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError("");
+      setClosing(undefined); setClosingBusy(false); setClosingError(""); closeDialog("close-terminal-dialog");
+    }
     if (view.page !== "machines" || !view.signedIn) setNewTabOpen(false);
   });
   onCleanup(() => { version++; infoController?.abort(); });
@@ -177,8 +190,10 @@ export function MachinesPage(props: { actions: MachineActions }) {
       <Show when={machine()} fallback={<div class="machine-empty"><Icon name="machines" /><span class="field-help">Select a machine</span></div>}>
         <header class="panel-header machine-detail-heading machine-tabbar">
           <div class="machine-tabs" role="tablist" aria-label="Machine tabs" onKeyDown={keyboardTabs}>
-            <For each={["overview", "settings"]}>{id => <Button id={`machine-${id}-tab`} class="machine-tab" role="tab" aria-selected={currentTab() === id}
-              aria-controls={`machine-${id}`} tabIndex={currentTab() === id ? 0 : -1} onClick={() => selectTab(id)}><Icon name={id === "overview" ? "machines" : "settings"} />{id === "overview" ? "Overview" : "Settings"}</Button>}</For>
+            <Button id="machine-overview-tab" class="machine-tab" role="tab" aria-selected={currentTab() === "overview"}
+              aria-controls="machine-overview" tabIndex={currentTab() === "overview" ? 0 : -1} onClick={() => selectTab("overview")}>
+              <Icon name="machines" />Overview
+            </Button>
             <For each={tabs().filter(tab => tab.machineId === selected())}>{tab =>
               <span class="machine-tab-item" data-active={currentTab() === tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind}>
                 <Button id={`machine-tab-${tab.id}`} class="machine-tab" role="tab" aria-controls={`machine-panel-${tab.id}`}
@@ -199,35 +214,36 @@ export function MachinesPage(props: { actions: MachineActions }) {
         </header>
         <Show when={error() && currentTab() !== "overview"}><p class="machine-error" role="alert">{error()}</p></Show>
         <section id="machine-overview" class="machine-overview" role="tabpanel" aria-labelledby="machine-overview-tab" hidden={currentTab() !== "overview"}>
-          <MachineOverview machine={machine()!} info={details()} loading={loading()} error={error()} actions={props.actions}
-            restore={restoreTerminal} stop={id => { const machineId = selected(); if (machineId) requestTerminalClose(machineId, id); }} />
-        </section>
-        <section id="machine-settings" class="machine-settings" role="tabpanel" aria-labelledby="machine-settings-tab" hidden={currentTab() !== "settings"}>
           <div class="machine-body">
-            <MachineHeading machine={machine()!} />
-            <section class="machine-preferences" aria-label="Machine settings">
+            <MachineOverview machine={machine()!} info={summary()} loading={loading()} error={error()} actions={props.actions} />
+            <section class="machine-preferences" aria-label="Files and terminals">
               <h3>Files and terminals</h3>
-              <div class="machine-directory">
+              <div class="machine-preference machine-directory">
                 <label for="machine-default-directory">Default directory</label>
-                <input id="machine-default-directory" aria-describedby="machine-directory-help" value={machineSettings(selected()!).directory}
-                  placeholder={details()?.root ?? "Workspace root"} spellcheck={false} onInput={event => updateSettings({ directory: event.currentTarget.value })} />
-                <p id="machine-directory-help" class="field-help">New file browsers and terminals start here in this tab.</p>
+                <input id="machine-default-directory" value={machineSettings(selected()!).directory}
+                  placeholder="Workspace root" spellcheck={false} onInput={event => updateSettings({ directory: event.currentTarget.value })}
+                  onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) event.currentTarget.blur(); }} />
               </div>
-              <label class="machine-preference">Show hidden files<input type="checkbox" checked={machineSettings(selected()!).showHidden}
+              <label class="machine-preference">Show hidden files<input type="checkbox" role="switch" checked={machineSettings(selected()!).showHidden}
                 onChange={event => updateSettings({ showHidden: event.currentTarget.checked })} /></label>
               <div class="machine-preference">
-                <label for="terminal-font-size">Terminal font size</label>
-                <SelectControl id="terminal-font-size" label="Terminal font size" value={String(machineSettings(selected()!).fontSize)}
-                  options={[12, 13, 14, 16].map(size => ({ value: String(size), label: `${size} px` }))}
-                  onChange={value => { if (value) updateSettings({ fontSize: Number(value) }); }} />
+                <span id="terminal-font-label">Terminal font size</span>
+                <div class="machine-font-stepper" role="group" aria-labelledby="terminal-font-label">
+                  <Button class="button" aria-label="Decrease terminal font size" disabled={fontSize() <= 12}
+                    onClick={() => updateSettings({ fontSize: fontSize() - 1 })}><Icon name="minus" /></Button>
+                  <output id="terminal-font-size" aria-labelledby="terminal-font-label">{fontSize()} px</output>
+                  <Button class="button" aria-label="Increase terminal font size" disabled={fontSize() >= 16}
+                    onClick={() => updateSettings({ fontSize: fontSize() + 1 })}><Icon name="plus" /></Button>
+                </div>
               </div>
-              <p class="field-help">Files are read-only. You can browse any path the daemon user can access. Terminals run as that user, outside Copilot and without a sandbox.</p>
             </section>
             <section class="machine-launch-settings">
               <h3>New sessions</h3>
               <SessionLaunchSettingsPanel machineId={selected()!} online={machine()!.connected} actions={props.actions}
-                active={view.page === "machines" && currentTab() === "settings"} />
+                active={view.signedIn && view.page === "machines" && currentTab() === "overview"} />
             </section>
+            <OpenTerminals info={details()} restore={restoreTerminal}
+              stop={id => { const machineId = selected(); if (machineId) requestTerminalClose(machineId, id); }} />
           </div>
         </section>
       </Show>

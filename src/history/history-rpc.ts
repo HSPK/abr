@@ -6,7 +6,7 @@ import { HISTORY_REPLY_BUDGET, HistorySourceError, historyBinding, historyFailur
   type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
 import { matchesSubagentFilter, type SubagentEventFilter } from "./event-public.js";
 import { sendWire } from "../shared/transport.js";
-import { userOverviewSchema as overview, userWindowSchema as userWindow } from "../protocol/navigation-protocol.js";
+import { userMessageEntrySchema, userOverviewSchema as overview, userWindowSchema as userWindow } from "../protocol/navigation-protocol.js";
 import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
 
@@ -20,11 +20,7 @@ const page = z.object({
 });
 const events = page.extend({ events: z.array(entry).max(500) }).strict();
 const users = page.extend({
-  messages: z.array(z.object({
-    sequence: sequence.min(1), id: z.string().min(1).max(128),
-    sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
-    timestamp: z.string().datetime(), preview: z.string().max(4096),
-  }).strict()).max(1000),
+  messages: z.array(userMessageEntrySchema).max(1000),
 }).strict();
 const tools = z.object({
   status: z.enum(["found", "missing", "unavailable"]), tool: toolDetailsSchema.nullable(),

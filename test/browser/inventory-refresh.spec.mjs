@@ -74,9 +74,9 @@ for (const width of [1440, 390]) test(`connection reload releases busy state wit
   await openSidebar(page);
   await page.locator("#connections-tab").click();
   const panel = page.locator("#connection-list-panel");
-  const reload = panel.getByRole("button", { name: "Reload connections", exact: true });
   await expect(panel.locator(".connection-select").first()).toBeVisible();
-  await expect(reload).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Reload connections", exact: true })).toHaveCount(0);
+  await expect(panel).toHaveAttribute("aria-busy", "false");
   const accounts = await panel.locator(".connection-select").allTextContents();
   const { promise, resolve } = Promise.withResolvers();
   await page.route("**/api/connections", async route => {
@@ -86,10 +86,8 @@ for (const width of [1440, 390]) test(`connection reload releases busy state wit
   try {
     await sidebarAction(page, "connections", "Reload connections");
     await expect(panel).toHaveAttribute("aria-busy", "true");
-    await expect(reload).toBeDisabled();
     resolve();
     await expect(panel).toHaveAttribute("aria-busy", "false");
-    await expect(reload).toBeEnabled();
     await expect(panel.locator(".connection-error")).toBeVisible();
     expect(await panel.locator(".connection-select").allTextContents()).toEqual(accounts);
     await page.unroute("**/api/connections");

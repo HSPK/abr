@@ -63,7 +63,7 @@ async function decodeImage(file: File): Promise<DecodedImage> {
   }
 }
 
-async function prepareImage(file: File): Promise<ImageAttachment> {
+export async function prepareImage(file: File, maxBytes = MAX_IMAGE_BYTES, maxEdge = MAX_IMAGE_EDGE): Promise<ImageAttachment> {
   if (!file.size) throw new Error("This image file is empty.");
   if (file.size > 50 * 1024 * 1024) throw new Error("Choose an image smaller than 50 MB.");
   const decoded = await decodeImage(file);
@@ -71,20 +71,20 @@ async function prepareImage(file: File): Promise<ImageAttachment> {
   try {
     let result: Blob | undefined;
     for (let attempt = 0; attempt < 8 && !result; attempt++) {
-      const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(decoded.width, decoded.height)) * .78 ** attempt;
+      const scale = Math.min(1, maxEdge / Math.max(decoded.width, decoded.height)) * .78 ** attempt;
       canvas.width = Math.max(1, Math.round(decoded.width * scale));
       canvas.height = Math.max(1, Math.round(decoded.height * scale));
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Image processing is unavailable.");
       context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
       const png = await canvasBlob(canvas, "image/png");
-      if (png.size <= MAX_IMAGE_BYTES) { result = png; break; }
+      if (png.size <= maxBytes) { result = png; break; }
       context.globalCompositeOperation = "destination-over";
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
       for (const quality of [.84, .68, .52]) {
         const jpeg = await canvasBlob(canvas, "image/jpeg", quality);
-        if (jpeg.size <= MAX_IMAGE_BYTES) { result = jpeg; break; }
+        if (jpeg.size <= maxBytes) { result = jpeg; break; }
       }
     }
     if (!result) throw new Error("This image could not be compressed enough.");
@@ -156,7 +156,7 @@ export class ImageDrafts {
       enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
       busy: this.processing,
       hint: !this.supported ? "Image input is unavailable for this extension or model"
-        : full ? "Attach up to four images"
+        : full ? `Attach up to ${MAX_IMAGES} images`
         : this.processing ? "Processing image..."
         : !this.ready ? "Session is not ready for images"
         : "Add images",
@@ -187,25 +187,20 @@ export class ImageDrafts {
   picked(files: FileList | null) {
     const target = this.pickerTarget;
     this.pickerTarget = null;
-    if (target && files?.length) { void this.add([...files], draftKey(target)); this.focus(draftKey(target)); }
+    if (target && files?.length) void this.add([...files], draftKey(target));
   }
   paste(event: ClipboardEvent) {
     const files = transferImages(event.clipboardData);
     if (!files.length) return;
     event.preventDefault();
     void this.add(files, this.key);
-    this.focus(this.key);
   }
   drop(event: DragEvent) {
     const files = transferImages(event.dataTransfer);
     if (!files.length) return false;
     event.preventDefault();
     void this.add(files, this.key);
-    this.focus(this.key);
     return true;
-  }
-  private focus(key: string) {
-    queueMicrotask(() => { if (key === this.key) document.getElementById("message")?.focus({ preventScroll: true }); });
   }
   async add(files: File[], key: string) {
     if (!files.length || !key) return;
@@ -213,7 +208,7 @@ export class ImageDrafts {
     if (!this.supported) { this.notice("Image input is unavailable for this extension or model."); return; }
     if (!this.ready) { this.notice("Session is not ready for images right now."); return; }
     if (this.processing) { this.notice("Wait for the current image to finish processing."); return; }
-    if (files.length + (this.drafts.get(key)?.length ?? 0) > MAX_IMAGES) { this.notice("Attach up to four images."); return; }
+    if (files.length + (this.drafts.get(key)?.length ?? 0) > MAX_IMAGES) { this.notice(`Attach up to ${MAX_IMAGES} images.`); return; }
     if (!this.drafts.has(key) && this.drafts.size >= 100) { this.notice("Too many image drafts."); return; }
     const epoch = this.epoch;
     const pending = files.map(file => {
@@ -222,8 +217,23 @@ export class ImageDrafts {
       return { file, image: { id, url: "", attachment: { name: `${stem}-${id}`, mimeType: "image/png" as const, data: "" } } };
     });
     this.drafts.set(key, [...(this.drafts.get(key) ?? []), ...pending.map(item => item.image)]);
-    this.processing = true; this.publish(); this.changed(); this.refresh();
+    this.processing = true;
+    this.publish();
+    const input = document.getElementById("message");
+    input?.focus({ preventScroll: true });
+    if (document.visibilityState === "hidden") {
+      // Mobile pickers can deliver files before the page regains focus.
+      document.addEventListener("visibilitychange", () => {
+        if (epoch === this.epoch && document.activeElement === document.body) input?.focus({ preventScroll: true });
+      }, { once: true });
+    }
+    this.changed();
     try {
+      // Paint the caret and placeholders before opening potentially large local files.
+      await new Promise<void>(resolve => {
+        if (document.visibilityState === "hidden") setTimeout(resolve, 0);
+        else requestAnimationFrame(() => setTimeout(resolve, 0));
+      });
       for (const item of pending) {
         if (!(this.drafts.get(key) ?? []).some(image => image.id === item.image.id)) continue;
         const attachment = await prepareImage(item.file);
