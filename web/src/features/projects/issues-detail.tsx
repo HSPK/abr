@@ -25,6 +25,18 @@ const fields = {
 type IssueEdit = Partial<Pick<ProjectIssue, keyof typeof fields>>;
 const names = Object.keys(fields) as (keyof typeof fields)[];
 
+function different(a: IssueEdit[keyof IssueEdit], b: IssueEdit[keyof IssueEdit]) {
+  if (a === b) return false;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return true;
+  return a.some((item, index) => {
+    const other = b[index];
+    if (item === other) return false;
+    if (typeof item === "string" || typeof other === "string") return true;
+    if ("issueId" in item) return !("issueId" in other) || item.issueId !== other.issueId || item.type !== other.type;
+    return "issueId" in other || item.mimeType !== other.mimeType || item.name !== other.name || item.data !== other.data;
+  });
+}
+
 export function IssueDetail(props: DetailProps) {
   // An external selection can arrive before the cached project contains the issue.
   const seed = createMemo<ProjectIssue | undefined>(previous =>
@@ -57,23 +69,25 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const key = (id: number) => issueKey(p.project, id);
   const children = createMemo(() => p.plan.issues.filter(item => item.parentId === initial.id));
   const parentId = createMemo(() => value().parentId);
+  const milestoneId = createMemo(() => value().milestoneId);
   const parent = createMemo(() => p.plan.issues.find(item => item.id === parentId()));
   const inherited = createMemo(() => p.plan.milestones.find(item => item.id === parent()?.milestoneId));
+  const choices = createMemo(() => new Map(p.plan.issues.map(item => [item.id, issueChoice(p.project, item)])));
   const parents = createMemo(() => p.plan.issues.filter(item => !item.parentId && item.id !== initial.id)
-    .map(item => issueChoice(p.project, item)));
+    .map(item => choices().get(item.id)!));
   const committedLabels = createMemo(() => value().labels);
   const labels = createMemo(() => [...new Set([...committedLabels(), ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
   const labelError = () => labels().length > 20 ? "Use at most 20 labels." :
     labels().some(label => label.length > 40) ? "Labels must be 40 characters or shorter." : "";
-  const changed = createMemo(() => names.filter(name => {
-    const next = name === "labels" ? labels() : value()[name];
-    const previous = source()[name];
-    return next !== previous && JSON.stringify(next) !== JSON.stringify(previous);
-  }));
+  // Keep unrelated edits from rechecking attachments or invalidating the conflict check on every keystroke.
+  const modified = names.map(name => {
+    const next = createMemo(() => name === "labels" ? labels() : value()[name]);
+    return createMemo(() => different(next(), source()[name]) ? name : undefined);
+  });
+  const changed = createMemo(() => modified.map(field => field()).filter(name => name !== undefined));
   const dirty = () => !!changed().length || !!comment().trim() || preparing();
   onCleanup(guardHistory(() => !saving() && (!dirty() || window.confirm("Discard unsaved issue changes?"))));
-  const stale = () => !saving() && (!saved() || changed().some(name =>
-    JSON.stringify(base[name]) !== JSON.stringify(source()[name])));
+  const stale = createMemo(() => !saving() && (!saved() || changed().some(name => different(base[name], source()[name]))));
   const disabled = () => saving() || p.disabled;
   const canSave = () => !p.disabled && !saving() && !preparing() && !stale() && !labelError() && !!value().title.trim() &&
     value().description.length <= 32768 && changed().length > 0;
@@ -177,14 +191,14 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
             <div class="issue-property">
               <span>Milestone</span>
               <IssueMilestone milestones={p.plan.milestones} disabled={disabled()} placeholder="None"
-                inherited={inherited()?.title} value={value().milestoneId} change={milestoneId => edit({ milestoneId })} />
+                inherited={inherited()?.title} value={milestoneId()} change={milestoneId => edit({ milestoneId })} />
             </div>
           </Show>
           <Show when={!children().length && parents().length}>
             <div class="issue-property">
               <span>Parent</span>
               <div class="issue-reference">
-                <Picker id="issue-parent" label="Parent issue" search="Search parent issues" icon="fork" placeholder="None" value={value().parentId?.toString()}
+                <Picker id="issue-parent" label="Parent issue" search="Search parent issues" icon="fork" placeholder="None" value={parentId()?.toString()}
                   clearable disabled={disabled()} options={parents()} onChange={id => edit({ parentId: id ? Number(id) : undefined })} />
                 <Show when={parent()}>{item =>
                   <Button class="button icon-button" title="Open parent issue" aria-label="Open parent issue"
@@ -216,7 +230,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           </div>
         </div>
         <Show when={labelError()}><p class="project-problem" role="alert">{labelError()}</p></Show>
-        <IssueRelations planning={p} issue={value()} disabled={disabled()} open={open} change={edit} />
+        <IssueRelations planning={p} choices={choices()} issue={value()} disabled={disabled()} open={open} change={edit} />
         <Show when={!value().parentId}>
           <div class="issue-property">
             <span>Sub-issues</span>
@@ -242,16 +256,20 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
 
 function IssueRelations(props: {
   planning: Pick<PlanningProps, "plan" | "project">; issue: ProjectIssue; disabled: boolean; open?(id: number): void; change(patch: IssueEdit): void;
+  choices: ReadonlyMap<number, ReturnType<typeof issueChoice>>;
 }) {
   const p = props.planning;
   const [kind, setKind] = createSignal<typeof issueRelations[number]>("Blocked by");
   const id = createMemo(() => props.issue.id);
   const relations = createMemo(() => props.issue.relations);
-  const title = (id: number) => `${issueKey(p.project, id)} · ${p.plan.issues.find(item => item.id === id)?.title ?? ""}`;
+  const title = (id: number) => props.choices.get(id)?.label ?? `${issueKey(p.project, id)} · `;
+  const blocked = createMemo(() => dependents(p.plan.issues, id()));
   const targets = createMemo(() => {
-    const excluded = kind() === "Blocked by" ? dependents(p.plan.issues, id()) : new Set([id()]);
+    const excluded = kind() === "Blocked by" ? new Set(blocked()) : new Set([id()]);
     for (const link of relations()) excluded.add(link.issueId);
-    return p.plan.issues.filter(item => !excluded.has(item.id)).map(item => issueChoice(p.project, item));
+    const options = [];
+    for (const [id, choice] of props.choices) if (!excluded.has(id)) options.push(choice);
+    return options;
   });
   const incoming = createMemo(() => p.plan.issues.flatMap(item => item.relations.filter(link =>
     link.issueId === id()).map(link => ({ id: item.id, type: link.type === "Blocked by" ? "Blocks" : link.type }))));
@@ -264,16 +282,16 @@ function IssueRelations(props: {
             options={issueRelations.map(type => ({ value: type, label: type }))}
             onChange={value => setKind(issueRelations.find(type => type === value) ?? kind())} />
           <SearchSelectControl id="issue-relation" label="Related issue" placeholder="Link issue…" value={undefined}
-            disabled={props.disabled || !targets().length || props.issue.relations.length >= 64} options={targets()}
-            onChange={id => props.change({ relations: [...props.issue.relations, { type: kind(), issueId: Number(id) }] })} />
+            disabled={props.disabled || !targets().length || relations().length >= 64} options={targets()}
+            onChange={id => props.change({ relations: [...relations(), { type: kind(), issueId: Number(id) }] })} />
         </div>
-        <For each={props.issue.relations}>{link =>
+        <For each={relations()}>{link =>
           <div class="issue-link-row">
             <Button class="project-inline issue-link" disabled={!props.open} onClick={() => props.open?.(link.issueId)}>
               <span class="muted">{link.type}</span><span>{title(link.issueId)}</span>
             </Button>
             <Button class="button icon-button" aria-label={`Remove relation to ${issueKey(p.project, link.issueId)}`}
-              disabled={props.disabled} onClick={() => props.change({ relations: props.issue.relations.filter(item => item !== link) })}>
+              disabled={props.disabled} onClick={() => props.change({ relations: relations().filter(item => item !== link) })}>
               <Icon name="close" />
             </Button>
           </div>

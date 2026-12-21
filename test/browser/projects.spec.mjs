@@ -402,6 +402,12 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       await expect(page.getByRole("listbox", { name: "Status of Task 0" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(project.locator("#issue-status-1")).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(priority).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("option", { name: "Low", exact: true })).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Escape");
+      await expect(priority).toBeFocused();
     }
     await page.screenshot({ path: info.outputPath("loaded-issues.png"), animations: "disabled" });
     const row = await rows.first().elementHandle();
@@ -1037,9 +1043,14 @@ test("planning retains failed edits, counts inherited work once and generates an
   await expect(project.getByRole("tabpanel").locator(".plan-update p")).toHaveText(["Rollout complete.", "Smoke test passed. Review rollout."]);
   await project.getByRole("tab", { name: "Issues" }).press("Enter");
   await expect(project.locator(".issue-row")).toHaveCount(2);
+  await button("Sub-issues of Rollout").click();
+  await expect(project.locator(".issue-row")).toHaveCount(1);
   await button("Board").click();
   await expect(project.locator('.issue-column[data-status="Done"]')).toContainText("Smoke test");
   await page.screenshot({ path: info.outputPath("project-board.png"), animations: "disabled" });
+  await button("List").click();
+  await expect(button("Sub-issues of Rollout")).toHaveAttribute("aria-expanded", "false");
+  await expect(project.locator(".issue-row")).toHaveCount(1);
 });
 
 for (const width of [1440, 390]) test(`project status options match their inline icons at ${width}px`, async ({ page }, info) => {
@@ -1156,6 +1167,66 @@ test("returning to a project shows its saved snapshot while refreshing without r
   await expect(project.getByRole("alert")).toContainText("changed elsewhere");
   await summary.press("Escape");
   await expect(summary).toHaveValue("Newer summary");
+});
+
+test("external project changes during a held refresh share one follow-up read without shifting the issue list", async ({ page, request }) => {
+  let data = await (await request.get(projectUrl, { headers })).json();
+  const publish = async title => {
+    data.plan = { nextIssue: 2, milestones: [], updates: [], resources: [], issues: [{
+      id: 1, title, status: "Todo", priority: "None",
+      description: "", labels: [], sessionIds: [], relations: [], activity: [],
+    }] };
+    const response = await request.put("/api/project", { headers, data });
+    expect(response.ok()).toBe(true);
+    data = await response.json();
+  };
+  await publish("Original");
+  let changes = 0;
+  page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
+    if (JSON.parse(String(payload)).projects) changes++;
+  }));
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const title = project.locator(".issue-row .issue-name");
+  await expect(title).toHaveText("Original");
+  const layouts = await project.evaluateHandle(async root => {
+    await document.fonts.ready;
+    const samples = new Set();
+    let frame;
+    function sample() {
+      const nodes = root.querySelectorAll(".project-view-bar, .issue-new, .issue-toolbar button, .issue-row");
+      samples.add(JSON.stringify(Array.from(nodes, node => node.getBoundingClientRect())));
+      frame = requestAnimationFrame(sample);
+    }
+    sample();
+    return () => { cancelAnimationFrame(frame); return [...samples]; };
+  });
+
+  const held = Promise.withResolvers();
+  let reads = 0, captured = false;
+  await page.route("**/api/project?*", async route => {
+    if (++reads !== 1) return route.continue();
+    const response = await route.fetch();
+    captured = true;
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await publish("First change");
+    await expect.poll(() => captured).toBe(true);
+    // Wait for distinct notifications so server-side coalescing cannot hide a burst of browser reads.
+    for (const name of ["Second change", "Third change", "Newest"]) {
+      const before = changes;
+      await publish(name);
+      await expect.poll(() => changes).toBeGreaterThan(before);
+    }
+    await expect(title).toHaveText("Original");
+    expect(reads).toBe(1);
+  } finally { held.resolve(); }
+  await expect(title).toHaveText("Newest");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await layouts.evaluate(stop => stop())).toHaveLength(1);
+  expect(reads).toBe(2);
 });
 
 test("signing out clears project snapshots before another login", async ({ page }) => {
@@ -1689,7 +1760,9 @@ test.describe("project phone", () => {
     await expect(dialog.locator(".issue-images img")).toHaveJSProperty("naturalWidth", 300);
     await tap("Remove image 1");
     await tap("Save issue");
-    await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+    await expect(dialog.getByLabel("Add issue images")).toBeEnabled();
+    await expect(dialog.getByLabel("Save issue")).toBeHidden();
+    await expect(dialog.locator(".issue-images img")).toHaveCount(0);
     const fits = () => expect.poll(() => project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await fits();
     await page.screenshot({ path: info.outputPath("phone-detail.png"), animations: "disabled" });

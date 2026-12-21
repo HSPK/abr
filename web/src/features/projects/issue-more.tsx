@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { issueKey, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { Picker, PickerList, PickerPopover } from "../../components/select-control.tsx";
+import { PickerList, PickerPopover } from "../../components/select-control.tsx";
 import { issueChoice } from "./issues-fields.tsx";
 import { TargetDate } from "./plan-facts.tsx";
 
@@ -18,18 +18,23 @@ const properties = {
 } satisfies Record<Property, [string, string]>;
 
 export function IssueMore(props: {
-  project: ProjectTarget; issues: ProjectIssue[]; draft: IssueDraft; disabled: boolean;
+  project: ProjectTarget; issues: ProjectIssue[]; parent?: ProjectIssue; draft: IssueDraft; disabled: boolean;
   edit(patch: Partial<IssueDraft>): void;
 }) {
-  const parents = createMemo(() => props.issues.filter(item => !item.parentId).map(item => issueChoice(props.project, item)));
+  const parentId = createMemo(() => props.draft.parentId);
   const links = createMemo(() => props.draft.relations);
   const excluded = createMemo(() => new Set(links().map(link => link.issueId)));
-  const available = (item: ProjectIssue, type: Property) =>
+  // Share formatted choices across chips, but only build them when an issue picker is used.
+  const choice = createMemo(() => {
+    const issues = props.issues, project = props.project;
+    let choices: Map<number, ReturnType<typeof issueChoice>>;
+    return (id: number) => {
+      choices ??= new Map(issues.map(item => [item.id, issueChoice(project, item)]));
+      return choices.get(id);
+    };
+  });
+  const available = (item: ProjectIssue, type: Property) => type === "Parent issue" ? !item.parentId :
     !excluded().has(item.id) && (type !== "Blocks" || item.relations.length < 64);
-  const targets = (type: Property, current?: number) => {
-    if (type === "Parent issue") return parents();
-    return props.issues.filter(item => item.id === current || available(item, type)).map(item => issueChoice(props.project, item));
-  };
   function choose(type: Property, value?: string, current?: number) {
     const id = value ? Number(value) : undefined;
     if (type === "Parent issue") { props.edit({ parentId: id }); return; }
@@ -37,37 +42,49 @@ export function IssueMore(props: {
     if (id) relations.push({ type, issueId: id });
     props.edit({ relations });
   }
+  function list(type: Property, close: () => void, current?: number, back?: () => void) {
+    const parent = type === "Parent issue";
+    const options = createMemo(() => {
+      const lookup = choice();
+      return props.issues.filter(item => (!parent && item.id === current) || available(item, type)).map(item => lookup(item.id)!);
+    });
+    return <PickerList label={parent && !back ? "Search parent issues" : "Search issues"} back={back}
+      options={options()} value={(parent ? parentId() : current)?.toString()} clearable={!back}
+      onChange={value => {
+        close();
+        if (Number(value) !== current) choose(type, value, current);
+      }} />;
+  }
+  function chip(type: Property, id: number) {
+    const parent = type === "Parent issue";
+    const label = () => parent ? type : `${type} ${issueKey(props.project, id)}`;
+    const selected = () => parent ? props.parent && !props.parent.parentId && issueChoice(props.project, props.parent).label :
+      choice()(id)?.label;
+    return <PickerPopover id={parent ? "issue-parent" : undefined} class="select-control-trigger picker-trigger"
+      label={label()} disabled={props.disabled} trigger={<><Icon name={properties[type][0]} /><span>{selected() || label()}</span></>}>
+      {close => list(type, close, id)}
+    </PickerPopover>;
+  }
   const date = (close?: () => void) => <TargetDate id="issue-due-date" label="Due date" placeholder="Due date"
     menuItem={!!close} value={props.draft.dueDate} disabled={props.disabled}
     change={value => { close?.(); props.edit({ dueDate: value || undefined }); }} />;
   return <>
     <Show when={props.draft.dueDate}>{date()}</Show>
-    <Show when={props.draft.parentId}>
-      <Picker id="issue-parent" icon="fork" label="Parent issue" search="Search parent issues" clearable
-        value={String(props.draft.parentId)} disabled={props.disabled} options={parents()} onChange={id => choose("Parent issue", id)} />
-    </Show>
-    <For each={links()}>{link =>
-      <Picker icon={properties[link.type][0]} label={`${link.type} ${issueKey(props.project, link.issueId)}`}
-        search="Search issues" clearable disabled={props.disabled} value={String(link.issueId)}
-        options={targets(link.type, link.issueId)} onChange={id => choose(link.type, id, link.issueId)} />
-    }</For>
+    <Show when={parentId()} keyed>{id => chip("Parent issue", id)}</Show>
+    <For each={links()}>{link => chip(link.type, link.issueId)}</For>
     <PickerPopover class="button icon-button" label="More properties" disabled={props.disabled} trigger={<Icon name="ellipsis" />}>
       {close => {
         const [property, setProperty] = createSignal<Property>();
         return <Show when={property()} keyed fallback={<>
           <Show when={!props.draft.dueDate}>{date(close)}</Show>
           <For each={Object.keys(properties) as Property[]}>{type =>
-            <Button class="context-item" disabled={type === "Parent issue" ? !parents().length :
-              links().length >= 64 || !props.issues.some(item => available(item, type))}
+            <Button class="context-item" disabled={(type !== "Parent issue" && links().length >= 64) ||
+              !props.issues.some(item => available(item, type))}
               onClick={() => setProperty(type)}>
               <Icon name={properties[type][0]} />{properties[type][1]}<Icon name="chevron" />
             </Button>
           }</For>
-        </>}>{type =>
-          <PickerList label="Search issues" options={targets(type)} back={() => setProperty(undefined)}
-            value={type === "Parent issue" ? props.draft.parentId?.toString() : undefined}
-            onChange={id => { choose(type, id); close(); }} />
-        }</Show>;
+        </>}>{type => list(type, close, undefined, () => setProperty(undefined))}</Show>;
       }}
     </PickerPopover>
   </>;

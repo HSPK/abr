@@ -30,37 +30,59 @@ export function MessageIssueDialog(props: Props) {
   }}</Show>;
 }
 
+function sameSource(a?: IssueSource, b?: IssueSource) {
+  return a === b || Boolean(a && b && a.id === b.id && a.generation === b.generation &&
+    a.machineId === b.machineId && a.cwd === b.cwd);
+}
+
 export function SessionIssues(props: Props) {
-  const [project, setProject] = createSignal<Project>();
+  const source = createMemo(() => {
+    if (!view.signedIn || !view.dialogs["inspector-dialog"]) return;
+    const { id, generation, machineId } = view.inspector;
+    const session = view.inventorySessions.find(item => item.id === id && item.generation === generation && item.machineId === machineId);
+    if (session?.cwd) return { id: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd };
+  }, undefined, { equals: sameSource });
+  const [loaded, setLoaded] = createSignal<{ source: IssueSource; project?: Project }>();
   const [failed, setFailed] = createSignal(false);
   const [retry, setRetry] = createSignal(0);
   createEffect(() => {
+    const session = source();
+    setFailed(false);
+    if (!session) {
+      if (!view.signedIn) setLoaded(undefined);
+      else setLoaded(previous => previous && { source: previous.source });
+      return;
+    }
     retry();
     view.projectRefresh;
-    setFailed(false);
-    setProject(undefined);
-    if (!view.signedIn || !view.dialogs["inspector-dialog"]) return;
-    const session = view.inventorySessions.find(item => item.id === view.inspector.id && item.generation === view.inspector.generation);
-    if (!session?.cwd) return;
     const controller = new AbortController();
     const request = props.actions().projectRequest;
     const key = projectKey(session.machineId, session.cwd);
-    setProject(request.cached(key));
+    // Project cache entries do not identify the inspected session generation.
+    setLoaded(previous => previous && sameSource(previous.source, session)
+      ? { source: session, project: request.cached(key) ?? previous.project } : undefined);
     void request(session, undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) setProject(request.cached(key) ?? result);
+      if (controller.signal.aborted) return;
+      setLoaded({ source: session, project: request.cached(key) ?? result });
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     onCleanup(() => controller.abort());
   });
-  const issues = createMemo(() => project()?.plan?.issues.filter(issue => issue.sessionIds.includes(view.inspector.id!)));
+  const issues = createMemo(() => {
+    const current = loaded();
+    if (current && current.source === source()) {
+      return current.project?.plan?.issues.filter(issue => issue.sessionIds.includes(current.source.id));
+    }
+  });
   return <Show when={issues()?.length || failed()}>
     <div><dt>Issues</dt><dd>
-      <For each={issues()}>{issue =>
-        <Button class="button text-button compact session-issue" onClick={() => {
-          const { machineId, cwd } = project()!;
+      <For each={issues()}>{issue => {
+        const session = source()!;
+        return <Button class="button text-button compact session-issue" onClick={() => {
+          if (source() !== session) return;
           closeDialog("inspector-dialog");
-          props.actions().openProject(projectKey(machineId, cwd), issue.id);
-        }}>{issueKey(project()!, issue.id)} {issue.title}</Button>
-      }</For>
+          props.actions().openProject(projectKey(session.machineId, session.cwd), issue.id);
+        }}>{issueKey(session, issue.id)} {issue.title}</Button>;
+      }}</For>
       <Show when={failed()}><Button class="button text-button compact" onClick={() => setRetry(value => value + 1)}>Retry issues</Button></Show>
     </dd></div>
   </Show>;

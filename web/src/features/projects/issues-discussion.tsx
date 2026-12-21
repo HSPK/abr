@@ -15,7 +15,8 @@ export function IssueDiscussion(props: {
   const p = props.planning;
   const [posting, setPosting] = createSignal(false);
   const sessions = createMemo(() => new Map(view.projectSessions.map(item => [item.id, item.title])));
-  const options = createMemo(() => view.projectSessions.filter(row => !props.issue.sessionIds.includes(row.id))
+  const linked = createMemo(() => new Set(props.issue.sessionIds));
+  const options = createMemo(() => view.projectSessions.filter(row => !linked().has(row.id))
     .map(row => ({ value: row.id, label: row.title, detail: `${row.status} · ${row.id.slice(-8)}` })));
   const full = () => props.issue.sessionIds.length >= 64;
   const commentsFull = () => props.issue.activity.filter(entry => entry.kind === "comment").length >= 100;
@@ -27,7 +28,7 @@ export function IssueDiscussion(props: {
   onMount(() => { activity.scrollTop = activity.scrollHeight; });
   function link(id: string, add: boolean) {
     const { sessionIds } = props.issue;
-    if (p.disabled || sessionIds.includes(id) === add || add && (full() || !sessions().has(id))) return;
+    if (p.disabled || linked().has(id) === add || add && (full() || !sessions().has(id))) return;
     const next = { ...props.issue, sessionIds: add ? [...sessionIds, id] : sessionIds.filter(item => item !== id) };
     const title = sessions().get(id) ?? id;
     void p.save(updateIssue(p.plan, recordActivity(next, `${add ? "Linked" : "Unlinked"} session: ${title.slice(0, 256)}`)));

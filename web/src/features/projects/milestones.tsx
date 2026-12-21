@@ -1,10 +1,11 @@
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
-import { milestoneProgress, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
+import type { ProjectMilestone } from "../../../../src/protocol/projects.ts";
 import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { commandId } from "../../shared/command-id.ts";
 import { sameOrder, startMilestoneDrag } from "../../shared/inventory-reorder.ts";
+import { issueProgress } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
 import { PlanDialog, PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
@@ -20,7 +21,7 @@ export function MilestoneMark(props: { percent: number }) {
   </svg>;
 }
 
-export function MilestoneStats(props: { progress: ReturnType<typeof milestoneProgress> }) {
+export function MilestoneStats(props: { progress: ReturnType<typeof issueProgress> }) {
   return <span class="milestone-stats">
     <span>{props.progress.total}</span> <span>{props.progress.total === 1 ? "issue" : "issues"}</span>
     {" · "}<span>{props.progress.percent}%</span>
@@ -99,7 +100,7 @@ function MilestoneRow(props: PlanningProps & {
   }
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
   const [removing, setRemoving] = createSignal(false);
-  const progress = createMemo(() => milestoneProgress(props.plan, props.id));
+  const progress = createMemo(() => issueProgress(props.plan, props.id));
   let base = props.item;
   // A later queued edit may still be displaying our optimistic value when a write fails.
   const problem = () => !failed() ? undefined : same(base, props.item) ? "failed" : "changed";

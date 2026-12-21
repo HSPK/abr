@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Select } from "@kobalte/core/select";
-import { Combobox, useComboboxContext, type ComboboxRootItemComponentProps } from "@kobalte/core/combobox";
+import { Combobox, useComboboxContext, type ComboboxRootItemComponentProps, type ComboboxTriggerMode } from "@kobalte/core/combobox";
 import { Popover, usePopoverContext } from "@kobalte/core/popover";
 import { Icon, PopoverTrigger } from "./index.ts";
 import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
@@ -19,6 +19,7 @@ const popupMount = (trigger?: HTMLElement) => trigger?.closest<HTMLElement>('dia
 export interface SelectControlProps {
   id: string;
   label: string;
+  title?: string;
   options: Choice[];
   value: string | undefined;
   onChange: (value: string | undefined) => void;
@@ -37,20 +38,22 @@ export interface SelectControlProps {
 // Dense lists only need the selected icon until a user interacts with the field.
 export function DeferredSelect(props: SelectControlProps) {
   const [activation, setActivation] = createSignal<"focus" | "open">();
-  const selected = createMemo(() => props.options.find(option => option.value === props.value));
-  return <Show when={activation()} fallback={
-    <button type="button" id={props.id} class="select-control-trigger" data-value={props.value}
-      aria-label={props.label} aria-haspopup="listbox" aria-expanded="false" disabled={props.disabled}
+  const selected = createMemo(() => {
+    const value = props.value;
+    return props.options.find(option => option.value === value);
+  });
+  return <>{activation() ?
+    <SelectControl {...props} activation={activation()} onRelease={() => setActivation(undefined)} /> :
+    <button type="button" id={props.id} class="select-control-trigger" title={props.title} data-value={props.value}
+      aria-label={props.label} aria-description={selected()?.label} aria-haspopup="listbox" aria-expanded="false" disabled={props.disabled}
       onFocus={event => { if (event.currentTarget.matches(":focus-visible")) setActivation("focus"); }}
       onClick={() => setActivation("open")}>
-      <span class="select-icon-label">{selected()?.icon?.()}{selected()?.label}</span>
+      {selected()?.icon?.() ?? selected()?.label}
     </button>
-  }>
-    <SelectControl {...props} activation={activation()} />
-  </Show>;
+  }</>;
 }
 
-export function SelectControl(props: SelectControlProps & { activation?: "focus" | "open" }) {
+export function SelectControl(props: SelectControlProps & { activation?: "focus" | "open"; onRelease?: () => void }) {
   const [open, setOpen] = createSignal(false);
   let trigger!: HTMLButtonElement;
   let content: HTMLDivElement | undefined;
@@ -63,7 +66,19 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
     if (props.activation === "open") setOpen(true);
     else trigger.focus({ preventScroll: true });
   });
-  createEffect(() => { if (props.disabled) setOpen(false); });
+  // Kobalte restores focus asynchronously on close. Keep the live trigger
+  // through that handoff, including a blur back into the listbox.
+  function releaseIfIdle() {
+    if (!props.onRelease || open()) return;
+    queueMicrotask(() => {
+      if (trigger.isConnected && !open() && document.activeElement !== trigger) props.onRelease?.();
+    });
+  }
+  createEffect(() => {
+    if (!props.disabled) return;
+    setOpen(false);
+    releaseIfIdle();
+  });
   return <Select<Option> class="select-control" options={options()} optionValue="key" optionTextValue="label" optionDisabled="disabled"
     value={selected()} onChange={option => {
       // Reconciliation can repeat or remove the current option; clearing uses the unset option.
@@ -85,14 +100,16 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
       </Select.ItemLabel>
       <Select.ItemIndicator><Icon name="check" /></Select.ItemIndicator>
     </Select.Item>}>
-    <Select.Trigger ref={trigger} id={props.id} class="select-control-trigger" aria-label={props.label} data-value={props.value}
-      aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}>
+    <Select.Trigger ref={trigger} id={props.id} class="select-control-trigger" title={props.title} aria-label={props.label} data-value={props.value}
+      aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}
+      onBlur={() => { if (!content?.isConnected) releaseIfIdle(); }}>
       <Select.Value<Option> classList={{ "select-icon-label": !!selected()?.icon }}>
         {state => <>{state.selectedOption()?.icon?.()}{state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</>}
       </Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
-    <Select.Portal mount={popupMount(trigger)}><Select.Content ref={content} class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
+    <Select.Portal mount={popupMount(trigger)}><Select.Content ref={content} onCloseAutoFocus={releaseIfIdle}
+      class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
       <Select.Listbox ref={stabilizeMenuPointer} class="select-control-options" aria-label={props.label} />
     </Select.Content></Select.Portal>
   </Select>;
@@ -105,8 +122,31 @@ function SearchOptions(props: { label: string }) {
     <span class="select-control-empty" role="status">No matches</span>
   </>;
 }
-const matches = (option: Choice, query: string) =>
-  [option.label, option.detail, option.group, option.hint].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+
+function selectedChoice(props: { options: Choice[]; value?: string }) {
+  const value = props.value;
+  return value === undefined ? null : props.options.find(option => option.value === value) ?? null;
+}
+
+const searchText = new WeakMap<Choice, Pick<Choice, "label" | "detail" | "group" | "hint"> & { text: string }>();
+function createSearchFilter() {
+  let previous = "", needle = "";
+  return (option: Choice, query: string) => {
+    if (query !== previous) {
+      previous = query;
+      needle = query.trim().toLowerCase();
+    }
+    if (!needle) return true;
+    // Read the fields even on cache hits so reactive edits still invalidate the filter.
+    const { label, detail, group, hint } = option;
+    let cached = searchText.get(option);
+    if (!cached || cached.label !== label || cached.detail !== detail || cached.group !== group || cached.hint !== hint) {
+      cached = { label, detail, group, hint, text: [label, detail, group, hint].join(" ").toLowerCase() };
+      searchText.set(option, cached);
+    }
+    return cached.text.includes(needle);
+  };
+}
 
 function SearchItem(props: ComboboxRootItemComponentProps<Choice>) {
   const option = () => props.item.rawValue;
@@ -153,6 +193,8 @@ interface PickerListProps {
 export function PickerList(props: PickerListProps) {
   let input!: HTMLInputElement;
   onMount(() => input.focus({ preventScroll: true }));
+  const matches = createSearchFilter();
+  const selected = createMemo(() => selectedChoice(props));
   const groups = createMemo(() => {
     const groups = new Map<string, Choice[]>();
     if (props.clearable && props.value) groups.set("", [{ value: "", label: "None" }]);
@@ -166,7 +208,7 @@ export function PickerList(props: PickerListProps) {
   return <Combobox<Choice, { label: string; items: Choice[] }> open allowsEmptyCollection
     options={groups()} optionGroupChildren="items" optionValue={optionKey} optionTextValue="label"
     optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents
-    value={props.options.find(o => o.value === props.value) ?? null}
+    value={selected()}
     onChange={o => { if (o && !o.disabled) props.onChange(o.value || undefined); }}
     modal={false} preventScroll={false} itemComponent={SearchItem}
     sectionComponent={p => <Show when={p.section.rawValue.label}><li role="presentation" class="picker-group">{p.section.rawValue.label}</li></Show>}>
@@ -183,7 +225,7 @@ export function PickerList(props: PickerListProps) {
 export function Picker(props: PickerListProps & {
   id?: string; search: string; placeholder?: string; disabled?: boolean; icon?: string;
 }) {
-  const selected = createMemo(() => props.options.find(o => o.value === props.value));
+  const selected = createMemo(() => selectedChoice(props));
   return <PickerPopover id={props.id} label={props.label} disabled={props.disabled} class="select-control-trigger picker-trigger"
     trigger={<>
       {selected()?.icon?.() ?? (props.icon && <Icon name={props.icon} />)}
@@ -227,15 +269,23 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
   onSearchStart?(): void;
 }) {
   let input!: HTMLInputElement;
-  const [typing, setTyping] = createSignal(false);
-  return <Combobox<Choice> class="select-control" options={props.options} optionValue={optionKey} optionTextValue="label"
-    optionLabel="label" optionDisabled="disabled" value={props.options.find(o => o.value === props.value) ?? null}
+  const matches = createSearchFilter();
+  const [openMode, setOpenMode] = createSignal<ComboboxTriggerMode>();
+  const selected = createMemo(() => selectedChoice(props));
+  // Kobalte builds and filters the collection even while closed. Only the input label is needed then.
+  const options = createMemo(() => {
+    if (openMode()) return props.options;
+    const current = selected();
+    return current ? [current] : [];
+  });
+  return <Combobox<Choice> class="select-control" open={!!openMode()} options={options()} optionValue={optionKey} optionTextValue="label"
+    optionLabel="label" optionDisabled="disabled" value={selected()}
     onChange={o => { if (o && !o.disabled && o.value !== props.value) props.onChange(o.value); }}
     onOpenChange={(open, trigger) => {
       // Clearing a previously committed selection must not erase the query that opened the list.
-      setTyping(open && trigger === "input");
+      setOpenMode(open ? trigger ?? "manual" : undefined);
       if (open) props.onSearchStart?.();
-    }} noResetInputOnBlur={Boolean(props.onSearchStart) && typing()}
+    }} noResetInputOnBlur={Boolean(props.onSearchStart) && openMode() === "input"}
     placeholder={props.placeholder ?? "Search…"} disabled={props.disabled} triggerMode="input" allowsEmptyCollection
     modal={false} preventScroll={false} sameWidth gutter={4} fitViewport overflowPadding={8}
     defaultFilter={matches} itemComponent={SearchItem}>

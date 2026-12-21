@@ -30,11 +30,15 @@ export function CreateIssue(props: {
   const local = () => destination() === origin ? props.planning : undefined;
   const projects = createMemo(() => projectChoices(view.inventorySessions));
   const destinationProject = createMemo(() => projects().find(option => option.value === destination()));
-  const sessions = createMemo(() => view.inventorySessions.filter(row => key(row) === destination()));
+  const sessions = createMemo(() => view.inventorySessions.filter(row => key(row) === destination())
+    .map(row => ({ value: row.id, label: row.title, detail: row.status })));
   const [loaded, setLoaded] = createSignal<Project>();
   const [error, setError] = createSignal("");
   const [retry, setRetry] = createSignal(0);
-  const project = () => local()?.project ?? (loaded() && key(loaded()!) === destination() ? loaded() : undefined);
+  const project = createMemo(() => {
+    const target = local()?.project ?? loaded();
+    return target && key(target) === destination() ? target : undefined;
+  });
   const empty = emptyProjectPlan();
   const plan = () => project()?.plan ?? empty;
   const [expanded, setExpanded] = createSignal(false);
@@ -67,16 +71,21 @@ export function CreateIssue(props: {
   }));
   const committedLabels = createMemo(() => draft().labels);
   const labels = createMemo(() => [...new Set([...committedLabels(), ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
-  const projectLabels = createMemo(() => [...new Set(plan().issues.flatMap(item => item.labels))]);
-  const suggestions = createMemo(() => projectLabels().filter(label => !labels().includes(label)));
-  const problem = () => {
+  const [labelProject, setLabelProject] = createSignal<string>();
+  const projectLabels = createMemo(() => labelProject() === destination() ? [...new Set(plan().issues.flatMap(item => item.labels))] : []);
+  const suggestions = createMemo(() => {
+    const selected = new Set(labels());
+    return projectLabels().filter(label => !selected.has(label));
+  });
+  const sessionIds = createMemo(() => draft().sessionIds);
+  const problem = createMemo(() => {
     if (props.current && !props.current()) return "The source session changed.";
     if (!destinationProject()) return "This project is no longer available.";
     if (plan().issues.length >= 500 || plan().nextIssue >= 999999999) return "Issue limit reached.";
     if (labels().length > 20 || labels().some(label => label.length > 40)) return "Use up to 20 labels of at most 40 characters each.";
-    if (draft().sessionIds.some(id => !sessions().some(row => row.id === id))) return "The linked session is no longer in this project.";
+    if (sessionIds().some(id => !sessions().some(row => row.value === id))) return "The linked session is no longer in this project.";
     return error();
-  };
+  });
   const canCreate = () => project() && !saving() && !preparing() && !local()?.disabled && !local()?.saving &&
     !problem() && !!draft().title.trim() && draft().description.length <= 32768;
   const dirty = () => preparing() || !!labelText().trim() || JSON.stringify(initial) !== JSON.stringify(draft());
@@ -138,8 +147,13 @@ export function CreateIssue(props: {
         ? "Project changed elsewhere. Reload its properties before creating." : failureMessage(reason));
     } finally { setSaving(false); }
   }
-  const parent = () => plan().issues.find(item => item.id === draft().parentId);
-  const inherited = () => plan().milestones.find(item => item.id === parent()?.milestoneId);
+  const milestoneId = createMemo(() => draft().milestoneId);
+  const parentId = createMemo(() => draft().parentId);
+  const parent = createMemo(() => parentId() ? plan().issues.find(item => item.id === parentId()) : undefined);
+  const inherited = createMemo(() => {
+    const id = parent()?.milestoneId;
+    return id ? plan().milestones.find(item => item.id === id)?.title : undefined;
+  });
   return <Modal id={dialog} title={heading} class={`plan-dialog issue-create${expanded() ? " is-expanded" : ""}`}
     initialFocus="issue-title" onRequestClose={close} header={<>
       <Picker id="issue-project" label="Issue project" search="Search projects" value={destination()}
@@ -165,7 +179,7 @@ export function CreateIssue(props: {
         preparing={preparing()} setPreparing={setPreparing} />
       <div class="issue-chips" aria-busy={!project() && !error()}>
         <IssueMenus issue={draft()} disabled={saving()} change={edit} />
-        <IssueMilestone milestones={plan().milestones} value={draft().milestoneId} inherited={inherited()?.title}
+        <IssueMilestone milestones={plan().milestones} value={milestoneId()} inherited={inherited()}
           placeholder="Milestone" disabled={saving()} change={milestoneId => edit({ milestoneId })} />
         <For each={draft().labels}>{label =>
           <Button class="project-inline" aria-label={`Remove label ${label}`} disabled={saving()}
@@ -177,6 +191,7 @@ export function CreateIssue(props: {
           <Icon name="tag" />
           <input id="issue-labels" class="inline-text" aria-label="Issue labels" placeholder="Labels" autocomplete="off"
             list="project-labels" maxLength={840} readOnly={saving()} value={labelText()} onInput={e => setLabelText(e.currentTarget.value)}
+            onFocus={() => setLabelProject(destination())}
             onKeyDown={e => {
               if (e.key !== "Enter" || e.isComposing) return;
               e.preventDefault();
@@ -185,7 +200,7 @@ export function CreateIssue(props: {
             }} />
           <datalist id="project-labels"><For each={suggestions()}>{label => <option value={label} />}</For></datalist>
         </label>
-        <IssueMore project={destinationProject() ?? props.target} issues={plan().issues} draft={draft()}
+        <IssueMore project={project() ?? props.target} issues={plan().issues} parent={parent()} draft={draft()}
           disabled={saving() || !project()} edit={edit} />
       </div>
       <Show when={problem()}><p class="project-problem" role="alert">{problem()}
@@ -201,8 +216,7 @@ export function CreateIssue(props: {
         <Button class="button icon-button" aria-label="Add issue images" title="Add images" disabled={saving() || preparing()}
           onClick={() => picker.click()}><Icon name="paperclip" /></Button>
         <Picker id="issue-session" label="Link session" icon="messages" placeholder="Session" search="Search sessions" clearable
-          value={draft().sessionIds[0]} disabled={saving() || !!props.current}
-          options={sessions().map(row => ({ value: row.id, label: row.title, detail: row.status }))}
+          value={sessionIds()[0]} disabled={saving() || !!props.current} options={sessions()}
           onChange={id => edit({ sessionIds: id ? [id] : [] })} />
         <label><input type="checkbox" role="switch" checked={repeat()} disabled={saving()}
           onChange={e => setRepeat(e.currentTarget.checked)} />Create more</label>

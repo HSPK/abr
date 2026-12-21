@@ -20,6 +20,23 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
   const [creating, setCreating] = createSignal<Pick<ProjectIssue, "status" | "parentId" | "milestoneId">>();
   const [collapsed, setCollapsed] = createSignal(new Set<number>());
   const tree = createMemo(() => issueHierarchy(visited() ? props.plan.issues : [], props.milestoneId));
+  // Keep a single keyed list per status. List counts exclude the children displayed below each root.
+  const sections = createMemo(() => {
+    const { roots, matching, byId, children } = tree();
+    const cards = board();
+    const result = new Map(issueStatuses.map(status => [status, { count: 0, ids: [] as number[], hasChildren: false }]));
+    for (const id of cards ? matching : roots) {
+      const section = result.get(byId.get(id)!.status)!;
+      section.count++;
+      section.ids.push(id);
+      const nested = !cards && children.get(id);
+      if (nested) {
+        section.hasChildren = true;
+        if (!collapsed().has(id)) section.ids.push(...nested);
+      }
+    }
+    return result;
+  });
   const full = () => props.plan.issues.length >= 500 || props.plan.nextIssue >= 999999999;
   const milestone = () => props.plan.milestones.find(item => item.id === props.milestoneId);
   let boardScroll = 0;
@@ -67,64 +84,60 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
     });
   }
 
-  function Row(row: { id: number; child?: boolean }) {
-    const issue = () => tree().byId.get(row.id)!;
-    const key = issueKey(props.project, row.id);
-    const children = () => tree().children.get(row.id);
-    const parent = () => tree().byId.get(issue().parentId ?? 0);
-    return <div class="issue-row" data-issue-id={row.id} data-child={row.child} data-status={issue().status}>
-      <Show when={!board() && children()?.length}>
+  function Row(id: number) {
+    const issue = () => tree().byId.get(id)!;
+    const key = issueKey(props.project, id);
+
+    function metadata() {
+      const { parentId, labels, dueDate } = issue();
+      const parent = parentId && board() ? tree().byId.get(parentId) : undefined;
+      if (!parent && !labels.length && !dueDate) return;
+      return <>
+        {parent && <span class="issue-parent-key" title={parent.title}>
+          <Icon name="fork" />{issueKey(props.project, parent.id)}
+        </span>}
+        {labels.length > 0 && <span class="issue-tags">{labels.map(label => <span>{label}</span>)}</span>}
+        {dueDate && <time dateTime={dueDate}>{dueDate}</time>}
+      </>;
+    }
+
+    return <div class="issue-row" data-issue-id={id} data-child={!board() && issue().parentId ? true : undefined}
+      data-status={issue().status}>
+      {!board() && tree().children.has(id) &&
         <Button class="button icon-button issue-fold" aria-label={`Sub-issues of ${issue().title}`}
-          aria-expanded={!collapsed().has(row.id)} onClick={() => toggle(row.id)}><Icon name="chevron" /></Button>
-      </Show>
+          aria-expanded={!collapsed().has(id)} onClick={() => toggle(id)}><Icon name="chevron" /></Button>}
       <IssueMenus compact issue={issue()} disabled={props.disabled} change={(patch, note) => {
-        const current = tree().byId.get(row.id);
+        const current = tree().byId.get(id);
         if (current && !props.disabled) void props.save(updateIssue(props.plan, recordActivity({ ...current, ...patch }, note)));
       }}>
-        <Show when={!board()}><span class="issue-key">{key}</span></Show>
+        {!board() && <span class="issue-key">{key}</span>}
       </IssueMenus>
-      <button type="button" class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`}
-        onClick={() => props.openIssue(row.id)}>
-        <Show when={board()}><span class="issue-key">{key}</span></Show>
-        <span class="issue-name" classList={{ "inventory-title": !board() }} ref={textHint}>{issue().title}</span>
-        <Show when={board() && parent()}>{item => <span class="issue-parent-key" title={item().title}>
-          <Icon name="fork" />{issueKey(props.project, item().id)}
-        </span>}</Show>
-        <Show when={issue().labels.length}>
-          <span class="issue-tags"><For each={issue().labels}>{label => <span>{label}</span>}</For></span>
-        </Show>
-        <Show when={issue().dueDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
+      <button type="button" class={board() ? "issue-open" : "issue-open inventory-row"}
+        aria-label={`Open issue ${issue().title}`} onClick={() => props.openIssue(id)}>
+        {board() && <span class="issue-key">{key}</span>}
+        <span class={board() ? "issue-name" : "issue-name inventory-title"} ref={textHint}>{issue().title}</span>
+        {metadata()}
       </button>
     </div>;
   }
 
   function Group(group: { status: ProjectIssue["status"] }) {
     const [folded, setFolded] = createSignal(false);
-    const ids = createMemo(() => {
-      const { roots, matching, byId } = tree();
-      return (board() ? [...matching] : roots).filter(id => byId.get(id)?.status === group.status);
-    });
-    return <Show when={board() || ids().length}>
+    const section = () => sections().get(group.status)!;
+    return <Show when={board() || section().count}>
       <section class={board() ? "issue-column" : "issue-group"} aria-label={group.status} data-status={group.status}>
         <div class="issue-column-heading">
           <h3><Button class="issue-group-toggle" aria-label={`Toggle ${group.status} issues`} aria-expanded={!folded()}
             onClick={() => setFolded(!folded())}>
             <Icon name="chevron" /><IssueStatusIcon status={group.status} />{group.status}
-            <span>{ids().length}</span>
+            <span>{section().count}</span>
           </Button></h3>
           <Button class="button icon-button" title={`New issue in ${group.status}`} aria-label={`New issue in ${group.status}`}
             disabled={props.disabled || full()} onClick={() => { setFolded(false); create(group.status); }}><Icon name="plus" /></Button>
         </div>
         <Show when={!folded()}>
-          <div classList={{ "inventory-list issue-list": !board(), "issue-cards": board() }}>
-            <For each={ids()}>{id =>
-              <>
-                <Row id={id} />
-                <Show when={!board() && tree().children.has(id) && !collapsed().has(id)}>
-                  <For each={tree().children.get(id)}>{child => <Row id={child} child />}</For>
-                </Show>
-              </>
-            }</For>
+          <div class={board() ? "issue-cards" : "inventory-list issue-list"} data-has-children={section().hasChildren}>
+            <For each={section().ids}>{Row}</For>
           </div>
         </Show>
       </section>

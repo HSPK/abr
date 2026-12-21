@@ -8,11 +8,32 @@ export function projectFolderName(cwd: string) {
   return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || "No project";
 }
 
+type ProjectInfo = Omit<ProjectGroup<ProjectSession>, "sessions">;
+
+function projectInfo(id: string, session: ProjectSession): ProjectInfo {
+  return {
+    id, path: session.cwd, label: session.projectAlias || projectFolderName(session.cwd),
+    machine: session.machineName, machineId: session.machineId,
+  };
+}
+
+function compareProjects(left: ProjectInfo, right: ProjectInfo) {
+  return compareNames(left.label, right.label) ||
+    left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId);
+}
+
 export function projectChoices(sessions: readonly ProjectSession[]) {
-  const groups = [...groupSessionProjects(sessions.filter(s => s.cwd)).values()];
-  const machines = new Map(groups.map(g => [g.machineId, g.machine || g.machineId]));
+  const projects = new Map<string, ProjectInfo>();
+  for (const session of sessions) {
+    if (!session.cwd) continue;
+    const id = projectKey(session.machineId, session.cwd);
+    if (!projects.has(id)) projects.set(id, projectInfo(id, session));
+  }
+  const groups = [...projects.values()].sort(compareProjects);
+  const machines = new Map<string, string>();
   const names = new Set<string>(), repeated = new Set<string>();
   for (const group of groups) {
+    machines.set(group.machineId, group.machine || group.machineId);
     const name = projectKey(group.machineId, group.label);
     if (names.has(name)) repeated.add(name);
     names.add(name);
@@ -31,11 +52,12 @@ export function groupSessionProjects<T extends ProjectSession>(
   const groups = new Map<string, ProjectGroup<T>>();
   for (const session of sessions) {
     const id = projectKey(session.machineId, session.cwd);
-    if (!groups.has(id)) groups.set(id, {
-      id, path: session.cwd, label: session.projectAlias || projectFolderName(session.cwd),
-      machine: session.machineName, machineId: session.machineId, sessions: [],
-    });
-    groups.get(id)!.sessions.push(session);
+    let group = groups.get(id);
+    if (!group) {
+      group = { ...projectInfo(id, session), sessions: [] };
+      groups.set(id, group);
+    }
+    group.sessions.push(session);
   }
   const sessionOrderIndex = new Map<string, number>();
   sessionOrder.forEach((id, index) => { if (!sessionOrderIndex.has(id)) sessionOrderIndex.set(id, index); });
@@ -54,9 +76,7 @@ export function groupSessionProjects<T extends ProjectSession>(
   order.forEach((id, index) => { if (!orderIndex.has(id)) orderIndex.set(id, index); });
   return new Map([...groups].sort(([, left], [, right]) => {
     const leftOrder = orderIndex.get(left.id) ?? Infinity, rightOrder = orderIndex.get(right.id) ?? Infinity;
-    return (leftOrder === rightOrder ? 0 : leftOrder - rightOrder) ||
-      compareNames(left.label, right.label) ||
-      left.path.localeCompare(right.path) || left.machineId.localeCompare(right.machineId);
+    return leftOrder === rightOrder ? compareProjects(left, right) : leftOrder - rightOrder;
   }));
 }
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cleanText, filterSessions, filterMachines, summarize, primarySessions, SessionInventory, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects, reorderProjectIds, moveProjectId, reorderSessionIds, moveSessionId } from "../../web/src/domain/model.ts";
+import { projectChoices } from "../../web/src/domain/project-groups.ts";
 import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
@@ -86,6 +87,25 @@ test("projects keep folder names even when they collide, without merging paths o
   assert.deepEqual(hosts.map(group => group.label), ["rl-bridge", "rl-bridge"]);
   const drives = [...groupSessionProjects([session("c", { cwd: "C:\\work\\repo" }), session("d", { cwd: "D:\\work\\repo" })]).values()];
   assert.deepEqual(drives.map(group => group.label), ["repo", "repo"]);
+});
+
+test("project choices sort unique paths and disambiguate aliases without reading session ranks", () => {
+  const first = session("first", { machineName: "Desk", cwd: "/a/work/", projectAlias: "repo2" });
+  const options = projectChoices([
+    session("ten", { machineName: "Desk", cwd: "/repo10" }),
+    session("empty", { cwd: "" }),
+    session("same-name", { machineName: "Desk", cwd: "/b/repo2" }),
+    { ...first, machineId: "machine-b" }, first,
+    { ...first, cwd: "/a/work", projectAlias: "ignored", get starred() { assert.fail("session ranking is unnecessary"); } },
+  ]);
+  assert.deepEqual(options.map(o => [o.label, o.group, o.cwd, o.detail]), [
+    ["repo2", "Desk · machine-a", "/a/work/", "/a/work/"],
+    ["repo2", "Desk · machine-b", "/a/work/", undefined],
+    ["repo2", "Desk · machine-a", "/b/repo2", "/b/repo2"],
+    ["repo10", "Desk · machine-a", "/repo10", undefined],
+  ]);
+  assert.equal(options[0].value, JSON.stringify(["machine-a", "/a/work"]));
+  assert.equal(options[0].hint, first.cwd);
 });
 
 test("project aliases preserve exact grouping and sorting while search accepts aliases and original identities", () => {

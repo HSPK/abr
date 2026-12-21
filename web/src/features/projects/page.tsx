@@ -173,23 +173,33 @@ function ProjectInfo(props: {
     const editing = draft();
     return conflict() || !busy() && editing !== undefined && editing.revision !== project()?.revision;
   };
-  let read: AbortController | undefined, disposed = false;
+  const reads = new AbortController();
+  let lastRead = Promise.resolve();
+  let readQueued = false, disposed = false;
   onCleanup(() => {
     clearTimeout(descriptionTimer);
     if (view.signedIn && !problem()) commitText();
     disposed = true;
-    read?.abort();
+    reads.abort();
   });
 
-  async function load() {
-    read?.abort();
-    const controller = read = new AbortController();
+  function load() {
+    // Share the next unstarted read so a conflict never waits on a pre-conflict snapshot.
+    if (!disposed && !readQueued) {
+      readQueued = true;
+      lastRead = lastRead.then(readProject);
+    }
+    return lastRead;
+  }
+  async function readProject() {
+    readQueued = false;
+    if (disposed) return;
     if (!draft()) setError("");
     try {
-      const next = await props.request(props.target, undefined, controller.signal);
-      if (!controller.signal.aborted && next.revision > (project()?.revision ?? -1)) setProject(next);
+      const next = await props.request(props.target, undefined, reads.signal);
+      if (!disposed && next.revision > (project()?.revision ?? -1)) setProject(next);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(failureMessage(reason));
+      if (!disposed && !readQueued) setError(failureMessage(reason));
     }
   }
   createEffect(on(() => view.projectRefresh, () => void load()));

@@ -1,9 +1,10 @@
 import { For, Show, createMemo, type JSX } from "solid-js";
-import { issuePriorities, issueScope, milestoneProgress, type Project } from "../../../../src/protocol/projects.ts";
+import { issuePriorities, type Project } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { textHint } from "../../shared/text-hint.ts";
 import { priorities } from "./issues-fields.tsx";
+import { issueProgress } from "./issues-model.ts";
 import { createMilestoneOrder, MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
@@ -13,10 +14,8 @@ export type IssueWorkspace = PlanningProps & { children: JSX.Element; saveProjec
 
 export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtered(): void }) {
   const order = createMilestoneOrder(props);
-  const scope = createMemo(() => issueScope(props.plan, props.milestoneId));
-  const completed = () => scope().filter(item => item.status === "Done").length;
-  const started = () => scope().filter(item => item.status === "In progress" || item.status === "In review").length;
-  const width = (count: number) => `${count / (scope().length || 1) * 100}%`;
+  const progress = createMemo(() => issueProgress(props.plan, props.milestoneId));
+  const width = (count: number) => `${count / (progress().total || 1) * 100}%`;
   return <aside id="issue-insights" class="issue-insights" aria-label="Project insights" hidden={props.hidden}>
     <PlanSection title="Properties">
       <div class="issue-project-properties">
@@ -37,7 +36,7 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
         <div class="inventory-list milestone-list">
           <For each={order.ids()}>{id => {
             const title = () => order.items().get(id)?.title;
-            const stats = createMemo(() => milestoneProgress(props.plan, id));
+            const stats = createMemo(() => issueProgress(props.plan, id));
             const active = () => props.milestoneId === id;
             return <Button class="inventory-row" {...order.row(id)} aria-label={`Filter by ${title()}`} aria-pressed={active()}
               onClick={event => {
@@ -55,12 +54,12 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
     </Show>
     <PlanSection title="Progress">
       <dl class="issue-stats">
-        <div><dt>Scope</dt><dd>{scope().length}</dd></div>
-        <div><dt>Started</dt><dd>{started()}</dd></div>
-        <div><dt>Completed</dt><dd>{completed()}</dd></div>
+        <div><dt>Scope</dt><dd>{progress().total}</dd></div>
+        <div><dt>Started</dt><dd>{progress().started}</dd></div>
+        <div><dt>Completed</dt><dd>{progress().done}</dd></div>
       </dl>
       <div class="issue-progress" aria-hidden="true">
-        <span style={{ width: width(completed()) }} /><span style={{ width: width(started()) }} />
+        <span style={{ width: width(progress().done) }} /><span style={{ width: width(progress().started) }} />
       </div>
     </PlanSection>
   </aside>;

@@ -4,10 +4,9 @@ import type { ProjectSession } from "../../domain/types.ts";
 import { projectAppearance } from "./project-colors.ts";
 
 export function projectChoices(sessions: readonly ProjectSession[]) {
-  return choices(sessions).map(option => {
-    const appearance = () => projectAppearance(option.value);
-    return { ...option, icon: () => <span class="project-leading" data-folder-color={appearance().color}>
-      <Icon name={appearance().icon} />
-    </span> };
-  });
+  return choices(sessions).map(option => Object.assign(option, {
+    icon: () => <span class="project-leading" data-folder-color={projectAppearance(option.value).color}>
+      <Icon name={projectAppearance(option.value).icon} />
+    </span>,
+  }));
 }

@@ -1,4 +1,45 @@
-import type { ProjectIssue, ProjectPlan } from "../../../../src/protocol/projects.ts";
+import { issueScope, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
+
+const emptyProgress = { total: 0, done: 0, started: 0, percent: 0 };
+
+function effectiveMilestone(issue: ProjectIssue, parent?: ProjectIssue) {
+  return issue.milestoneId ?? parent?.milestoneId;
+}
+
+function indexProgress(plan: ProjectPlan) {
+  const byId = new Map(plan.issues.map(issue => [issue.id, issue]));
+  const progress = new Map<string | undefined, typeof emptyProgress>();
+  function count(id: string | undefined, issue: ProjectIssue) {
+    let stats = progress.get(id);
+    if (!stats) {
+      stats = { ...emptyProgress };
+      progress.set(id, stats);
+    }
+    stats.total++;
+    if (issue.status === "Done") stats.done++;
+    if (issue.status === "In progress" || issue.status === "In review") stats.started++;
+  }
+  for (const issue of issueScope(plan)) {
+    count(undefined, issue);
+    const parent = issue.parentId ? byId.get(issue.parentId) : undefined;
+    const id = effectiveMilestone(issue, parent);
+    if (id) count(id, issue);
+  }
+  for (const stats of progress.values()) stats.percent = Math.round(stats.done / stats.total * 100);
+  return progress;
+}
+
+// Overview and Insights can both stay mounted with the same immutable issue snapshot.
+const progressByIssues = new WeakMap<ProjectIssue[], ReturnType<typeof indexProgress>>();
+
+export function issueProgress(plan: ProjectPlan, milestoneId?: string): Readonly<typeof emptyProgress> {
+  let progress = progressByIssues.get(plan.issues);
+  if (!progress) {
+    progress = indexProgress(plan);
+    progressByIssues.set(plan.issues, progress);
+  }
+  return progress.get(milestoneId) ?? emptyProgress;
+}
 
 export function recordActivity(issue: ProjectIssue, text: string, kind: "comment" | "change" = "change"): ProjectIssue {
   const activity = [...issue.activity, { at: new Date().toISOString(), kind, text }];
@@ -52,7 +93,7 @@ export function issueHierarchy(issues: ProjectIssue[], milestoneId?: string) {
   const matching = new Set<number>();
   for (const issue of issues) {
     const parent = issue.parentId ? byId.get(issue.parentId) : undefined;
-    if (milestoneId && (issue.milestoneId ?? parent?.milestoneId) !== milestoneId) continue;
+    if (milestoneId && effectiveMilestone(issue, parent) !== milestoneId) continue;
     matching.add(issue.id);
     if (parent) {
       const ids = children.get(parent.id) ?? [];

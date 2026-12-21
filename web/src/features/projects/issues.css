@@ -24,6 +24,7 @@
 }
 .issue-menus .select-control-trigger > :last-child:not(:only-child) { display: none; }
 .issue-menus[data-compact="true"] { gap: 0; }
+.issue-menus[data-compact="true"] .select-control { width: var(--issue-action); }
 .issue-menus[data-compact="true"] .select-control-trigger {
   width: var(--issue-action);
   justify-content: center;
@@ -220,7 +221,7 @@
 }
 @container issue-list (max-width: 580px) {
   .issue-list .issue-tags, .issue-list time { display: none; }
-  .issue-list:not(:has(.issue-fold)) .issue-row { padding-left: 0; }
+  .issue-list[data-has-children="false"] .issue-row { padding-left: 0; }
   .issue-list .issue-open { padding-inline: 2px; }
 }
 @container issue-list (max-width: 440px) {
