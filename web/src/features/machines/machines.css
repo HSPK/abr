@@ -78,10 +78,6 @@
 }
 .machine-body label { font-size: inherit; }
 .machine-preference + .machine-preference { margin-top: 4px; }
-label.machine-preference { cursor: pointer; }
-label.machine-preference:has(:focus-visible) {
-  color: var(--text); text-decoration: underline; text-underline-offset: 3px;
-}
 .machine-font-stepper { display: flex; align-items: center; gap: 4px; color: var(--text); }
 .machine-font-stepper output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .machine-font-stepper .button { width: var(--field-height); min-height: var(--field-height); padding: 0; color: var(--muted); }

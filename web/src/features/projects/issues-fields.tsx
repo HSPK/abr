@@ -1,8 +1,8 @@
 import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { binaryBytes, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
-import { issuePriorities, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
+import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { SelectControl } from "../../components/select-control.tsx";
+import { Picker, SelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { prepareImage } from "../composer/images.ts";
 
@@ -41,7 +41,7 @@ export const priorities = issuePriorities.map(priority => ({
 }));
 
 export function IssueMenus(props: {
-  issue: ProjectIssue; disabled: boolean; compact?: boolean; children?: JSX.Element;
+  issue: Pick<ProjectIssue, "id" | "title" | "status" | "priority">; disabled: boolean; compact?: boolean; children?: JSX.Element;
   change(patch: Partial<Pick<ProjectIssue, "status" | "priority">>, note: string): void;
 }) {
   const suffix = () => props.compact ? `-${props.issue.id}` : "";
@@ -67,6 +67,22 @@ export function IssueMenus(props: {
         }} />
     </div>
   </div>;
+}
+
+export function issueChoice(project: ProjectTarget, issue: ProjectIssue) {
+  return { value: String(issue.id), label: `${issueKey(project, issue.id)} · ${issue.title}` };
+}
+
+export function IssueMilestone(props: {
+  milestones: ProjectMilestone[]; value?: string; inherited?: string; placeholder: string;
+  disabled: boolean; change(milestoneId?: string): void;
+}) {
+  return <Show when={props.milestones.length}>
+    <Picker id="issue-milestone" label="Issue milestone" search="Search milestones" icon="milestone"
+      clearable disabled={props.disabled} value={props.value} onChange={props.change}
+      placeholder={props.inherited ? `Inherited: ${props.inherited}` : props.placeholder}
+      options={props.milestones.map(item => ({ value: item.id, label: item.title }))} />
+  </Show>;
 }
 
 export function IssueDescription(props: {

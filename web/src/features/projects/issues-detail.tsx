@@ -2,8 +2,8 @@ import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import { issueKey, issueRelations, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { guardHistory } from "../../app/state.ts";
-import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
-import { IssueDescription, IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
+import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
+import { issueChoice, IssueDescription, IssueMenus, IssueMilestone, IssueStatusIcon } from "./issues-fields.tsx";
 import { IssueDiscussion } from "./issues-discussion.tsx";
 import { dependents, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
@@ -59,7 +59,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const parent = () => p.plan.issues.find(item => item.id === value().parentId);
   const inherited = () => p.plan.milestones.find(item => item.id === parent()?.milestoneId);
   const parents = createMemo(() => p.plan.issues.filter(item => !item.parentId && item.id !== value().id)
-    .map(item => ({ value: String(item.id), label: `${key(item.id)} · ${item.title}` })));
+    .map(item => issueChoice(p.project, item)));
   const labels = createMemo(() => [...new Set([...value().labels, ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
   const labelError = () => labels().length > 20 ? "Use at most 20 labels." :
     labels().some(label => label.length > 40) ? "Labels must be 40 characters or shorter." : "";
@@ -171,21 +171,15 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           <Show when={p.plan.milestones.length}>
             <div class="issue-property">
               <span>Milestone</span>
-              <div class="issue-reference">
-                <Icon name="milestone" />
-                <SelectControl id="issue-milestone" label="Issue milestone" clearable disabled={disabled()}
-                  placeholder={inherited() ? `Inherited: ${inherited()!.title}` : "None"} value={value().milestoneId}
-                  options={p.plan.milestones.map(item => ({ value: item.id, label: item.title }))}
-                  onChange={milestoneId => edit({ milestoneId })} />
-              </div>
+              <IssueMilestone milestones={p.plan.milestones} disabled={disabled()} placeholder="None"
+                inherited={inherited()?.title} value={value().milestoneId} change={milestoneId => edit({ milestoneId })} />
             </div>
           </Show>
           <Show when={!children().length && parents().length}>
             <div class="issue-property">
               <span>Parent</span>
               <div class="issue-reference">
-                <Icon name="fork" />
-                <SelectControl id="issue-parent" label="Parent issue" placeholder="None" value={value().parentId?.toString()}
+                <Picker id="issue-parent" label="Parent issue" search="Search parent issues" icon="fork" placeholder="None" value={value().parentId?.toString()}
                   clearable disabled={disabled()} options={parents()} onChange={id => edit({ parentId: id ? Number(id) : undefined })} />
                 <Show when={parent()}>{item =>
                   <Button class="button icon-button" title="Open parent issue" aria-label="Open parent issue"
@@ -241,7 +235,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   </PlanDialog>;
 }
 
-export function IssueRelations(props: {
+function IssueRelations(props: {
   planning: Pick<PlanningProps, "plan" | "project">; issue: ProjectIssue; disabled: boolean; open?(id: number): void; change(patch: IssueEdit): void;
 }) {
   const p = props.planning;
@@ -252,8 +246,7 @@ export function IssueRelations(props: {
   const targets = createMemo(() => {
     const excluded = kind() === "Blocked by" ? dependents(p.plan.issues, id()) : new Set([id()]);
     for (const link of relations()) excluded.add(link.issueId);
-    return p.plan.issues.filter(item => !excluded.has(item.id)).map(item =>
-      ({ value: String(item.id), label: `${issueKey(p.project, item.id)} · ${item.title}` }));
+    return p.plan.issues.filter(item => !excluded.has(item.id)).map(item => issueChoice(p.project, item));
   });
   const incoming = createMemo(() => p.plan.issues.flatMap(item => item.relations.filter(link =>
     link.issueId === id()).map(link => ({ id: item.id, type: link.type === "Blocked by" ? "Blocks" : link.type }))));

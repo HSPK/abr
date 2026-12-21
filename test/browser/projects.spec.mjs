@@ -215,7 +215,7 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
 });
 
-test("issue composer can change project, link a session and create more without copying the body", async ({ page, request }) => {
+test("issue composer can change project, link a session and create more without copying the body", async ({ page, request }, info) => {
   const project = await openProject(page);
   await project.getByRole("tab", { name: "Issues" }).click();
   await project.getByLabel("New issue").click();
@@ -232,8 +232,16 @@ test("issue composer can change project, link a session and create more without 
   await expectEditor(page, dialog);
   await page.setViewportSize(desktop);
   await dialog.locator("#issue-project").click();
+  const search = dialog.getByRole("combobox", { name: "Search projects" });
+  await expect(search).toBeFocused();
+  await expect(dialog.locator(".picker-group")).toHaveCount(2);
+  await expect(dialog.getByRole("option", { name: "payments-api", exact: true })).toHaveAttribute("title", cwd);
+  await page.screenshot({ path: info.outputPath("project-picker.png"), animations: "disabled" });
+  await search.fill("workspace/docs");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
   await page.getByRole("option", { name: /^docs/i }).click();
   await dialog.locator("#issue-session").click();
+  await dialog.getByRole("combobox", { name: "Search sessions" }).fill("Doc");
   await page.locator(`[role=option][data-value="${DOCS}"]`).click();
   await dialog.getByLabel("Issue labels").fill("release, docs");
   const repeat = dialog.getByRole("switch", { name: "Create more" });
@@ -640,6 +648,56 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(page.getByLabel("Save update"));
     await activate(project.getByRole("tab", { name: "Overview" }));
     await checkHeading("Latest update");
+  });
+
+  test("new issue pickers keep optional properties compact and persist both dependency directions", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestone = { id: crypto.randomUUID(), title: "First release" };
+    data.plan = { nextIssue: 4, milestones: [milestone], resources: [], updates: [],
+      issues: ["Design", "Publish", "Roadmap"].map((title, index) => ({
+        id: index + 1, title, status: "Todo", priority: "None", description: "", labels: [], sessionIds: [], relations: [], activity: [],
+      })) };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    await activate(project.getByLabel("New issue"));
+    const dialog = page.locator("#project-issue-dialog");
+    const button = name => dialog.getByRole("button", { name, exact: true });
+    await dialog.getByLabel("Issue title").fill("Build");
+    await activate(dialog.locator("#issue-milestone"));
+    const search = dialog.getByRole("combobox", { name: /^Search/ });
+    await search.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await activate(dialog.locator("#issue-milestone"));
+    await search.fill("release");
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(dialog.locator("#issue-milestone")).toHaveText("First release");
+    for (const [type, title] of [["Parent issue", "Roadmap"], ["Blocked by", "Design"], ["Blocks", "Publish"]]) {
+      const before = await dialog.boundingBox();
+      await activate(button("More properties"));
+      await expect(button(type)).toBeVisible();
+      expect(await dialog.boundingBox()).toEqual(before);
+      if (type === "Parent issue") {
+        await page.screenshot({ path: info.outputPath("issue-more.png"), animations: "disabled" });
+        await activate(button("Related issue"));
+        await activate(button("Back"));
+      }
+      await activate(button(type));
+      await expect(search).toBeFocused();
+      await search.fill(title);
+      await activate(dialog.getByRole("option", { name: new RegExp(title) }));
+    }
+    await activate(dialog.locator("#issue-parent"));
+    await activate(dialog.getByRole("option", { name: "None", exact: true }));
+    await expect(dialog.locator("#issue-parent")).toHaveCount(0);
+    await activate(button("Create issue"));
+    await expect(dialog).toBeHidden();
+    const { plan } = await (await request.get(projectUrl, { headers })).json();
+    expect(plan.issues[3]).toMatchObject({ title: "Build", milestoneId: milestone.id, relations: [{ type: "Blocked by", issueId: 1 }] });
+    expect(plan.issues[3].parentId).toBeUndefined();
+    expect(plan.issues[1].relations).toEqual([{ type: "Blocked by", issueId: 4 }]);
   });
 
   test("creation dialogs keep the overview in place and protect unfinished edits", async ({ page }, info) => {

@@ -9,8 +9,19 @@ export function projectFolderName(cwd: string) {
 }
 
 export function projectChoices(sessions: readonly ProjectSession[]) {
-  return [...groupSessionProjects(sessions.filter(s => s.cwd)).values()].map(g => ({
-    value: g.id, label: g.label, detail: [g.machine, g.path].filter(Boolean).join(" · "), path: g.path,
+  const groups = [...groupSessionProjects(sessions.filter(s => s.cwd)).values()];
+  const machines = new Map(groups.map(g => [g.machineId, g.machine || g.machineId]));
+  const names = new Set<string>(), repeated = new Set<string>();
+  for (const group of groups) {
+    const name = projectKey(group.machineId, group.label);
+    if (names.has(name)) repeated.add(name);
+    names.add(name);
+  }
+  const unique = new Set(machines.values()).size === machines.size;
+  return groups.map(({ id, label, machineId, path }) => ({
+    value: id, label, machineId, cwd: path, hint: path,
+    group: machines.size > 1 ? (unique ? machines.get(machineId) : `${machines.get(machineId)} · ${machineId}`) : undefined,
+    detail: repeated.has(projectKey(machineId, label)) ? path : undefined,
   }));
 }
 

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { Button, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
-import { projectChoices } from "../../domain/project-groups.ts";
+import { projectChoices } from "./project-choices.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
@@ -234,8 +234,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         <Show when={!fixedTarget() && projects().length}><div class="new-session-field new-session-wide">
           <label for="new-session-project">Project</label>
           <SearchSelectControl id="new-session-project" label="Project" placeholder="Find a project by name or path…"
-            options={projects()} value={projects().find(p => p.path === directory())?.value} disabled={attempted() || loading()}
-            onChange={id => { const project = projects().find(p => p.value === id); if (project) changeDirectory(project.path); }} />
+            options={projects()} value={projects().find(p => p.cwd === directory())?.value} disabled={attempted() || loading()}
+            onChange={id => { const project = projects().find(p => p.value === id); if (project) changeDirectory(project.cwd); }} />
         </div></Show>
         <div class="new-session-field new-session-wide"><label for="new-session-directory">Working directory</label>
           <input id="new-session-directory" value={directory()} placeholder={capabilities()?.root ?? "Directory on the selected machine"}
