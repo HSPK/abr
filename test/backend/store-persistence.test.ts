@@ -439,7 +439,7 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
       setup.addCommand(item, commandResult(item, "accepted"));
     }
   } finally { setup.close(); }
-  const store = await RuntimeStore.open(path, { timeoutMs: 500, writeGate: gate.buffer });
+  const store = await RuntimeStore.open(path, { writeGate: gate.buffer });
   t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
   store.putSession(target); await store.flush();
   const queued = commandResult(command, "queued");
@@ -449,7 +449,8 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   await store.setResult(commandResult(command, "accepted"));
   const late = { ...command, id: randomUUID() };
   Atomics.store(gate, 0, 1);
-  await assert.rejects(store.claimCommand(late, commandResult(late, "queued")), PersistenceError);
+  await assert.rejects(store.claimCommand(late, commandResult(late, "queued")),
+    error => error instanceof PersistenceError && error.status === 503 && /timed out/.test(error.message));
   release(gate); await store.flush();
   assert.equal((await store.command(late.id))?.result.status, "delivery_unknown");
   const first = await store.resultPage();
