@@ -184,14 +184,9 @@
 .plan-actions .issue-list-toggle { margin-left: auto; }
 .inventory-row.plan-add { color: var(--muted); }
 .plan-add .ui-icon { width: 16px; height: 16px; }
-.plan-actions.issue-toolbar { flex: 1 0 max-content; min-width: 0; font-size: 13px; }
-.issue-toolbar:has(.issue-filter) { flex-basis: min(100%, 280px); }
-.issue-toolbar .issue-filter { max-width: 50%; }
+.plan-actions.issue-toolbar { flex: 1 0 max-content; }
 .issue-toolbar .issue-insights-toggle[aria-expanded="true"] { color: var(--text); }
 .issue-insights-toggle .ui-icon { transform: scaleX(-1); }
-@container project (max-width: 380px) {
-  .issue-toolbar .issue-filter .icon-milestone { display: none; }
-}
 @media (hover: hover) and (pointer: fine) {
   .plan-toggle { position: relative; }
   .plan-toggle .ui-icon { position: absolute; right: calc(100% + 4px); }
@@ -207,7 +202,6 @@
   overscroll-behavior: contain;
   padding: 0 20px 16px;
 }
-.dialog-backdrop:has(+ .plan-drawer) { background: rgb(0 0 0 / .12); }
 .modal.plan-dialog.plan-drawer {
   inset: var(--viewport-top, 0px) 0 auto auto;
   width: clamp(480px, 42vw, 720px);
@@ -278,7 +272,6 @@
   .project-status .select-control-trigger, .project-values .project-inline, .project-due { min-height: 32px; font-size: 13px; }
   .project-status .select-control-trigger:is(:focus-visible, [data-expanded]), .project-values .project-inline:is(:focus-visible, [aria-expanded="true"], :active) { background: var(--hover); }
   .project-overview .plan-section, .milestone-placeholder { margin-top: 16px; }
-  .issue-toolbar .project-inline { min-height: 40px; }
   .plan-toggle { min-height: var(--panel-header-action-size); }
   .plan-actions { gap: 0; }
   @container project (max-width: 380px) {

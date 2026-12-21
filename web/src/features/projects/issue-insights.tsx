@@ -3,7 +3,7 @@ import { issuePriorities, issueScope, milestoneProgress, type Project } from "..
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { priorities } from "./issues-fields.tsx";
-import { MilestoneMark } from "./milestones.tsx";
+import { MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-insights.css";
@@ -37,11 +37,10 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
             const stats = createMemo(() => milestoneProgress(props.plan, item.id));
             const active = () => props.milestoneId === item.id;
             return <Button class="inventory-row" aria-label={`Filter by ${item.title}`} aria-pressed={active()}
-              title={item.title} onClick={() => { props.filterMilestone(active() ? undefined : item.id); props.filtered(); }}>
-              <MilestoneMark percent={stats().percent} />
+              title={active() ? "Clear milestone filter" : item.title} onClick={() => { props.filterMilestone(active() ? undefined : item.id); props.filtered(); }}>
+              <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
               <span class="inventory-title">{item.title}</span>
-              <span class="issue-milestone-count">{stats().percent}% of {stats().total}</span>
-              <Show when={active()}><Icon name="close" /></Show>
+              <MilestoneStats progress={stats()} />
             </Button>;
           }}</For>
         </div>

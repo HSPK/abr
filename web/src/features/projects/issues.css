@@ -32,7 +32,7 @@
 }
 .issue-menus[data-compact="true"] .select-icon-label { font-size: 0; gap: 0; }
 .issue-menus .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--selected); }
-.project-page .issue-filter, .plan-drawer .issue-labels button.project-inline { max-width: 100%; background: var(--surface); }
+.plan-drawer .issue-labels button.project-inline { max-width: 100%; background: var(--surface); }
 .issue-row {
   display: flex;
   align-items: center;
@@ -86,7 +86,7 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.issue-link > span:last-child, .issue-tags span, .issue-filter span {
+.issue-link > span:last-child, .issue-tags span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

@@ -96,12 +96,21 @@
 .milestone-confirm span { margin-right: auto; }
 .milestone-confirm .button:last-child { color: light-dark(#b33f38, #f97066); }
 .project-problem { flex-wrap: wrap; }
-.inventory-row.plan-milestone-progress, .plan-update header {
+.milestone-stats, .plan-update header {
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.inventory-row.plan-milestone-progress { width: auto; flex: none; gap: 0; white-space: nowrap; }
+.inventory-row.plan-milestone-progress { width: auto; flex: none; }
+.milestone-stats {
+  display: inline-grid;
+  grid-template-columns: auto 5.5ch auto 4.5ch;
+  gap: 4px;
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
+}
+.milestone-stats > :nth-child(2) { text-align: left; }
 .project-updates .project-section-title .project-inline { color: var(--muted); font-size: 13px; }
 .latest-update { margin-inline: -16px; padding: 8px 15px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
 .plan-update + .plan-update { margin-top: 24px; }

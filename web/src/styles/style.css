@@ -508,7 +508,6 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .tool-metadata > summary { display: list-item; padding: 8px 0; cursor: pointer; }
 .tool-detail-dialog { width: min(720px, calc(100vw - 24px)); max-height: calc(var(--viewport-height, 100dvh) - 32px); margin: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); background: var(--panel); box-shadow: none; }
 .tool-detail-dialog[open] { display: flex; flex-direction: column; }
-.tool-detail-dialog::backdrop { background: rgb(0 0 0 / .35); }
 .tool-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
 .tool-dialog-heading h2 { flex: 1; min-width: 0; font-size: 16px; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-dialog-find { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 6px 16px; border-bottom: 1px solid var(--line); }
@@ -555,7 +554,6 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 #character-count { font-size: 10px; }
 #draft-notice:empty { display: none; }
 .inspector-dialog, .confirmation-dialog { width: min(440px, calc(100vw - 28px)); max-height: calc(var(--viewport-height, 100dvh) - 28px); margin: auto; padding: 0; border: 0; border-radius: var(--radius); color: var(--text); background: var(--panel); box-shadow: none; }
-.inspector-dialog::backdrop, .confirmation-dialog::backdrop { background: rgb(0 0 0 / .35); }
 .inspector-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
 .session-inspector { min-height: 0; overflow: auto; padding: 0 18px 18px; overscroll-behavior: none; }
 .confirmation-dialog { padding: 20px; }

@@ -587,7 +587,8 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .context-bar { height: 4px; background: var(--line); }
 .context-bar > span { display: block; height: 100%; background: var(--muted); }
 .command-feedback { margin: 0; white-space: pre-wrap; max-height: 160px; overflow: auto; overscroll-behavior: none; }
-.dialog-backdrop { position: fixed; inset: 0; z-index: 80; background: rgb(0 0 0 / .38); }
+.dialog-backdrop { position: fixed; inset: 0; z-index: 80; }
+.dialog-backdrop, dialog::backdrop { background: rgb(0 0 0 / .12); }
 .modal { position: fixed; z-index: 81; inset: calc(var(--viewport-top, 0px) + var(--viewport-height, 100dvh) / 2) auto auto 50%; transform: translate(-50%, var(--modal-anchor, -50%)); display: flex; flex-direction: column; min-width: 0;
   width: min(560px, calc(100vw - 32px)); max-height: calc(var(--viewport-height, 100dvh) - 40px); margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); overflow: hidden; }
 .modal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }

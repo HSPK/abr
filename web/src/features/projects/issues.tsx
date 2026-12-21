@@ -127,11 +127,6 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
       <Button class="button icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
         disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
       <Show when={props.active}><div class="plan-actions issue-toolbar">
-        <Show when={milestone()}>{current =>
-          <Button class="project-inline issue-filter" aria-label="Clear milestone filter" onClick={() => props.filterMilestone()}>
-            <Icon name="milestone" /><span>{current().title}</span><Icon name="close" />
-          </Button>
-        }</Show>
         <Button class="button icon-button issue-list-toggle" title="List" aria-label="List" aria-pressed={!board()}
           onClick={() => setBoard(false)}><Icon name="list" /></Button>
         <Button class="button icon-button issue-board-toggle" title="Board" aria-label="Board" aria-pressed={board()}

@@ -137,7 +137,17 @@ export function CreateIssue(props: {
   const parent = () => plan().issues.find(item => item.id === draft().parentId);
   const milestone = () => plan().milestones.find(item => item.id === (draft().milestoneId ?? parent()?.milestoneId));
   return <Modal id={dialog} title={heading} class={`plan-dialog issue-create${expanded() ? " is-expanded" : ""}`}
-    initialFocus="issue-title" onRequestClose={close} header={<span class="visually-hidden">{heading}</span>}
+    initialFocus="issue-title" onRequestClose={close} header={<>
+      <div class="issue-reference">
+        <Icon name="cube" />
+        <SelectControl id="issue-project" label="Issue project" sameWidth={false} value={destination()}
+          disabled={discard() || saving() || !!props.current || !!props.initial.parentId}
+          options={[...projects()].map(([value, row]) => ({ value, label: row.label, detail: row.detail }))}
+          onChange={switchProject} />
+      </div>
+      <Icon name="chevron" />
+      <span class="issue-create-heading">{heading}</span>
+    </>}
     actions={<Button class="button icon-button issue-expand" aria-label={expanded() ? "Collapse editor" : "Expand editor"}
       onClick={() => setExpanded(!expanded())}><Icon name={expanded() ? "shrink" : "expand"} /></Button>}>
     <div class="issue-detail issue-draft" inert={discard()} onKeyDown={event => {
@@ -161,13 +171,6 @@ export function CreateIssue(props: {
             value={draft().sessionIds[0]} disabled={saving() || !!props.current}
             options={sessions().map(row => ({ value: row.id, label: row.title, detail: row.status }))}
             onChange={id => edit({ sessionIds: id ? [id] : [] })} />
-        </div>
-        <div class="issue-reference">
-          <Icon name="cube" />
-          <SelectControl id="issue-project" label="Issue project" sameWidth={false} value={destination()}
-            disabled={saving() || !!props.current || !!props.initial.parentId}
-            options={[...projects()].map(([value, row]) => ({ value, label: row.label, detail: row.detail }))}
-            onChange={switchProject} />
         </div>
         <For each={draft().labels}>{label =>
           <Button class="project-inline" aria-label={`Remove label ${label}`} disabled={saving()}

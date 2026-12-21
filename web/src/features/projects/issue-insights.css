@@ -21,9 +21,8 @@
 .issue-insights .plan-toggle .ui-icon { position: static; width: 12px; height: 12px; }
 .issue-insights .inventory-list { margin-inline: -8px; }
 .issue-insights .inventory-row[aria-pressed="true"] { background: var(--selected); }
-.issue-insights .ui-icon, .issue-milestone-count { flex: none; color: var(--muted); }
-.issue-insights .icon-close { width: 14px; height: 14px; }
-.issue-milestone-count { font-size: 12px; }
+.issue-insights .ui-icon { flex: none; color: var(--muted); }
+.issue-insights .icon-close { width: 16px; height: 16px; }
 .issue-project-properties {
   display: grid;
   grid-template-columns: 86px minmax(0, 1fr);

@@ -19,6 +19,13 @@ export function MilestoneMark(props: { percent: number }) {
   </svg>;
 }
 
+export function MilestoneStats(props: { progress: ReturnType<typeof milestoneProgress> }) {
+  return <span class="milestone-stats">
+    <span>{props.progress.total}</span> <span>{props.progress.total === 1 ? "issue" : "issues"}</span>
+    {" · "}<span>{props.progress.percent}%</span>
+  </span>;
+}
+
 function MilestoneRow(props: PlanningProps & {
   id: string; item?: ProjectMilestone; retain(): void; release(): void; focusAdd(): void;
 }) {
@@ -159,8 +166,7 @@ function MilestoneRow(props: PlanningProps & {
         <Show when={value().targetDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
           title={`View issues for ${value().title}`} onClick={() => props.filterMilestone(props.id)}>
-          {progress().total} {progress().total === 1 ? "issue" : "issues"}
-          <Show when={progress().total}> · {progress().percent}%</Show>
+          <MilestoneStats progress={progress()} />
         </Button>
       </div>
       <Show when={!editing()}>{recovery()}</Show>

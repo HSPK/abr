@@ -93,7 +93,9 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await expect(rows).toHaveCount(1);
   expect(await rollout.boundingBox()).toEqual(before);
   await page.goBack();
-  await expect(page.getByLabel("Clear milestone filter")).toContainText("Release");
+  await expect(page).toHaveURL(`${milestone}/i`);
+  await expect(project.locator(".issue-toolbar")).not.toContainText("Release");
+  await expect(project.getByLabel("Filter by Release")).toHaveAttribute("aria-pressed", "true");
   await page.goForward();
   await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
   await expect(rows).toHaveCount(1);
@@ -207,6 +209,11 @@ test("issue composer can change project, link a session and create more without 
   await body.pressSequentially("**Review**");
   await expect(body.locator("strong")).toHaveText("Review");
   await dialog.getByLabel("Expand editor").click();
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 460 });
+  await expect(dialog).toHaveCSS("transform", "none");
+  await expectEditor(page, dialog);
+  await page.setViewportSize(desktop);
   await dialog.locator("#issue-project").click();
   await page.getByRole("option", { name: /^docs/i }).click();
   await dialog.locator("#issue-session").click();
@@ -362,11 +369,12 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       { id: crypto.randomUUID(), title: "基础 Agent 对话服务器/client 实现", targetDate: "2027-06-10" },
       { id: crypto.randomUUID(), title: "前端优化" },
     ];
-    const issues = milestones.map(({ id, title }, index) => ({
-      id: index + 1, title, milestoneId: id, status: "Todo", priority: "None",
+    const issues = [milestones[0], ...Array(12).fill(milestones[1])].map(({ id, title }, index) => ({
+      id: index + 1, title, milestoneId: id,
+      status: index ? "Done" : "Todo", priority: "None",
       description: "", labels: [], sessionIds: [], relations: [], activity: [],
     }));
-    data.plan = { nextIssue: 3, milestones, issues, resources: [], updates: [] };
+    data.plan = { nextIssue: issues.length + 1, milestones, issues, resources: [], updates: [] };
     expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
     const project = await openProject(page);
     const metrics = row => row.evaluate(el => {
@@ -385,11 +393,29 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const gap = await session.evaluate(el => getComputedStyle(el.closest(".project-sessions")).rowGap);
     await expect(project.locator(".milestone-list")).toHaveCSS("row-gap", gap);
     await expect(project.locator(".plan-milestone-progress").first()).toHaveCSS("height", `${reference[0]}px`);
+    const checkStats = async section => {
+      const stats = section.locator(".milestone-stats");
+      await expect(stats).toHaveText(["1 issue · 0%", "12 issues · 100%"]);
+      const columns = await stats.evaluateAll(rows => rows.map(row =>
+        [...row.children].map(cell => cell.getBoundingClientRect().right)));
+      expect(columns[1]).toEqual(columns[0]);
+    };
+    await checkStats(project.locator(".milestone-list"));
     expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await page.screenshot({ path: info.outputPath("inventory-rows.png"), fullPage: true, animations: "disabled" });
     await project.getByRole("tab", { name: "Issues" }).click();
     expect(await metrics(project.locator(".issue-open").first())).toEqual(reference);
-    await expect(project.locator(".issue-list")).toHaveCSS("row-gap", gap);
+    await expect(project.locator(".issue-list").first()).toHaveCSS("row-gap", gap);
+    const panel = project.locator(".issue-insights");
+    const toggle = project.getByRole("button", { name: "Project insights" });
+    if (phone) await toggle.tap();
+    const filter = panel.getByLabel("Filter by 前端优化");
+    await filter.click();
+    if (phone) await toggle.tap();
+    await checkStats(panel);
+    await expect(filter.locator(".icon-close + .inventory-title")).toBeVisible();
+    await filter.click();
+    await expect(project.locator(".issue-row")).toHaveCount(issues.length);
   });
 
   test("formatted project descriptions, grouped issues and milestone insights", async ({ page, request }, info) => {
@@ -529,6 +555,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const milestoneSave = Promise.withResolvers();
     await page.route("**/api/project", async route => { await milestoneSave.promise; await route.continue(); }, { times: 1 });
     await activate("New milestone");
+    const backdrop = page.locator(".dialog-backdrop");
+    const drawerShade = await backdrop.evaluate(el => getComputedStyle(el).backgroundColor);
     await page.getByLabel("Milestone title").fill("Beta");
     await activate("Close Milestone");
     const row = project.locator(".session-card").first();
@@ -537,6 +565,11 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate("New issue");
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByLabel("Issue title")).toBeFocused();
+    await expect(backdrop).toHaveCSS("background-color", drawerShade);
+    const [projectSelect, title] = await dialog.evaluate(el =>
+      ["#issue-project", "#issue-title"].map(selector => el.querySelector(selector).getBoundingClientRect().toJSON()));
+    expect(projectSelect.bottom).toBeLessThanOrEqual(title.top);
+    expect(projectSelect.left).toBe(title.left);
     if (phone) await expectEditor(page, dialog);
     else {
       const box = await dialog.boundingBox();
@@ -713,7 +746,7 @@ test("planning retains failed edits, counts inherited work once and generates an
   await expect(button("New milestone")).toBeEnabled();
   await button("View issues for Release").click();
   await expect(project.getByRole("tab", { name: "Issues" })).toHaveAttribute("aria-selected", "true");
-  await expect(button("Clear milestone filter")).toContainText("Release");
+  await expect(button("Filter by Release")).toHaveAttribute("aria-pressed", "true");
   await button("New issue").click();
   const dialog = page.locator("#project-issue-dialog");
   await dialog.getByLabel("Issue title").fill("Rollout");
