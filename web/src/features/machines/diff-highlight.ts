@@ -1,5 +1,7 @@
 import { Decoration, ViewPlugin, type EditorView, type DecorationSet } from "@codemirror/view";
 
+const sign = Decoration.mark({ class: "cm-diff-sign" });
+
 function decorate(view: EditorView) {
   const ranges = [];
   let previous = -1;
@@ -9,6 +11,7 @@ function decorate(view: EditorView) {
       if (line.from > previous) {
         const kind = text.startsWith("@@") ? "hunk" : text.startsWith("+") ? "added" : text.startsWith("-") ? "deleted" : "";
         if (kind) ranges.push(Decoration.line({ class: `cm-diff-${kind}` }).range(line.from));
+        if (kind === "added" || kind === "deleted") ranges.push(sign.range(line.from, line.from + 1));
         previous = line.from;
       }
       if (line.to >= visible.to) break;

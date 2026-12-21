@@ -44,8 +44,8 @@ export function FileDiff(props: { path: string; root: string; machineId: string;
     let cancelled = false;
     void loadSourceView().then(runtime => {
       if (cancelled) return;
-      editor ??= runtime.createSourceView(host, "Git diff");
-      editor.update({ path: `${current.path}.diff`, content: current.content, size: current.content.length,
+      editor ??= runtime.createSourceView(host, "diff");
+      editor.update({ path: current.path, content: current.content, size: current.content.length,
         binary: false, truncated: current.truncated, startLine: 1 });
       props.setFind(editor.find);
     }).catch(failure => { if (!cancelled) setError(machineError(failure)); });

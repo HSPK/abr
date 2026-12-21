@@ -37,7 +37,7 @@ function language(path: string) {
   return [];
 }
 
-export function createSourceView(host: HTMLElement, label = "File source") {
+export function createSourceView(host: HTMLElement, mode: "source" | "diff" = "source") {
   const lineNumberConfig = new Compartment(), gitConfig = new Compartment(), languageConfig = new Compartment();
   const view = new EditorView({
     parent: host,
@@ -46,9 +46,10 @@ export function createSourceView(host: HTMLElement, label = "File source") {
       search({ top: true, literal: true, createPanel: sourceFind }), keymap.of(searchKeymap),
       highlightSelectionMatches({ minSelectionLength: 1, maxMatches: 200 }),
       highlightActiveLine(), highlightActiveLineGutter(), syntaxHighlighting(classHighlighter),
+      mode === "diff" ? diffHighlight : [],
       lineNumberConfig.of(lineNumbers()), gitConfig.of([]), languageConfig.of([]),
       EditorView.cspNonce.of(document.querySelector<HTMLMetaElement>('meta[name="abr-style-nonce"]')?.content ?? ""),
-      EditorView.contentAttributes.of({ "aria-label": label, tabindex: "0" }),
+      EditorView.contentAttributes.of({ "aria-label": mode === "diff" ? "Git diff" : "File source", tabindex: "0" }),
       EditorView.theme({
         "&": { height: "100%", backgroundColor: "var(--panel)", color: "var(--text)" },
         "&.cm-focused": { outline: "none" },
@@ -62,13 +63,16 @@ export function createSourceView(host: HTMLElement, label = "File source") {
         ".cm-git-added": { backgroundColor: "light-dark(#1f883d, #73c991)" },
         ".cm-git-modified": { backgroundColor: "light-dark(#9a6700, #e2c08d)" },
         ".cm-git-deleted": { backgroundColor: "light-dark(#cf222e, #f48771)" },
-        ".cm-diff-added": { color: "light-dark(#116329, #aff5b4)", backgroundColor: "light-dark(#2bba4b26, #39914b30)" },
-        ".cm-diff-deleted": { color: "light-dark(#82071e, #ffdcd7)", backgroundColor: "light-dark(#f5645826, #bd3b4730)" },
-        ".cm-diff-hunk": { color: "light-dark(#0550ae, #79c0ff)", backgroundColor: "light-dark(#84bfff25, #4082bd25)" },
+        ".cm-line.cm-diff-added": { backgroundColor: "light-dark(#2bba4b26, #39914b30)" },
+        ".cm-line.cm-diff-deleted": { backgroundColor: "light-dark(#f5645826, #bd3b4730)" },
+        ".cm-line.cm-diff-hunk": { color: "light-dark(#0550ae, #79c0ff)", backgroundColor: "light-dark(#84bfff25, #4082bd25)" },
+        ".cm-diff-hunk span": { color: "inherit" },
+        ".cm-diff-added .cm-diff-sign": { color: "light-dark(#116329, #aff5b4)" },
+        ".cm-diff-deleted .cm-diff-sign": { color: "light-dark(#82071e, #ffdcd7)" },
         ".cm-activeLine": { backgroundColor: "transparent", boxShadow: "inset 0 0 0 1px var(--line)" },
         ".cm-activeLineGutter": { backgroundColor: "var(--surface)" },
         ".cm-content::selection, .cm-content ::selection": {
-          backgroundColor: "light-dark(#add6ff, #264f78)", color: "var(--text)",
+          backgroundColor: "light-dark(#007acc40, #4080c060)", color: "currentColor",
         },
         ".cm-selectionMatch": { backgroundColor: "light-dark(#007acc22, #add6ff20)", outline: "1px solid light-dark(#007acc50, #add6ff48)" },
         ".cm-searchMatch": { backgroundColor: "light-dark(#edc55270, #d1861670)" },

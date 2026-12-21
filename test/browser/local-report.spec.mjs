@@ -638,8 +638,18 @@ for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file
   await expect(diff).toContainText("+<h1>New report 0</h1>");
   await expect(diff).not.toContainText("window.count");
   await expect(diff).toHaveAttribute("aria-readonly", "true");
-  await expect(page.locator(".cm-diff-added").filter({ hasText: "New report" })).toHaveCount(1);
-  await expect(page.locator(".cm-diff-deleted").filter({ hasText: "Old report" })).toHaveCount(1);
+  const added = diff.locator(".cm-diff-added").filter({ hasText: "New report" });
+  const deleted = diff.locator(".cm-diff-deleted").filter({ hasText: "Old report" });
+  for (const line of [diff.locator(".cm-diff-hunk"), deleted, added]) {
+    const background = await line.evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(background).not.toBe("rgba(0, 0, 0, 0)");
+    await line.click();
+    await expect(line).toHaveClass(/cm-activeLine/);
+    await expect(line).toHaveCSS("background-color", background);
+  }
+  const tag = added.getByText("h1", { exact: true }).first();
+  await expect(tag).toBeVisible();
+  await expect(tag).not.toHaveCSS("color", await added.evaluate(el => getComputedStyle(el).color));
   await expect(page.locator(".file-html-preview")).toBeHidden();
   await expect(page.locator(".file-diff-view .cm-scroller")).toHaveCSS("overscroll-behavior", "none");
   await expect(mode).toHaveAttribute("aria-pressed", "true");
