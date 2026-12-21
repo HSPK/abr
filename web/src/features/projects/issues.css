@@ -101,7 +101,7 @@
   align-items: start;
   gap: 12px;
   overflow-x: auto;
-  overscroll-behavior-x: contain;
+  overscroll-behavior-x: none;
   padding-block: 4px 10px;
 }
 .issue-column, .issue-cards { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 7px; }

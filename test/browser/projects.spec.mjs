@@ -142,6 +142,8 @@ test("issue list and board scroll independently of the project insights panel", 
   await project.getByRole("tab", { name: "Issues" }).click();
   const left = project.locator(".issue-browser");
   const right = project.locator(".issue-insights");
+  for (const pane of [left, right]) await expect(pane).toHaveCSS("overscroll-behavior-y", "none");
+  await expect(right).toHaveCSS("scrollbar-width", "none");
   const position = pane => pane.evaluate(el => el.scrollTop);
   const scroll = async pane => {
     const before = await position(pane);
@@ -307,8 +309,14 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(health).toBeEnabled();
     await page.reload();
     await expect(health).toHaveText("Health");
-    await activate(project.getByRole("tab", { name: "Issues" }));
-    await activate(project.getByLabel("New issue"));
+    const create = project.getByRole("button", { name: "New issue", exact: true });
+    await expect(create).toHaveText("");
+    await expect(create.locator(".icon-plus")).toBeVisible();
+    await expect(project.locator(".issue-toolbar")).toBeHidden();
+    const position = await create.boundingBox();
+    const tabs = await project.getByRole("tablist", { name: "Project view" }).boundingBox();
+    expect(position.y + position.height / 2).toBeCloseTo(tabs.y + tabs.height / 2, 0);
+    await activate(create);
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Issue title").fill("Polish the release");
     const priority = dialog.locator("#issue-priority");
@@ -321,6 +329,10 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.screenshot({ path: info.outputPath("priority.png"), fullPage: true, animations: "disabled" });
     await activate(option("Medium"));
     await activate(dialog.getByRole("button", { name: "Create issue" }));
+    await expect(project.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    expect(await create.boundingBox()).toEqual(position);
+    await expect(project.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(project.locator("#issue-priority-1 [data-priority='Medium']")).toBeVisible();
     await activate(project.getByRole("tab", { name: "Overview" }));
     const add = project.getByRole("button", { name: "New session in project", exact: true });
@@ -1404,6 +1416,7 @@ test.describe("project phone", () => {
     await page.setViewportSize({ width: 320, height: 740 });
     await fits();
     const board = project.locator(".issue-board");
+    await expect(board).toHaveCSS("overscroll-behavior-x", "none");
     await board.evaluate(el => { el.scrollLeft = el.clientWidth; });
     await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
     await page.screenshot({ path: info.outputPath("phone-board.png"), animations: "disabled" });

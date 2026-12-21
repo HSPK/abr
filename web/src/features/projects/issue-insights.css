@@ -53,10 +53,11 @@
   .issue-workspace { align-items: stretch; }
   .issue-workspace > :is(.issue-browser, .issue-insights) {
     overflow-y: auto;
-    overscroll-behavior-y: contain;
+    overscroll-behavior: none;
     padding-bottom: 24px;
   }
-  .issue-insights { align-content: start; grid-auto-rows: max-content; }
+  .issue-insights { align-content: start; grid-auto-rows: max-content; scrollbar-width: none; }
+  .issue-insights::-webkit-scrollbar { display: none; }
 }
 @container project (max-width: 720px) {
   .issue-workspace { flex-direction: column; align-items: stretch; padding-bottom: 24px; }

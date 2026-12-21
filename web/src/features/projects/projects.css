@@ -31,9 +31,9 @@
 .project-mark { display: grid; width: 16px; height: 16px; color: var(--folder-color); flex: none; }
 .project-page .project-mark .ui-icon { width: 100%; height: 100%; color: inherit; stroke-width: 1.8; }
 .project-views { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.project-view-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; padding: 8px var(--panel-header-padding-x); gap: 4px 12px; }
-.project-tabs { display: flex; flex: none; gap: 5px; }
-.project-view-actions { flex: 1 0 min(100%, 380px); min-width: 0; }
+.project-view-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; padding: 8px var(--panel-header-padding-x); gap: 4px; }
+.project-tabs { display: flex; flex: none; align-items: center; min-height: var(--panel-header-action-size); gap: 5px; }
+.project-view-bar .project-view-actions, .project-view-actions > div { display: contents; }
 .project-tabs .button {
   min-height: 30px;
   padding: 4px 11px;
@@ -184,9 +184,9 @@
 .plan-actions .issue-list-toggle { margin-left: auto; }
 .inventory-row.plan-add { color: var(--muted); }
 .plan-add .ui-icon { width: 16px; height: 16px; }
-.issue-toolbar { font-size: 13px; }
-.issue-toolbar .issue-new { flex: none; }
-.issue-toolbar .issue-filter { max-width: 36%; }
+.plan-actions.issue-toolbar { flex: 1 0 max-content; min-width: 0; font-size: 13px; }
+.issue-toolbar:has(.issue-filter) { flex-basis: min(100%, 280px); }
+.issue-toolbar .issue-filter { max-width: 50%; }
 .issue-toolbar .issue-insights-toggle[aria-expanded="true"] { color: var(--text); }
 .issue-insights-toggle .ui-icon { transform: scaleX(-1); }
 @container project (max-width: 380px) {

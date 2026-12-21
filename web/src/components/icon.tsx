@@ -54,6 +54,7 @@ const paths: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  list: "M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   copy: "M9 9h11v11H9zM5 15H3V3h12v2",
   fork: "M8 7v10m0-7h5a5 5 0 0 0 5-5M10 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm10-16a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",

@@ -114,7 +114,7 @@ export function ProjectPage(props: SessionListProps & {
           <Tabs.List class="project-tabs" aria-label="Project view">
             <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
           </Tabs.List>
-          <div class="project-view-actions" ref={toolbar} hidden={tab() !== "Issues"} />
+          <div class="project-view-actions plan-actions" ref={toolbar} hidden={tab() === "Activity"} />
         </div>
         <div class="project-scroll registry-scroll" ref={viewport}>
           <div class="project-body" data-tab={tab()}>
@@ -285,8 +285,6 @@ function ProjectInfo(props: {
       props.openDocument(project()!, doc, writing);
     }
   });
-  const [visitedIssues, setVisitedIssues] = createSignal(false);
-  createEffect(() => { if (props.tab === "Issues") setVisitedIssues(true); });
   const empty = emptyProjectPlan();
   const planning: PlanningProps = {
     request: props.request,
@@ -354,8 +352,8 @@ function ProjectInfo(props: {
       <Show when={current()}><Updates {...planning} /></Show>
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
-      <Show when={current() && visitedIssues()}>
-        <Issues {...planning} toolbar={props.toolbar} saveProject={save}>
+      <Show when={current()}>
+        <Issues {...planning} toolbar={props.toolbar} active={props.tab === "Issues"} saveProject={save}>
           <Show when={props.tab === "Issues"}>{properties(true)}</Show>
         </Issues>
       </Show>

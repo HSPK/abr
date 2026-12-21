@@ -10,7 +10,8 @@ import { IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
 import { issueHierarchy, recordActivity, updateIssue } from "./issues-model.ts";
 import "./issues.css";
 
-export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement }) {
+export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active: boolean }) {
+  const visited = createMemo<boolean>(previous => previous || props.active, false);
   const [board, setBoard] = createSignal(false);
   const [panel, setPanel] = createSignal<boolean>();
   const showPanel = () => panel() ?? !view.compact;
@@ -123,23 +124,23 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement }) {
 
   return <section class="project-issues" aria-label="Project issues">
     <Portal mount={props.toolbar}>
-      <div class="plan-actions issue-toolbar">
-        <Button class="project-inline issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
-          disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" />New issue</Button>
+      <Button class="button icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
+        disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
+      <Show when={props.active}><div class="plan-actions issue-toolbar">
         <Show when={milestone()}>{current =>
           <Button class="project-inline issue-filter" aria-label="Clear milestone filter" onClick={() => props.filterMilestone()}>
             <Icon name="milestone" /><span>{current().title}</span><Icon name="close" />
           </Button>
         }</Show>
         <Button class="button icon-button issue-list-toggle" title="List" aria-label="List" aria-pressed={!board()}
-          onClick={() => setBoard(false)}><Icon name="plan" /></Button>
+          onClick={() => setBoard(false)}><Icon name="list" /></Button>
         <Button class="button icon-button issue-board-toggle" title="Board" aria-label="Board" aria-pressed={board()}
           onClick={() => setBoard(true)}><Icon name="grid" /></Button>
         <Button class="button icon-button issue-insights-toggle" title="Project insights" aria-label="Project insights"
           aria-expanded={showPanel()} aria-controls="issue-insights" onClick={() => setPanel(!showPanel())}><Icon name="sidebar" /></Button>
-      </div>
+      </div></Show>
     </Portal>
-    <div class="issue-workspace">
+    <Show when={visited()}><div class="issue-workspace">
       <IssueInsights {...props} hidden={!showPanel()} filtered={() => { if (view.compact) setPanel(false); }} />
       <div class="issue-browser" ref={rows}>
         <Show when={board()} fallback={
@@ -153,7 +154,7 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement }) {
           </div>
         </Show>
       </div>
-    </div>
+    </div></Show>
     <Show keyed when={!creating() && props.issueId}>{id =>
       <IssueDetail planning={props} id={id} close={close} full={full()} addChild={parent => create("Todo", parent)} />
     }</Show>
