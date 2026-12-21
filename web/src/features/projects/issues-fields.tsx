@@ -48,7 +48,7 @@ export function IssueMenus(props: {
   const label = (field: string) => props.compact ? `${field} of ${props.issue.title}` : `Issue ${field.toLowerCase()}`;
   return <div class="issue-menus" data-compact={props.compact}>
     {props.children}
-    <div classList={{ "issue-property": !props.compact }} title={props.issue.status}>
+    <div classList={{ "issue-property": !props.compact }} title={props.compact ? props.issue.status : undefined}>
       <Show when={!props.compact}><span>Status</span></Show>
       <SelectControl id={`issue-status${suffix()}`} label={label("Status")} value={props.issue.status}
         options={statuses} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
@@ -57,7 +57,8 @@ export function IssueMenus(props: {
           if (status) props.change({ status }, `Changed status from ${props.issue.status} to ${status}`);
         }} />
     </div>
-    <div classList={{ "issue-property": !props.compact }} title={props.issue.priority === "None" ? "No priority" : `${props.issue.priority} priority`}>
+    <div classList={{ "issue-property": !props.compact }}
+      title={props.compact ? (props.issue.priority === "None" ? "No priority" : `${props.issue.priority} priority`) : undefined}>
       <Show when={!props.compact}><span>Priority</span></Show>
       <SelectControl id={`issue-priority${suffix()}`} label={label("Priority")} value={props.issue.priority}
         options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.disabled}

@@ -38,7 +38,7 @@ export function IssueMore(props: {
     props.edit({ relations });
   }
   const date = (close?: () => void) => <TargetDate id="issue-due-date" label="Due date" placeholder="Due date"
-    value={props.draft.dueDate} disabled={props.disabled}
+    menuItem={!!close} value={props.draft.dueDate} disabled={props.disabled}
     change={value => { close?.(); props.edit({ dueDate: value || undefined }); }} />;
   return <>
     <Show when={props.draft.dueDate}>{date()}</Show>
@@ -54,7 +54,7 @@ export function IssueMore(props: {
     <PickerPopover class="button icon-button" label="More properties" disabled={props.disabled} trigger={<Icon name="ellipsis" />}>
       {close => {
         const [property, setProperty] = createSignal<Property>();
-        return <Show when={property()} keyed fallback={<div class="issue-more">
+        return <Show when={property()} keyed fallback={<>
           <Show when={!props.draft.dueDate}>{date(close)}</Show>
           <For each={Object.keys(properties) as Property[]}>{type =>
             <Button class="context-item" disabled={type === "Parent issue" ? !parents().length :
@@ -63,7 +63,7 @@ export function IssueMore(props: {
               <Icon name={properties[type][0]} />{properties[type][1]}<Icon name="chevron" />
             </Button>
           }</For>
-        </div>}>{type =>
+        </>}>{type =>
           <PickerList label="Search issues" options={targets(type)} back={() => setProperty(undefined)}
             value={type === "Parent issue" ? props.draft.parentId?.toString() : undefined}
             onChange={id => { choose(type, id); close(); }} />

@@ -19,9 +19,10 @@
   pointer-events: none;
 }
 :is(.project-page, .plan-dialog) .project-health:has(> .icon-pulse) .select-control-trigger { padding-left: 30px; }
-:is(.project-page, .plan-dialog) .project-due { position: relative; font-size: 13px; white-space: nowrap; }
-:is(.project-page, .plan-dialog) .project-due[data-empty="true"] { color: var(--muted); }
-:is(.project-page, .plan-dialog) .project-due:focus-within { background: var(--hover); }
+.project-due { position: relative; white-space: nowrap; }
+.project-inline.project-due { font-size: 13px; }
+.project-inline.project-due[data-empty="true"] { color: var(--muted); }
+.project-inline.project-due:focus-within { background: var(--hover); }
 .project-due input[type="date"] {
   position: absolute;
   inset: 0;

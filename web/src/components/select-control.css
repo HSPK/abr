@@ -29,10 +29,11 @@
 .picker-search button:is(:hover, :focus-visible) { background: var(--hover); }
 .picker-popup .picker-search input { min-height: var(--field-height); border: none; font-size: var(--field-text); color: var(--text); background: transparent; }
 .picker-group { padding: 6px 9px 3px; font-size: 11px; color: var(--muted); }
-.picker-popup button.context-item {
-  width: 100%; background: transparent; color: inherit; border: 0; text-align: left;
+.picker-popup .context-item { width: 100%; background: transparent; color: inherit; border: 0; }
+.picker-popup .context-item:is(:focus-visible, :has(:focus-visible)) { outline: 1px solid var(--muted); outline-offset: -1px; }
+@media (hover: hover) and (pointer: fine) {
+  .picker-popup .context-item:hover:not(:disabled) { background: var(--hover); }
 }
-.picker-popup button.context-item:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
 .picker-popup .context-item .icon-chevron { margin-left: auto; transform: rotate(-90deg); }
 .select-control-empty { display: none; padding: 8px 10px; color: var(--muted); font-size: 13px; }
 .select-control-options:empty + .select-control-empty { display: block; }

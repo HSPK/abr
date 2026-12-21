@@ -2,6 +2,7 @@ import { For, Show, createMemo, type JSX } from "solid-js";
 import { issuePriorities, issueScope, milestoneProgress, type Project } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
+import { textHint } from "../../shared/text-hint.ts";
 import { priorities } from "./issues-fields.tsx";
 import { createMilestoneOrder, MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanSection } from "./plan-section.tsx";
@@ -39,13 +40,13 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
             const stats = createMemo(() => milestoneProgress(props.plan, id));
             const active = () => props.milestoneId === id;
             return <Button class="inventory-row" {...order.row(id)} aria-label={`Filter by ${title()}`} aria-pressed={active()}
-              title={active() ? "Clear milestone filter" : title()} onClick={event => {
+              onClick={event => {
                 if (order.suppress(event)) return;
                 props.filterMilestone(active() ? undefined : id);
                 props.filtered();
               }}>
               <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
-              <span class="inventory-title">{title()}</span>
+              <span class="inventory-title" ref={textHint}>{title()}</span>
               <MilestoneStats progress={stats()} />
             </Button>;
           }}</For>

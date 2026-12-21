@@ -106,7 +106,12 @@ export function PickerPopover(props: {
     const popup = usePopoverContext();
     createEffect(() => { if (props.disabled) popup.close(); });
     return <Show when={popup.isOpen()}><Popover.Portal mount={popupMount(popup.triggerRef())}>
-      <Popover.Content class="select-control-content picker-popup" aria-label={props.label} data-kb-top-layer="">
+      <Popover.Content class="select-control-content picker-popup" aria-label={props.label} data-kb-top-layer=""
+        onOpenAutoFocus={event => {
+          if (!(event.target instanceof HTMLElement)) return;
+          event.preventDefault();
+          event.target.focus({ preventScroll: true });
+        }}>
         {props.children(popup.close)}
       </Popover.Content>
     </Popover.Portal></Show>;

@@ -128,7 +128,7 @@ function targetDateText(value: string) {
 }
 
 export function TargetDate(props: {
-  id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; change(value: string): void;
+  id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; menuItem?: boolean; change(value: string): void;
 }) {
   // Chromium dismisses the native picker before pointerdown, then reopens it on click.
   // Remember the last frame's state only while the picker is open (Escape emits no input event).
@@ -143,7 +143,7 @@ export function TargetDate(props: {
   }
   onCleanup(() => { if (pickerFrame !== undefined) cancelAnimationFrame(pickerFrame); });
 
-  return <label class="project-inline project-due" data-empty={!props.value} title={props.value || props.label}>
+  return <label class={`project-due ${props.menuItem ? "context-item" : "project-inline"}`} data-empty={!props.value} title={props.value}>
     <Icon name="calendar" /><span>{props.value ? targetDateText(props.value) : props.placeholder ?? "Target date"}</span>
     <input id={props.id} type="date" aria-label={props.label} autocomplete="off" disabled={props.disabled}
       value={props.value ?? ""} max="9999-12-31"

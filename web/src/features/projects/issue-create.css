@@ -31,7 +31,7 @@
   color: var(--text);
   font-weight: 500;
 }
-.issue-create :is(.modal-heading, .issue-create-footer) .picker-trigger:is(:hover, :focus-visible, [data-expanded]):not(:disabled) { background: var(--hover); }
+.issue-create :is(.modal-heading, .issue-create-footer) .picker-trigger:focus-visible { outline: 1px solid var(--muted); }
 .issue-create .modal-heading > .icon-chevron { flex: none; transform: rotate(-90deg); }
 .issue-create-heading { margin-right: auto; white-space: nowrap; }
 .issue-create :is(.modal-heading, .issue-create-footer) .icon-button {
@@ -82,8 +82,6 @@
 @media (hover: hover) and (pointer: fine) {
   .issue-create .issue-chips :is(.select-control-trigger, .project-inline, .icon-button):hover:not(:disabled) { background: var(--hover); }
 }
-.issue-create .issue-more .project-due { width: 100%; min-height: var(--menu-row-height); padding-inline: 9px; color: var(--text); }
-.issue-more .project-due:hover { background: var(--hover); }
 .issue-create-footer {
   flex: none;
   display: flex;

@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { issueKey, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
+import { textHint } from "../../shared/text-hint.ts";
 import { IssueInsights, type IssueWorkspace } from "./issue-insights.tsx";
 import { IssueDetail } from "./issues-detail.tsx";
 import { CreateIssue } from "./issue-create.tsx";
@@ -74,10 +75,10 @@ export function Issues(props: IssueWorkspace & { toolbar: HTMLDivElement; active
       }}>
         <Show when={!board()}><span class="issue-key">{key()}</span></Show>
       </IssueMenus>
-      <Button class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`} title={`${key()} · ${issue().title}`}
+      <Button class="issue-open" classList={{ "inventory-row": !board() }} aria-label={`Open issue ${issue().title}`}
         onClick={() => props.openIssue(row.id)}>
         <Show when={board()}><span class="issue-key">{key()}</span></Show>
-        <span class="issue-name" classList={{ "inventory-title": !board() }}>{issue().title}</span>
+        <span class="issue-name" classList={{ "inventory-title": !board() }} ref={textHint}>{issue().title}</span>
         <Show when={board() && parent()}>{item => <span class="issue-parent-key" title={item().title}>
           <Icon name="fork" />{issueKey(props.project, item().id)}
         </span>}</Show>

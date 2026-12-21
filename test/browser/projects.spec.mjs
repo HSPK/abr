@@ -231,7 +231,10 @@ test("issue composer can change project, link a session and create more without 
   await expect(dialog).toHaveCSS("transform", "none");
   await expectEditor(page, dialog);
   await page.setViewportSize(desktop);
-  await dialog.locator("#issue-project").click();
+  const picker = dialog.locator("#issue-project");
+  await picker.hover();
+  await expect(picker).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await picker.click();
   const search = dialog.getByRole("combobox", { name: "Search projects" });
   await expect(search).toBeFocused();
   await expect(dialog.locator(".picker-group")).toHaveCount(2);
@@ -462,10 +465,20 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const toggle = project.getByRole("button", { name: "Project insights" });
     if (phone) await toggle.tap();
     const filter = panel.getByLabel("Filter by 前端优化");
+    if (!phone) {
+      await filter.locator(".inventory-title").hover();
+      await expect(filter).not.toHaveAttribute("title");
+      await expect(filter.locator(".inventory-title")).not.toHaveAttribute("title");
+    }
     await filter.click();
     if (phone) await toggle.tap();
     await checkStats(panel);
     await expect(filter.locator(".icon-close + .inventory-title")).toBeVisible();
+    if (!phone) {
+      const other = panel.getByLabel("Filter by 基础", { exact: false });
+      await other.hover();
+      await expect(other).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    }
     await filter.click();
     await expect(project.locator(".issue-row")).toHaveCount(issues.length);
   });
@@ -680,6 +693,15 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       await expect(button(type)).toBeVisible();
       expect(await dialog.boundingBox()).toEqual(before);
       if (type === "Parent issue") {
+        const due = dialog.locator(".project-due");
+        const parent = button(type);
+        await expect(dialog.getByLabel("Due date")).not.toBeFocused();
+        if (!phone) {
+          await due.hover();
+          await parent.hover();
+          await expect(due).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+          await expect(parent).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        }
         await page.screenshot({ path: info.outputPath("issue-more.png"), animations: "disabled" });
         await activate(button("Related issue"));
         await activate(button("Back"));
