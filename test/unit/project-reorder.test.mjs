@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { startProjectDrag, startSessionDrag } from "../../web/src/features/sessions/project-reorder.ts";
+import { startProjectDrag, startSessionDrag } from "../../web/src/shared/inventory-reorder.ts";
 
 function fixture(context, { pointerType = "touch", project = false, vibrateThrows = false } = {}) {
   context.mock.timers.enable({ apis: ["setTimeout"] });

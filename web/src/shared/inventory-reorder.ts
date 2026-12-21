@@ -1,4 +1,4 @@
-import { reorderProjectIds, reorderSessionIds } from "../../domain/model.ts";
+import { reorderIds, reorderProjectIds, reorderSessionIds } from "../domain/project-groups.ts";
 
 const DRAG_THRESHOLD = 4;
 const HOLD_MS = 320;
@@ -10,6 +10,10 @@ const FLIP_MS = 200;
 const SETTLE_MS = 160;
 
 const activeSettle = new WeakMap<HTMLElement, () => void>();
+
+export function sameOrder<T>(before: readonly T[], after: readonly T[]) {
+  return before.length === after.length && before.every((item, index) => item === after[index]);
+}
 
 interface SortableSpec {
   selector: string;
@@ -39,12 +43,20 @@ const sessionSpec: SortableSpec = {
   reorder: reorderSessionIds,
 };
 
+const milestoneSpec: SortableSpec = {
+  ...sessionSpec,
+  selector: ":scope > [data-milestone-id]",
+  attr: "data-milestone-id",
+  keyOf: el => el.dataset.milestoneId,
+  reorder: reorderIds,
+};
+
 function sortableElements(container: HTMLElement, spec: SortableSpec) {
   return Array.from(container.querySelectorAll<HTMLElement>(spec.selector));
 }
 
 function animateFlip(container: HTMLElement | null, spec: SortableSpec, commit: () => void, skipId?: string) {
-  if (!container) { commit(); return; }
+  if (!container || matchMedia("(prefers-reduced-motion: reduce)").matches) { commit(); return; }
   const before = new Map<string, number>();
   for (const element of sortableElements(container, spec)) {
     const key = spec.keyOf(element);
@@ -126,7 +138,9 @@ function startSortableDrag(
   const item = (event.currentTarget as HTMLElement).closest<HTMLElement>(`[${spec.attr}]`);
   if (!item || item.parentElement !== container || spec.keyOf(item) !== id) return;
   activeSettle.get(item)?.();
-  const scrollContainer = container.closest<HTMLElement>(".registry-scroll");
+  const insights = container.closest<HTMLElement>(".issue-insights");
+  const scrollContainer = insights && getComputedStyle(insights).overflowY === "auto"
+    ? insights : container.closest<HTMLElement>(".registry-scroll");
   const navigation = scrollContainer?.closest<HTMLElement>(".workspace-navigation");
   const startX = event.clientX, startY = event.clientY;
   let initialOrder: string[], anchorHalf: number, grabOffset: number;
@@ -272,7 +286,7 @@ function startSortableDrag(
       item!.style.transform = "";
       options.onDraggingChange(null);
     };
-    if (Math.abs(remaining) < 0.5) {
+    if (Math.abs(remaining) < 0.5 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finalize();
     } else {
       activeSettle.set(item!, finalize);
@@ -321,6 +335,11 @@ function startSortableDrag(
     holdTimer = 0;
     if (beginDrag()) applyTransform();
   }, HOLD_MS);
+  return () => finish(true);
+}
+
+export function startMilestoneDrag(options: ProjectDragOptions) {
+  return startSortableDrag(options.list, milestoneSpec, options);
 }
 
 /** Pointer-driven live sortable drag for project groups with 0ms cursor tracking and FLIP glide. */

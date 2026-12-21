@@ -28,7 +28,7 @@ import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
 import { issueFromMessage } from "../features/projects/session-issues.tsx";
-import { animateProjectFlip, animateSessionFlip } from "../features/sessions/project-reorder.ts";
+import { animateProjectFlip, animateSessionFlip } from "../shared/inventory-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
 import type { ProjectColorMutation } from "../../../src/protocol/project-colors.ts";
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }

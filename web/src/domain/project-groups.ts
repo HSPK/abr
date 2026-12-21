@@ -49,7 +49,7 @@ export function groupSessionProjects<T extends ProjectSession>(
   }));
 }
 
-function reorderIds(
+export function reorderIds(
   visible: readonly string[], saved: readonly string[], sourceId: string, targetId: string,
   position: "before" | "after" = "before", limit = 1000,
 ): string[] {

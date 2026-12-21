@@ -6,7 +6,7 @@ import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { moveProjectId, moveSessionId, sessionIndicator } from "../../domain/model.ts";
 import { favoriteKey, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
-import { animateProjectFlip, animateSessionFlip, startProjectDrag, startSessionDrag } from "./project-reorder.ts";
+import { animateProjectFlip, animateSessionFlip, sameOrder, startProjectDrag, startSessionDrag } from "../../shared/inventory-reorder.ts";
 import { sidebarProjects } from "./sidebar-projects.ts";
 import { projectAppearance } from "./project-colors.ts";
 import { AliasInput, sidebarRename } from "./inventory-aliases.tsx";
@@ -35,10 +35,6 @@ function projectVisibility(viewport: HTMLElement) {
       group.removeAttribute("data-nearby");
     });
   });
-}
-
-function sameOrder<T>(before: readonly T[], after: readonly T[]) {
-  return before.length === after.length && before.every((item, index) => item === after[index]);
 }
 
 function sameProject(before: ProjectGroupData, after: ProjectGroupData) {

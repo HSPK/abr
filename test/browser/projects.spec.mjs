@@ -163,6 +163,23 @@ test("issue list and board scroll independently of the project insights panel", 
   await scroll(left);
   expect(await position(right)).toBe(insightsTop);
   expect(await position(project.locator(".project-scroll"))).toBe(0);
+
+  // Dragging into the lower edge scrolls only the milestone pane. A failed save restores the order.
+  await right.evaluate(el => { el.scrollTop = 0; });
+  const boardTop = await position(left);
+  const first = await right.getByLabel("Filter by Milestone 0", { exact: true }).boundingBox();
+  const bounds = await right.boundingBox();
+  await page.mouse.move(first.x + 30, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 30, bounds.y + bounds.height - 4, { steps: 6 });
+  const titles = right.locator(".milestone-list .inventory-title");
+  await expect(titles.last()).toHaveText("Milestone 0");
+  expect(await position(right)).toBeGreaterThan(0);
+  expect(await position(left)).toBe(boardTop);
+  await page.route("**/api/project", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }), { times: 1 });
+  await page.mouse.up();
+  await expect(page.locator("#toast")).toContainText("storage");
+  await expect(titles.first()).toHaveText("Milestone 0");
 });
 
 test("a message becomes a linked issue only on confirmation and navigates both ways without losing the composer", async ({ page, request }, info) => {
@@ -416,6 +433,65 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(filter.locator(".icon-close + .inventory-title")).toBeVisible();
     await filter.click();
     await expect(project.locator(".issue-row")).toHaveCount(issues.length);
+  });
+
+  test("milestones drag across rows without opening an editor or changing the active filter", async ({ page, request, browserName }) => {
+    test.skip(phone && browserName !== "chromium", "Touch input uses CDP");
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestones = ["Alpha", "Beta", "Launch"].map(title => ({ id: crypto.randomUUID(), title }));
+    data.plan = { nextIssue: 1, milestones, issues: [], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const saved = () => expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+    const overview = project.locator(".milestone-open .inventory-title");
+    const choices = project.locator(".issue-insights .inventory-title");
+    const touch = phone && await page.context().newCDPSession(page);
+    async function drag(from, to) {
+      const source = await from.boundingBox(), target = await to.boundingBox();
+      const x = source.x + 40, y = source.y + source.height / 2;
+      const end = target.y + target.height / 2;
+      if (touch) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await expect(project.locator('[data-milestone-id][data-dragging="true"]')).toHaveCount(1);
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: end }] });
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, end, { steps: 6 });
+      }
+    }
+    async function drop() {
+      if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      else await page.mouse.up();
+      await saved();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+    await expect(overview).toHaveText(["Alpha", "Beta", "Launch"]);
+    await drag(project.getByLabel("Edit milestone Alpha"), project.getByLabel("Edit milestone Launch"));
+    await expect(overview).toHaveText(["Beta", "Launch", "Alpha"]);
+    await drop();
+    await project.getByLabel("View issues for Alpha").click();
+    if (phone) await project.getByRole("button", { name: "Project insights" }).tap();
+    await expect(choices).toHaveText(["Beta", "Launch", "Alpha"]);
+    const alpha = project.getByLabel("Filter by Alpha");
+    const beta = project.getByLabel("Filter by Beta");
+    await drag(alpha, beta);
+    await expect(choices).toHaveText(["Alpha", "Beta", "Launch"]);
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    else { await page.keyboard.press("Escape"); await page.mouse.up(); }
+    await expect(choices).toHaveText(["Beta", "Launch", "Alpha"]);
+    await expect(alpha).toHaveAttribute("aria-pressed", "true");
+    await expect(alpha).not.toHaveAttribute("data-dragging");
+    await drag(alpha, beta);
+    await drop();
+    await expect(alpha).toHaveAttribute("aria-pressed", "true");
+    await expect(choices).toHaveText(["Alpha", "Beta", "Launch"]);
+    await beta.press("Alt+ArrowUp");
+    await saved();
+    await expect(beta).toBeFocused();
+    await project.getByRole("tab", { name: "Overview" }).click();
+    await page.reload();
+    await expect(overview).toHaveText(["Beta", "Alpha", "Launch"]);
   });
 
   test("formatted project descriptions, grouped issues and milestone insights", async ({ page, request }, info) => {

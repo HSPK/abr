@@ -65,7 +65,16 @@
 .plan-editor-actions { justify-content: flex-end; }
 .plan-editor-actions > :is(:has(.icon-trash), [role="alert"]) { margin-right: auto; }
 .plan-editor-actions [role="alert"] { color: var(--muted); font-size: 13px; }
-.milestone-list { margin-top: var(--row-gap); }
+.milestone-list { position: relative; overflow-anchor: none; }
+.project-overview .milestone-list { margin-top: var(--row-gap); }
+.milestone-list:has(> [data-milestone-id] ~ [data-milestone-id]) :is(.milestone-open, .inventory-row[data-milestone-id]) { cursor: grab; }
+.milestone-list > [data-dragging="true"] {
+  z-index: 2;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--line), var(--menu-shadow);
+}
+.milestone-list:has(> [data-dragging="true"]) .inventory-row { pointer-events: none; }
 .plan-milestone { display: flex; gap: var(--row-gap); align-items: center; scroll-margin-block: 12px; }
 .milestone-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: light-dark(#cc8b0b, #edc353); stroke-width: 2; stroke-linejoin: round; }
 .milestone-mark[data-complete="true"] { stroke: light-dark(#288459, #62c497); }

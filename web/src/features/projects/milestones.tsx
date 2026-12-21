@@ -1,9 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import { milestoneProgress, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
 import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { commandId } from "../../shared/command-id.ts";
+import { sameOrder, startMilestoneDrag } from "../../shared/inventory-reorder.ts";
 import { TargetDate } from "./plan-facts.tsx";
 import { PlanDialog, PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
@@ -26,7 +27,62 @@ export function MilestoneStats(props: { progress: ReturnType<typeof milestonePro
   </span>;
 }
 
+export function createMilestoneOrder(props: PlanningProps) {
+  const items = createMemo(() => new Map(props.plan.milestones.map(item => [item.id, item])));
+  const saved = createMemo(() => [...items().keys()], undefined, { equals: sameOrder });
+  const [preview, setPreview] = createSignal<string[]>();
+  const [dragging, setDragging] = createSignal<string | null>(null);
+  const ids = () => preview() ?? saved();
+  let cancel: (() => void) | undefined;
+  let suppressClick = false;
+  createEffect(on(saved, () => cancel?.(), { defer: true }));
+  onCleanup(() => cancel?.());
+
+  function save(next: string[]) {
+    if (props.disabled || sameOrder(next, saved())) return;
+    void props.save({ ...props.plan, milestones: next.map(id => items().get(id)!) });
+  }
+  function row(id: string) {
+    return {
+      "data-milestone-id": id,
+      get "data-dragging"() { return dragging() === id || undefined; },
+      onPointerDown(event: PointerEvent) {
+        if (event.button !== 0 || !event.isPrimary) return;
+        suppressClick = false;
+        if (props.disabled || !items().has(id) || saved().length < 2) return;
+        cancel?.();
+        cancel = startMilestoneDrag({
+          event, id, list: (event.currentTarget as HTMLElement).parentElement!,
+          getVisibleIds: ids, getSavedOrder: ids, onOrderChange: setPreview,
+          onDraggingChange: setDragging,
+          onSuppressClick: () => { suppressClick = true; },
+          onComplete: changed => batch(() => {
+            cancel = undefined;
+            if (changed) save(ids());
+            setPreview(undefined);
+          }),
+        });
+      },
+      onKeyDown(event: KeyboardEvent) {
+        if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key) || dragging() || props.disabled) return;
+        event.preventDefault();
+        const next = [...saved()];
+        const index = next.indexOf(id);
+        const target = index + (event.key === "ArrowUp" ? -1 : 1);
+        if (index < 0 || !next[target]) return;
+        next.splice(index, 1);
+        next.splice(target, 0, id);
+        const trigger = event.target as HTMLElement;
+        save(next);
+        trigger.focus();
+      },
+    };
+  }
+  return { ids, items, row, suppress: (event: MouseEvent) => event.detail > 0 && suppressClick };
+}
+
 function MilestoneRow(props: PlanningProps & {
+  order: ReturnType<typeof createMilestoneOrder>;
   id: string; item?: ProjectMilestone; retain(): void; release(): void; focusAdd(): void;
 }) {
   const empty = { id: props.id, title: "" };
@@ -159,13 +215,13 @@ function MilestoneRow(props: PlanningProps & {
   </Show>;
   return <>
     <Show when={props.item || draft()}>
-      <div class="plan-milestone" data-milestone-id={props.id} aria-busy={!!writing()}>
+      <div class="plan-milestone" {...props.order.row(props.id)} aria-busy={!!writing()}>
         <InventoryRow class="milestone-open" title={value().title || "Untitled milestone"} aria-label={`Edit milestone ${value().title}`}
-          onClick={() => setEditing(true)} meta={<Icon name="chevron" />}
+          onClick={event => { if (!props.order.suppress(event)) setEditing(true); }} meta={<Icon name="chevron" />}
           leading={<MilestoneMark percent={progress().percent} />} />
         <Show when={value().targetDate}>{date => <time dateTime={date()}>{date()}</time>}</Show>
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
-          title={`View issues for ${value().title}`} onClick={() => props.filterMilestone(props.id)}>
+          title={`View issues for ${value().title}`} onClick={event => { if (!props.order.suppress(event)) props.filterMilestone(props.id); }}>
           <MilestoneStats progress={progress()} />
         </Button>
       </div>
@@ -217,8 +273,9 @@ function MilestoneRow(props: PlanningProps & {
 export function Milestones(props: PlanningProps) {
   const [creating, setCreating] = createSignal<string>();
   const [retained, setRetained] = createSignal<string[]>([]);
-  const items = createMemo(() => new Map(props.plan.milestones.map(item => [item.id, item])));
-  const ids = createMemo(() => [...new Set([...items().keys(), ...retained()])]);
+  const order = createMilestoneOrder(props);
+  const items = order.items;
+  const ids = createMemo(() => [...new Set([...order.ids(), ...retained()])]);
   let add!: HTMLButtonElement;
   const focusAdd = () => queueMicrotask(() => add.focus({ preventScroll: true }));
   createEffect(() => {
@@ -227,7 +284,7 @@ export function Milestones(props: PlanningProps) {
   return <PlanSection title="Milestones">
     <div class="inventory-list milestone-list">
       <For each={ids()}>{id =>
-        <MilestoneRow {...props} id={id} item={items().get(id)} focusAdd={focusAdd}
+        <MilestoneRow {...props} order={order} id={id} item={items().get(id)} focusAdd={focusAdd}
           retain={() => setRetained(ids => ids.includes(id) ? ids : [...ids, id])}
           release={() => {
             if (creating() === id) setCreating(undefined);

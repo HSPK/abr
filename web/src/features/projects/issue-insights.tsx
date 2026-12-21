@@ -3,7 +3,7 @@ import { issuePriorities, issueScope, milestoneProgress, type Project } from "..
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { priorities } from "./issues-fields.tsx";
-import { MilestoneMark, MilestoneStats } from "./milestones.tsx";
+import { createMilestoneOrder, MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-insights.css";
@@ -11,6 +11,7 @@ import "./issue-insights.css";
 export type IssueWorkspace = PlanningProps & { children: JSX.Element; saveProject(project: Project): Promise<boolean> };
 
 export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtered(): void }) {
+  const order = createMilestoneOrder(props);
   const scope = createMemo(() => issueScope(props.plan, props.milestoneId));
   const completed = () => scope().filter(item => item.status === "Done").length;
   const started = () => scope().filter(item => item.status === "In progress" || item.status === "In review").length;
@@ -32,14 +33,19 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
     </PlanSection>
     <Show when={props.plan.milestones.length}>
       <PlanSection title="Milestones">
-        <div class="inventory-list">
-          <For each={props.plan.milestones}>{item => {
-            const stats = createMemo(() => milestoneProgress(props.plan, item.id));
-            const active = () => props.milestoneId === item.id;
-            return <Button class="inventory-row" aria-label={`Filter by ${item.title}`} aria-pressed={active()}
-              title={active() ? "Clear milestone filter" : item.title} onClick={() => { props.filterMilestone(active() ? undefined : item.id); props.filtered(); }}>
+        <div class="inventory-list milestone-list">
+          <For each={order.ids()}>{id => {
+            const title = () => order.items().get(id)?.title;
+            const stats = createMemo(() => milestoneProgress(props.plan, id));
+            const active = () => props.milestoneId === id;
+            return <Button class="inventory-row" {...order.row(id)} aria-label={`Filter by ${title()}`} aria-pressed={active()}
+              title={active() ? "Clear milestone filter" : title()} onClick={event => {
+                if (order.suppress(event)) return;
+                props.filterMilestone(active() ? undefined : id);
+                props.filtered();
+              }}>
               <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
-              <span class="inventory-title">{item.title}</span>
+              <span class="inventory-title">{title()}</span>
               <MilestoneStats progress={stats()} />
             </Button>;
           }}</For>
