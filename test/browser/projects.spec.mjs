@@ -128,6 +128,39 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await expect(page.getByLabel("Document title")).toHaveValue("Renamed");
 });
 
+test("issue list and board scroll independently of the project insights panel", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  const data = await (await request.get(projectUrl, { headers })).json();
+  const milestones = Array.from({ length: 18 }, (_, i) => ({ id: crypto.randomUUID(), title: `Milestone ${i}` }));
+  const issues = Array.from({ length: 36 }, (_, i) => ({
+    id: i + 1, title: `Work item ${i}`, status: "Todo", priority: "None", milestoneId: milestones[i % milestones.length].id,
+    description: "", labels: [], sessionIds: [], relations: [], activity: [],
+  }));
+  data.plan = { nextIssue: issues.length + 1, milestones, issues, resources: [], updates: [] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const left = project.locator(".issue-browser");
+  const right = project.locator(".issue-insights");
+  const position = pane => pane.evaluate(el => el.scrollTop);
+  const scroll = async pane => {
+    const before = await position(pane);
+    await pane.hover({ position: { x: 60, y: 120 } });
+    await page.mouse.wheel(0, 260);
+    await expect.poll(() => position(pane)).toBeGreaterThan(before);
+  };
+  await scroll(left);
+  expect(await position(right)).toBe(0);
+  const listTop = await position(left);
+  await scroll(right);
+  expect(await position(left)).toBe(listTop);
+  const insightsTop = await position(right);
+  await project.getByRole("button", { name: "Board", exact: true }).click();
+  await scroll(left);
+  expect(await position(right)).toBe(insightsTop);
+  expect(await position(project.locator(".project-scroll"))).toBe(0);
+});
+
 test("a message becomes a linked issue only on confirmation and navigates both ways without losing the composer", async ({ page, request }, info) => {
   const project = await openProject(page);
   await project.locator(".session-card").click();

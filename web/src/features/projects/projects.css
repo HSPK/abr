@@ -52,7 +52,7 @@
   font-size: 14px;
   line-height: 20px;
 }
-.project-body[data-tab="Issues"] { width: 100%; padding: 0 var(--panel-header-padding-x) 32px; }
+.project-body[data-tab="Issues"] { width: 100%; padding: 0 var(--panel-header-padding-x); }
 .project-description { margin-top: 24px; }
 .project-description .project-markdown { margin-top: 6px; min-height: 3lh; font-size: 15px; line-height: 1.55; }
 .project-description .project-markdown[data-empty="true"]::before { opacity: .72; }
@@ -261,7 +261,7 @@
   .project-header-title { font-size: 16px; }
   .project-tabs .button { min-height: 36px; }
   .project-body { padding: 14px 20px 32px; }
-  .project-body[data-tab="Issues"] { padding: 0 12px 24px; }
+  .project-body[data-tab="Issues"] { padding: 0 12px; }
   .project-description { margin-top: 16px; }
   .project-description .project-markdown { font-size: 16px; min-height: 2lh; }
   .project-header .project-emblem { width: 44px; height: 44px; margin-inline: -6px -2px; }

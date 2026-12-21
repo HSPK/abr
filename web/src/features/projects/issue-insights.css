@@ -41,7 +41,24 @@
 .issue-progress { display: flex; height: 5px; margin-bottom: 4px; border-radius: 3px; overflow: hidden; background: var(--line); }
 .issue-stats div:nth-child(2) dt::before, .issue-progress span:last-child { background: var(--started); }
 .issue-stats div:last-child dt::before, .issue-progress span:first-child { background: var(--completed); }
+@container project (width > 720px) {
+  .project-scroll:has(> .project-body[data-tab="Issues"]) { overflow: clip; scrollbar-gutter: auto; }
+  .project-body[data-tab="Issues"] {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .project-body[data-tab="Issues"] > [role="tabpanel"] { flex: 1; min-height: 0; }
+  .project-issues, .issue-workspace { height: 100%; }
+  .issue-workspace { align-items: stretch; }
+  .issue-workspace > :is(.issue-browser, .issue-insights) {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-bottom: 24px;
+  }
+  .issue-insights { align-content: start; grid-auto-rows: max-content; }
+}
 @container project (max-width: 720px) {
-  .issue-workspace { flex-direction: column; align-items: stretch; }
+  .issue-workspace { flex-direction: column; align-items: stretch; padding-bottom: 24px; }
   .issue-insights { order: 0; flex-basis: auto; }
 }
