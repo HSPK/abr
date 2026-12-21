@@ -1,5 +1,5 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { For, Index, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Index, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { projectHealth, type ProjectDocument, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
@@ -130,13 +130,33 @@ function targetDateText(value: string) {
 export function TargetDate(props: {
   id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; change(value: string): void;
 }) {
+  // Chromium dismisses the native picker before pointerdown, then reopens it on click.
+  // Remember the last frame's state only while the picker is open (Escape emits no input event).
+  let pickerFrame: number | undefined;
+  let dismissing = false;
+  function watchPicker(input: HTMLInputElement) {
+    if (pickerFrame !== undefined || !CSS.supports("selector(:open)")) return;
+    const check = () => {
+      pickerFrame = input.matches(":open") ? requestAnimationFrame(check) : undefined;
+    };
+    pickerFrame = requestAnimationFrame(check);
+  }
+  onCleanup(() => { if (pickerFrame !== undefined) cancelAnimationFrame(pickerFrame); });
+
   return <label class="project-inline project-due" data-empty={!props.value} title={props.value || props.label}>
     <Icon name="calendar" /><span>{props.value ? targetDateText(props.value) : props.placeholder ?? "Target date"}</span>
     <input id={props.id} type="date" aria-label={props.label} autocomplete="off" disabled={props.disabled}
-      value={props.value ?? ""} max="9999-12-31" onKeyDown={event => {
+      value={props.value ?? ""} max="9999-12-31"
+      onPointerDown={() => { dismissing = pickerFrame !== undefined; }}
+      onClick={event => {
+        if (dismissing && event.detail) event.preventDefault();
+        else watchPicker(event.currentTarget);
+      }}
+      onKeyDown={event => {
         if ((event.key === "Enter" || event.key === " ") && event.currentTarget.showPicker) {
           event.preventDefault();
           event.currentTarget.showPicker();
+          watchPicker(event.currentTarget);
         }
       }} onChange={event => {
         if (event.currentTarget.validity.valid) props.change(event.currentTarget.value);

@@ -315,6 +315,33 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
   const phone = width === 320;
   test.use({ viewport: { width, height: phone ? 740 : 900 }, hasTouch: phone, isMobile: phone, colorScheme: "dark" });
 
+  async function toggleDate(date) {
+    const activate = () => phone ? date.tap() : date.click();
+    const open = date.and(date.page().locator("input:open"));
+    const value = await date.inputValue();
+    await activate();
+    await expect(open).toHaveCount(1);
+    await activate();
+    await expect(open).toHaveCount(0);
+    await expect(date).toHaveValue(value);
+  }
+
+  test("project date toggles again after Escape and outside dismissal", async ({ page }) => {
+    const project = await openProject(page);
+    const date = project.getByLabel("Project target date");
+    await toggleDate(date);
+    await date.press("Enter");
+    await expect(project.locator("input:open")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(project.locator("input:open")).toHaveCount(0);
+    await toggleDate(date);
+    await date.press("Space");
+    await expect(project.locator("input:open")).toHaveCount(1);
+    await project.getByLabel("Project name").click();
+    await expect(project.locator("input:open")).toHaveCount(0);
+    await toggleDate(date);
+  });
+
   test("health can be unset and priority icons follow the issue from creation to list", async ({ page }, info) => {
     if (phone) await page.emulateMedia({ colorScheme: "light" });
     const project = await openProject(page);
@@ -665,6 +692,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.screenshot({ path: info.outputPath("new-issue.png"), animations: "disabled" });
     await expect(row).toBeHidden();
     await activate("More properties");
+    await toggleDate(dialog.getByLabel("Due date"));
     await dialog.getByLabel("Due date").fill("2027-06-10");
     await dialog.locator("#issue-status").click();
     await page.getByRole("option", { name: "In progress" }).click();
@@ -729,6 +757,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect.poll(read).toMatchObject({ title: "Release" });
     await dialog.getByLabel("Milestone target date").fill("2027-06-10");
     await expect.poll(read).toMatchObject({ targetDate: "2027-06-10" });
+    await toggleDate(dialog.getByLabel("Milestone target date"));
     await page.reload();
     await expect(project.locator(".plan-milestone time")).toHaveAttribute("datetime", "2027-06-10");
     await expect(title).toHaveValue("Release");
