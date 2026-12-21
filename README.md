@@ -53,6 +53,8 @@ Under **Projects**, click a project name to open its overview or the icon to exp
 
 Select a milestone's name to edit it, or its progress to open **Issues** filtered to that milestone. Issues and milestones open in a right-hand panel on desktop and full screen on phones. **Issues** supports List and Board views. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update. Project plans (including compressed images) are limited to 512 KB per project.
 
+**New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images or relations.
+
 **Start session** on an issue opens the task context as an unsent draft. Link existing sessions from the issue, or choose **Create issue from message** from a message's context menu. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
 
 The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.

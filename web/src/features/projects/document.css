@@ -67,8 +67,8 @@
 }
 .project-markdown > * { margin: 0; }
 .project-markdown.ProseMirror { outline: none; }
-.project-markdown.ProseMirror[data-empty="true"] > p::before {
-  content: "Start writing…";
+.project-markdown.ProseMirror[data-empty="true"]::before {
+  content: attr(data-placeholder);
   color: var(--muted);
   pointer-events: none;
   position: absolute;

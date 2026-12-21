@@ -5,6 +5,9 @@ export function BrandMark() {
 }
 
 const paths: Record<string, string> = {
+  expand: "M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7",
+  shrink: "M20 4l-7 7m0-6v6h6M4 20l7-7m0 6v-6H5",
+  paperclip: "m20 11-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 1 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.5-2.5l8-8",
   calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18",
   milestone: "M10.6 3.4a2 2 0 0 1 2.8 0l7.2 7.2a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0l-7.2-7.2a2 2 0 0 1 0-2.8Z",
   link: "m9 15 6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3m-4 4-2 2a5 5 0 0 1-7-7l3-3",

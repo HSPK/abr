@@ -1,10 +1,9 @@
-import { marked } from "marked";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal, onCleanup } from "solid-js";
 import { binaryBytes, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issuePriorities, issueStatuses, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
-import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
+import { FormattedBody } from "./document-editor.tsx";
 import { prepareImage } from "../composer/images.ts";
 
 export function IssueStatusIcon(props: { status: ProjectIssue["status"] }) {
@@ -74,7 +73,6 @@ export function IssueDescription(props: {
   images: ProjectIssue["images"]; changeImages(images: ProjectIssue["images"]): void;
   preparing: boolean; setPreparing(value: boolean): void; pickerRef(el: HTMLInputElement): void;
 }) {
-  const [preview, setPreview] = createSignal(Boolean(props.value));
   const [error, setError] = createSignal("");
   let disposed = false;
   onCleanup(() => { disposed = true; });
@@ -96,29 +94,15 @@ export function IssueDescription(props: {
       setError(reason instanceof Error ? reason.message : "Cannot attach image.");
     } finally { props.setPreparing(false); }
   }
-  let host!: HTMLDivElement;
-  let input!: HTMLTextAreaElement;
-  createEffect(() => {
-    if (!preview()) return;
-    const html = marked.parse(props.value, { async: false, gfm: true, breaks: true });
-    const fragment = sanitizeMarkdownFragment(html);
-    secureMarkdownLinks(fragment);
-    host.replaceChildren(fragment);
-  });
-  return <div class="issue-description">
-    <Show when={preview() || props.value}>
-      <Button class="button icon-button issue-description-mode" aria-label={preview() ? "Edit description" : "Preview description"}
-        title={preview() ? "Edit description" : "Preview description"}
-        onClick={() => { setPreview(!preview()); if (!preview()) input.focus(); }}>
-        <Icon name={preview() ? "edit" : "code"} />
-      </Button>
-    </Show>
+  return <div class="issue-description" onPaste={event => {
+    const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith("image/"));
+    if (files.length) { event.preventDefault(); void attach(files); }
+  }}>
     <input type="file" hidden multiple accept="image/*" ref={props.pickerRef} aria-label="Choose issue images"
       onChange={event => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ""; }} />
-    <textarea ref={input} id="issue-description" rows={1} aria-label="Issue description" hidden={preview()} autocomplete="off"
-      placeholder="Add description…" maxLength={32768} value={props.value} readOnly={props.disabled}
-      onInput={event => props.change(event.currentTarget.value)} />
-    <div ref={host} class="project-markdown" aria-label="Description preview" hidden={!preview()} />
+    <FormattedBody id="issue-description" label="Issue description" placeholder="Add description…"
+      value={props.value} locked={props.disabled} change={props.change} />
+    <Show when={props.value.length > 32768}><p class="project-problem" role="alert">Shorten the description to 32,768 characters.</p></Show>
     <Show when={error()}><p class="project-problem" role="alert">{error()}</p></Show>
     <div class="issue-images" aria-busy={props.preparing}>
       <For each={props.images}>{(image, index) => {

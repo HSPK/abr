@@ -121,12 +121,16 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   await page.getByRole("menuitem", { name: "Create issue from message" }).click();
   const dialog = page.locator("#message-issue-dialog");
   await expect(dialog.getByLabel("Issue title")).toBeFocused();
-  await expect(dialog.getByLabel("Issue description")).toHaveValue(/Retry strategy/);
+  await expect(dialog.getByLabel("Issue description").locator("h2")).toHaveText("Retry strategy");
+  const cell = dialog.getByLabel("Issue description").getByRole("cell", { name: "Preserved" });
+  await cell.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" exactly");
   await dialog.getByLabel("Issue title").fill("Check retries");
   await page.screenshot({ path: info.outputPath("from-message.png"), animations: "disabled" });
   const read = async () => (await request.get(projectUrl, { headers })).json();
   expect((await read()).plan).toBeUndefined();
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await dialog.getByRole("button", { name: "Create issue", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect((await read()).plan.issues).toMatchObject([{ title: "Check retries", sessionIds: [PAYMENTS] }]);
   await page.locator("#session-actions-toggle").click();
@@ -135,9 +139,44 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   const issue = page.locator("#project-issue-dialog");
   await expect(issue.getByLabel("Issue title")).toHaveValue("Check retries");
   await expect(issue.locator(".issue-description h2")).toHaveText("Retry strategy");
+  await expect(issue.getByRole("cell", { name: "Preserved exactly" })).toBeVisible();
   await issue.getByRole("button", { name: "Open session Payments API" }).click();
   await expect(composer).toHaveValue("Preserve this draft");
   expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
+});
+
+test("issue composer can change project, link a session and create more without copying the body", async ({ page, request }) => {
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  await project.getByLabel("New issue").click();
+  const dialog = page.locator("#project-issue-dialog");
+  const title = dialog.getByLabel("Issue title");
+  const body = dialog.getByLabel("Issue description");
+  await title.fill("Docs release");
+  await body.pressSequentially("**Review**");
+  await expect(body.locator("strong")).toHaveText("Review");
+  await dialog.getByLabel("Expand editor").click();
+  await dialog.locator("#issue-project").click();
+  await page.getByRole("option", { name: /^docs/i }).click();
+  await dialog.locator("#issue-session").click();
+  await page.locator(`[role=option][data-value="${DOCS}"]`).click();
+  await dialog.getByLabel("Issue labels").fill("release, docs");
+  const repeat = dialog.getByRole("switch", { name: "Create more" });
+  await repeat.check();
+  await dialog.getByRole("button", { name: "Create issue" }).click();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("");
+  await expect(body).toHaveText("");
+  await title.fill("Docs follow-up");
+  await repeat.uncheck();
+  await dialog.getByRole("button", { name: "Create issue" }).click();
+  await expect(dialog).toBeHidden();
+  expect((await (await request.get(projectUrl, { headers })).json()).plan).toBeUndefined();
+  const other = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/docs" })}`;
+  expect((await (await request.get(other, { headers })).json()).plan.issues).toMatchObject([
+    { title: "Docs release", description: "**Review**", sessionIds: [DOCS], labels: ["release", "docs"] },
+    { title: "Docs follow-up", description: "", sessionIds: [DOCS], labels: ["release", "docs"] },
+  ]);
 });
 
 test("issue edits preserve concurrent work, links, comments and dependencies through review", async ({ page, request }) => {
@@ -320,11 +359,24 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const picker = page.waitForEvent("filechooser");
     await activate(dialog.getByLabel("Add issue images"));
     expect((await picker).isMultiple()).toBe(true);
-    await activate(dialog.getByLabel("Edit description"));
-    await dialog.getByLabel("Issue description").fill("New description");
+    const body = dialog.getByLabel("Issue description");
+    await activate(body);
+    await expect(body).toBeFocused();
+    await body.fill("New description");
+    await body.press("End");
+    await body.press("Enter");
+    await body.pressSequentially("## Plan");
+    await body.press("Enter");
+    await body.pressSequentially("- **Ship** today");
+    await expect(body.locator("h2")).toHaveText("Plan");
+    await expect(body.locator("li strong")).toHaveText("Ship");
+    await expect(body.locator("li")).toHaveText("Ship today");
+    if (phone) await expect(body).toHaveCSS("font-size", "16px");
     await activate(dialog.getByLabel("Save issue"));
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
     await expect(dialog.locator(".issue-activity time")).toHaveCount(2);
+    await page.reload();
+    await expect(body.locator("li strong")).toHaveText("Ship");
   });
 
   test("update actions stay beside their headings in Activity and Overview", async ({ page }, info) => {
@@ -374,12 +426,16 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate("New issue");
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByLabel("Issue title")).toBeFocused();
-    await expectEditor(page, dialog);
+    if (phone) await expectEditor(page, dialog);
+    else {
+      const box = await dialog.boundingBox();
+      expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+      expect(box.height).toBeLessThan(360);
+    }
     if (phone) {
       await expect(dialog.getByLabel("Issue title")).toHaveCSS("font-size", "22px");
       await expect(dialog.getByLabel("Issue labels")).toHaveCSS("font-size", "16px");
     }
-    await expect(dialog.getByText("Due date")).toBeVisible();
     await expect(project.locator(".plan-milestone")).toHaveAttribute("aria-busy", "true");
     await expect(dialog.getByLabel("Issue title")).toBeEditable();
     await dialog.getByLabel("Issue title").fill("Preview release");
@@ -388,6 +444,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(dialog.getByRole("button", { name: "Create issue" })).toBeEnabled();
     await page.screenshot({ path: info.outputPath("new-issue.png"), animations: "disabled" });
     await expect(row).toBeHidden();
+    await activate("More properties");
     await dialog.getByLabel("Due date").fill("2027-06-10");
     await dialog.locator("#issue-status").click();
     await page.getByRole("option", { name: "In progress" }).click();
@@ -1216,7 +1273,15 @@ test.describe("project phone", () => {
     await tap("New issue");
     const dialog = page.locator("#project-issue-dialog");
     await dialog.getByLabel("Issue title").fill(title);
-    await dialog.getByLabel("Issue description").fill("Preview **this** ![remote](https://example.invalid/no.png)");
+    const body = dialog.getByLabel("Issue description");
+    await body.tap();
+    await body.evaluate(el => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "Preview **this** ![remote](https://example.invalid/no.png)");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await expect(body.locator("strong")).toHaveText("this");
+    await expect(body.locator("img[src]")).toHaveCount(0);
     const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
     await dialog.getByLabel("Choose issue images").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await expect(dialog.locator(".issue-images img")).toBeVisible();
@@ -1227,7 +1292,7 @@ test.describe("project phone", () => {
     await tap(`Open issue ${title}`);
     await expectEditor(page, dialog);
     await expect(dialog.locator(".issue-description strong")).toHaveText("this");
-    await expect(dialog.locator(".issue-description img")).toHaveCount(1);
+    await expect(dialog.locator(".issue-description img[src]")).toHaveCount(1);
     await expect(dialog.locator(".issue-images img")).toHaveJSProperty("naturalWidth", 300);
     await tap("Remove image 1");
     await tap("Save issue");

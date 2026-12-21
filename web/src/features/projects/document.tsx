@@ -6,11 +6,11 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
 import type { DocumentDraft } from "./document-draft.ts";
-import { canEditFormatted, FormattedBody, type BodyProps } from "./document-editor.tsx";
+import { canEditFormatted, FormattedBody } from "./document-editor.tsx";
 import { ProjectMark } from "./properties.tsx";
 import "./document.css";
 
-function MarkdownBody(props: BodyProps) {
+function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(callback: () => void): void }) {
   const draft = props.draft;
   const [writing, setWriting] = createSignal(!draft.saved() || !draft.value().markdown);
   let host!: HTMLDivElement;
@@ -173,7 +173,9 @@ export function DocumentPage(props: {
             if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); focusBody(); }
           }} />
         <Show when={!sourceMode()} fallback={<MarkdownBody draft={draft} locked={leaving()} focus={fn => { focusBody = fn; }} />}>
-          <FormattedBody draft={draft} locked={leaving()} focus={fn => { focusBody = fn; }} showSource={() => setSourceMode(true)} />
+          <FormattedBody label="Document body" placeholder="Start writing…" value={draft.value().markdown}
+            change={(markdown, composing) => draft.edit({ markdown }, composing)}
+            locked={leaving()} focus={fn => { focusBody = fn; }} showSource={() => setSourceMode(true)} />
         </Show>
       </div>
     </div>

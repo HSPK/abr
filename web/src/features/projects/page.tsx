@@ -271,6 +271,7 @@ function ProjectInfo(props: {
   });
   const empty = emptyProjectPlan();
   const planning: PlanningProps = {
+    request: props.request,
     get project() { return current()!; },
     get plan() { return current()?.plan ?? empty; },
     get disabled() { return !current() || Boolean(problem()); },

@@ -102,11 +102,7 @@
   .issue-menus .select-control-trigger:hover { background: var(--hover); }
 }
 
-.issue-description { position: relative; margin-block: 6px 16px; }
-.issue-description-mode { position: absolute; top: 0; right: -6px; }
-@media (hover: hover) and (pointer: fine) {
-  .issue-description:not(:hover, :focus-within) .issue-description-mode { opacity: 0; }
-}
+.issue-description { margin-block: 6px 16px; }
 .issue-images, .issue-images span { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--muted); }
 .issue-images:not(:empty) { margin-top: 8px; }
 .issue-images img { display: block; width: 64px; height: 52px; border-radius: var(--radius); object-fit: cover; }
@@ -120,8 +116,6 @@
   border: none;
 }
 .issue-detail textarea { field-sizing: content; max-height: 38dvh; }
-.issue-description .project-markdown { cursor: auto; }
-.issue-detail .issue-description :is(textarea, .project-markdown) { padding-right: var(--issue-action); }
 .issue-properties { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 20px; }
 .issue-properties .issue-menus { display: contents; }
 .issue-property {
@@ -161,7 +155,6 @@
 .issue-detail .issue-labels input.inline-text { min-height: 0; }
 .issue-select-pair { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; }
 .issue-sessions .issue-select-pair { max-width: 212px; }
-.issue-draft .issue-add-relation { margin: 8px 0 0 -8px; color: var(--muted); }
 .issue-detail .issue-link { width: 100%; }
 .issue-link > .muted { flex: none; }
 .issue-activity { margin-top: 24px; }
@@ -213,7 +206,7 @@
 }
 @media (any-pointer: coarse), (max-width: 820px) {
   .issue-browser, .issue-detail { --issue-action: 40px; }
-  .issue-detail textarea, .issue-labels input.inline-text { font-size: 16px; }
+  .issue-detail textarea, .issue-labels input.inline-text, .issue-description .project-markdown { font-size: 16px; }
   .issue-detail textarea:not(.editor-title), .issue-description .project-markdown { padding-block: 8px; }
   .issue-detail input::placeholder { font-size: 13px; }
   .issue-board { grid-auto-columns: min(83%, 240px); scroll-snap-type: x proximity; }

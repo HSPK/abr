@@ -79,15 +79,6 @@
 .machine-body label { font-size: inherit; }
 .machine-preference + .machine-preference { margin-top: 4px; }
 label.machine-preference { cursor: pointer; }
-.machine-preference input[role="switch"] {
-  appearance: none; width: 30px; height: 18px; padding: 3px; margin: 0; border: 0; border-radius: 9px;
-  background: color-mix(in srgb, var(--muted) 55%, var(--panel)); cursor: pointer;
-}
-.machine-preference input[role="switch"]::before {
-  content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--panel);
-}
-.machine-preference input[role="switch"]:checked { background: var(--text); }
-.machine-preference input[role="switch"]:checked::before { transform: translateX(12px); }
 label.machine-preference:has(:focus-visible) {
   color: var(--text); text-decoration: underline; text-underline-offset: 3px;
 }
@@ -144,10 +135,6 @@ label.machine-preference:has(:focus-visible) {
 }
 @media (any-pointer: coarse), (max-width: 820px) {
   .machine-body input:not([type="checkbox"], [type="radio"], .inline-text), .terminal-find input { font-size: 16px; }
-}
-@media (forced-colors: active) {
-  .machine-preference input[role="switch"] { appearance: auto; }
-  .machine-preference input[role="switch"]::before { display: none; }
 }
 #machines-page[data-compact="true"] .machine-tab { padding-inline: 6px; }
 #machines-page[data-compact="true"] .terminal-screen { padding: 10px 8px; }

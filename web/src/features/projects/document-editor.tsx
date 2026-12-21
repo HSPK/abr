@@ -1,21 +1,39 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
+import MarkdownIt from "markdown-it";
 import { baseKeymap, chainCommands, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
-import { inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
+import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
-import { defaultMarkdownParser, defaultMarkdownSerializer, MarkdownSerializer, schema } from "prosemirror-markdown";
-import { Slice } from "prosemirror-model";
+import { defaultMarkdownParser, defaultMarkdownSerializer, MarkdownParser, MarkdownSerializer, schema } from "prosemirror-markdown";
+import { Schema, Slice, type MarkType } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-list";
 import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import "prosemirror-view/style/prosemirror.css";
 import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
-import type { DocumentDraft } from "./document-draft.ts";
 
+const markdownMarks = {
+  ...defaultMarkdownSerializer.marks,
+  strike: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
+};
+const cellSerializer = new MarkdownSerializer(defaultMarkdownSerializer.nodes, markdownMarks);
 const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.nodes,
   bullet_list(state, node) { state.renderList(node, "  ", () => "- "); },
-}, defaultMarkdownSerializer.marks);
+  table(state, node) {
+    node.forEach((row, _, index) => {
+      state.write("|");
+      row.forEach(cell => {
+        const paragraph = node.type.schema.nodes.paragraph.create(null, cell.content);
+        const text = cellSerializer.serialize(node.type.schema.nodes.doc.create(null, paragraph));
+        state.write(` ${text.replaceAll("|", "\\|")} |`);
+      });
+      state.ensureNewLine();
+      if (!index) state.write(`|${" --- |".repeat(row.childCount)}\n`);
+    });
+    state.closeBlock(node);
+  },
+}, markdownMarks);
 
 export function canEditFormatted(source: string) {
   // Keep source editing for GFM extensions and anything that wouldn't round-trip.
@@ -23,10 +41,31 @@ export function canEditFormatted(source: string) {
   return serializer.serialize(defaultMarkdownParser.parse(source)) === source;
 }
 
-const { nodes, marks } = schema;
-function stateFor(markdown: string) {
+const issueSchema = new Schema({
+  nodes: schema.spec.nodes.append({
+    table: { group: "block", content: "row+", isolating: true, parseDOM: [{ tag: "table" }], toDOM: () => ["table", ["tbody", 0]] },
+    row: { content: "(header | cell)+", parseDOM: [{ tag: "tr" }], toDOM: () => ["tr", 0] },
+    header: { content: "(text | image)*", isolating: true, parseDOM: [{ tag: "th" }], toDOM: () => ["th", 0] },
+    cell: { content: "(text | image)*", isolating: true, parseDOM: [{ tag: "td" }], toDOM: () => ["td", 0] },
+  }),
+  marks: schema.spec.marks.append({ strike: { parseDOM: [{ tag: "del" }], toDOM: () => ["del", 0] } }),
+});
+const tokenizer = new MarkdownIt("commonmark", { html: false }).enable(["table", "strikethrough"]);
+const issueParser = new MarkdownParser(issueSchema, tokenizer, {
+  ...defaultMarkdownParser.tokens, softbreak: { node: "hard_break" },
+  table: { block: "table" }, thead: { ignore: true }, tbody: { ignore: true },
+  tr: { block: "row" }, th: { block: "header" }, td: { block: "cell" }, s: { mark: "strike" },
+});
+function inlineRule(pattern: RegExp, mark: MarkType) {
+  return new InputRule(pattern, (state, match, start, end) => {
+    const text = match[1];
+    return state.tr.insertText(text, start, end).addMark(start, start + text.length, mark.create()).removeStoredMark(mark);
+  }, { inCodeMark: false });
+}
+function stateFor(markdown: string, parser: MarkdownParser) {
+  const { nodes, marks } = parser.schema;
   return EditorState.create({
-    doc: defaultMarkdownParser.parse(markdown),
+    doc: parser.parse(markdown),
     plugins: [
       history(),
       inputRules({ rules: [
@@ -35,6 +74,10 @@ function stateFor(markdown: string) {
         wrappingInputRule(/^\s*[-+*]\s$/, nodes.bullet_list, { tight: true }),
         wrappingInputRule(/^(\d+)\.\s$/, nodes.ordered_list, match => ({ order: Number(match[1]), tight: true })),
         wrappingInputRule(/^\s*>\s$/, nodes.blockquote),
+        inlineRule(/\*\*([^*\n]+)\*\*$/, marks.strong),
+        inlineRule(/(?<!\*)\*([^*\n]+)\*$/, marks.em),
+        inlineRule(/`([^`\n]+)`$/, marks.code),
+        ...(marks.strike ? [inlineRule(/~~([^~\n]+)~~$/, marks.strike)] : []),
       ] }),
       keymap({
         "Mod-z": undo, "Mod-Shift-z": redo, "Mod-y": redo, Backspace: undoInputRule,
@@ -51,22 +94,26 @@ function stateFor(markdown: string) {
   });
 }
 
-export interface BodyProps {
-  draft: DocumentDraft;
-  focus(callback: () => void): void;
+export function FormattedBody(props: {
+  id?: string;
+  label: string;
+  placeholder: string;
+  value: string;
+  change(markdown: string, composing: boolean): void;
+  focus?(callback: () => void): void;
+  showSource?(): void;
   locked: boolean;
-}
-
-export function FormattedBody(props: BodyProps & { showSource(): void }) {
+}) {
   let host!: HTMLDivElement;
-  const draft = props.draft;
   onMount(() => {
-    let source = draft.value().markdown;
+    let source = props.value;
+    const parser = props.showSource ? defaultMarkdownParser : issueParser;
     const editor = new EditorView({ mount: host }, {
-      state: stateFor(source),
+      state: stateFor(source, parser),
       attributes: state => ({
-        class: "project-markdown", role: "textbox", "aria-label": "Document body", "aria-multiline": "true",
-        "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.type === nodes.paragraph && !state.doc.firstChild.content.size),
+        class: "project-markdown", role: "textbox", "aria-label": props.label, "aria-multiline": "true",
+        "data-placeholder": props.placeholder,
+        "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.type === state.schema.nodes.paragraph && !state.doc.firstChild.content.size),
       }),
       nodeViews: {
         image(node) {
@@ -93,8 +140,11 @@ export function FormattedBody(props: BodyProps & { showSource(): void }) {
       handlePaste(view, event) {
         const data = event.clipboardData;
         const text = data?.getData("text/plain");
-        if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code || !canEditFormatted(text)) return false;
-        view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(defaultMarkdownParser.parse(text).content)).scrollIntoView());
+        if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code ||
+            props.showSource && !canEditFormatted(text)) return false;
+        const content = parser.parse(text).content;
+        const slice = view.state.doc.textContent || view.state.doc.content.size > 2 ? Slice.maxOpen(content) : new Slice(content, 0, 0);
+        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       },
       dispatchTransaction(transaction) {
@@ -102,22 +152,22 @@ export function FormattedBody(props: BodyProps & { showSource(): void }) {
         editor.updateState(editor.state.apply(transaction));
         if (previous.eq(editor.state.doc)) return;
         source = serializer.serialize(editor.state.doc);
-        draft.edit({ markdown: source }, editor.composing);
+        props.change(source, editor.composing);
       },
       handleDOMEvents: {
-        compositionend() { draft.edit({ markdown: source }, false); },
+        compositionend() { props.change(source, false); },
       },
     });
-    props.focus(() => {
+    props.focus?.(() => {
       editor.dispatch(editor.state.tr.setSelection(Selection.atStart(editor.state.doc)).scrollIntoView());
       editor.focus();
     });
     createEffect(() => {
-      const next = draft.value().markdown;
+      const next = props.value;
       if (next === source) return;
-      if (!canEditFormatted(next)) { props.showSource(); return; }
+      if (props.showSource && !canEditFormatted(next)) { props.showSource(); return; }
       source = next;
-      editor.updateState(stateFor(source));
+      editor.updateState(stateFor(source, parser));
     });
     createEffect(() => {
       const locked = props.locked;
@@ -125,5 +175,5 @@ export function FormattedBody(props: BodyProps & { showSource(): void }) {
     });
     onCleanup(() => editor.destroy());
   });
-  return <div ref={host} />;
+  return <div ref={host} id={props.id} />;
 }

@@ -4,13 +4,14 @@ import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
 import type { PlanningProps } from "./plan.ts";
 import { IssueDetail } from "./issues-detail.tsx";
+import { CreateIssue } from "./issue-create.tsx";
 import { IssueMenus, IssueStatusIcon } from "./issues-fields.tsx";
 import { issueHierarchy, recordActivity, updateIssue } from "./issues-model.ts";
 import "./issues.css";
 
 export function Issues(props: PlanningProps) {
   const [board, setBoard] = createSignal(false);
-  const [creating, setCreating] = createSignal<ProjectIssue>();
+  const [creating, setCreating] = createSignal<Pick<ProjectIssue, "status" | "parentId" | "milestoneId">>();
   const [collapsed, setCollapsed] = createSignal(new Set<number>());
   const tree = createMemo(() => issueHierarchy(props.plan.issues, props.milestoneId));
   const full = () => props.plan.issues.length >= 500 || props.plan.nextIssue >= 999999999;
@@ -24,11 +25,7 @@ export function Issues(props: PlanningProps) {
   function create(status: ProjectIssue["status"] = "Todo", parentId?: number) {
     if (props.disabled || full()) return;
     const inherited = parentId && tree().byId.get(parentId)?.milestoneId;
-    setCreating({
-      id: props.plan.nextIssue, title: "", description: "", status, priority: "None", labels: [],
-      parentId, milestoneId: inherited === props.milestoneId ? undefined : props.milestoneId,
-      relations: [], activity: [], sessionIds: [],
-    });
+    setCreating({ status, parentId, milestoneId: inherited === props.milestoneId ? undefined : props.milestoneId });
   }
 
   function close() {
@@ -133,7 +130,7 @@ export function Issues(props: PlanningProps) {
       <IssueDetail planning={props} id={id} close={close} full={full()} addChild={parent => create("Todo", parent)} />
     }</Show>
     <Show keyed when={creating()}>{draft =>
-      <IssueDetail planning={props} initial={draft} close={close} full={full()} addChild={parent => create("Todo", parent)} />
+      <CreateIssue planning={props} request={props.request} initial={draft} target={props.project} close={close} />
     }</Show>
   </section>;
 }

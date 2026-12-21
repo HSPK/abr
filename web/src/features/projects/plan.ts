@@ -1,6 +1,8 @@
 import type { Project, ProjectIssue, ProjectPlan } from "../../../../src/protocol/projects.ts";
+import type { ProjectRequest } from "./client.ts";
 
 export interface PlanningProps {
+  request: ProjectRequest;
   project: Project;
   plan: ProjectPlan;
   disabled: boolean;

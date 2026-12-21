@@ -1,10 +1,10 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { emptyProjectPlan, issueKey, projectPlanSchema, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issueKey, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { closeDialog, onDialogClose, openDialog, view } from "../../app/state.ts";
-import { Button, Modal } from "../../components/index.ts";
-import { failureMessage, RequestFailure } from "../../shared/request.ts";
+import { Button } from "../../components/index.ts";
+import { CreateIssue } from "./issue-create.tsx";
 
 export interface IssueSource extends ProjectTarget { id: string; generation: string }
 type Props = { actions(): ApplicationActions };
@@ -21,50 +21,12 @@ export function MessageIssueDialog(props: Props) {
   createEffect(() => { if (!view.signedIn) setDraft(undefined); });
   return <Show keyed when={draft()}>{initial => {
     const { source, text } = initial;
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal("");
-    const [title, setTitle] = createSignal(text.split("\n", 1)[0]!.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160));
-    const [description, setDescription] = createSignal(text === title() ? "" : text);
+    const title = text.split("\n", 1)[0]!.replace(/^#{1,6}\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160);
     const current = () => draft() === initial && view.signedIn && view.inventorySessions.some(item =>
       item.id === source.id && item.generation === source.generation && item.machineId === source.machineId && item.cwd === source.cwd);
-    async function create() {
-      if (!current() || busy() || !title().trim()) return;
-      setBusy(true);
-      setError("");
-      try {
-        const request = props.actions().projectRequest;
-        const project = await request(source);
-        if (!current()) return;
-        const plan = project.plan ?? emptyProjectPlan();
-        const id = plan.nextIssue;
-        const next = projectPlanSchema.safeParse({ ...plan, nextIssue: id + 1, issues: [...plan.issues, {
-          id, title: title(), description: description(), status: "Todo", priority: "None",
-          labels: [], relations: [], sessionIds: [source.id],
-          activity: [{ at: new Date().toISOString(), kind: "change", text: "Created from a session message" }],
-        }] });
-        if (!next.success) { setError(next.error.issues[0]!.message); return; }
-        await request(source, { ...project, plan: next.data });
-        if (draft() === initial) closeDialog(dialog);
-      } catch (reason) {
-        setError(reason instanceof RequestFailure && reason.status === 409
-          ? "Project changed elsewhere. Try again to use the latest revision." : failureMessage(reason));
-      } finally { setBusy(false); }
-    }
-    return <Modal id={dialog} class="confirmation-dialog" title="Create issue" initialFocus="message-issue-title"
-      onRequestClose={() => { if (!busy()) closeDialog(dialog); }}>
-      <form class="annotation-form message-issue-form" autocomplete="off" onSubmit={event => { event.preventDefault(); void create(); }}>
-        <input id="message-issue-title" aria-label="Issue title" maxLength={160} required value={title()}
-          disabled={busy()} onInput={event => setTitle(event.currentTarget.value)} />
-        <textarea aria-label="Issue description" placeholder="Description" value={description()} maxLength={32768}
-          disabled={busy()} onInput={event => setDescription(event.currentTarget.value)} />
-        <Show when={!current() || description().length > 32768 || error()}>
-          <p class="project-problem" role="alert">{!current() ? "The source session changed." :
-            description().length > 32768 ? "Shorten the description to 32,768 characters." : error()}</p>
-        </Show>
-        <div class="dialog-actions"><Button type="submit" class="button primary"
-          disabled={!current() || busy() || !title().trim() || description().length > 32768}>Create</Button></div>
-      </form>
-    </Modal>;
+    return <CreateIssue request={props.actions().projectRequest} target={source} current={current}
+      initial={{ status: "Todo", title, description: text === title ? "" : text, sessionIds: [source.id] }}
+      close={() => { if (draft() === initial) closeDialog(dialog); }} />;
   }}</Show>;
 }
 
