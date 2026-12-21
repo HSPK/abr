@@ -4,6 +4,8 @@ import { popupContains, type UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
 import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY, inventoryWidth } from "../shared/viewport.ts";
 
+const editable = "input,textarea,[contenteditable]:not([contenteditable=false])";
+
 function containFocus(event: KeyboardEvent, container: HTMLElement) {
   if (event.key !== "Tab") return;
   const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]")]
@@ -32,7 +34,6 @@ export class WorkspaceLayout {
 
   constructor(ui: UIElements) {
     this.ui = ui;
-    document.documentElement.toggleAttribute("data-ios-standalone", "standalone" in navigator && navigator.standalone === true);
     this.mobile = matchMedia(COMPACT_LAYOUT_QUERY);
     this.coarse = matchMedia(COARSE_POINTER_QUERY);
     this.resizeFrame = null;
@@ -92,7 +93,7 @@ export class WorkspaceLayout {
     };
     const settleFocus = (event: FocusEvent) => {
       if (!this.mobile.matches && !this.coarse.matches) return;
-      if (!(event.target instanceof Element) || !event.target.matches("input,textarea,[contenteditable]:not([contenteditable=false])")) return;
+      if (!(event.target instanceof Element) || !event.target.matches(editable)) return;
       // Only editable focus can change the keyboard viewport. Unlike an actual
       // viewport resize, blurring the composer must not cancel a new grip drag.
       scheduleResize();
@@ -248,33 +249,20 @@ export class WorkspaceLayout {
     const root = document.documentElement;
     root.dataset.compact = String(this.mobile.matches);
     const viewport = window.visualViewport;
-    // Follow virtual keyboards on compact screens and coarse-pointer tablets (e.g. iPad landscape); keep pinch zoom native.
-    const unscaled = Boolean(viewport && Math.abs(viewport.scale - 1) < .01);
-    const keyboardOpen = Boolean(unscaled && viewport && innerHeight - viewport.height > 40);
-    const visual = Boolean(unscaled && viewport && (this.mobile.matches || this.coarse.matches || keyboardOpen || viewport.offsetTop > 0));
-    const activeHeight = visual && viewport ? Math.round(viewport.height) : innerHeight;
-    const clampedTop = visual && viewport
-      ? Math.round(Math.max(0, Math.min(viewport.offsetTop, Math.max(0, innerHeight - viewport.height))))
-      : 0;
-    if (visual && !keyboardOpen && window.scrollY !== 0) window.scrollTo(0, 0);
-    const height = `${activeHeight}px`;
-    const top = `${clampedTop}px`;
-    const visualAttr = String(visual);
-    const keyboardAttr = String(keyboardOpen);
-    const compact = String(this.mobile.matches && activeHeight < 520);
-    if (
-      root.style.getPropertyValue("--viewport-height") !== height ||
-      root.style.getPropertyValue("--viewport-top") !== top ||
-      root.dataset.visualViewport !== visualAttr ||
-      root.dataset.keyboardOpen !== keyboardAttr ||
-      root.dataset.compactHeight !== compact
-    ) {
+    // Leave full-size layout to CSS: both JS heights can be stale at launch.
+    // A smaller visual viewport can also be browser chrome, not a keyboard.
+    const unscaled = viewport && Math.abs(viewport.scale - 1) < .01;
+    const inset = unscaled ? Math.max(0, innerHeight - viewport.height) : 0;
+    const keyboard = inset > 40 && !!document.activeElement?.matches(editable);
+    const height = inset && viewport ? `${Math.round(viewport.height)}px` : "";
+    const top = keyboard && viewport ? `${Math.round(Math.max(0, Math.min(viewport.offsetTop, inset)))}px` : "";
+    if (unscaled && !keyboard && window.scrollY !== 0) window.scrollTo(0, 0);
+    if (root.style.getPropertyValue("--viewport-height") !== height ||
+        root.style.getPropertyValue("--viewport-top") !== top || root.dataset.keyboardOpen !== String(keyboard)) {
       this.changeViewport(() => {
         root.style.setProperty("--viewport-height", height);
         root.style.setProperty("--viewport-top", top);
-        root.dataset.visualViewport = visualAttr;
-        root.dataset.keyboardOpen = keyboardAttr;
-        root.dataset.compactHeight = compact;
+        root.dataset.keyboardOpen = String(keyboard);
         this.applySidebarWidth();
         this.resizeComposer();
       });

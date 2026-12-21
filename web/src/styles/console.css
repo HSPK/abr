@@ -660,9 +660,10 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   .history-status-slot { flex-basis: 18px; width: 18px; }
   .app-layout { --drawer-duration: 200ms; --drawer-offscreen: translate3d(calc(-100% - var(--canvas-left)), 0, 0); }
   .session-panel {
-    inset: var(--canvas-top) auto var(--canvas-bottom) var(--canvas-left);
+    position: absolute; z-index: 30;
+    inset: 0 auto 0 var(--canvas-left);
     width: min(var(--sidebar-width, 320px), calc(100% - var(--canvas-left) - var(--canvas-right)));
-    height: auto; margin: 0; padding: 0;
+    height: auto; padding-block: var(--canvas-top) var(--canvas-bottom);
     visibility: hidden; transform: var(--drawer-offscreen);
     will-change: transform;
     transition: transform var(--drawer-duration) var(--drawer-ease), visibility 0s var(--drawer-duration), display var(--drawer-duration);
@@ -685,7 +686,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   .machines-table .machine-actions { padding-top: 2px; }
   .machine-contact-label { display: block; }
   .machine-row-actions { gap: 10px; }
-  .app-shell.app-layout { display: grid; position: relative; }
   .sidebar-toolbar .search-field input { font-size: 16px; }
   .events, .interaction-slot { --message-edge: 16px; --message-inset-end: 36px; }
   .event, .speaker-row { column-gap: 8px; }

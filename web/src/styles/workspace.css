@@ -224,19 +224,13 @@
   }
 }
 
-:root[data-compact="true"] {
-  & .session-panel {
-    inset-block: 0;
-    padding-block: var(--canvas-top) var(--canvas-bottom);
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0 0 0 auto;
-      width: 1px;
-      background: var(--chrome-line);
-      pointer-events: none;
-    }
-  }
+:root[data-compact="true"] .session-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  background: var(--chrome-line);
+  pointer-events: none;
 }
 
 @media (max-width: 820px), (pointer: coarse) {

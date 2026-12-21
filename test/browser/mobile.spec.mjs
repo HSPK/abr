@@ -208,17 +208,21 @@ async function mockVisualViewport(page, width, height, visualHeight = height) {
   }, { width, height: visualHeight });
 }
 
-for (const height of [812, 874]) test(`standalone phone fills the ${height}px layout without clipping controls`, async ({ page, browserName }, info) => {
-  // On a cold launch the CSS viewport can be full height while both JS APIs are short.
-  await mockVisualViewport(page, 402, height, 812);
-  await page.addInitScript(() => {
+for (const { width, height, top, bottomInset, visual, inner = height, available = height } of [
+  { width: 402, height: 874, top: 62, bottomInset: 34, visual: 812, inner: 812 },
+  { width: 402, height: 812, top: 62, bottomInset: 34, visual: 812 },
+  { width: 390, height: 844, top: 0, bottomInset: 34, visual: 785, available: 785 },
+  { width: 844, height: 390, top: 0, bottomInset: 21, visual: 369, available: 369 },
+]) test(`standalone phone fits ${width}x${height} without clipping controls`, async ({ page, browserName }, info) => {
+  // WebKit can report a short layout on launch, or reserve space outside the visual viewport.
+  await mockVisualViewport(page, width, height, visual);
+  await page.addInitScript(({ top, bottomInset, inner }) => {
     Object.defineProperty(navigator, "standalone", { value: true });
-    Object.defineProperty(screen, "height", { value: 874 });
-    Object.defineProperty(window, "innerHeight", { value: 812, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: inner, configurable: true });
     const insets = new CSSStyleSheet();
-    insets.replaceSync(':root:not([data-keyboard-open="true"]) { --canvas-bottom: 34px; } :root { --canvas-top: 62px; }');
+    insets.replaceSync(`:root:not([data-keyboard-open="true"]) { --canvas-bottom: ${bottomInset}px; } :root { --canvas-top: ${top}px; }`);
     document.adoptedStyleSheets.push(insets);
-  });
+  }, { top, bottomInset, inner });
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page);
   const form = page.locator("#message-form");
@@ -228,23 +232,23 @@ for (const height of [812, 874]) test(`standalone phone fills the ${height}px la
     const panel = page.locator("#session-panel");
     await expect(panel).toHaveCSS("transform", "none");
     if (browserName === "chromium") await page.screenshot({ path: info.outputPath(`${name}.png`) });
-    await expect.poll(() => bottom(panel)).toBe(height);
-    expect(await bottom(page.locator("#workspace-menu-toggle"))).toBe(height - 34);
+    await expect.poll(() => bottom(panel)).toBe(available);
+    expect(await bottom(page.locator("#workspace-menu-toggle"))).toBe(available - bottomInset);
     await page.locator("#session-pin").tap();
     await expect(panel).toBeHidden();
   };
   await checkDrawer("standalone-start");
-  expect(await bottom(form)).toBe(height - 34);
+  expect(await bottom(form)).toBe(available - bottomInset);
   await expect(form).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#interrupt")).toBeInViewport({ ratio: 1 });
   await page.locator("#message").tap();
   await page.locator("#message").fill("Keep the send button visible");
-  await page.evaluate(() => window.__setMockVisualViewport({ height: 415 }));
+  await page.evaluate(height => window.__setMockVisualViewport({ height }), Math.round(available / 2));
   await expect.poll(() => form.evaluate(el => visualViewport.height - el.getBoundingClientRect().bottom)).toBe(4);
   await page.locator("#message").blur();
-  await page.evaluate(() => window.__setMockVisualViewport({ height: 812 }));
+  await page.evaluate(height => window.__setMockVisualViewport({ height }), visual);
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
-  expect(await bottom(form)).toBe(height - 34);
+  await expect.poll(() => bottom(form)).toBe(available - bottomInset);
   await expect(form).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#send")).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#model-settings")).toBeInViewport({ ratio: 1 });
@@ -259,7 +263,7 @@ for (const height of [812, 874]) test(`standalone phone fills the ${height}px la
     Object.defineProperty(window, "innerHeight", { value: height });
     window.__setMockVisualViewport({ height });
   }, height);
-  await expect.poll(() => bottom(form)).toBe(height - 34);
+  await expect.poll(() => bottom(form)).toBe(height - bottomInset);
 });
 
 test("phone model picker waits for search and fits above the keyboard and below the safe area", async ({ page, request }, info) => {
@@ -340,7 +344,6 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
   await control(request, "reset", { smoothHistory: 30 });
   await login(page, "Response 0029");
   await expect(page.locator("html")).toHaveAttribute("data-compact", "false");
-  await expect(page.locator("html")).toHaveAttribute("data-visual-viewport", "true");
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
   expect(await page.locator("#message").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
 
@@ -410,12 +413,10 @@ test("iPad landscape tracks visualViewport keyboard shrink and pan without botto
   await page.evaluate(() => window.__setMockVisualViewport({ height: 820, offsetTop: 260, pageTop: 260 }));
   await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "false");
   const closedMetrics = await page.evaluate(() => ({
-    viewportHeight: document.documentElement.style.getPropertyValue("--viewport-height"),
-    viewportTop: document.documentElement.style.getPropertyValue("--viewport-top"),
     bodyTop: Math.round(document.body.getBoundingClientRect().top),
     bodyHeight: Math.round(document.body.getBoundingClientRect().height),
   }));
-  expect(closedMetrics).toEqual({ viewportHeight: "820px", viewportTop: "0px", bodyTop: 0, bodyHeight: 820 });
+  expect(closedMetrics).toEqual({ bodyTop: 0, bodyHeight: 820 });
   // Even a small upward scroll switches back to anchoring the visible text, not the composer.
   await events.evaluate(async el => {
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -16 }));
