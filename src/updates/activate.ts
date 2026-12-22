@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { serviceStatus, type ServiceName } from "../cli/services.js";
+import { owningService, type ServiceName } from "../cli/services.js";
 
 const run = promisify(execFile);
 const control = (...args: string[]) => run("systemctl", ["--user", ...args], { timeout: 30000 });
@@ -32,11 +32,13 @@ export async function switchRuntime(file: string, content: string, restart: () =
 }
 
 async function activate(name: ServiceName, pid: number, file: string, content: string, url: string, version: string) {
-  const unit = await serviceStatus(name);
-  if (unit.pid !== pid || unit.state !== "active") throw new Error("Service changed before restart.");
+  const unit = await owningService(await readFile(`/proc/${pid}/cgroup`, "utf8"), pid);
+  if (!unit || basename(dirname(file)) !== `${unit}.d`) {
+    throw new Error("Service changed before restart.");
+  }
   await switchRuntime(file, content, async () => {
     await control("daemon-reload");
-    await control("restart", unit.unit);
+    await control("restart", unit);
   }, async () => {
     for (let attempt = 0; attempt < 30; attempt++) {
       await delay(1000);

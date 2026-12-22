@@ -19,9 +19,8 @@ async function systemctl(args: string[]): Promise<string> {
   }
 }
 
-export async function serviceStatus(name: ServiceName, run: Runner = systemctl) {
-  const unit = `abr-${name}.service`;
-  const output = await run(["show", unit, "--property=LoadState,ActiveState,SubState,MainPID,Result,UnitFileState,FragmentPath"]);
+async function unitProperties(unit: string, run: Runner) {
+  const output = await run(["show", unit, "--property=Id,Transient,LoadState,ActiveState,SubState,MainPID,Result,UnitFileState,FragmentPath"]);
   const fields = Object.fromEntries(output.trim().split("\n").filter(Boolean).map(line => {
     const separator = line.indexOf("=");
     if (separator < 1) throw new Error("Invalid systemd status response");
@@ -30,6 +29,21 @@ export async function serviceStatus(name: ServiceName, run: Runner = systemctl) 
   if (!fields.LoadState || !fields.ActiveState) throw new Error("Incomplete systemd status response");
   const pid = Number(fields.MainPID ?? (fields.LoadState === "not-found" ? "0" : "NaN"));
   if (!Number.isSafeInteger(pid) || pid < 0) throw new Error("Invalid systemd process identity");
+  return { fields, pid };
+}
+
+export async function owningService(cgroup: string, pid: number, run: Runner = systemctl) {
+  // Use the process's own unified or legacy systemd hierarchy, never a peer-supplied unit name.
+  const unit = /^(?:0:|\d+:name=systemd):.*\/([A-Za-z0-9_:.-]+(?:@[A-Za-z0-9_:.-]+)?\.service)$/m.exec(cgroup)?.[1];
+  if (!unit || unit.startsWith("-") || pid <= 0) return;
+  const { fields, pid: main } = await unitProperties(unit, run);
+  if (fields.Id === unit && fields.LoadState === "loaded" && fields.ActiveState === "active" &&
+      fields.Transient === "no" && main === pid) return unit;
+}
+
+export async function serviceStatus(name: ServiceName, run: Runner = systemctl) {
+  const unit = `abr-${name}.service`;
+  const { fields, pid } = await unitProperties(unit, run);
   return {
     unit, installed: fields.LoadState !== "not-found", loadState: fields.LoadState,
     state: fields.ActiveState, substate: fields.SubState, pid,

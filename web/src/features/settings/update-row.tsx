@@ -15,6 +15,7 @@ const progress = {
 export function UpdateRow(props: { request: UpdateRequest; webVersion: string; notify(message: string): void }) {
   const [pending, setPending] = createSignal(false);
   const [warning, setWarning] = createSignal("");
+  const [install, setInstall] = createSignal<{ target: string; ids: Set<string> }>();
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deadline = 0;
@@ -33,6 +34,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       if (id !== sequence) return;
       setUpdates(status);
       retry = running(status.phase);
+      if (status.error) setInstall(undefined);
       if (action && status.error) props.notify(status.error);
       if (action?.action === "install" && newer(action.version, status.current)) expected = action.version;
       setWarning(!retry && !status.error && expected && newer(expected, status.current)
@@ -52,6 +54,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
           deadline = 0;
           expected = undefined;
           if (retry) {
+            setInstall(undefined);
             setUpdates(undefined);
             setWarning("Update not confirmed. Check again.");
           }
@@ -70,6 +73,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       clearTimeout(timer);
       deadline = 0;
       expected = undefined;
+      setInstall(undefined);
       setUpdates(undefined);
       setWarning("");
     });
@@ -85,28 +89,44 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
     if (status.error) return status.error;
     const count = status.daemons.length;
     const scope = `Server v${status.current} · ${count} connected daemon${count === 1 ? "" : "s"}`;
-    if (status.latest && updateAvailable()) return newer(status.latest, status.current)
-      ? `${scope}. Updates Web, server and all connected daemons.`
-      : `${scope}. Updates outdated daemons only.`;
     if (reload()) return "The server has changed. Reload to use the new Web version.";
+    if (status.latest && updateAvailable()) return newer(status.latest, status.current)
+      ? `${scope}. Updates Web, server and supported daemons.`
+      : `${scope}. Updates outdated daemons only.`;
     return `${scope}${status.latest && status.daemons.every(peer => peer.version) ? " · Up to date" : ""}`;
   }
+  function results() {
+    const status = updates(), attempt = busy() || warning() ? undefined : install();
+    if (!status) return "";
+    const updated: string[] = [], skipped: string[] = [];
+    for (const peer of status.daemons) {
+      if (!peer.version) skipped.push(peer.hostname);
+      else if (attempt?.ids.has(peer.id) && status.phase === "idle") {
+        // The server may already have restarted and forgotten which peers required manual setup.
+        if (newer(attempt.target, peer.version)) skipped.push(peer.hostname);
+        else updated.push(peer.hostname);
+      }
+    }
+    return [updated.length && `Updated: ${updated.join(", ")}`, skipped.length && `Skipped (manual update required): ${skipped.join(", ")}`]
+      .filter(Boolean).join(" · ");
+  }
   function click() {
-    const target = updates()?.latest;
-    if (updateAvailable() && target) void refresh({ action: "install", version: target });
-    else if (reload()) location.reload();
-    else void refresh({ action: "check" });
+    if (reload()) return location.reload();
+    const status = updates(), target = status?.latest;
+    if (status && target && updateAvailable()) {
+      const outdated = status.daemons.filter(peer => peer.version && newer(target, peer.version));
+      setInstall({ target, ids: new Set(outdated.map(peer => peer.id)) });
+      void refresh({ action: "install", version: target });
+    } else void refresh({ action: "check" });
   }
   return <div class="settings-row settings-update" aria-busy={busy()}>
     <div class="settings-row-copy">
       <strong>Software update</strong>
       <p class="settings-desc" role="status">{description(updates())}</p>
-      <Show when={updates()?.daemons.some(peer => !peer.version)}>
-        <p class="settings-desc">Manual setup required: {updates()?.daemons.filter(peer => !peer.version).map(peer => peer.hostname).join(", ")}</p>
-      </Show>
+      <Show when={results()}>{message => <p class="settings-desc">{message()}</p>}</Show>
     </div>
     <Button class="button secondary settings-action" disabled={busy()} onClick={click}>
-      {updateAvailable() ? `Update to v${updates()?.latest}` : reload() ? "Reload Web" : "Check for updates"}
+      {reload() ? "Reload Web" : updateAvailable() ? `Update to v${updates()?.latest}` : "Check for updates"}
     </Button>
   </div>;
 }

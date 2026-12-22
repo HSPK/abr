@@ -1,8 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Command, CommanderError } from "commander";
-import { manageService, serviceStatus } from "../../dist/cli/services.js";
+import { manageService, owningService, serviceStatus } from "../../dist/cli/services.js";
 import { registerServiceCommands, type ServiceOptions } from "../../dist/cli/service-cli.js";
+
+test("updates resolve only the persistent user service whose MainPID owns the running process", async () => {
+  const show = (name: string, transient = "no") => async (args: string[]) => {
+    assert.deepEqual(args.slice(0, 2), ["show", name]);
+    return `Id=${name}\nTransient=${transient}\nLoadState=loaded\nActiveState=active\nMainPID=123\n`;
+  };
+  for (const name of ["abr-daemon.service", "abr-daemon-lizo.service", "bridge@desk.service", "custom-server.service"]) {
+    const path = `/user.slice/user-1000.slice/user@1000.service/app.slice/${name}`;
+    assert.equal(await owningService(`0::${path}\n`, 123, show(name)), name);
+    assert.equal(await owningService(`2:cpu:/unrelated.service\n1:name=systemd:${path}\n`, 123, show(name)), name);
+    assert.equal(await owningService(`0::${path}`, 456, show(name)), undefined);
+    assert.equal(await owningService(`0::${path}`, 123, show(name, "yes")), undefined);
+  }
+  for (const path of ["session.scope", "abr-*.service", "--help.service", "abr.service/child"]) {
+    assert.equal(await owningService(`0::/user.slice/${path}`, 123, async () => assert.fail()), undefined);
+  }
+});
 
 test("service lifecycle targets only the named user unit and checks the resulting state", async () => {
   let state = "inactive";

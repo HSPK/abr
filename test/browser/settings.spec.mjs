@@ -80,6 +80,28 @@ test("a superseded release requires a new check and confirmation, not a repeat i
   expect(actions).toEqual([{ action: "install", version: status.latest }, { action: "check" }]);
 });
 
+test("updates distinguish skipped daemons from successful upgrades without a retry loop", async ({ page }) => {
+  const status = { current: manifest.version, latest: manifest.version, phase: "idle", error: null,
+    daemons: ["desk", "laptop"].map(id => ({ id, hostname: id, version: "0.1.1" })) };
+  const { row, button, actions } = await openUpdates(page, status, () => ({ ...status,
+    daemons: status.daemons.map(peer => ({ ...peer, version: peer.id === "desk" ? null : status.latest })) }));
+  await expect(row).toContainText("Updated: laptop");
+  await expect(row).toContainText("Skipped (manual update required): desk");
+  await expect(row).not.toContainText("Up to date");
+  await expect(button).toHaveText("Check for updates");
+  expect(actions).toEqual([{ action: "install", version: status.latest }]);
+});
+
+test("after a server restart, an unchanged daemon cannot hide Reload Web", async ({ page }) => {
+  const status = { current: manifest.version, latest: "9.12.0", phase: "idle", error: null,
+    daemons: [{ id: "desk", hostname: "desk", version: manifest.version }] };
+  const { row, button } = await openUpdates(page, status, action => action
+    ? { ...status, phase: "server" }
+    : { ...status, current: status.latest });
+  await expect(button).toHaveText("Reload Web");
+  await expect(row).toContainText("Skipped (manual update required): desk");
+});
+
 test("checking after a timeout restarts polling without repeating the install", async ({ page }) => {
   const now = Date.now();
   await page.clock.setFixedTime(now);

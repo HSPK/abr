@@ -12,6 +12,7 @@ import { version } from "../../dist/shared/version.js";
 import { switchRuntime } from "../../dist/updates/activate.js";
 import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
 import { parseRelease, verifiedArchive } from "../../dist/updates/release.js";
+import { manualUpdate } from "../../dist/updates/runtime.js";
 
 const file = { name: "abr-runtime.tar.gz", digest: `sha256:${createHash("sha256").update("abc").digest("hex")}`, size: 3 };
 const metadata = { draft: false, prerelease: false, tag_name: "v9.10.0", assets: [file] };
@@ -69,7 +70,7 @@ async function fleet(t: TestContext, latest = () => release.version) {
     for (const socket of server.clients) socket.terminate();
     server.close();
   });
-  const connect = async (id: string, version: string) => {
+  const connect = async (id: string, version?: string) => {
     const connected = new Promise<WebSocket>(resolve => server.once("connection", resolve));
     const client = new WebSocket(url);
     await once(client, "open");
@@ -81,6 +82,43 @@ async function fleet(t: TestContext, latest = () => release.version) {
   await updates.check();
   return { connect, updates, actions };
 }
+
+test("manual-only daemons do not block managed peers or the server and are rechecked on reconnect", { timeout: 5000 }, async t => {
+  const { connect, updates, actions } = await fleet(t);
+  await connect("legacy");
+  const old = await connect("custom", "0.1.6"), local = await connect("foreground", version), managed = await connect("managed", version);
+  const requests = Promise.all([old.next(), local.next(), managed.next()]);
+  updates.install(release.version);
+  const [a, b, c] = await requests;
+  const activate = managed.next();
+  updates.receive(old.owner, { type: "update-reply", id: a.id, error: "Automatic updates require abr-daemon.service under user systemd." });
+  updates.receive(local.owner, { type: "update-reply", id: b.id, error: manualUpdate("daemon") });
+  updates.receive(managed.owner, { type: "update-reply", id: c.id });
+  assert.equal((await activate).action, "activate");
+  await connect("managed", release.version);
+  await tick();
+  assert.deepEqual(actions, ["prepare", "activate"]);
+  assert.deepEqual(updates.status().daemons.filter(d => !d.version).map(d => d.id), ["legacy", "custom", "foreground"]);
+  await connect("custom", release.version);
+  assert.equal(updates.status().daemons.find(d => d.id === "custom")?.version, release.version);
+});
+
+test("an unsupported service reported during activation is a failure, never a skip", { timeout: 5000 }, async t => {
+  const { connect, updates, actions } = await fleet(t);
+  const peer = await connect("desk", version);
+  const prepare = peer.next();
+  updates.install(release.version);
+  const request = await prepare;
+  const activate = peer.next();
+  updates.receive(peer.owner, { type: "update-reply", id: request.id });
+  const activation = await activate;
+  assert.equal(activation.action, "activate");
+  updates.receive(peer.owner, { type: "update-reply", id: activation.id, error: manualUpdate("daemon") });
+  await tick();
+  assert.equal(updates.status().phase, "failed");
+  assert.equal(updates.status().daemons[0]?.version, version);
+  assert.deepEqual(actions, ["prepare"]);
+});
 
 test("only the selected sockets may prepare; server waits for all upgraded daemon snapshots", { timeout: 5000 }, async t => {
   const { connect, updates, actions } = await fleet(t);

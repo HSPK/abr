@@ -69,23 +69,31 @@ The **Sessions** list on the overview includes the entire project, even when the
 
 Each server checks the latest stable [GitHub Release](https://github.com/HSPK/abr/releases)
 at startup. **Settings → Application → Software update** checks again on demand.
-Choose **Update to v…** to update Web, this server and all daemons connected at
-that moment. Other servers and offline machines are untouched. Reconnect an
+Choose **Update to v…** to update Web, this server and supported daemons connected
+at that moment. Other servers and offline machines are untouched. Reconnect an
 outdated daemon and run the update again to catch it up. Reload Web after the
 server reconnects when you are ready to leave the current page.
 
-Install v0.1.1 or newer manually once on each host. Automatic installation
-requires `abr-server.service` / `abr-daemon.service` user systemd units running
-`node …/dist/cli.js server run` or `daemon run`, GitHub and npm access, tar,
+Automatic installation requires persistent user systemd services running
+`node …/dist/cli.js server run` or `daemon run` as their main process. Custom
+unit names and template instances are supported. Each process verifies its own
+unit and MainPID before switching. The updater needs GitHub and npm access, tar,
 and the normal Node/native build prerequisites. Close independent workspace
 terminals and let Teams deliveries finish first. Each service verifies the
 release asset digest, stages a locked production install in `$ABR_HOME/releases`,
-and switches via `99-abr-release.conf` without editing the checkout. Daemons must
+and switches via `99-abr-release.conf` without editing the checkout. Updated daemons must
 reconnect at the requested version before the server switches. A failed local
 health check restores the previous unit configuration; already upgraded peers
-are not downgraded. Inspect `journalctl --user -u abr-update-server` or
-`-u abr-update-daemon` for restart errors. This does not update the linked
+are not downgraded. Inspect `journalctl --user -u 'abr-update-*'` for restart errors. This does not update the linked
 development CLI or reload Copilot extensions.
+
+**Upgrading older installations:** v0.1.1–v0.1.6 updaters can upgrade the default
+`abr-server.service` and `abr-daemon.service` units. For custom units, or versions
+before v0.1.1, install the new runtime and restart the actual unit manually once.
+An older server may block the whole update until you do this. The new server
+skips daemons without update support or reporting an unsupported service during
+preparation. Settings lists them for manual update. Other failures still block
+the rollout.
 
 For each formal deployment, run `npm run release:version` once (patch by default),
 include both package files in the reviewed commit, and push to `main`. From

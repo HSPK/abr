@@ -5,10 +5,11 @@ import { HttpError } from "../shared/service.js";
 import { sendWire } from "../shared/transport.js";
 import { version } from "../shared/version.js";
 import { latestRelease } from "./release.js";
-import type { RuntimeUpdate } from "./runtime.js";
+import { manualUpdate, type RuntimeUpdate } from "./runtime.js";
 
 type Peer = UpdateStatus["daemons"][number] & { socket: WebSocket };
 type Pending = { peer: Peer; target: string; activate: boolean; finish: (error?: string) => void };
+const legacyManualUpdate = "Automatic updates require abr-daemon.service under user systemd.";
 
 export class UpdateCoordinator {
   private readonly peers = new Map<string, Peer>();
@@ -40,7 +41,12 @@ export class UpdateCoordinator {
   }
   receive(socket: WebSocket, reply: UpdateReply) {
     const request = this.pending.get(reply.id);
-    if (request?.peer.socket === socket && (!request.activate || reply.error)) request.finish(reply.error);
+    if (request?.peer.socket !== socket) return;
+    if (!request.activate && (reply.error === legacyManualUpdate || reply.error === manualUpdate("daemon"))) {
+      // Older Web clients already treat a null version as manual-only. Reprobe on reconnect.
+      request.peer.version = null;
+      request.finish();
+    } else if (!request.activate || reply.error) request.finish(reply.error);
   }
   private request(peer: Peer, target: string, action: "prepare" | "activate") {
     return new Promise<void>((resolve, reject) => {
@@ -86,7 +92,7 @@ export class UpdateCoordinator {
   }
   install(target: string) {
     if (this.busy || this.latest !== target || this.closed) throw new HttpError(409, "Update unavailable. Check again.");
-    const peers = [...this.peers.values()];
+    const peers = [...this.peers.values()].filter(peer => peer.version);
     const upgrade = newer(target, version);
     const outdated = peers.filter(peer => peer.version && newer(target, peer.version));
     if (!upgrade && !outdated.length) throw new HttpError(409, "Already up to date.");
@@ -99,18 +105,18 @@ export class UpdateCoordinator {
       if (this.closed) throw new Error("Server is shutting down.");
       this.guard();
     };
-    const legacy = peers.filter(peer => !peer.version);
-    if (legacy.length) throw new Error(`Install v0.1.1 or later manually on ${legacy.map(p => p.hostname).join(", ")} first.`);
     guard();
     const prepare = outdated.map(peer => this.request(peer, target, "prepare"));
     if (upgrade) prepare.push(this.runtime.prepare(target));
     await complete(prepare);
     guard();
-    if (peers.some(peer => this.peers.get(peer.id)?.socket !== peer.socket)) throw new Error("A daemon changed. Check again.");
+    const managed = peers.filter(peer => peer.version);
+    const prepared = outdated.filter(peer => peer.version);
+    if (managed.some(peer => this.peers.get(peer.id)?.socket !== peer.socket)) throw new Error("A daemon changed. Check again.");
     this.phase = "daemons";
-    await complete(outdated.map(peer => this.request(peer, target, "activate")));
+    await complete(prepared.map(peer => this.request(peer, target, "activate")));
     const confirmVersions = () => {
-      if (peers.some(peer => this.peers.get(peer.id)?.version !== (outdated.includes(peer) ? target : peer.version))) {
+      if (managed.some(peer => this.peers.get(peer.id)?.version !== (prepared.includes(peer) ? target : peer.version))) {
         throw new Error("Daemon versions could not be confirmed.");
       }
     };
