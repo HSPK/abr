@@ -4,6 +4,7 @@
   max-height: calc(var(--viewport-height, 100dvh) - 40px);
   padding: 0;
   overflow: hidden;
+  transition-property: opacity;
 }
 .global-search-dialog > .modal-heading {
   position: absolute;
@@ -51,7 +52,12 @@
 .global-search-dialog .global-search-scopes .button:focus-visible { background: var(--hover); color: var(--text); text-decoration: none; }
 .global-search-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .global-search-results { flex: 1; min-height: 0; overflow: auto; margin-block: 9px; padding-inline: 8px; overscroll-behavior: none; }
+.global-search-results[inert] { visibility: hidden; }
 .global-search-result + .global-search-result { margin-top: var(--row-gap); }
+.global-search-result[data-kind="messages"] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: var(--sidebar-row-height);
+}
 .global-search-result:is([aria-selected="true"], :focus-visible) { background: var(--hover); text-decoration: none; }
 .global-search-result-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: var(--weight-regular); }
 .global-search-empty { inset-inline: 16px; pointer-events: none; }

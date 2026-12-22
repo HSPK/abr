@@ -56,6 +56,7 @@ export interface ApplicationActions {
   respondToInteraction(request: PendingInteraction, response: InteractionResponse): Promise<void>;
   refreshInteractions(): Promise<void>;
   globalSessions(query: string): GlobalSessionResult[];
+  cachedGlobalMessages(query: string): NavigationEntry[] | undefined;
   globalMessages(query: string, signal?: AbortSignal): Promise<NavigationEntry[]>;
   openGlobalMessage(sequence: number): void;
 }

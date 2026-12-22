@@ -1,4 +1,4 @@
-import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, projectTimeline, presentTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
+import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, presentTimeline, type AgentRecord, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
@@ -11,6 +11,57 @@ export function toggleToolGroup(list: VirtualList<TimelineItem>, key: string) {
   // Keep the reading line unless the removed calls would leave blank space below the tail.
   const anchor = list.layoutAnchor();
   return anchor && { ...anchor, clampToEnd: true };
+}
+
+// Hydration can republish the same projection without changing the directory or launch tools.
+const panelRows = new WeakMap<readonly TimelineItem[], {
+  directory: TimelineController["agents"];
+  version: number;
+  count: number;
+  binding: string;
+  agents: AgentRecord[];
+  launchTools: Map<string, TimelineItem>;
+}>();
+
+function snapshotRows(t: TimelineController, projected: readonly TimelineItem[], scope: string) {
+  const directory = t.agents;
+  const binding = JSON.stringify([scope, t.session?.generation, t.historyEpoch, t.liveCursor]);
+  const previous = panelRows.get(projected);
+  if (previous?.directory === directory && previous.version === directory.version &&
+      previous.count === directory.records.size && previous.binding === binding) return previous;
+
+  // Directory records (including their field clocks) mutate in place, even inside launch tools.
+  const copies = new Map<AgentRecord, AgentRecord>();
+  function copy(record: AgentRecord) {
+    let snapshot = copies.get(record);
+    if (!snapshot) {
+      snapshot = { ...record, fields: { ...record.fields } };
+      copies.set(record, snapshot);
+    }
+    return snapshot;
+  }
+  const agents: AgentRecord[] = [];
+  for (const record of directory.records.values()) {
+    if (record.scope === scope) agents.push(copy(record));
+  }
+  agents.sort((left, right) => (left.startSequence ?? left.stateSequence) - (right.startSequence ?? right.stateSequence) || left.key.localeCompare(right.key));
+  const launchTools = new Map<string, TimelineItem>();
+  if (directory.launchIds.size) {
+    const launches = new Map<TimelineItem, TimelineItem>();
+    for (const { agentTask, launchTool } of projected) {
+      if (agentTask?.scope !== scope || !launchTool) continue;
+      let launch = launches.get(launchTool);
+      if (!launch) {
+        launch = { ...launchTool, ownerAgent: launchTool.ownerAgent && copy(launchTool.ownerAgent),
+          spawnedAgents: launchTool.spawnedAgents?.map(copy) };
+        launches.set(launchTool, launch);
+      }
+      launchTools.set(agentTask.key, launch);
+    }
+  }
+  const rows = { directory, version: directory.version, count: directory.records.size, binding, agents, launchTools };
+  panelRows.set(projected, rows);
+  return rows;
 }
 
 export function publishAgentsSnapshot(
@@ -50,8 +101,9 @@ export function publishAgentsSnapshot(
     t.session.modelName ?? "",
     t.session.models?.length ?? 0,
     merge,
-    sessionIdle,
+    t.session.activity,
     t.agents.version,
+    t.agents.records.size,
     t.window.version,
     t.fullEventsVersion,
     updatesKey,
@@ -62,16 +114,7 @@ export function publishAgentsSnapshot(
   if (signature === t.agentsSignature) return;
   t.agentsSignature = signature;
   const scope = JSON.stringify([t.session.id, merge ? null : t.session.generation]);
-  const agents = [...t.agents.records.values()]
-    .filter(record => record.scope === scope)
-    .sort((left, right) => (left.startSequence ?? left.stateSequence) - (right.startSequence ?? right.stateSequence) || left.key.localeCompare(right.key))
-    .map(record => ({ ...record }));
-  const launchTools = new Map<string, TimelineItem>();
-  if (projected) {
-    for (const item of projected) {
-      if (item.agentTask && item.launchTool) launchTools.set(item.agentTask.key, item.launchTool);
-    }
-  }
+  const { agents, launchTools } = snapshotRows(t, projected ?? [], scope);
   t.onAgentsChange({
     sessionId: t.session.id,
     generation: t.session.generation,
@@ -82,7 +125,7 @@ export function publishAgentsSnapshot(
     sessionIdle,
     agents,
     launchTools,
-    entries: [...entries],
+    entries,
     revision: ++t.agentsRevision,
   });
 }
@@ -98,26 +141,34 @@ function timelineEntries(t: TimelineController): readonly TimelineEntry[] {
     : t.window.entries;
 }
 
+function panelProjectionEntries(t: TimelineController, entries: readonly TimelineEntry[]) {
+  // A tool may precede its lifecycle row, or the directory may know it from a different window.
+  const launches = new Set<string>();
+  for (const { event } of entries) {
+    if (event.type.startsWith("subagent.") && event.data.toolCallId) launches.add(event.data.toolCallId);
+  }
+  // Keep every child activity and every possible owner of a launch, including ambiguous calls.
+  return entries.filter(({ event: { data, type } }) => data.agentId || type.startsWith("subagent.") ||
+    data.toolCallId && (launches.has(data.toolCallId) || t.agents.launchIds.has(data.toolCallId)));
+}
+
 export function paint(this: TimelineController, follow: boolean, anchor?: ReadingAnchor | null) {
   this.projectionDirty = true;
+  if (!this.visible && (!this.panelActive || !this.session)) return;
+  if (this.visible && this.publication.defer(follow, anchor)) return;
+  const entries = timelineEntries(this);
+  const projectionEntries = this.visible ? entries : panelProjectionEntries(this, entries);
+  const raw = this.publication.project(projectionEntries, {
+    mergeConnectionGenerations: this.session?.adapter === "extension",
+    sessionIdle: this.session?.activity === "idle",
+    agents: this.agents,
+  }, !this.visible);
+  this.publishAgents(entries, raw);
   if (!this.visible) {
-    if (this.panelActive && this.session) {
-      const entries = timelineEntries(this);
-      const projected = projectTimeline(entries, {
-        mergeConnectionGenerations: this.session.adapter === "extension",
-        sessionIdle: this.session.activity === "idle",
-        agents: this.agents,
-      }).map(item => this.decorate(item));
-      this.publishAgents(entries, projected);
-      this.refreshToolDialog();
-    }
+    this.refreshToolDialog();
     return;
   }
-  if (this.publication.defer(follow, anchor)) return;
-  const entries = timelineEntries(this);
-  const projected = projectTimeline(entries, { mergeConnectionGenerations: this.session?.adapter === "extension",
-    sessionIdle: this.session?.activity === "idle", agents: this.agents }).map(item => this.decorate(item));
-  this.publishAgents(entries, projected);
+  const projected = raw.map(item => this.decorate(item));
   const outgoingWindow = this.mainTail ? undefined : { epoch: this.historyEpoch, newest: this.window.newest };
 
   let publishCount = projected.length;
@@ -171,11 +222,12 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     if (fresh && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
       awaitingLocal = local;
     } else if (!local && latestWindow && bound) {
-      const turn = activeTurnStart(turnEntries);
+      const running = this.render.isRunning?.();
+      const turn = running || (fresh && rawTail?.isUserMessage) ? activeTurnStart(turnEntries) : undefined;
       // During catch-up only the exact previously published turn can keep its progress.
-      runBinding = turn ? JSON.stringify([session.id, session.generation, this.historyEpoch, turn.startedAt,
+      runBinding = running && turn ? JSON.stringify([session.id, session.generation, this.historyEpoch, turn.startedAt,
         session.usage?.turn?.startedAt, session.lastResponse?.id, session.lastResponse?.completed]) : null;
-      if (this.render.isRunning?.() && turn && (fresh || this.runningTurnBinding === runBinding)) {
+      if (running && turn && (fresh || this.runningTurnBinding === runBinding)) {
         const start = turn.startedAt;
         const idle = turnEntries.findLast(entry => entry.event.type === "session.idle" && !entry.event.data.agentId && !entry.event.data.parentToolCallId);
         runningKey = attachRunProgress(items, { ...turn, progress: currentTurnToolProgress(turnEntries) }, () =>
@@ -194,13 +246,16 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   this.render.setRunningEntry(runningKey);
   this.messageArrival.prepare(items, this.windowReady,
     follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
-  this.ui.events.dataset.bufferedEvents = String(this.window.entries.length);
-  this.ui.events.dataset.oldestSequence = String(this.window.oldest ?? 0);
-  this.ui.events.dataset.bufferedUsers = String(items.reduce((count, item) => count + (item.isUserMessage ? 1 : 0), 0));
-  this.ui.events.dataset.bufferBytes = String(this.window.weight);
-  this.ui.events.dataset.cachedPages = String(this.historyPages.values.size);
-  this.ui["history-empty"].textContent = this.sourceUnavailable ? "Copilot history unavailable."
+  const data = this.ui.events.dataset;
+  const users = String(items.reduce((count, item) => count + (item.isUserMessage ? 1 : 0), 0));
+  if (data.bufferedEvents !== String(this.window.entries.length)) data.bufferedEvents = String(this.window.entries.length);
+  if (data.oldestSequence !== String(this.window.oldest ?? 0)) data.oldestSequence = String(this.window.oldest ?? 0);
+  if (data.bufferedUsers !== users) data.bufferedUsers = users;
+  if (data.bufferBytes !== String(this.window.weight)) data.bufferBytes = String(this.window.weight);
+  if (data.cachedPages !== String(this.historyPages.values.size)) data.cachedPages = String(this.historyPages.values.size);
+  const empty = this.sourceUnavailable ? "Copilot history unavailable."
     : this.loading && !items.length ? "Loading conversation…" : this.session?.connected ? "" : "No conversation events recorded.";
+  if (this.ui["history-empty"].textContent !== empty) this.ui["history-empty"].textContent = empty;
   this.projectionDirty = false;
   this.list.setItems(groupToolActivities(items, this.list.openItems, liveTail ? undefined : this.list.items), { follow, anchor });
   if (this.detailBase) {

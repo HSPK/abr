@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import type { Session } from "../../../../src/protocol.ts";
 import { inspectionSnapshotSchema, matchesInspection, type InspectionKind, type InspectionSnapshot, type ShellTarget } from "../../../../src/protocol/session-inspection-protocol.ts";
@@ -78,7 +78,8 @@ export class SessionToolsController {
     createEffect(() => {
       view.sessionPanel; view.composerPanel; view.usagePage; view.page; view.signedIn;
       if (view.composerPanel !== "usage" && view.usagePage !== "summary") setView("usagePage", "summary");
-      this.sync();
+      // setSession already synchronizes binding and capability changes.
+      untrack(() => this.sync());
     });
     createEffect(() => { view.sessionPanelWidth; view.sessionPanel; this.applyWidth(); });
     const grid = document.querySelector<HTMLElement>(".operation-grid");
@@ -100,13 +101,13 @@ export class SessionToolsController {
   }
   setSession(session: Session | null, ready: boolean) {
     const binding = session ? `${session.id}\0${session.generation}` : "";
-    if (binding !== sessionToolsView.binding) {
+    const current = unwrap(sessionToolsView);
+    if (binding !== current.binding) {
       const changed = session?.id !== this.session?.id;
       // Keep only read-only panel data, never account state or command inputs.
-      const previous = unwrap(sessionToolsView);
       for (const kind of ["todos", "tasks", "schedules", "skills", "mcp", "lsp"] as const) {
-        const { data, updatedAt } = previous.slots[kind];
-        if (data) this.snapshots.set(`${previous.binding}\0${kind}`, { data, updatedAt });
+        const { data, updatedAt } = current.slots[kind];
+        if (data) this.snapshots.set(`${current.binding}\0${kind}`, { data, updatedAt });
       }
       this.resetSession();
       setView("usagePage", "summary");
@@ -120,11 +121,20 @@ export class SessionToolsController {
     }
     this.session = session;
     this.ready = ready;
-    setTools({ binding, machineId: session?.machineId ?? "", root: session?.cwd ?? "" });
-    setTools("online", Boolean(session?.connected && ready));
-    setTools("shellDetails", Boolean(session?.capabilities.shellDetails));
-    setTools("available", reconcile(session?.capabilities.inspection ?? []));
-    setTools("models", reconcile((session?.models ?? []).map(({ id, name }) => ({ id, name })), { key: "id" }));
+    const machineId = session?.machineId ?? "", root = session?.cwd ?? "";
+    const online = Boolean(session?.connected && ready), shellDetails = Boolean(session?.capabilities.shellDetails);
+    if (binding !== current.binding || machineId !== current.machineId || root !== current.root ||
+      online !== current.online || shellDetails !== current.shellDetails) {
+      setTools({ binding, machineId, root, online, shellDetails });
+    }
+    const available = session?.capabilities.inspection ?? [];
+    if (available.length !== current.available.length || available.some((kind, i) => kind !== current.available[i])) {
+      setTools("available", reconcile(available));
+    }
+    const models = session?.models ?? [];
+    if (models.length !== current.models.length || models.some(({ id, name }, i) => id !== current.models[i]?.id || name !== current.models[i]?.name)) {
+      setTools("models", reconcile(models.map(({ id, name }) => ({ id, name })), { key: "id" }));
+    }
     this.subagentHistory.setSession(session);
     this.sync();
   }
@@ -201,8 +211,11 @@ export class SessionToolsController {
       this.layout.changeViewport(() => { root.style.setProperty("--session-tools-width", value); this.layout.resizeComposer(); });
     }
   }
+  private canInspect() {
+    return this.ready && view.signedIn && isConversationPage(view.page) && !document.hidden;
+  }
   private wanted(): InspectionKind[] {
-    if (!this.ready || !view.signedIn || !isConversationPage(view.page) || document.hidden) return [];
+    if (!this.canInspect()) return [];
     const kinds: (InspectionKind | "")[] = [inspectionForPanel(view.sessionPanel),
       view.composerPanel === "model" ? "models" : view.composerPanel === "usage" ? view.usagePage === "context" ? "context" : "quota" : ""];
     return kinds.filter(
@@ -226,7 +239,7 @@ export class SessionToolsController {
   }
   async readShellDetail(shell: ShellTarget, signal: AbortSignal) {
     const target = this.session, epoch = this.epoch;
-    if (!target?.capabilities.shellDetails || !this.wanted().includes("tasks")) return;
+    if (!target?.capabilities.shellDetails || this.livePanel() !== "tasks") return;
     const query = new URLSearchParams({ generation: target.generation, kind: "tasks", taskId: shell.id });
     if (shell.startedAt) query.set("startedAt", shell.startedAt);
     try {
@@ -256,7 +269,7 @@ export class SessionToolsController {
   }
   private livePanel(): InspectionKind | "" {
     const kind = inspectionForPanel(view.sessionPanel);
-    return (kind === "todos" || kind === "tasks") && this.wanted().includes(kind) ? kind : "";
+    return (kind === "todos" || kind === "tasks") && this.canInspect() && sessionToolsView.available.includes(kind) ? kind : "";
   }
   private clearLiveActivity() {
     clearTimeout(this.liveTimer);
@@ -289,21 +302,20 @@ export class SessionToolsController {
     if (!target || !this.ready) return;
     if (this.liveKind === kind) this.clearLiveActivity();
     const epoch = this.epoch, controller = new AbortController();
+    let saved: Pick<Slot, "data" | "updatedAt"> | undefined;
     if (!this.lastRead.has(kind)) {
-      const key = `${sessionToolsView.binding}\0${kind}`;
-      const saved = this.snapshots.peek(key);
+      const key = `${unwrap(sessionToolsView).binding}\0${kind}`;
+      saved = this.snapshots.peek(key);
       this.snapshots.delete(key);
-      if (saved) setTools("slots", kind, saved);
     }
     this.lastRead.set(kind, performance.now());
     this.pending.set(kind, controller);
-    setTools("slots", kind, { loading: true, refreshing: options.manual });
-    if (kind === "models") setTools("slots", kind, "error", "");
+    setTools("slots", kind, { ...saved, loading: true, refreshing: options.manual, ...(kind === "models" && { error: "" }) });
+    let result: Slot | undefined, message: string | undefined;
     try {
       const snapshot = await readInspection(this.request, target, kind, controller.signal);
       if (epoch !== this.epoch || controller.signal.aborted) return;
-      setTools("slots", kind, "data", reconcile(snapshot));
-      setTools("slots", kind, { error: "", updatedAt: Date.now() });
+      result = { data: snapshot, error: "", updatedAt: Date.now(), loading: false, refreshing: false };
       this.failures.delete(kind);
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + 5000);
     } catch (error) {
@@ -312,12 +324,12 @@ export class SessionToolsController {
       const failures = (this.failures.get(kind) ?? 0) + 1;
       this.failures.set(kind, failures);
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + Math.min(30000, 5000 * 2 ** Math.min(failures - 1, 3)));
-      const message = kind === "models" ? "Could not load models. Reopen the picker to try again." : `${failureMessage(error)} Retrying automatically.`;
-      setTools("slots", kind, "error", message);
+      message = kind === "models" ? "Could not load models. Reopen the picker to try again." : `${failureMessage(error)} Retrying automatically.`;
     } finally {
       if (this.pending.get(kind) === controller) {
         this.pending.delete(kind);
-        setTools("slots", kind, { loading: false, refreshing: false });
+        if (result) setTools("slots", kind, reconcile(result));
+        else setTools("slots", kind, { loading: false, refreshing: false, ...(message && { error: message }) });
         if (this.liveKind === kind) this.scheduleLiveActivity();
       }
     }

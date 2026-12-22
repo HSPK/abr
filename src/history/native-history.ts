@@ -1,5 +1,5 @@
 import { createHash, hash, randomUUID } from "node:crypto";
-import { constants, watchFile, unwatchFile, type Stats } from "node:fs";
+import { constants, watch, watchFile, unwatchFile, type FSWatcher, type Stats } from "node:fs";
 import { lstat, open, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -445,7 +445,7 @@ export class NativeHistoryReader {
   private readonly earlierPages = new Map<string, EarlierRootPage>();
   private readonly navigationPages = new Map<string, NavigationPage>();
   private readonly toolPositions = new Map<string, ToolPositions>();
-  private readonly watchers = new Map<string, { path: string; listener: (current: Stats, previous: Stats) => void }>();
+  private readonly watchers = new Map<string, () => void>();
   private activeReads = 0;
   private closed = false;
   private coalescedScans = 0;
@@ -548,7 +548,7 @@ export class NativeHistoryReader {
   close(): void {
     this.images.clear();
     this.closed = true;
-    for (const watcher of this.watchers.values()) unwatchFile(watcher.path, watcher.listener);
+    for (const dispose of this.watchers.values()) dispose();
     this.watchers.clear();
     this.indexes.clear();
     this.scans.clear();
@@ -712,7 +712,7 @@ export class NativeHistoryReader {
           const hash = resume ? await hashPrefix(journal.file, resume.source.indexedBytes, this.readBytes) : undefined;
           if (hash && hash.copy().digest("hex") !== resume?.source.fullDigest) throw new JournalChanged("Native sync prefix changed");
           this.projectionScans++;
-          const scanned = await this.scan(journal.file, index.indexedBytes, (record, offset) => {
+          const scanned = await this.scan(journal.file, index.indexedBytes, (record, offset, length) => {
             const event = mapper.map(record.event, record.message, query.operation === "user-messages" ? "navigation" : "all");
             if (!event) return;
             const projection = new NativePageEvent(event, record.message?.hasText);
@@ -723,7 +723,7 @@ export class NativeHistoryReader {
               if (selected) throw new UnavailableJournal("Native event ID is ambiguous");
               selected = stored;
             }
-            for (const collector of collectors) collector.add(stored, projection);
+            for (const collector of collectors) collector.add(stored, projection, length);
           }, false, undefined, hash && resume ? { hash, start: resume.source.indexedBytes } : undefined);
           if (index.fullDigest && scanned.digest !== index.fullDigest) throw new JournalChanged("Native history changed during projection");
           index.fullDigest = scanned.digest;
@@ -882,8 +882,11 @@ export class NativeHistoryReader {
       : query.operation === "sync" && (query.options.excludeSubagents === true || query.options.excludeTools === true);
     const rangeBudget = query.operation === "search" || query.operation === "user-messages" || subagentScoped ? byteBudget
       : Math.min(byteBudget, Math.max(readChunkBytes, (scanRecords ?? query.options.limit ?? 200) * 4096));
-    const recordLimit = query.operation === "history" && (!options.view || options.view === "all") && !subagentScoped
-      ? scanRecords ?? Math.min(500, options.limit ?? 100) : 4096;
+    // Leave room for filtered events and the first prepend, not thousands of offscreen rows.
+    const rootTail = query.operation === "sync" && query.options.tail && query.options.excludeSubagents && !query.options.excludeTools;
+    const recordLimit = rootTail ? scanRecords ?? Math.min(4096, Math.max(320, (query.options.limit ?? 200) * 8))
+      : query.operation === "history" && (!options.view || options.view === "all") && !subagentScoped
+        ? scanRecords ?? Math.min(500, options.limit ?? 100) : 4096;
     const range = reversed
       ? await backwardRange(journal.file, options.before === undefined ? end :
         await afterRecord(journal.file, Math.max(0, options.before - 1), end, this.readBytes), this.readBytes, rangeBudget, true, recordLimit)
@@ -954,6 +957,11 @@ export class NativeHistoryReader {
     });
     if (query.operation === "user-messages") return finish(collectors[0]!.userPage());
     const events = finish(collectors[0]!.page(), query.operation === "sync" ? query.options.after ?? 0 : options.after ?? 0);
+    // Let normal paging fill short pages, but look past a burst that hides the latest question or most rows.
+    if (query.operation === "sync" && rootTail && recordLimit < 4096 && range.records.length === recordLimit &&
+        range.from > 0 && (!collectors[1]!.frontier().matched || events.events.length < Math.min(20, query.options.limit ?? 200))) {
+      return this.readRange(session, query, index, journal, 4096, byteBudget);
+    }
     if (earlier?.boundary && this.indexes.get(session.nativeSessionId) === index && journal.signature === index.signature) {
       this.earlierPages.delete(session.id);
       this.earlierPages.set(session.id, earlier);
@@ -1301,6 +1309,11 @@ export class NativeHistoryReader {
     if (positions && (positions.historyEpoch !== index.historyEpoch || positions.digest !== index.digest || positions.indexedBytes !== index.indexedBytes)) {
       this.toolPositions.delete(nativeSessionId);
     }
+    const watched = this.indexes.get(nativeSessionId);
+    if (!watched || !sameIdentity(watched.identity, index.identity)) {
+      this.watchers.get(nativeSessionId)?.();
+      this.watchers.delete(nativeSessionId);
+    }
     this.indexes.delete(nativeSessionId);
     this.indexes.set(nativeSessionId, index);
     epochGuards.delete(index.path);
@@ -1317,21 +1330,34 @@ export class NativeHistoryReader {
     for (const [id, page] of this.bootstrapPages) if (page.nativeSessionId === key) this.bootstrapPages.delete(id);
     for (const [id, page] of this.earlierPages) if (page.nativeSessionId === key) this.earlierPages.delete(id);
     for (const [id, page] of this.navigationPages) if (page.nativeSessionId === key) this.navigationPages.delete(id);
-    const watcher = this.watchers.get(key);
-    if (watcher) unwatchFile(watcher.path, watcher.listener);
+    this.watchers.get(key)?.();
     this.watchers.delete(key);
   }
 
   private watch(nativeSessionId: string, path: string): void {
     if (this.closed || !this.onChange || this.watchers.has(nativeSessionId)) return;
     while (this.watchers.size >= this.maxCachedSessions) this.forget(this.watchers.keys().next().value!);
-    const listener = (current: Stats, previous: Stats) => {
-      if (this.closed || signature(current) === signature(previous)) return;
-      // A stat notification is only an invalidation, never proof that a JSONL record is committed.
+    const notify = () => {
+      if (this.closed || this.watchers.get(nativeSessionId) !== dispose) return;
       try { this.onChange?.(nativeSessionId); } catch { /* Observers cannot disrupt native reads. */ }
     };
-    this.watchers.set(nativeSessionId, { path, listener });
+    const listener = (current: Stats, previous: Stats) => {
+      if (signature(current) !== signature(previous) && signature(current) !== this.indexes.get(nativeSessionId)?.signature) notify();
+    };
+    let events: FSWatcher | undefined;
+    const dispose = () => {
+      events?.close();
+      unwatchFile(path, listener);
+    };
+    this.watchers.set(nativeSessionId, dispose);
+    // Native notifications are hints only. Keep polling for replacement, missing files and unsupported filesystems.
     watchFile(path, { persistent: false, interval: this.watchIntervalMs }, listener);
+    if (this.indexes.has(nativeSessionId)) {
+      try {
+        events = watch(path, { persistent: false }, notify);
+        events.on("error", () => events?.close());
+      } catch { /* Polling remains active. */ }
+    }
   }
 }
 
@@ -1373,6 +1399,8 @@ class PageCollector {
   private matches = 0;
   private preceding = false;
   private highWatermark = 0;
+  private readonly tail: { sequence: number; projection: NativePageEvent; length: number }[] = [];
+  private tailBytes = 0;
 
   constructor(
     private readonly options: HistoryOptions,
@@ -1410,7 +1438,7 @@ class PageCollector {
     if (flushed) this.pushStored(flushed.stored, flushed.endSequence);
   }
 
-  add(stored: StoredEvent, projection: NativePageEvent): void {
+  add(stored: StoredEvent, projection: NativePageEvent, length?: number): void {
     const { sequence } = stored;
     const view = this.options.view;
     if (this.options.snapshot !== undefined && sequence > this.options.snapshot) return;
@@ -1448,6 +1476,17 @@ class PageCollector {
       while (this.rows.length > this.limit || this.bytes > this.budget) this.bytes -= this.rows.shift()!.bytes;
       return;
     }
+    // Full scans still verify every record and advance mapper state. Only compact surviving tail rows.
+    if (length !== undefined && this.options.tail && this.options.compact && !this.folder && this.search === undefined) {
+      this.tail.push({ sequence, projection, length });
+      this.tailBytes += length;
+      if (this.tail.length > this.limit) {
+        this.tailBytes -= this.tail.shift()!.length;
+        this.matches++;
+      }
+      if (this.tailBytes > this.budget) this.flushTail();
+      return;
+    }
     let event = this.options.compact ? projection.compact() : projection.event;
     if (this.search !== undefined) {
       const found = projection.publicText.toLocaleLowerCase().indexOf(this.search);
@@ -1455,6 +1494,11 @@ class PageCollector {
       event = { ...event, data: { ...event.data, searchPreview: preview(projection.publicText.slice(start, start + 320), 320) } };
     }
     this.pushStored({ sequence, event }, sequence);
+  }
+
+  private flushTail() {
+    for (const { sequence, projection } of this.tail) this.pushStored({ sequence, event: projection.compact() }, sequence);
+    this.tail.length = this.tailBytes = 0;
   }
 
   private boundaries() {
@@ -1469,6 +1513,7 @@ class PageCollector {
 
   page(): HistoryPage {
     this.flushFolder();
+    this.flushTail();
     return { ...this.boundaries(), events: this.rows.map(row => row.stored!) };
   }
 

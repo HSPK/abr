@@ -4,6 +4,7 @@ import type { BridgeStore, StoreChange } from "../storage/store.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 
 const COALESCE_MS = 50;
+const FIRST_EVENT_MS = 8;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
 const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, projects: 8 } as const;
@@ -40,6 +41,7 @@ export class BrowserSync {
   private readonly closing = new Map<WebSocket, NodeJS.Timeout>();
   private readonly unsubscribe: () => void;
   private timer: NodeJS.Timeout | undefined;
+  private lastFlush = -Infinity;
 
   constructor(private readonly wss: WebSocketServer, store: Pick<BridgeStore, "onChange">, private readonly auth: WebAuth) {
     this.unsubscribe = store.onChange((change) => this.changed(change));
@@ -129,13 +131,15 @@ export class BrowserSync {
       this.dirty.add(socket);
     }
     if (this.dirty.size && !this.timer) {
-      this.timer = setTimeout(() => this.flush(), COALESCE_MS);
+      const idle = performance.now() - this.lastFlush >= COALESCE_MS;
+      this.timer = setTimeout(() => this.flush(), change.type === "events" && idle ? FIRST_EVENT_MS : COALESCE_MS);
       this.timer.unref();
     }
   }
 
   private flush(): void {
     this.timer = undefined;
+    this.lastFlush = performance.now();
     for (const socket of this.dirty) {
       this.dirty.delete(socket);
       const client = this.clients.get(socket);

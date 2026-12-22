@@ -5,7 +5,7 @@ import type { SyncPage, TimelinePage } from "./types.ts";
 import { pageCursor } from "./state.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 import { HISTORY_PAGE, JUMP_PAGE, messageJumpAnchor } from "./reading-view.ts";
-import { retainReadingWindow } from "./reading-window.ts";
+import { retainReadingWindow, sequenceIndex } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
 import { canFillHistory, historyEdgeDistance, needsHistoryHeadroom } from "./history-viewport.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
@@ -161,7 +161,7 @@ export async function loadHistory(this: TimelineController, direction: Direction
     if (!this.active(version) || revision !== this.historyRevision || sequence !== undefined && intent !== this.reading.revision) return;
     if (recoverReply && (!this.visible || !this.mainTail || !this.list.following || this.session.lastResponse?.id !== replyId ||
         sequence! < this.latestUserSequence || this.outbox.blocksReply(sequence!, this.historyEpoch, this.session) ||
-        this.window.entries.some(item => item.sequence === sequence))) return;
+        sequenceIndex(this.window.entries, sequence!) >= 0)) return;
     if (recoverReply) {
       const retained = retainReadingWindow(this, page, this.historyEpoch, follow);
       if (retained) page = retained;
@@ -176,24 +176,15 @@ export async function loadHistory(this: TimelineController, direction: Direction
         page = retainReadingWindow(this, page, this.historyEpoch, follow) ?? page;
       }
     }
-    const oldest = this.window.oldest;
     const keepFollowing = follow && this.mainTail && this.list.following;
-    // Fetch ahead of fast scrolling, but defer merging until the nearby page is needed.
-    if (sequence === undefined && (!this.needsHistory(direction, keepFollowing) ||
-        (this.historyPages.peek(pageKey(path)) && !this.needsHistory(direction, keepFollowing, true)))) {
-      span?.prefetched();
-      this.fillCursor = null;
-      return;
-    }
-    const anchor = this.list.anchor();
-    const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
-    const anchorSequence = anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence;
     if (sequence !== undefined) {
-      if (!page.events.some((item) => item.sequence === sequence && (readingAnchor || recoverReply ||
-          item.event.type === "user.message" || item.event.type === "assistant.message"))) throw new Error("The selected history position is no longer available.");
-      const target = page.events.find(item => item.sequence === sequence)!;
+      const index = sequenceIndex(page.events, sequence);
+      const target = page.events[index];
+      if (!target || !readingAnchor && !recoverReply && target.event.type !== "user.message" && target.event.type !== "assistant.message") {
+        throw new Error("The selected history position is no longer available.");
+      }
       const selected = recoverReply ? null : this.activeSequence;
-      const end = page.events.indexOf(target) + 1;
+      const end = index + 1;
       const next = recoverReply && !keepFollowing ? { ...page, events: page.events.slice(0, end),
         cursor: sequence, hasMore: page.hasMore || end < page.events.length } : page;
       const commit = () => {
@@ -210,10 +201,20 @@ export async function loadHistory(this: TimelineController, direction: Direction
       };
       this.reading.publish(commit, { version, revision: intent, automatic: recoverReply });
       return;
-    } else {
-      span?.apply(page.events.at(-1)?.sequence);
-      this.window.merge(page.events, keepFollowing ? "newer" : direction ?? "newer", keepFollowing ? undefined : anchorSequence);
     }
+    // Fetch ahead of fast scrolling, but defer merging until the nearby page is needed.
+    if (!this.needsHistory(direction, keepFollowing) ||
+        (!keepFollowing && this.historyPages.peek(pageKey(path)) && !this.needsHistory(direction, false, true))) {
+      span?.prefetched();
+      this.fillCursor = null;
+      return;
+    }
+    const oldest = this.window.oldest;
+    const anchor = keepFollowing || !page.events.length ? null : this.list.anchor();
+    const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
+    const anchorSequence = anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence;
+    span?.apply(page.events.at(-1)?.sequence);
+    this.window.merge(page.events, keepFollowing ? "newer" : direction ?? "newer", anchorSequence);
     if (keepFollowing && !recoverReply) {
       this.live.merge(page.events);
       this.liveEarlier ||= page.hasEarlier;
@@ -262,7 +263,7 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
   const exact = this.historyPages.get(pageKey(path));
   if (exact || sequence === undefined) return exact;
   const fromTarget = (page: Pick<TimelinePage, "highWatermark" | "hasEarlier" | "hasMore"> & { events: readonly TimelineEntry[] }): TimelinePage | undefined => {
-    const index = page.events.findIndex((item) => item.sequence === sequence);
+    const index = sequenceIndex(page.events, sequence);
     if (index < 0) return;
     // At the live end, fill the rest of the jump page with preceding context.
     const start = page.hasMore ? index : Math.max(0, Math.min(index, page.events.length - JUMP_PAGE));
@@ -303,7 +304,7 @@ export function fillViewport(this: TimelineController) {
     const direction = follow ? "older" : this.fillDirection;
     if (!this.needsHistory(direction, follow)) return;
     const key = pageKey(this.historyPath(direction));
-    if (this.historyPages.peek(key) && !this.needsHistory(direction, follow, true)) return;
+    if (!follow && this.historyPages.peek(key) && !this.needsHistory(direction, false, true)) return;
     const cursor = `${this.version}:${key}`;
     if (cursor === this.fillCursor) return;
     this.fillCursor = cursor;

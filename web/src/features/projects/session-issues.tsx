@@ -2,31 +2,28 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "so
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { issueKey, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { closeDialog, onDialogClose, openDialog, view } from "../../app/state.ts";
+import { closeDialog, view } from "../../app/state.ts";
 import { Button } from "../../components/index.ts";
 import { CreateIssue } from "./issue-create.tsx";
 
 export interface IssueSource extends ProjectTarget { id: string; generation: string }
 type Props = { actions(): ApplicationActions };
-const dialog = "message-issue-dialog";
 const [draft, setDraft] = createSignal<{ source: IssueSource; text: string }>();
 
 export function issueFromMessage(source: IssueSource, text: string) {
   setDraft({ source, text: text.trim() });
-  openDialog(dialog);
 }
 
 export function MessageIssueDialog(props: Props) {
-  onCleanup(onDialogClose(dialog, () => setDraft(undefined)));
   createEffect(() => { if (!view.signedIn) setDraft(undefined); });
   return <Show keyed when={draft()}>{initial => {
     const { source, text } = initial;
     const title = text.split("\n", 1)[0]!.replace(/^#{1,6}\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160);
     const current = () => draft() === initial && view.signedIn && view.inventorySessions.some(item =>
       item.id === source.id && item.generation === source.generation && item.machineId === source.machineId && item.cwd === source.cwd);
-    return <CreateIssue request={props.actions().projectRequest} target={source} current={current}
+    return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify} target={source} current={current}
       initial={{ status: "Todo", title, description: text === title ? "" : text, sessionIds: [source.id] }}
-      close={() => { if (draft() === initial) closeDialog(dialog); }} />;
+      close={() => { if (draft() === initial) setDraft(undefined); }} />;
   }}</Show>;
 }
 
@@ -42,7 +39,9 @@ export function SessionIssues(props: Props) {
     const session = view.inventorySessions.find(item => item.id === id && item.generation === generation && item.machineId === machineId);
     if (session?.cwd) return { id: session.id, generation: session.generation, machineId: session.machineId, cwd: session.cwd };
   }, undefined, { equals: sameSource });
-  const [loaded, setLoaded] = createSignal<{ source: IssueSource; project?: Project }>();
+  const [loaded, setLoaded] = createSignal<{ source: IssueSource; project?: Project } | undefined>(undefined, {
+    equals: (a, b) => a?.source === b?.source && a?.project === b?.project,
+  });
   const [failed, setFailed] = createSignal(false);
   const [retry, setRetry] = createSignal(0);
   createEffect(() => {

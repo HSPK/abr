@@ -59,13 +59,14 @@ export class MessageRecovery {
       else this.refresh();
     }, Math.max(0, at - Date.now()));
   }
-  visible(item: TimelineItem) {
+  visible(item: TimelineItem, scan: { viewport?: DOMRect } = {}) {
     if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
     const cached = this.timeline.fullEvents.get(item.event.id);
     if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     const wrapper = this.timeline.list.cache.get(item.key)?.wrapper;
     if (!wrapper) return;
-    const bounds = wrapper.getBoundingClientRect(), viewport = this.timeline.ui.events.getBoundingClientRect();
+    const bounds = wrapper.getBoundingClientRect();
+    const viewport = scan.viewport ??= this.timeline.ui.events.getBoundingClientRect();
     if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) return;
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
     else this.load(item);
@@ -84,9 +85,10 @@ export class MessageRecovery {
   private refreshMessages() {
     const t = this.timeline;
     if (!t.visible || !t.session || !t.booted || t.sourcePending || t.sourceUnavailable) return;
+    const scan = {};
     for (const key of t.list.mounted) {
       const index = t.list.positions.get(key), item = index === undefined ? undefined : t.list.items[index];
-      if (item) this.visible(item);
+      if (item) this.visible(item, scan);
     }
     const id = t.session.lastResponse?.id;
     if (t.session.adapter !== "extension" || !id || this.resolvedReply === id ||

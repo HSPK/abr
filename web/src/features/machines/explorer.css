@@ -1,12 +1,13 @@
 .vscode-files, .session-files { container: file-workspace / inline-size; }
 .vscode-files { min-height: 0; min-width: 0; }
-:is(.file-workspace-toolbar, .file-document-footer) .ui-icon { width: 16px; height: 16px; }
-.file-workspace-toolbar { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; min-height: 38px; padding: 3px 8px; border-bottom: 1px solid var(--chrome-line); }
+.file-workspace-toolbar .ui-icon { width: var(--chrome-icon-size); height: var(--chrome-icon-size); }
+.file-workspace-toolbar { --file-nav-size: 30px; display: flex; align-items: center; gap: 5px; flex: 0 0 auto; min-height: 38px; padding: 3px var(--panel-header-toolbar-x); border-bottom: 1px solid var(--chrome-line); }
+.session-files .file-workspace-toolbar { padding-left: calc(var(--panel-header-toolbar-x) + (var(--sidebar-toggle-size) - var(--file-nav-size)) / 2); }
 .file-navigation-actions { display: flex; flex: 0 0 auto; gap: 2px; }
 .file-search-options .button[aria-pressed="true"] { color: var(--text); background: var(--selected); }
-.file-workspace-toolbar .icon-button { flex: 0 0 30px; min-height: 30px; height: 30px; width: 30px; padding: 0; color: var(--muted); }
+.file-workspace-toolbar .icon-button { flex: 0 0 var(--file-nav-size); min-height: var(--file-nav-size); height: var(--file-nav-size); width: var(--file-nav-size); padding: 0; color: var(--muted); }
 @media (pointer: coarse) {
-  .file-workspace-toolbar .icon-button { flex-basis: 40px; min-height: 40px; }
+  .file-workspace-toolbar { --file-nav-size: 40px; }
 }
 .file-address { position: relative; flex: 1; min-width: 0; font: var(--text-caption)/var(--line-list) var(--mono); }
 .file-address .file-path-input { display: block; width: 100%; height: 30px; min-height: 30px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: var(--surface); font: inherit; }
@@ -67,8 +68,6 @@
 .file-document-empty { position: relative; flex: 1; display: grid; place-items: center; color: var(--muted); font-size: var(--text-caption); }
 .file-document-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-caption); }
 .file-document-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.file-preview-actions, .file-preview-modes { display: flex; align-items: center; gap: 2px; }
-.file-preview-modes .button { font-size: var(--text-micro); padding: 4px 7px; min-height: 26px; }
 .file-source-view, .file-html-preview { flex: 1; min-height: 0; min-width: 0; width: 100%; border: 0; transition: opacity var(--motion-fast); overscroll-behavior: none; }
 .file-source-view { overflow: hidden; }
 .file-video-preview { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
@@ -82,7 +81,7 @@
 .file-find button[aria-label="Match whole word"] { text-decoration: underline; }
 .file-find output { padding-inline: 3px; color: var(--muted); font: var(--text-meta) var(--mono); }
 .file-diff-view { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overscroll-behavior: none; }
-.file-document-footer { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: var(--text-micro); color: var(--muted); border-top: 1px solid var(--line); }
+.file-document-footer { --action-icon-size: 14px; --action-highlight-size: 24px; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: var(--text-micro); color: var(--muted); border-top: 1px solid var(--line); }
 .file-document-footer .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
 .file-document-meta { flex: 0 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .file-document-footer .file-explorer-back { display: none; }
@@ -100,8 +99,8 @@
   .vscode-files .file-document-footer > * { grid-row: 2; }
   .vscode-files .file-document-footer .file-document-info { grid-row: 1; grid-column: 1 / -1; min-height: 20px; }
   .vscode-files .file-document-footer .file-explorer-back { grid-column: 1; }
-  .vscode-files .file-preview-actions { grid-column: 3; }
-  .vscode-files .file-preview-modes .button { padding-inline: 3px; }
+  .vscode-files .file-document-footer .file-view-switch { grid-column: 2; justify-self: start; }
+  .vscode-files .file-find-toggle { grid-column: 3; }
   .vscode-files .file-preview-close { grid-column: 4; }
 }
 .file-drop-overlay { position: absolute; inset: 4px; z-index: 6; display: flex; align-items: flex-end; justify-content: center; padding: 14px; border: 1.5px dashed light-dark(#4e8cc2, #5a93c2); border-radius: var(--radius); background: light-dark(#eef5fc99, #18273699); pointer-events: none; }

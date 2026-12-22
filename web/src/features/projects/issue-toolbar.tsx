@@ -1,5 +1,6 @@
 import { Popover } from "@kobalte/core/popover";
 import { Show, type JSX } from "solid-js";
+import type { ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon, PopoverTrigger } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { completedOptions, groupings, orderings, type IssueDisplay, type IssueFilters } from "./issue-view.ts";
@@ -23,6 +24,19 @@ function IssuePopup(props: { label: string; icon: string; active?: boolean; chil
 
 function choices(values: readonly string[]) {
   return values.map(value => ({ value, label: value }));
+}
+
+const labelsByIssues = new WeakMap<ProjectIssue[], ReturnType<typeof choices>>();
+function labelChoices(issues: ProjectIssue[]) {
+  const cached = labelsByIssues.get(issues);
+  if (cached) return cached;
+  const labels = new Set<string>();
+  for (const issue of issues) {
+    for (const label of issue.labels) labels.add(label);
+  }
+  const options = choices([...labels].sort());
+  labelsByIssues.set(issues, options);
+  return options;
 }
 
 function DisplayOptions(props: { display: IssueDisplay; change(patch: Partial<IssueDisplay>): void }) {
@@ -89,7 +103,7 @@ export function IssueToolbar(props: {
       </div>
       <div class="issue-option"><span>Label</span>
         <SelectControl id="issue-filter-label" label="Filter label" value={props.filters.label} clearable placeholder="All"
-          options={choices([...new Set(p.plan.issues.flatMap(item => item.labels))].sort())}
+          options={labelChoices(p.plan.issues)}
           onChange={label => props.filter({ ...props.filters, label })} />
       </div>
       <Show when={filtered()}>

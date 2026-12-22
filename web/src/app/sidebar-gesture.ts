@@ -55,9 +55,10 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
 
   function move(event: PointerEvent) {
     if (event.pointerId !== start?.pointerId) return;
-    const dx = event.clientX - start.clientX, dy = event.clientY - start.clientY;
+    const clientX = event.clientX, dx = clientX - start.clientX;
     const first = !travel;
     if (first) {
+      const dy = event.clientY - start.clientY;
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP) return;
       if (Math.abs(dx) < Math.abs(dy) * 1.3 || (open ? dx >= 0 : dx <= 0) ||
           document.body.classList.contains("is-reordering-projects")) { finish(); return; }
@@ -75,12 +76,12 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
       position = next;
       panel.style.transform = `translate3d(${position - travel}px, 0, 0)`;
     }
-    const dt = event.timeStamp - lastTime;
+    const timeStamp = event.timeStamp, dt = timeStamp - lastTime;
     if (dt > 0) {
       const weight = Math.min(1, dt / 32);
-      velocity = dt > 90 ? 0 : velocity * (1 - weight) + (event.clientX - lastX) / dt * weight;
-      lastX = event.clientX;
-      lastTime = event.timeStamp;
+      velocity = dt > 90 ? 0 : velocity * (1 - weight) + (clientX - lastX) / dt * weight;
+      lastX = clientX;
+      lastTime = timeStamp;
     }
   }
 

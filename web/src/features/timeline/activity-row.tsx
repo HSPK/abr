@@ -1,9 +1,9 @@
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import { Icon } from "../../components/index.ts";
 
 export function ActivityMarker(props: { icon?: string; class?: string; children?: JSX.Element }) {
   return <span class={`activity-marker ${props.class ?? ""}`}>
-    {props.icon ? <Icon name={props.icon} /> : props.children}
+    <Show when={props.icon} fallback={props.children}>{name => <Icon name={name()} />}</Show>
   </span>;
 }
 

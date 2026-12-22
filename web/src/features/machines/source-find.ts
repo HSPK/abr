@@ -12,6 +12,7 @@ export function sourceFind(view: EditorView): Panel {
   input.autocomplete = "off"; input.spellcheck = false;
   dom.append(input);
   let query = getSearchQuery(view.state);
+  let knownEmpty: SearchQuery | undefined;
   let matches: { from: number; to: number }[] = [];
   function button(label: string, text: string, action: () => void) {
     const button = document.createElement("button");
@@ -23,6 +24,8 @@ export function sourceFind(view: EditorView): Panel {
     const next = new SearchQuery({ ...query, search: input.value, ...changes });
     const anchor = view.state.selection.main.from;
     let result = next.valid ? next.getCursor(view.state, anchor).next() : undefined;
+    // Only an unsplit search rules out matches spanning the selection anchor.
+    knownEmpty = anchor === 0 && result?.done ? next : undefined;
     if (result?.done && anchor) result = next.getCursor(view.state, 0, anchor).next();
     const match = result && !result.done ? result.value : undefined;
     view.dispatch({ effects: [setSearchQuery.of(next), ...(match ? [EditorView.scrollIntoView(match.from)] : [])],
@@ -51,7 +54,7 @@ export function sourceFind(view: EditorView): Panel {
       if (input.value !== query.search) input.value = query.search;
       for (const { key, element } of options) element.setAttribute("aria-pressed", String(query[key]));
       matches = [];
-      if (query.valid) {
+      if (query.valid && query !== knownEmpty) {
         const cursor = query.getCursor(view.state);
         while (matches.length <= 1000) {
           const next = cursor.next();
@@ -68,6 +71,7 @@ export function sourceFind(view: EditorView): Panel {
   update(true);
   return { dom, top: true, mount() { input.focus(); input.select(); },
     update(change) {
+      if (change.docChanged) knownEmpty = undefined;
       const recount = change.docChanged || !query.eq(getSearchQuery(change.state));
       if (recount || change.selectionSet) update(recount);
     } };

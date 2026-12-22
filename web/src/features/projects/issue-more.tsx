@@ -3,6 +3,7 @@ import { issueKey, type ProjectIssue, type ProjectTarget } from "../../../../src
 import { Button, Icon } from "../../components/index.ts";
 import { PickerList, PickerPopover } from "../../components/select-control.tsx";
 import { issueChoice } from "./issues-fields.tsx";
+import { issueIndex } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
 
 type Relation = ProjectIssue["relations"][number]["type"] | "Blocks";
@@ -24,13 +25,16 @@ export function IssueMore(props: {
   const parentId = createMemo(() => props.draft.parentId);
   const links = createMemo(() => props.draft.relations);
   const excluded = createMemo(() => new Set(links().map(link => link.issueId)));
-  // Share formatted choices across chips, but only build them when an issue picker is used.
   const choice = createMemo(() => {
-    const issues = props.issues, project = props.project;
-    let choices: Map<number, ReturnType<typeof issueChoice>>;
-    return (id: number) => {
-      choices ??= new Map(issues.map(item => [item.id, issueChoice(project, item)]));
-      return choices.get(id);
+    const project = props.project;
+    const choices = new WeakMap<ProjectIssue, ReturnType<typeof issueChoice>>();
+    return (item: ProjectIssue) => {
+      let option = choices.get(item);
+      if (!option) {
+        option = issueChoice(project, item);
+        choices.set(item, option);
+      }
+      return option;
     };
   });
   const available = (item: ProjectIssue, type: Property) => type === "Parent issue" ? !item.parentId :
@@ -46,7 +50,11 @@ export function IssueMore(props: {
     const parent = type === "Parent issue";
     const options = createMemo(() => {
       const lookup = choice();
-      return props.issues.filter(item => (!parent && item.id === current) || available(item, type)).map(item => lookup(item.id)!);
+      const options = [];
+      for (const item of props.issues) {
+        if ((!parent && item.id === current) || available(item, type)) options.push(lookup(item));
+      }
+      return options;
     });
     return <PickerList label={parent && !back ? "Search parent issues" : "Search issues"} back={back}
       options={options()} value={(parent ? parentId() : current)?.toString()} clearable={!back}
@@ -59,8 +67,8 @@ export function IssueMore(props: {
     const parent = type === "Parent issue";
     const label = () => parent ? type : `${type} ${issueKey(props.project, id)}`;
     const selected = createMemo(() => {
-      if (!parent) return choice()(id);
-      if (props.parent && !props.parent.parentId) return issueChoice(props.project, props.parent);
+      const item = parent ? props.parent : issueIndex(props.issues).byId.get(id);
+      if (item && (!parent || !item.parentId)) return choice()(item);
     });
     return <PickerPopover id={parent ? "issue-parent" : undefined} class="select-control-trigger picker-trigger"
       label={label()} disabled={props.disabled} trigger={<>

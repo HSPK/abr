@@ -7,12 +7,14 @@ export function startPanelDrag(event: PointerEvent, panel: HTMLElement, options:
   if (event.button !== 0 || event.isPrimary === false) return () => {};
   const grid = panel.parentElement, sibling = grid?.querySelector<HTMLElement>(".conversation-column");
   if (!grid || !sibling) return () => {};
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const original = options.side(), start = panel.getBoundingClientRect(), bounds = grid.getBoundingClientRect();
   let siblingAnimation: Animation | undefined, panelAnimation: Animation | undefined;
   let active = false, ended = false, x = event.clientX, offset = 0;
   const handle = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   function layout(side: Side) {
     if (side === options.side()) return;
+    if (reducedMotion.matches) { siblingAnimation?.cancel(); options.change(side); return; }
     const before = sibling!.getBoundingClientRect().left;
     options.change(side);
     siblingAnimation?.cancel();
@@ -40,7 +42,7 @@ export function startPanelDrag(event: PointerEvent, panel: HTMLElement, options:
     if (cancelled) { layout(original); offset = start.left + x - event.clientX - (bounds.left + panel.offsetLeft); }
     panel.style.transform = "";
     options.dragging(false);
-    if (panel.isConnected) panelAnimation = panel.animate([
+    if (panel.isConnected && !reducedMotion.matches && Math.abs(offset) >= .5) panelAnimation = panel.animate([
       { transform: `translate3d(${offset}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" },
     ], { duration: 160, easing });
     if (handle?.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);

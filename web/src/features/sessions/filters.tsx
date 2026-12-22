@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
@@ -14,6 +14,10 @@ const statuses = [
 ] as const;
 
 export function SessionFilters(props: { onChange: ApplicationActions["setSessionFilter"] }) {
+  // Inventory refreshes replace the tags array even when the choices haven't changed.
+  const tags = createMemo(() => [...view.registry.tags], [], {
+    equals: (previous, next) => previous.length === next.length && previous.every((tag, index) => tag === next[index]),
+  });
   return <Portal><section id="registry-options" class="session-filters" role="dialog" aria-label="Session filters" hidden={!view.filtersOpen}>
     <div class="filter-heading-row">
       <h2 class="filter-heading">Sort &amp; filter</h2>
@@ -45,9 +49,9 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
           onChange={value => props.onChange("machine", value)} disabled={!view.filtersOpen}
           popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div>
-      <Show when={view.registry.tags.length || view.registry.scopes.tag}><div class="session-filter-field"><label for="tag-filter">Tag</label>
+      <Show when={tags().length || view.registry.scopes.tag}><div class="session-filter-field"><label for="tag-filter">Tag</label>
         <SelectControl id="tag-filter" label="Filter by tag" value={view.registry.scopes.tag ?? ""}
-          options={[{ value: "", label: "All tags" }, ...view.registry.tags.map(tag => ({ value: tag, label: tag }))]}
+          options={[{ value: "", label: "All tags" }, ...tags().map(tag => ({ value: tag, label: tag }))]}
           onChange={value => props.onChange("tag", value)} disabled={!view.filtersOpen}
           popupOwner="registry-options" contentClass="session-filter-select-menu" />
       </div></Show>

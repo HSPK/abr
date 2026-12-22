@@ -30,6 +30,25 @@ async function openProject(page) {
   return project;
 }
 
+test("Overview only shows the scrollbar while scrolling, even under the pointer", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  const project = await openProject(page);
+  const pane = project.locator("#project-content");
+  const thumbVisible = () => pane.evaluate(el => {
+    const color = CSS.supports("selector(::-webkit-scrollbar)")
+      ? getComputedStyle(el, "::-webkit-scrollbar-thumb").backgroundColor : getComputedStyle(el).scrollbarColor;
+    return !color.startsWith("rgba(0, 0, 0, 0)");
+  });
+  const width = await pane.evaluate(el => el.clientWidth);
+  await pane.hover();
+  await expect.poll(thumbVisible).toBe(false);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(thumbVisible).toBe(true);
+  await expect.poll(thumbVisible).toBe(false);
+  await expect(pane).toHaveJSProperty("clientWidth", width);
+});
+
 async function checkLabelSizing(input, activate) {
   const chip = input.locator("..");
   const width = () => chip.evaluate(el => parseFloat(getComputedStyle(el).width));
@@ -82,7 +101,8 @@ async function expectEditor(page, dialog) {
 }
 
 async function issueAction(page, name) {
-  await page.locator("#project-issue-dialog-title button").click();
+  if (name === "Back to issues") return page.locator("#project-issue-dialog-title button").click();
+  await page.getByRole("button", { name: "Issue actions", exact: true }).click();
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
@@ -93,9 +113,10 @@ async function expectWorkspaceEditor(page) {
   const project = await page.locator("#project-page").boundingBox();
   const bar = page.locator("#project-page > .project-header");
   await expect(bar.locator("#project-issue-dialog-title")).toBeVisible();
-  await expect(bar.locator("#project-issue-header .icon-button")).toHaveCount(1);
+  await expect(bar.getByRole("button", { name: "Issue actions", exact: true })).toBeVisible();
   await expect(bar.locator(".issue-copy-id")).toBeVisible();
-  await expect(bar.locator("#project-issue-dialog-title button")).toHaveAttribute("aria-haspopup", /^(true|menu)$/);
+  await expect(bar.locator("#project-issue-dialog-title button")).toHaveAccessibleDescription("Back to issues");
+  await expect(bar.locator("#project-issue-dialog-title button")).not.toHaveAttribute("aria-haspopup");
   expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const header = await bar.boundingBox();
   const top = header.y + header.height;
@@ -252,6 +273,7 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
     id: i + 1, title: `Work ${i}`, status: i ? "Todo" : "Backlog", priority: "None", milestoneId: milestone.id,
     description: "", labels: [], sessionIds: [], relations: [], activity: [],
   }));
+  issues[16].parentId = issues[15].id;
   data.plan = { nextIssue: 33, milestones: [milestone], issues, resources: [], updates: [] };
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   const project = await openProject(page);
@@ -294,16 +316,24 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
   await page.locator("#issue-filter-status").click();
   await page.getByRole("option", { name: "Todo", exact: true }).click();
   await filter.click();
+  const rowToggle = project.getByRole("button", { name: "Sub-issues of Work 15", exact: true });
+  await rowToggle.click();
+  await expect(project.locator(".issue-row")).toHaveCount(30);
   const pane = project.locator(width > 720 ? ".issue-browser" : "#project-content");
   await pane.evaluate(el => { el.scrollTop = 240; });
   await expect(pane).toHaveJSProperty("scrollTop", 240);
   await visitSession();
   await expect(page).toHaveURL(list);
-  await expect(project.locator(".issue-row")).toHaveCount(31);
+  await expect(rowToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(project.locator(".issue-row")).toHaveCount(30);
   await expect(pane).toHaveJSProperty("scrollTop", 240);
   await project.getByLabel("Open issue Work 15", { exact: true }).click();
+  const detailToggle = project.locator("#issue-detail .sub-issue-toggle");
+  await expect(detailToggle).toHaveAttribute("aria-expanded", "true");
+  await detailToggle.click();
   await visitSession(true);
   await expect(project.getByLabel("Issue title")).toHaveValue("Work 15");
+  await expect(detailToggle).toHaveAttribute("aria-expanded", "false");
   await openSidebar(page);
   const docs = page.locator('#session-list [data-project="/workspace/docs"] .project-open');
   await docs.click();
@@ -312,9 +342,19 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
   await openSidebar(page);
   await group.locator(".project-open").click();
   await expect(project.getByLabel("Issue title")).toHaveValue("Work 15");
+  await expect(detailToggle).toHaveAttribute("aria-expanded", "false");
   await issueAction(page, "Back to issues");
   await expect(page).toHaveURL(list);
+  await expect(rowToggle).toHaveAttribute("aria-expanded", "false");
+  await rowToggle.click();
   await expect(project.locator(".issue-row")).toHaveCount(31);
+  const todo = project.getByRole("button", { name: "Toggle Todo issues" });
+  await todo.click();
+  await visitSession();
+  await expect(todo).toHaveAttribute("aria-expanded", "false");
+  await expect(project.locator(".issue-row")).toHaveCount(0);
+  await todo.click();
+  await expect(rowToggle).toHaveAttribute("aria-expanded", "true");
   await openSidebar(page);
   await docs.click();
   await expect(project.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
@@ -440,12 +480,29 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   await page.keyboard.press("End");
   await page.keyboard.insertText(" exactly");
   await dialog.getByLabel("Issue title").fill("Check retries");
+  const create = dialog.getByRole("button", { name: "Create issue", exact: true });
+  await expect(create).toBeEnabled();
+  const bounds = await create.boundingBox();
+  const idle = await create.evaluate(el => {
+    const { borderRadius, backgroundColor } = getComputedStyle(el);
+    return { borderRadius, backgroundColor };
+  });
+  expect(parseFloat(idle.borderRadius)).toBeGreaterThanOrEqual(bounds.height / 2);
+  await create.hover();
+  await expect(create).toHaveCSS("border-radius", idle.borderRadius);
+  await expect(create).not.toHaveCSS("background-color", idle.backgroundColor);
+  expect(await create.boundingBox()).toEqual(bounds);
   await page.screenshot({ path: info.outputPath("from-message.png"), animations: "disabled" });
   const read = async () => (await request.get(projectUrl, { headers })).json();
   expect((await read()).plan).toBeUndefined();
-  await dialog.getByRole("button", { name: "Create issue", exact: true }).click();
-  await expect(dialog).toBeHidden();
-  expect((await read()).plan.issues).toMatchObject([{ title: "Check retries", sessionIds: [PAYMENTS] }]);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  try {
+    await create.click();
+    await expect(dialog).toBeHidden();
+    await expect(composer).toBeEditable();
+  } finally { held.resolve(); }
+  await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS] }] } });
   await page.locator("#session-actions-toggle").click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await page.locator("#inspector-dialog").getByRole("button", { name: "PAYMENTS-1 Check retries" }).click();
@@ -460,6 +517,46 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   await linked.click();
   await expect(composer).toHaveValue("Preserve this draft");
   expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
+});
+
+test("creating an issue returns to the list before confirmation and restores a rejected draft", async ({ page, request }, info) => {
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const add = project.getByRole("button", { name: "New issue", exact: true });
+  const dialog = page.getByRole("dialog", { name: "New issue" });
+  const row = project.getByRole("button", { name: "Open issue Release checklist" });
+  const title = dialog.getByLabel("Issue title");
+  await add.click();
+  await title.fill("Release checklist");
+  await dialog.getByLabel("Issue description").pressSequentially("Keep **this**");
+  await dialog.getByLabel("Issue labels").fill("release");
+  const rejected = Promise.withResolvers();
+  await page.route("**/api/project", async route => {
+    await rejected.promise;
+    await route.fulfill({ status: 503, json: { error: "Unavailable" } });
+  }, { times: 1 });
+  try {
+    await dialog.getByRole("button", { name: "Create issue" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toBeVisible();
+    await page.screenshot({ path: info.outputPath("pending-issue.png"), animations: "disabled" });
+  } finally { rejected.resolve(); }
+  await expect(title).toHaveValue("Release checklist");
+  await expect(dialog.getByLabel("Issue description").locator("strong")).toHaveText("this");
+  await expect(dialog.getByLabel("Issue labels")).toHaveValue("release");
+  await expect(row).toHaveCount(0);
+  const held = Promise.withResolvers();
+  await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  try {
+    await title.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(row).toBeVisible();
+    await add.click();
+    await title.fill("Next issue");
+  } finally { held.resolve(); }
+  await expect(dialog.getByRole("button", { name: "Create issue" })).toBeEnabled();
+  await expect(title).toHaveValue("Next issue");
+  expect((await (await request.get(projectUrl, { headers })).json()).plan.issues).toMatchObject([{ title: "Release checklist" }]);
 });
 
 test("issue composer can change project, link a session and create more without copying the body", async ({ page, request }, info) => {
@@ -517,7 +614,7 @@ test("issue composer can change project, link a session and create more without 
   await expect(dialog).toBeHidden();
   expect((await (await request.get(projectUrl, { headers })).json()).plan).toBeUndefined();
   const other = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/docs" })}`;
-  expect((await (await request.get(other, { headers })).json()).plan.issues).toMatchObject([
+  await expect.poll(async () => (await (await request.get(other, { headers })).json()).plan.issues).toMatchObject([
     { title: "Docs release", description: "**Review**", sessionIds: [DOCS], labels: ["release", "docs"] },
     { title: "Docs follow-up", description: "", sessionIds: [DOCS], labels: ["release", "docs"] },
   ]);
@@ -941,6 +1038,24 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(create).toBeEnabled();
     expect(await toolbar.boundingBox()).toEqual(before);
     expect(await create.boundingBox()).toEqual(plus);
+    await activate(project.getByRole("tab", { name: "Activity" }));
+    const updates = await project.getByRole("region", { name: "Project updates" }).elementHandle();
+    await activate(project.getByRole("tab", { name: "Overview" }));
+    await activate(project.getByRole("tab", { name: "Activity" }));
+    expect(await updates.evaluate(el => el.isConnected && el.getClientRects().length > 0)).toBe(true);
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    const last = rows.last().locator(".issue-open");
+    const scroller = project.locator(phone ? "#project-content" : ".issue-browser");
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    const offset = await scroller.evaluate(el => el.scrollTop);
+    expect(offset).toBeGreaterThan(0);
+    await activate(last);
+    await expect(project.getByLabel("Issue title")).toHaveValue("Task 99");
+    await page.keyboard.press("Escape");
+    await expect(last).toBeFocused();
+    await expect(scroller).toHaveJSProperty("scrollTop", offset);
+    await scroller.evaluate(el => { el.scrollTop = 0; });
     const priority = project.locator("#issue-priority-1");
     const title = rows.first().locator(".issue-open");
     const initial = await title.boundingBox();
@@ -1304,6 +1419,23 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       const crumb = projectHeader.locator(".issue-crumb-summary");
       await crumb.hover();
       await expect(crumb).not.toHaveAttribute("title");
+      const projectCrumb = projectHeader.locator("#project-heading .project-crumb");
+      const issueCrumb = projectHeader.locator("#project-issue-dialog-title .project-crumb");
+      const highlight = button => button.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+      for (const button of [projectCrumb, issueCrumb]) {
+        const before = await button.boundingBox();
+        await button.hover();
+        await expect.poll(() => highlight(button)).not.toBe("rgba(0, 0, 0, 0)");
+        await expect(page.getByRole("menu")).toBeHidden();
+        expect(await button.boundingBox()).toEqual(before);
+        const text = await button.locator("span:last-child").last().boundingBox();
+        expect(text.x - before.x).toBeGreaterThanOrEqual(6);
+        expect(before.x + before.width - text.x - text.width).toBeGreaterThanOrEqual(6);
+        await page.screenshot({ path: info.outputPath(button === projectCrumb ? "project-hover.png" : "issue-hover.png"), animations: "disabled" });
+      }
+      const issueHover = await highlight(issueCrumb);
+      await projectCrumb.hover();
+      await expect.poll(() => highlight(projectCrumb)).toBe(issueHover);
     }
     await expect(dialog.getByRole("heading", { name: "Activity" })).toBeVisible();
     await expect(dialog.getByLabel("Add sub-issue")).toBeVisible();
@@ -1316,7 +1448,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const copy = projectHeader.locator(".issue-copy-id");
     const checkCopy = async () => {
       const heading = projectHeader.getByRole("heading", { name: "PAYMENTS-1" });
-      expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await heading.locator(".project-crumb > span").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       const key = await heading.boundingBox();
       const box = await copy.boundingBox();
       expect(box.x - key.x - key.width).toBeCloseTo(4, 0);
@@ -1685,6 +1817,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(dialog.locator("#issue-parent")).toHaveCount(0);
     await activate(button("Create issue"));
     await expect(dialog).toBeHidden();
+    await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
     const { plan } = await (await request.get(projectUrl, { headers })).json();
     expect(plan.issues[3]).toMatchObject({ title: "Build", milestoneId: milestone.id, relations: [{ type: "Blocked by", issueId: 1 }] });
     expect(plan.issues[3].parentId).toBeUndefined();
@@ -1972,7 +2105,7 @@ test("planning retains failed edits, counts inherited work once and generates an
   await expect(project.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   await project.getByRole("tab", { name: "Overview" }).click();
   await expect(project.locator("#project-health")).toHaveText("On track");
-  await expect(project.locator(".plan-update p")).toHaveText("Smoke test passed. Review rollout.");
+  await expect(project.getByRole("tabpanel").locator(".plan-update p")).toHaveText("Smoke test passed. Review rollout.");
   await expect(project.locator(".issue-row")).toHaveCount(0);
   const data = await (await request.get(projectUrl, { headers })).json();
   expect(data.plan.issues).toMatchObject([{ labels: ["release", "api"], status: "Todo" },
@@ -2109,6 +2242,66 @@ for (const width of [1440, 320]) test(`project header reflects overview edits wi
   await expect(page.locator("#toast")).toContainText("not saved");
   await expect(picker.getByRole("radio", { name: "Code" })).toBeChecked();
   await expect(headerIcon.locator(".icon-code")).toBeVisible();
+});
+
+test("opening a cold project adopts the read started on press without navigating early", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  const project = page.locator(`#session-list [data-project="${cwd}"] .project-open`);
+  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+  const held = Promise.withResolvers();
+  const reads = [];
+  await page.route("**/api/project?*", async route => {
+    reads.push(new URL(route.request().url()).searchParams.get("cwd"));
+    await held.promise;
+    await route.continue();
+  });
+  try {
+    await project.hover();
+    await page.mouse.down();
+    await expect.poll(() => reads).toEqual([cwd]);
+    await expect(page.locator("#project-page")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.locator("#project-summary")).toBeDisabled();
+  } finally { held.resolve(); }
+  await expect(page.locator("#project-summary")).toBeEnabled();
+  expect(reads).toEqual([cwd]);
+});
+
+test("leaving a project press cancels the read and a completed press needs no second read", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+  const project = page.locator(`#session-list [data-project="${cwd}"] .project-open`);
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.projectReads = [];
+    window.fetch = (url, options) => {
+      if (String(url).startsWith("/api/project?")) {
+        window.projectReads.push(options.signal);
+        if (window.projectReads.length === 1) return new Promise((_, reject) => {
+          options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+        });
+      }
+      return fetch(url, options);
+    };
+  });
+  await project.hover();
+  await page.mouse.down();
+  await page.mouse.move(1, 1);
+  expect(await page.evaluate(() => window.projectReads[0].aborted)).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await project.hover();
+  const response = page.waitForResponse("**/api/project?*");
+  await page.mouse.down();
+  await (await response).finished();
+  await expect(page.locator("#project-page")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator("#project-status")).toBeVisible();
+  expect(await page.evaluate(() => window.projectReads.length)).toBe(2);
 });
 
 test("returning to a project shows its saved snapshot while refreshing without replacing a draft", async ({ page, request }) => {
@@ -2775,6 +2968,7 @@ test.describe("project phone", () => {
     await expect(body.locator("img[src]")).toBeVisible();
     await dialog.getByRole("button", { name: "Create issue" }).tap();
     await expect(project.locator(".issue-row")).toHaveCount(1);
+    await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
     await page.reload();
     await project.getByRole("tab", { name: "Issues" }).tap();
     await tap(`Open issue ${title}`);
@@ -2791,7 +2985,6 @@ test.describe("project phone", () => {
     await fits();
     await page.screenshot({ path: info.outputPath("phone-detail.png"), animations: "disabled" });
     await project.locator("#project-issue-dialog-title button").tap();
-    await page.getByRole("menuitem", { name: "Back to issues" }).tap();
     await issueLayout(page, "Board");
     await page.setViewportSize({ width: 320, height: 740 });
     await fits();

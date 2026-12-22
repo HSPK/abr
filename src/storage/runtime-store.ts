@@ -193,12 +193,18 @@ export class RuntimeStore {
     return value && value.credentialFingerprint === fingerprint && Date.parse(value.expiresAt) > now.getTime() ? { ...value } : undefined;
   }
   saveBrowserSession(hash: string, fingerprint: string, expiresAt: string) {
+    if (Date.parse(expiresAt) <= Date.now()) this.deleteCache(this.browserCache, "b:", hash);
     for (const [key, value] of this.browserCache) if (Date.parse(value.expiresAt) <= Date.now()) this.deleteCache(this.browserCache, "b:", key);
     const value = { sessionHash: hash, credentialFingerprint: fingerprint, expiresAt };
     const settled = this.reserveCache("b:" + hash, value);
     return this.persistence.call("saveBrowserSession", [hash, fingerprint, expiresAt], () => this.cache(this.browserCache, "b:", hash, value), settled);
   }
-  revokeBrowserSession(hash: string) { return this.persistence.call("revokeBrowserSession", [hash], () => this.deleteCache(this.browserCache, "b:", hash)); }
+  revokeBrowserSession(hash: string) {
+    // Stop queued pushes immediately, then invalidate again after any earlier queued save.
+    const invalidate = () => this.deleteCache(this.browserCache, "b:", hash);
+    invalidate();
+    return this.persistence.call("revokeBrowserSession", [hash], invalidate);
+  }
   command(id: string) { return this.persistence.call("command", [id]); }
   /** Keep receipt-only callers off the queued-payload transfer path. */
   commandReceipt(id: string) { return this.persistence.call("commandReceipt", [id]); }

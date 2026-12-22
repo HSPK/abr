@@ -7,13 +7,16 @@ import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
+import type { ApplicationActions } from "./contracts.ts";
 import type { BrowserConnection, SyncChange } from "../shared/connection.ts";
+import { isNetworkConstrained } from "../shared/network-profile.ts";
 interface EventContext {
   state: RuntimeState;
   ui: UIElements;
   input: InputComposer;
   layout: WorkspaceLayout;
   timeline: TimelineController;
+  projectRequest: ApplicationActions["projectRequest"];
   browserConnection: BrowserConnection;
   mobile: MediaQueryList;
   controls: () => void;
@@ -42,6 +45,8 @@ export function bindEvents(context: EventContext) {
     wasSuspended = true;
     if (activationFrame !== null) cancelAnimationFrame(activationFrame);
     activationFrame = null;
+    timeline.prepareSelection();
+    context.projectRequest.cancelPreparation();
     browserConnection.setActive(false);
     context.onPresence(false);
   }
@@ -87,6 +92,26 @@ export function bindEvents(context: EventContext) {
     requestSync({ events: true }, 0);
   });
   ui["session-search"].addEventListener("input", updateFilters);
+  document.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        !state.authenticated || !state.viewVisible || state.signingOut) return;
+    if (!(event.target instanceof Element) || isNetworkConstrained()) return;
+    const trigger = event.target.closest(".project-open");
+    const project = trigger?.closest<HTMLElement>(".project-group");
+    if (project?.dataset.project && project.dataset.machineId && (view.page !== "project" || project.dataset.projectKey !== view.projectId)) {
+      context.projectRequest.prepare({ machineId: project.dataset.machineId, cwd: project.dataset.project });
+      if (event.pointerType === "mouse") trigger?.addEventListener("pointerleave", context.projectRequest.cancelPreparation, { once: true });
+      return;
+    }
+    const card = event.target.closest<HTMLElement>(".session-card[data-session-id]");
+    if (!card) return;
+    const { sessionId, generation } = card.dataset;
+    timeline.prepareSelection(state.sessions.find(session => session.id === sessionId && session.generation === generation));
+  });
+  document.addEventListener("pointercancel", () => {
+    timeline.prepareSelection();
+    context.projectRequest.cancelPreparation();
+  });
   function setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined) {
     if (kind === "sort" || kind === "age") {
       if (kind === "sort" && (value === "manual" || value === "updated")) state.sessionSort = value;
@@ -141,12 +166,12 @@ export function bindEvents(context: EventContext) {
   const hoverFine = window.matchMedia("(hover: hover) and (pointer: fine)");
   let lastPointerType = "";
   ui["workspace-tabs"].addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
     const headings = [...ui["workspace-tabs"].querySelectorAll<HTMLElement>(".group-toggle")];
     const index = headings.findIndex(item => item === event.target);
     if (index < 0) return;
     const next = event.key === "ArrowDown" ? (index + 1) % headings.length : event.key === "ArrowUp" ? (index + headings.length - 1) % headings.length
-      : event.key === "Home" ? 0 : event.key === "End" ? headings.length - 1 : null;
-    if (next === null) return;
+      : event.key === "Home" ? 0 : headings.length - 1;
     event.preventDefault();
     headings[next].focus();
   });
@@ -191,10 +216,14 @@ export function bindEvents(context: EventContext) {
       focusNavigationTrigger(ui);
     }
     if (event.key === "Tab" && state.sidebarOpen && mobile.matches) {
-      const focusable = [...ui["session-panel"].querySelectorAll<HTMLElement>("button,input,select,summary")]
-        .filter(element => !element.closest("[inert]") && !element.matches(":disabled") && element.getClientRects().length);
-      if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
-      else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
+      const candidates = [...ui["session-panel"].querySelectorAll<HTMLElement>("button,input,select,summary")];
+      const focusable = (element: HTMLElement) => !element.closest("[inert]") && !element.matches(":disabled") && element.getClientRects().length > 0;
+      const boundary = event.shiftKey ? candidates.find(focusable) : candidates.findLast(focusable);
+      if (boundary === document.activeElement) {
+        event.preventDefault();
+        const target = event.shiftKey ? candidates.findLast(focusable) : candidates.find(focusable);
+        target?.focus();
+      }
     }
     if (event.key === "/" && state.authenticated && !Object.values(view.dialogs).some(Boolean) &&
         event.target instanceof Element && !event.target.closest("input,textarea,select,[contenteditable]")) {

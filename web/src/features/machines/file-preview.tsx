@@ -8,6 +8,7 @@ import { renderStaticPreview } from "./static-preview.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 import type { createSourceView } from "./source-view.ts";
 import { FileDiff } from "./file-diff.tsx";
+import { FileViewSwitch } from "./file-toolbar.tsx";
 import { FileVideo } from "./file-video.tsx";
 import { watchFileResource } from "./file-refresh.ts";
 import { loadSourceView } from "./source-runtime.ts";
@@ -33,6 +34,11 @@ export function FilePreview(props: {
   const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
   const video = () => file()?.videoUrl;
   const canDiff = () => Boolean(props.gitRoot && props.model.capabilities().gitDiff);
+  const nextMode = () => {
+    if (mode() === "source" && canDiff()) return "diff";
+    if (mode() !== "preview" && previewable()) return "preview";
+    return "source";
+  };
   const lineCount = () => fileLineCount(file()?.content ?? "");
   createEffect(() => { if (mode() === "diff" && !canDiff()) setMode("source"); });
   let renderedPath = "";
@@ -93,13 +99,16 @@ export function FilePreview(props: {
   });
   onCleanup(() => { disposed = true; renderVersion++; controller?.abort(); editor?.destroy(); });
   const findButton = () => <Show when={props.active && (mode() === "source" && !file()?.binary || mode() === "diff" && diffFind())}>
-    <Button type="button" class="button icon-button" aria-label="Find in file" aria-keyshortcuts="Control+f Meta+f"
+    <Button type="button" class="button icon-button file-find-toggle" aria-label="Find in file" aria-keyshortcuts="Control+f Meta+f"
       disabled={busy() || props.model.opening() || mode() === "source" && !editor}
       onClick={() => mode() === "diff" ? diffFind()?.() : editor?.find()}><Icon name="search" /></Button>
   </Show>;
   const hasSelection = () => Boolean(file() || props.model.fileProblem());
   const footer = () => <Show when={hasSelection() || props.sessionFooterHost}><footer class="file-document-footer">
     {props.fileScope}
+    <Show when={file() && props.active && !video() && nextMode() !== mode()}>
+      <FileViewSwitch current={mode()} next={nextMode()} onClick={() => setMode(nextMode())} />
+    </Show>
     <Show when={hasSelection()}>
       <Button class="button icon-button file-explorer-back" aria-label="Back to files" onClick={props.back}><Icon name="back" /></Button>
     </Show>
@@ -113,14 +122,7 @@ export function FilePreview(props: {
             : `${lineCount().toLocaleString()}${current().truncated ? "+" : ""} lines`} ·{" "}
         </Show>{fileLanguage(current().path, current().binary)}
       </span></div></Show>
-      <div class="file-preview-actions">
-        {props.findHost ? <Portal mount={props.findHost}>{findButton()}</Portal> : findButton()}
-        <Show when={!video() && (previewable() || canDiff())}><div class="file-preview-modes" role="group" aria-label="File display mode">
-          <Button class="button text-button" aria-pressed={mode() === "source"} onClick={() => setMode("source")}>Source</Button>
-          <Show when={previewable()}><Button class="button text-button" aria-pressed={mode() === "preview"} onClick={() => setMode("preview")}>Preview</Button></Show>
-          <Show when={canDiff()}><Button class="button text-button" aria-pressed={mode() === "diff"} onClick={() => setMode("diff")}>Diff</Button></Show>
-        </div></Show>
-      </div>
+      {props.findHost ? <Portal mount={props.findHost}>{findButton()}</Portal> : findButton()}
     </>}</Show>
     <Show when={hasSelection() && !props.sessionFooterHost}><Button class="button icon-button file-preview-close" aria-label="Close file preview"
       onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>

@@ -5,7 +5,7 @@ import { view, isConversationPage } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
-import { FileToolbar } from "../machines/file-toolbar.tsx";
+import { FileToolbar, FileViewSwitch } from "../machines/file-toolbar.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
 import { createFileUploader } from "../machines/file-upload.ts";
 import { FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
@@ -180,7 +180,8 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     const previousTab = alreadyOpen ?? files().find(file => file.path === activeFile() && file.preview);
     if (!previousTab && files().length >= 20) return;
     const file = { path, preview: alreadyOpen ? alreadyOpen.preview : true, ...(line ? { line, column } : {}) };
-    if (path === activeFile() && !line && !model.fileProblem() && git.status?.entries.find(entry => entry.path === path)?.status !== "D"
+    const reusable = model.fileProblem()?.path !== path && git.status?.entries.find(entry => entry.path === path)?.status !== "D";
+    if (path === activeFile() && !line && reusable
       && (model.openingPath() === path || !model.opening() && model.document()?.path === path)) {
       model.setActivePath(path); setShowDocument(true); return;
     }
@@ -191,12 +192,18 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setActiveFile(path);
     setShowDocument(true);
     persist();
-    if (!await model.open(path, line, column) || disposed || requestVersion !== openVersion || !active()) return;
+    const hit = alreadyOpen && reusable ? model.restoreFile(path, line, column) : undefined;
+    if (!hit && !await model.open(path, line, column)) return;
+    if (disposed || requestVersion !== openVersion || !active()) return;
     const root = model.root().replace(/[\\/]+$/, "");
     if (path !== root && !path.startsWith(`${root}/`) && !path.startsWith(`${root}\\`)) {
       if (!await model.changeRoot(parentPath(path), undefined, model.document())) return;
       if (disposed || requestVersion !== openVersion || !active()) return;
       persist();
+    }
+    if (hit && (hit === "stale" || model.capabilities().fileRevisions)) {
+      await model.refreshFile();
+      if (disposed || requestVersion !== openVersion || !active()) return;
     }
     await refreshLines();
   }
@@ -246,6 +253,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     persist();
   }
   const changesLoading = () => mode() === "changes" && !git.status && loading();
+  const nextScope = () => mode() === "changes" ? "repository" : "changes";
   return <section class="session-files" aria-label="Session files" data-document={showDocument()} data-compact={compact()} data-sidebar-hidden={sidebarHidden()}>
     <FileToolbar model={model} label="Working folder" changeFolder={changeFolder}
       trailing={<span ref={findHost} class="file-find-host" />}>
@@ -300,12 +308,8 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         <div id="session-file-preview" class="session-files-preview"><FilePreview model={model} machineId={machineId} actions={props.actions()}
           active={active() && (!compact() || showDocument())} gitRoot={git.status?.root} refreshed={() => void refreshLines()}
           back={() => { setShowDocument(false); setSidebarHidden(false); persist(); }} sessionFooterHost={footerHost} findHost={findHost} fileScope={
-            <div class="session-file-scope" role="group" aria-label="File scope">
-              <Show when={git.status}><Button class="button icon-button" aria-label="Changes" title="Changes" aria-pressed={mode() === "changes"}
-                onClick={() => { setMode("changes"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="fork" /></Button></Show>
-              <Button class="button icon-button" aria-label="Repository" title="Repository" aria-pressed={mode() === "repository"}
-                onClick={() => { setMode("repository"); setShowDocument(false); setSidebarHidden(false); persist(); }}><Icon name="folder" /></Button>
-            </div>
+            <Show when={git.status}><FileViewSwitch current={mode()} next={nextScope()}
+              onClick={() => { setMode(nextScope()); setShowDocument(false); setSidebarHidden(false); persist(); }} /></Show>
           } /></div>
       </div>
       <FileUploadOverlay uploader={uploader} />

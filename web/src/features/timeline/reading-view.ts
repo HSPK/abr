@@ -2,6 +2,7 @@ import type { TimelineController } from "./controller.ts";
 import type { TimelinePage } from "./types.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 import { USER_MESSAGE_GAP, type TimelineEntry } from "../../domain/model.ts";
+import { sequenceIndex } from "./reading-window.ts";
 import { pageCursor } from "./state.ts";
 
 export const HISTORY_PAGE = 500;
@@ -78,22 +79,25 @@ export class ReadingView {
     const anchor = t.savedView?.anchor ?? t.list.anchor();
     const index = anchor ? t.list.positions.get(anchor.key) : undefined;
     const item = index === undefined ? undefined : t.list.items[index];
-    const eventId = item && !item.localCommandId ? item.event.id
+    const native = item?.localCommandId ? undefined : item;
+    const eventId = native ? native.event.id
       : anchor?.key.startsWith("event:") ? anchor.key.slice(6) : undefined;
-    const entry = eventId ? t.window.entries.find(entry => entry.event.id === eventId) : undefined;
+    const entries = t.window.entries;
+    let sequence = native?.sequence;
+    if (eventId && (sequence === undefined || entries[sequenceIndex(entries, sequence)]?.event.id !== eventId)) {
+      sequence = entries.find(entry => entry.event.id === eventId)?.sequence ?? sequence;
+    }
     return {
       revision: this.revision, follow: t.savedView?.follow ?? (t.mainTail && t.list.following),
-      anchor, epoch: t.historyEpoch,
-      eventId,
-      sequence: entry?.sequence ?? (item && !item.localCommandId ? item.sequence : undefined),
-      selectedId: t.activeSequence === null ? undefined : t.window.entries.find(entry => entry.sequence === t.activeSequence)?.event.id,
+      anchor, epoch: t.historyEpoch, eventId, sequence,
+      selectedId: t.activeSequence === null ? undefined : entries[sequenceIndex(entries, t.activeSequence)]?.event.id,
     };
   }
   commit(page: TimelinePage, { follow, tail = follow, anchor, anchorSequence, activeSequence = null }:
     { follow: boolean; tail?: boolean; anchor?: ReadingAnchor | null; anchorSequence?: number; activeSequence?: number | null }) {
     const t = this.timeline;
     this.desired = null;
-    const eventId = anchor?.key.startsWith("event:") ? anchor.key.slice(6) : undefined;
+    const eventId = !follow && anchorSequence === undefined && anchor?.key.startsWith("event:") ? anchor.key.slice(6) : undefined;
     const sequence = anchorSequence ?? (eventId ? page.events.find(entry => entry.event.id === eventId)?.sequence : activeSequence ?? undefined);
     t.window.clear();
     t.window.merge(page.events, "newer", follow ? undefined : sequence);

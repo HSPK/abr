@@ -243,12 +243,23 @@ test("projects can be reordered arbitrarily by drag-and-drop, context menu, and 
   // Move the top project down via the project context menu.
   await page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-heading').click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Move project up", exact: true })).toBeDisabled();
+  // Focus the next keyboard target as soon as the menu disappears, before deferred focus restoration.
+  const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
+  await docsToggle.evaluate(button => {
+    const menu = document.querySelector('.context-menu[role="menu"]');
+    const observer = new MutationObserver(() => {
+      if (menu.isConnected) return;
+      observer.disconnect();
+      button.focus();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
   await page.getByRole("menuitem", { name: "Move project down", exact: true }).click();
   await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/services/payments-api", "/workspace/docs"]);
 
   // Move the last project up with Alt+ArrowUp.
-  const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
-  await docsToggle.focus();
+  await expect(page.getByRole("menu", { name: "Actions" })).toHaveCount(0);
+  await expect(docsToggle).toBeFocused();
   await page.keyboard.press("Alt+ArrowUp");
   await expect.poll(projectPaths).toEqual(["/workspace/archive", "/workspace/docs", "/workspace/services/payments-api"]);
   await page.keyboard.press("Alt+ArrowUp");

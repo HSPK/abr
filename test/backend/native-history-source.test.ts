@@ -6,6 +6,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, uti
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { NativeHistoryReader, type NativeHistoryReaderOptions } from "../../dist/history/native-history.js";
+import { NativePageEvent } from "../../dist/history/event-public.js";
 import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryToolResult } from "../../dist/history/history-source.js";
 import { historyQuerySchema, sessionKey, type Session } from "../../dist/protocol.js";
 import type { HistoryPage, StoredEvent, SyncPage, UserMessagesPage } from "../../dist/storage/store.js";
@@ -115,6 +116,23 @@ test("initial tail sync shares one projection and reuses bounded defensive pages
   await writeFile(f.path, '{"private":"never disclose",invalid}\n');
   await assert.rejects(f.reader.read(f.session, query), error =>
     error instanceof HistorySourceError && error.code === "history_unavailable" && !error.message.includes("never disclose"));
+});
+
+test("compact tail work follows the selected rows without dropping the separate user frontier", async context => {
+  const f = await fixture(context);
+  const question = event("user.message", { content: "Original question" });
+  const replies = Array.from({ length: 200 }, (_, i) => event("assistant.message", { content: `Reply ${i}` }));
+  const child = event("assistant.message", { content: "Child only" }, "worker");
+  await f.write([question, ...replies, child]);
+  const compact = context.mock.method(NativePageEvent.prototype, "compact");
+  const result = await f.reader.read(f.session, { operation: "sync",
+    options: { after: 0, usersAfter: 0, tail: true, limit: 10, excludeSubagents: true } });
+  const { events, users, highWatermark } = result.data as SyncPage;
+  assert.deepEqual(events.events.map(row => row.event.id), replies.slice(-10).map(row => row.id));
+  assert.equal(compact.mock.callCount(), events.events.length);
+  assert.equal(events.hasEarlier, true);
+  assert.deepEqual(users.messages.map(row => row.id), [question.id]);
+  assert.ok(highWatermark > events.cursor);
 });
 
 test("caught-up sync resumes both frontiers and mapper context, but never trusts a changed prefix", async context => {
@@ -686,6 +704,24 @@ test("linked homes still reject missing or non-directory targets and linked sess
     await symlink(`${path}.actual`, path);
     await assert.rejects(reader.read(f.session, { operation: "history", options: {} }), new RegExp(`Refusing linked ${description}`));
     await rm(path); await rename(`${path}.actual`, path);
+  }
+});
+
+test("file notifications wake a reader before polling, but partial lines stay uncommitted", async context => {
+  const changes: string[] = [];
+  const f = await fixture(context, { watchIntervalMs: 60000, onChange: id => changes.push(id) });
+  await f.write([event("user.message", { content: "First" })]);
+  const query = { operation: "history" as const, options: { tail: true } };
+  const first = await f.reader.read(f.session, query);
+  const next = event("assistant.message", { content: "Flushed later" });
+  for (const part of [JSON.stringify(next), "\n"]) {
+    changes.length = 0;
+    await appendFile(f.path, part);
+    for (let count = 0; !changes.length && count < 100; count++) await delay(20);
+    assert.ok(changes.includes(f.session.nativeSessionId));
+    const result = await f.reader.read(f.session, { ...query, historyEpoch: first.historyEpoch });
+    if (part === "\n") assert.equal((result.data as HistoryPage).events.at(-1)?.event.id, next.id);
+    else assert.deepEqual(result.data, first.data);
   }
 });
 

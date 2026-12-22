@@ -86,6 +86,66 @@ for (const width of [1440, 390, 320]) test(`native caret keeps its image boundar
   expect((await control(request, "commands")).commands).toEqual([]);
 });
 
+test("inline image typing skips measurement copies until the editor grows", async ({ page, request }) => {
+  await login(page, request);
+  await page.locator("#message").focus();
+  await choose(page);
+  const editor = page.locator("#message-rich");
+  const result = await editor.evaluate(async el => {
+    const frame = () => new Promise(requestAnimationFrame);
+    await document.fonts.ready;
+    await frame();
+    await frame();
+    const height = el.clientHeight;
+    let copies = 0;
+    const observer = new MutationObserver(records => { for (const record of records) copies += record.addedNodes.length; });
+    observer.observe(document.querySelector(".rich-message-measure"), { childList: true });
+    for (const ch of "draft") {
+      document.execCommand("insertText", false, ch);
+      await frame();
+    }
+    observer.disconnect();
+    return { height, copies };
+  });
+  await expect(page.locator("#message")).toHaveValue(/draft$/);
+  expect(result.copies).toBe(0);
+  await editor.press("Shift+Enter");
+  await page.keyboard.insertText("second line");
+  await expect.poll(() => editor.evaluate(el => el.clientHeight)).toBeGreaterThan(result.height);
+  await expect(editor.locator(".rich-image")).toHaveCount(1);
+});
+
+test("long rich drafts capture image boundaries and backward selections without cloning the prefix", async ({ page, request }) => {
+  await login(page, request);
+  const input = page.locator("#message"), editor = page.locator("#message-rich");
+  const before = "long draft ".repeat(2000) + "中";
+  await input.fill(before + "😀after");
+  await input.evaluate((input, at) => input.setSelectionRange(at, at), before.length);
+  await choose(page);
+  await editor.focus();
+  const afterImage = before.length + imageToken(await editor.locator(".rich-image").getAttribute("data-image-name")).length;
+  const captured = await editor.evaluate(editor => {
+    const input = document.querySelector("#message"), image = editor.querySelector(".rich-image");
+    const index = [...editor.childNodes].indexOf(image);
+    const select = (anchor, start, focus, end) => {
+      getSelection().setBaseAndExtent(anchor, start, focus, end);
+      document.dispatchEvent(new Event("selectionchange"));
+      return [input.selectionStart, input.selectionEnd];
+    };
+    const original = Range.prototype.cloneContents;
+    let clones = 0;
+    Range.prototype.cloneContents = function () { clones++; return original.call(this); };
+    try {
+      const boundaries = select(editor, index, editor, index + 1);
+      const caret = select(editor, index + 1, editor, index + 1);
+      const backward = select(image.nextSibling, 2, image.previousSibling, image.previousSibling.length - 1);
+      return { boundaries, caret, backward, clones };
+    } finally { Range.prototype.cloneContents = original; }
+  });
+  expect(captured).toEqual({ boundaries: [before.length, afterImage], caret: [afterImage, afterImage],
+    backward: [before.length - 1, afterImage + 2], clones: 0 });
+});
+
 test("native filler breaks stay out of drafts while authored line breaks and pasted whitespace survive editing", async ({ page, request }) => {
   await login(page, request);
   await page.locator("#message").focus();

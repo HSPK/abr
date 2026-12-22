@@ -6,7 +6,8 @@ import type { WorkspaceLayout } from "../../app/workspace.ts";
 import type { Draft } from "../../app/runtime-state.ts";
 import "./rich-input.css";
 
-type Image = typeof imageView.items[number];
+type Image = typeof imageView.items[number] & { token: string };
+type Edit = { present: Set<string>; caret: Node | null; caretBase?: number };
 export function dropImageDraftMarkers(drafts: Map<string, Draft>, key: string, names: string[],
   selectedId?: string, input?: HTMLTextAreaElement) {
   const sessionId = key.slice(0, key.lastIndexOf("\0"));
@@ -54,16 +55,16 @@ export class RichInput {
       if (this.items.length) this.place(start ?? 0, end ?? 0);
     };
     createEffect(() => {
-      const binding = imageView.binding, items = imageView.items.map(item => ({ ...item }));
+      const binding = imageView.binding, items = imageView.items.map(item => ({ ...item, token: imageToken(item.name) }));
       untrack(() => this.sync(binding, items));
     });
     editor.addEventListener("input", () => this.changed());
     editor.addEventListener("keydown", event => {
       if (event.isComposing || this.composing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && ["b", "i", "u"].includes(event.key.toLowerCase())) { event.preventDefault(); return; }
-      this.capture();
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "Backspace" || event.key === "Delete") &&
-          this.deleteImage(event.key === "Backspace")) { event.preventDefault(); return; }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "Backspace" || event.key === "Delete")) {
+        if (this.deleteImage(event.key === "Backspace")) { event.preventDefault(); return; }
+      } else this.capture();
       const forwarded = new KeyboardEvent("keydown", { key: event.key, code: event.code, ctrlKey: event.ctrlKey,
         metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey, repeat: event.repeat,
         isComposing: event.isComposing || this.composing, bubbles: true, cancelable: true });
@@ -91,20 +92,20 @@ export class RichInput {
     });
     editor.addEventListener("paste", event => {
       if (input.readOnly) { event.preventDefault(); return; }
-      this.capture();
+      const range = this.capture();
       if ([...(event.clipboardData?.files ?? [])].some(isImageFile) ||
           [...(event.clipboardData?.items ?? [])].some(item => item.kind === "file" && item.type.startsWith("image/"))) { images.paste(event); return; }
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain");
-      if (text) this.insertText(text);
+      if (text) this.insertText(text, range);
     });
     editor.addEventListener("drop", event => {
       event.preventDefault();
       if (input.readOnly) return;
-      this.capture();
+      const range = this.capture();
       if (images.drop(event)) return;
       const text = event.dataTransfer?.getData("text/plain");
-      if (text) this.insertText(text);
+      if (text) this.insertText(text, range);
     });
     const selection = () => { if (document.activeElement === editor) this.capture(); };
     const focus = (event: FocusEvent) => {
@@ -123,18 +124,24 @@ export class RichInput {
     if (changedBinding || previous.some(old => !items.some(item => item.id === old.id))) this.preview.hide();
     this.binding = binding; this.items = items;
     const original = this.getValue();
+    // Preparing a thumbnail changes neither the chip's dimensions nor the draft.
+    if (!changedBinding && !this.pendingRender && original === this.lastValue && previous.length === items.length &&
+        previous.every((image, index) => image.id === items[index]?.id && image.name === items[index]?.name)) {
+      this.updatePictures();
+      return;
+    }
     let value = original, caret = this.input.selectionStart, selectionEnd = this.input.selectionEnd;
     if (!changedBinding || sameSession) {
       for (const old of previous) if (!items.some(item => item.id === old.id)) {
-        const token = imageToken(old.name);
+        const token = old.token;
         for (let at = value.indexOf(token); at >= 0; at = value.indexOf(token)) {
           value = value.slice(0, at) + value.slice(at + token.length);
           if (at < caret) caret -= Math.min(token.length, caret - at);
           if (at < selectionEnd) selectionEnd -= Math.min(token.length, selectionEnd - at);
         }
       }
-      for (const image of items) if (!previous.some(old => old.id === image.id) && !value.includes(imageToken(image.name))) {
-        const token = imageToken(image.name);
+      for (const image of items) if (!previous.some(old => old.id === image.id) && !value.includes(image.token)) {
+        const token = image.token;
         if (value.length - (selectionEnd - caret) + token.length > 65536) {
           queueMicrotask(() => { this.images.remove(image.id); });
           continue;
@@ -144,17 +151,16 @@ export class RichInput {
         selectionEnd = caret;
       }
     }
-    const sameMarkup = !this.pendingRender && value === this.lastValue && !changedBinding && previous.length === items.length &&
-      previous.every((image, index) => image.id === items[index]?.id);
     const focused = this.editing || document.activeElement === this.editor || document.activeElement === this.input;
     this.layout.changeViewport(() => {
-      this.setValue(value);
-      this.setRange(caret, selectionEnd);
-      if (sameMarkup) this.updatePictures();
-      else this.render(value);
+      if (value !== original) {
+        this.setValue(value);
+        this.setRange(caret, selectionEnd);
+      }
+      this.render(value);
       this.layout.resizeComposer();
     });
-    if (focused && !this.composing && !sameMarkup) {
+    if (focused && !this.composing) {
       if (items.length) { this.editor.focus({ preventScroll: true }); this.place(caret, selectionEnd); }
       else this.nativeFocus({ preventScroll: true });
     }
@@ -223,44 +229,82 @@ export class RichInput {
     while (first instanceof Text && !first.length) first = first.nextSibling;
     image.toggleAttribute("data-leading", first === image);
   }
-  private text(node: Node): string {
-    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+  private text(node: Node, edit?: Edit, end?: { node: Node; offset: number }, base = 0): string {
+    if (node instanceof Text) {
+      if (edit?.caret === node) edit.caretBase = base;
+      return end ? node.substringData(0, end.offset) : node.data;
+    }
     if (!(node instanceof Element) && !(node instanceof DocumentFragment)) return "";
-    if (node instanceof HTMLElement && node.dataset.draftImage) {
-      const image = this.items.find(item => item.id === node.dataset.draftImage);
-      return image ? imageToken(image.name) : "";
+    const imageId = node instanceof HTMLElement && node.dataset.draftImage;
+    if (imageId) {
+      const image = this.items.find(item => item.id === imageId);
+      if (image) edit?.present.add(image.id);
+      return image?.token ?? "";
+    }
+    if (edit && node instanceof HTMLBRElement) {
+      // Native editing adds a trailing br for the caret, not another authored newline.
+      const block = node.parentElement;
+      let next = node.nextSibling;
+      while (next instanceof Text && !next.length) next = next.nextSibling;
+      node.toggleAttribute("data-editor-tail", !next && (block === this.editor || block?.tagName === "DIV" || block?.tagName === "P"));
     }
     if (node instanceof HTMLElement && node.dataset.editorTail !== undefined) return "";
     if (node.nodeName === "BR") return "\n";
+    const stopBefore = end?.node === node ? node.childNodes[end.offset] : undefined;
     let result = "";
     for (const child of node.childNodes) {
+      if (child === stopBefore) break;
       if (child instanceof HTMLElement && ["DIV", "P"].includes(child.tagName) && result && !result.endsWith("\n")) result += "\n";
-      result += this.text(child);
+      if (end && child.contains(end.node)) return result + this.text(child, undefined, end);
+      result += this.text(child, edit, undefined, base + result.length);
     }
     return result;
   }
-  private capture() {
-    const selection = getSelection();
+  private selectionOffset(node: Node, offset: number): number {
+    if (node === this.editor || node instanceof Text && node.parentNode === this.editor) {
+      const stop = node === this.editor ? node.childNodes[offset] : node;
+      let length = node === this.editor ? 0 : offset;
+      // Count flat text without copying it. Native blocks need the serializer's newline rules.
+      for (let child = this.editor.firstChild; child && child !== stop; child = child.nextSibling) {
+        if (child instanceof Text) length += child.length;
+        else if (child instanceof HTMLElement && (child.dataset.draftImage || child.tagName === "BR")) length += this.text(child).length;
+        else return this.text(this.editor, undefined, { node, offset }).length;
+      }
+      return length;
+    }
+    return this.text(this.editor, undefined, { node, offset }).length;
+  }
+  private capture(selection = getSelection(), edit?: Edit) {
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
-    if (!this.editor.contains(range.startContainer) || !this.editor.contains(range.endContainer)) return;
-    const prefix = range.cloneRange(); prefix.selectNodeContents(this.editor); prefix.setEnd(range.startContainer, range.startOffset);
-    const through = range.cloneRange(); through.selectNodeContents(this.editor); through.setEnd(range.endContainer, range.endOffset);
-    this.setRange(this.text(prefix.cloneContents()).length, this.text(through.cloneContents()).length);
+    const { startContainer, endContainer, startOffset } = range;
+    if (!this.editor.contains(startContainer) || startContainer !== endContainer && !this.editor.contains(endContainer)) return;
+    const start = edit?.caretBase !== undefined && edit.caret === startContainer
+      ? edit.caretBase + startOffset : this.selectionOffset(startContainer, startOffset);
+    let end = start;
+    if (!range.collapsed) {
+      end = startContainer === endContainer && startContainer instanceof Text && startContainer.parentNode === this.editor
+        ? start + (range.endOffset - startOffset)
+        : this.selectionOffset(endContainer, range.endOffset);
+    }
+    if (start !== this.input.selectionStart || end !== this.input.selectionEnd) this.setRange(start, end);
+    return range;
   }
   private point(offset: number): { node: Node; offset: number } {
     let remaining = offset;
     const walk = (node: Node): { node: Node; offset: number } | undefined => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const size = node.nodeValue?.length ?? 0;
+      if (node instanceof Text) {
+        const size = node.length;
         if (remaining <= size) return { node, offset: remaining };
         remaining -= size; return;
       }
       if (node instanceof HTMLElement && (node.dataset.draftImage || node.tagName === "BR")) {
         const size = this.text(node).length;
-        const parent = node.parentNode!;
-        const index = [...parent.childNodes].indexOf(node);
-        if (remaining <= size) return { node: parent, offset: index + (remaining > 0 ? 1 : 0) };
+        if (remaining <= size) {
+          const parent = node.parentNode!;
+          const index = [...parent.childNodes].indexOf(node);
+          return { node: parent, offset: index + (remaining > 0 ? 1 : 0) };
+        }
         remaining -= size; return;
       }
       for (const child of node.childNodes) {
@@ -272,34 +316,30 @@ export class RichInput {
   }
   private place(start: number, end: number) {
     if (!this.items.length || this.composing) return;
-    const from = this.point(start), to = this.point(end), range = document.createRange();
+    const from = this.point(start), to = start === end ? from : this.point(end), range = document.createRange();
     range.setStart(from.node, from.offset); range.setEnd(to.node, to.offset);
     const selection = getSelection();
     selection?.removeAllRanges(); selection?.addRange(range);
   }
-  private normalizeBreaks() {
-    for (const tail of this.editor.querySelectorAll("br[data-editor-tail]")) tail.removeAttribute("data-editor-tail");
-    // Native editing adds a trailing br for the caret, not another authored newline.
-    for (const block of [this.editor, ...this.editor.querySelectorAll("div, p")]) {
-      let tail = block.lastChild;
-      while (tail instanceof Text && !tail.length) tail = tail.previousSibling;
-      if (tail instanceof HTMLBRElement) tail.dataset.editorTail = "";
-    }
-  }
   private changed() {
     if (this.composing && this.pendingRender) return;
     this.preview.hide();
-    this.normalizeBreaks();
     this.alignFirstImage();
-    const value = this.text(this.editor);
+    // Reuse the serialized prefix only for this edit; native undo and IME can replace nodes.
+    const selection = getSelection();
+    const edit: Edit = { present: new Set(), caret: selection?.isCollapsed ? selection.anchorNode : null };
+    const value = this.text(this.editor, edit);
     if (value.length > 65536) { this.render(this.lastValue); return; }
     this.writing = true;
-    try { this.setValue(value); this.lastValue = value; this.capture(); }
+    try {
+      if (value !== this.lastValue) { this.setValue(value); this.lastValue = value; }
+      this.capture(selection, edit);
+    }
     finally { this.writing = false; }
-    const present = new Set([...this.editor.querySelectorAll<HTMLElement>("[data-draft-image]")].map(node => node.dataset.draftImage));
-    for (const image of this.items) if (!present.has(image.id)) this.images.remove(image.id);
+    for (const image of this.items) if (!edit.present.has(image.id)) this.images.remove(image.id);
     this.input.dispatchEvent(new Event("input", { bubbles: true }));
-    this.layout.requestComposerResize();
+    // The input listener already requests a full resize while the textarea is hidden.
+    if (!this.input.hidden) this.layout.requestComposerResize();
   }
   private deleteImage(backward: boolean) {
     if (this.input.readOnly || this.composing) return false;
@@ -309,7 +349,10 @@ export class RichInput {
       range.selectNode(focused);
       getSelection()?.removeAllRanges(); getSelection()?.addRange(range);
     }
-    this.capture();
+    const caret = this.capture();
+    // A native deletion inside a text node cannot cross an image boundary.
+    if (caret?.collapsed && caret.startContainer instanceof Text &&
+        (backward ? caret.startOffset > 0 : caret.startOffset < caret.startContainer.length)) return false;
     let start = this.input.selectionStart, end = this.input.selectionEnd, offset = 0, matched = false;
     for (const part of splitImageText(this.getValue(), this.items.map(image => image.name))) {
       const length = part.type === "text" ? part.text.length : imageToken(part.name).length;
@@ -329,16 +372,20 @@ export class RichInput {
     this.changed();
     return true;
   }
-  private insertText(text: string) {
+  private insertText(text: string, range?: Range) {
     if (this.getValue().length - (this.input.selectionEnd - this.input.selectionStart) + text.length > 65536) return;
-    this.editor.focus();
-    this.place(this.input.selectionStart, this.input.selectionEnd);
-    const selection = getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    if (!range || document.activeElement !== this.editor) {
+      this.editor.focus();
+      this.place(this.input.selectionStart, this.input.selectionEnd);
+      const selection = getSelection();
+      range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    }
     if (!range) return;
     range.deleteContents();
     const node = document.createTextNode(text);
     range.insertNode(node); range.setStartAfter(node); range.collapse(true);
-    selection!.removeAllRanges(); selection!.addRange(range);
+    const selection = getSelection();
+    selection?.removeAllRanges(); selection?.addRange(range);
     this.changed();
   }
 }

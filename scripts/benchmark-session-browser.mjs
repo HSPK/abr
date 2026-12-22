@@ -24,8 +24,12 @@ try {
   browser = await chromium.launch();
   for (let i = 0; i < samples; i++) {
     const targets = [];
-    for (const name of ["medium", "children", "small", "ranged", "long"]) {
-      const fixture = await seed(home, name);
+    for (const name of ["medium", "children", "small", "ranged", "long", "pressed"]) {
+      const fixture = await seed(home, name === "pressed" ? "medium" : name);
+      if (name === "pressed") {
+        fixture.session.title = name;
+        await appendFile(fixture.path, record(profiles.medium.records, "assistant.message", { content: "## End of pressed" }));
+      }
       const socket = new WebSocket(`${origin(daemon.server).replace("http:", "ws:")}/bridge/extension`,
         { headers: { authorization: `Bearer ${token}` } });
       sockets.add(socket);
@@ -60,16 +64,20 @@ try {
       for (const group of await page.locator("#session-list .project-toggle").all()) {
         if (await group.getAttribute("aria-expanded") === "false") await group.click();
       }
-      const measure = async (label, target, live = false) => {
+      const measure = async (label, target, live = false, pressMs = 0) => {
         const card = `.session-card[data-session-id="${target.session.id}"]`;
         await page.locator(card).waitFor();
-        await page.evaluate(({ card, live }) => {
+        await page.evaluate(async ({ card, live, pressMs }) => {
           performance.clearResourceTimings();
           window.benchJson.length = 0;
           window.benchRequests.length = 0;
+          if (pressMs) {
+            document.querySelector(card).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+            await new Promise(resolve => setTimeout(resolve, pressMs));
+          }
           window.benchStart = performance.now();
           if (!live) document.querySelector(card).click();
-        }, { card, live });
+        }, { card, live, pressMs });
         if (live) await appendFile(target.path, record(profiles.medium.records, "assistant.message", { content: "## Live update" }));
         const result = await page.evaluate(async ({ text, start }) => {
           const begin = window.benchStart;
@@ -97,6 +105,7 @@ try {
         for (const [k, v] of Object.entries(result)) ((rows[label] ??= {})[k] ??= []).push(v);
         await page.waitForFunction(() => document.querySelector("#events")?.dataset.cacheState === "fresh");
       };
+      const pressed = targets.pop();
       for (const target of targets) {
         await measure(`${target.session.title}-cold`, target);
         if (target.session.title === "ranged") {
@@ -134,6 +143,7 @@ try {
       }
       await measure("medium-restored", targets[0]);
       await measure("medium-live-watch", targets[0], true);
+      await measure("medium-cold-after-80ms-press", pressed, false, 80);
     } finally { await page.close(); }
     for (const socket of sockets) socket.terminate();
     sockets.clear();

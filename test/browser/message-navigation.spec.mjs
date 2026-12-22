@@ -306,6 +306,12 @@ for (const width of [1440, 390]) test(`large conversation navigation is bounded,
   const match = page.getByRole("button", { name: /Jump to user message: User request 0420/ });
   await expect(match).toBeVisible();
   await expect(page.locator(".navigation-summary")).toHaveText("1 result");
+  await search.fill("");
+  expect(await search.evaluate(input => {
+    input.value = "User request 0420";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return document.querySelector(".navigation-summary").textContent;
+  })).toBe("1 result");
   expect((await page.locator("#user-index-panel").boundingBox()).height).toBeLessThan(300);
   expect(await page.locator(".message-marker").count()).toBeLessThanOrEqual(60);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

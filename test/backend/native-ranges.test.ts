@@ -85,6 +85,18 @@ test("large journal bootstrap reads a bounded tail, hydrates by position and rea
   assert.ok(f.reader.stats().bytesRead - before < 256 * 1024);
 });
 
+test("a root bootstrap looks past a dense child-only tail without including child messages", async context => {
+  const f = await fixture(context);
+  const children = Array.from({ length: 900 }, () => event("assistant.message", { agentId: "worker", content: "Child" }));
+  await appendFile(f.path, children.map(row => JSON.stringify(row) + "\n").join(""));
+  const { data } = await f.reader.read(f.session, { operation: "sync",
+    options: { after: 0, usersAfter: 0, tail: true, limit: 80, excludeSubagents: true } });
+  const { events, users } = data as SyncPage;
+  assert.deepEqual(events.events.map(row => row.event.id), f.recent.slice(-80).map(row => row.id));
+  assert.equal(users.messages.at(-1)?.id, f.recent.findLast(row => row.type === "user.message")!.id);
+  assert.equal(events.hasEarlier, true);
+});
+
 test("the first root prepends reuse compact rows from the exact ranged bootstrap snapshot", async context => {
   const f = await fixture(context);
   const sync = await f.reader.read(f.session, { operation: "sync", options: { after: 0, usersAfter: 0, tail: true, limit: 20, excludeSubagents: true } });

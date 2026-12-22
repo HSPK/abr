@@ -127,6 +127,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
     return data?.kind === "todos" ? data.rows : null;
   });
   const rows = createMemo<Row[]>(() => {
+    if (view.sessionPanel === "agents") return [];
     const data = slot()?.data;
     if (!data || data.kind === "todos") return [];
     if (data.kind === "schedules") return data.rows.map(row => ({
@@ -135,7 +136,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
         row.recurring && row.intervalMs !== undefined ? `Every ${formatDuration(row.intervalMs)}` : "Once",
       time(row.nextRunAt) ? `Next: ${time(row.nextRunAt)}` : ""].filter(Boolean).join(" · "),
     }));
-    if (data.kind === "tasks") return data.rows.filter(row => view.sessionPanel !== "agents" || row.type === "agent").map(row => ({
+    if (data.kind === "tasks") return data.rows.map(row => ({
       id: JSON.stringify([sessionToolsView.binding, row.type, row.id, row.startedAt]), task: row,
       title: row.displayName || (row.type === "agent" ? row.agentType || "Agent" : row.description || "Task"),
       status: row.status, subtitle: row.resolvedModel ?? (row.model ? `Requested: ${row.model}` : row.type),

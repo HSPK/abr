@@ -474,6 +474,26 @@ for (const { state, progress, expectedElapsed, type, data } of [
   });
 }
 
+test("agent progress updates leave unchanged history controls untouched", async ({ page, request }) => {
+  await login(page);
+  const row = page.locator('.subagent-task[data-agent-id="review-worker"]');
+  await expect(row).toHaveAttribute("data-progress", "running");
+  const changes = await page.evaluateHandle(() => {
+    const writes = [];
+    const observer = new MutationObserver(records => {
+      for (const record of records) writes.push(`${record.target.id || record.target.className}:${record.attributeName}`);
+    });
+    for (const element of document.querySelectorAll(".history-panel, #history-source-notice, #history-status-retry, #history-footer, #history-progress")) {
+      observer.observe(element, { attributeFilter: ["hidden", "data-has-history"] });
+    }
+    return { observer, writes };
+  });
+  await control(request, "events", { type: "subagent.completed", data: { agentId: "review-worker", durationMs: 8500 } });
+  await expect(row).toHaveAttribute("data-progress", "completed");
+  expect(await changes.evaluate(({ observer, writes }) => { observer.disconnect(); return writes; })).toEqual([]);
+  await changes.dispose();
+});
+
 test("multiple subagent rows stack cleanly as single lines without overflow", async ({ page, request }) => {
   for (let index = 1; index <= 12; index++) {
     await control(request, "events", { type: "subagent.started", data: { agentId: `review-${index}`, agentDisplayName: `Reviewer ${index}`, agentDescription: `Inspect task ${index}` } });

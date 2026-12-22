@@ -133,7 +133,10 @@ function sessionFilter({ query = "", status = "all", source = "all", machine = "
     if (status === "offline" && session.connected) return false;
     if (!terms.length) return true;
     const searchable = searchText(session);
-    return terms.every((term) => searchable.includes(term));
+    for (let i = 0; i < terms.length; i++) {
+      if (!searchable.includes(terms[i]!)) return false;
+    }
+    return true;
   };
 }
 
@@ -362,25 +365,41 @@ const agentKey = (event: BridgeEvent, merge = false) => JSON.stringify([
 ]);
 
 export class AgentDirectory {
+  private reads = new WeakMap<BridgeEvent, {
+    key: string; merge: boolean; sequence: number; version: number;
+    name?: string; activeToolCallId?: string;
+  }>();
   limit: number;
   version: number;
   records: Map<string, AgentRecord>;
   launches: Map<string, AgentRecord[]>;
   launchIds: Set<string>;
   constructor(limit = 4096) { this.limit = limit; this.version = 0; this.records = new Map(); this.launches = new Map(); this.launchIds = new Set(); }
-  clear() { this.records.clear(); this.launches.clear(); this.launchIds.clear(); }
+  clear() { this.records.clear(); this.launches.clear(); this.launchIds.clear(); this.reads = new WeakMap(); }
   observe(entries: readonly TimelineEntry[], merge = false) {
     let changed = false;
+    let previous: AgentRecord | undefined;
     for (const { event, sequence } of entries) {
       const data = event.data;
       const lifecycle = agentLifecycle.has(event.type);
-      if (!publicId(data.agentId) && !(lifecycle && publicId(data.toolCallId))) continue;
-      const key = agentKey(event, merge);
+      const id = publicId(data.agentId);
+      if (!id && !(lifecycle && publicId(data.toolCallId))) continue;
+      // The live tail and reading window replay the same immutable events.
+      const read = this.reads.get(event);
+      const key = read?.merge === merge ? read.key : agentKey(event, merge);
       let record = this.records.get(key);
       if (!record) {
-        record = { key, scope: agentScope(event, merge), id: publicId(data.agentId), state: "Unknown", label: "Subagent", version: 0, fields: {}, stateSequence: -1 };
+        record = { key, scope: agentScope(event, merge), id, state: "Unknown", label: "Subagent", version: 0, fields: {}, stateSequence: -1 };
+        this.records.set(key, record);
+      } else if (record !== previous) {
+        this.records.delete(key);
         this.records.set(key, record);
       }
+      previous = record;
+      // Sequence guards only advance. A display name or repeated tool name can hide
+      // changes to the underlying name or call ID from the visible version.
+      if (read?.merge === merge && read.sequence === sequence && read.version === record.version &&
+          (lifecycle || read.name === record.name && read.activeToolCallId === record.activeToolCallId)) continue;
       const before = record.signature;
       for (const [field, source] of agentMetadataFields) {
         if (field === "toolCallId" && !lifecycle) continue;
@@ -414,7 +433,7 @@ export class AgentDirectory {
         if (typeof data.durationMs === "number" && Number.isFinite(data.durationMs) && data.durationMs >= 0) record.durationMs = data.durationMs;
         if (typeof data.error === "string") record.error = data.error.slice(0, 4096);
       }
-      if (publicId(data.agentId)) {
+      if (id) {
         if (event.type === "tool.execution_start" && sequence >= (record.activitySequence ?? -1)) {
           const toolName = senderText(data.toolName) ?? senderText(data.mcpToolName);
           if (toolName) {
@@ -443,8 +462,7 @@ export class AgentDirectory {
       record.label = record.displayName || record.name || (record.id ? `Subagent ${record.id.slice(0, 8)}` : "Subagent");
       record.signature = JSON.stringify([record.label, record.description, record.state, record.parentId, record.toolCallId, record.model, record.agentType, record.executionMode, record.contextTier, record.reasoningEffort, record.multiTurn, record.resumable, record.startedAt, record.endedAt, record.durationMs, record.error, record.currentActivity]);
       if (record.signature !== before) { record.version = ++this.version; changed = true; }
-      this.records.delete(key);
-      this.records.set(key, record);
+      this.reads.set(event, { key: record.key, merge, sequence, version: record.version, name: record.name, activeToolCallId: record.activeToolCallId });
       while (this.records.size > this.limit) { this.records.delete(this.records.keys().next().value!); changed = true; }
     }
     if (changed) {
@@ -461,8 +479,12 @@ export class AgentDirectory {
     }
     return changed;
   }
-  owner(event: BridgeEvent, merge = false) { return publicId(event.data.agentId) ? this.records.get(agentKey(event, merge)) : undefined; }
-  lifecycle(event: BridgeEvent, merge = false) { return this.records.get(agentKey(event, merge)); }
+  private lookup(event: BridgeEvent, merge: boolean) {
+    const read = this.reads.get(event);
+    return this.records.get(read?.merge === merge ? read.key : agentKey(event, merge));
+  }
+  owner(event: BridgeEvent, merge = false) { return publicId(event.data.agentId) ? this.lookup(event, merge) : undefined; }
+  lifecycle(event: BridgeEvent, merge = false) { return this.lookup(event, merge); }
   launchedBy(event: BridgeEvent, merge: boolean, ownerCount?: number) {
     const records = this.launches.get(JSON.stringify([agentScope(event, merge), event.data.toolCallId])) ?? [];
     return records.filter((record) => record.parentId ? record.parentId === event.data.agentId : ownerCount === 1);

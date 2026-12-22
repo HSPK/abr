@@ -97,6 +97,13 @@ test("reading metadata preserves another tab's expanded projects, project order,
   assert.deepEqual(reordered.sessionOrder, ["s3", "s1", "s2"]);
   assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);
 });
+test("a passive tab preserves the floating issue window size and an explicit reset clears it", () => {
+  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null };
+  const resized = { ...base, issueWindow: { width: 530, height: 600 } };
+  const reset = { ...base, issueWindow: { width: null, height: null } };
+  assert.deepEqual(mergeReadingState(base, resized, base), resized);
+  assert.deepEqual(mergeReadingState(resized, resized, reset), reset);
+});
 test("shared reading storage can be saved again after another tab removes its cached entry", () => {
   const shared = fixture();
   const progress = new PageStateStorage(() => shared.storage, message => shared.warnings.push(message), READING_STATE_KEY, readingStateSchema);

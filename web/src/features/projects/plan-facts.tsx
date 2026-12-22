@@ -2,7 +2,7 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { For, Index, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { projectHealth, type ProjectDocument, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { SelectControl } from "../../components/select-control.tsx";
+import { DeferredSelect } from "../../components/select-control.tsx";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { PlanDialog } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
@@ -29,9 +29,10 @@ const assignedHealthOptions = [...healthOptions, { value: "unset", label: "Not s
 export function HealthPicker(props: {
   id: string; label: string; value: Health; placeholder?: string; disabled: boolean; change(value: Health): void;
 }) {
+  const health = createMemo(() => props.value);
   return <div class="project-status project-health">
-    <Show when={!props.value}><Icon name="pulse" /></Show>
-    <SelectControl id={props.id} label={props.label} value={props.value} options={props.value ? assignedHealthOptions : healthOptions}
+    <Show when={!health()}><Icon name="pulse" /></Show>
+    <DeferredSelect showLabel id={props.id} label={props.label} value={health()} options={health() ? assignedHealthOptions : healthOptions}
       placeholder={props.placeholder ?? "Health"} disabled={props.disabled} sameWidth={false} contentClass="project-health-options"
       onChange={value => props.change(projectHealth.find(option => option === value))} />
   </div>;
@@ -136,6 +137,7 @@ export function TargetDate(props: {
   id?: string; label: string; placeholder?: string; value?: string; disabled?: boolean; menuItem?: boolean;
   column?: "full" | "compact"; change(value: string): void;
 }) {
+  const date = createMemo(() => props.value);
   // Chromium dismisses the native picker before pointerdown, then reopens it on click.
   // Remember the last frame's state only while the picker is open (Escape emits no input event).
   let pickerFrame: number | undefined;
@@ -149,12 +151,12 @@ export function TargetDate(props: {
   }
   onCleanup(() => { if (pickerFrame !== undefined) cancelAnimationFrame(pickerFrame); });
 
-  return <label class={`project-due ${props.menuItem ? "context-item" : "project-inline"}`} data-empty={!props.value} title={props.value}>
-    <Icon name="calendar" /><span>{props.value
-      ? <time dateTime={props.value}>{targetDateText(props.value, props.column)}</time>
+  return <label class={`project-due ${props.menuItem ? "context-item" : "project-inline"}`} data-empty={!date()} title={date()}>
+    <Icon name="calendar" /><span>{date()
+      ? <time dateTime={date()}>{targetDateText(date()!, props.column)}</time>
       : props.placeholder ?? "Target date"}</span>
     <input id={props.id} type="date" aria-label={props.label} autocomplete="off" disabled={props.disabled}
-      value={props.value ?? ""} max="9999-12-31"
+      value={date() ?? ""} max="9999-12-31"
       onPointerDown={() => { dismissing = pickerFrame !== undefined; }}
       onClick={event => {
         if (dismissing && event.detail) event.preventDefault();
@@ -185,12 +187,27 @@ export function PlanTiming(props: PlanningProps & { labeled?: boolean }) {
   </>;
 }
 
+function sameLinks(previous: ProjectPlan["resources"], next: ProjectPlan["resources"]) {
+  return previous === next || previous.length === next.length && previous.every((link, index) =>
+    link.title === next[index].title && link.url === next[index].url);
+}
+
 export function PlanResources(props: PlanningProps & {
   children: JSX.Element; documents: ProjectDocument[];
   openDocument(doc: ProjectDocument | undefined, trigger: HTMLElement): void;
 }) {
   const [editing, setEditing] = createSignal<number>();
-  const documents = createMemo(() => new Map(props.documents.map(doc => [doc.id, doc])));
+  const links = createMemo(() => props.plan.resources, [], { equals: sameLinks });
+  const documents = createMemo<{ ids: string[]; titles: Map<string, string> }>(previous => {
+    const docs = props.documents;
+    if (previous?.ids.length === docs.length && docs.every((doc, index) =>
+      doc.id === previous.ids[index] && doc.title === previous.titles.get(doc.id))) return previous;
+    return { ids: docs.map(doc => doc.id), titles: new Map(docs.map(doc => [doc.id, doc.title])) };
+  });
+  function openDocument(id: string, trigger: HTMLElement) {
+    const doc = props.documents.find(doc => doc.id === id);
+    if (doc) props.openDocument(doc, trigger);
+  }
   let trigger!: HTMLButtonElement;
   return <>
     <div class="project-plan-timing chip-group" role="group" aria-label="Project properties">
@@ -205,16 +222,16 @@ export function PlanResources(props: PlanningProps & {
               onCloseAutoFocus={event => {
                 if (editing() !== undefined || trigger.closest("[hidden]")) event.preventDefault();
               }}>
-              <DropdownMenu.Item class="context-item" disabled={documents().size >= 32}
+              <DropdownMenu.Item class="context-item" disabled={documents().ids.length >= 32}
                 onSelect={() => props.openDocument(undefined, trigger)}><Icon name="file" />Document</DropdownMenu.Item>
-              <DropdownMenu.Item class="context-item" disabled={props.plan.resources.length >= 32}
+              <DropdownMenu.Item class="context-item" disabled={links().length >= 32}
                 onSelect={() => { trigger.focus({ preventScroll: true }); setEditing(-1); }}><Icon name="link" />Link…</DropdownMenu.Item>
-              <Show when={documents().size}>
+              <Show when={documents().ids.length}>
                 <DropdownMenu.Separator class="context-separator" />
                 <div class="resource-menu-label">Existing documents</div>
-                <For each={[...documents().keys()]}>{id =>
-                  <DropdownMenu.Item class="context-item" onSelect={() => props.openDocument(documents().get(id), trigger)}>
-                    <Icon name="file" /><span>{documents().get(id)?.title}</span>
+                <For each={documents().ids}>{id =>
+                  <DropdownMenu.Item class="context-item" onSelect={() => openDocument(id, trigger)}>
+                    <Icon name="file" /><span>{documents().titles.get(id)}</span>
                   </DropdownMenu.Item>
                 }</For>
               </Show>
@@ -223,18 +240,18 @@ export function PlanResources(props: PlanningProps & {
         </DropdownMenu>
       </div>
     </div>
-    <Show when={documents().size || props.plan.resources.length}>
+    <Show when={documents().ids.length || links().length}>
       <section class="project-resources project-values" aria-label="Resources">
         <section class="project-documents" aria-label="Project documents">
-          <For each={[...documents().keys()]}>{id =>
+          <For each={documents().ids}>{id =>
             <Button class="project-inline project-document-row" disabled={props.disabled}
-              onClick={event => props.openDocument(documents().get(id), event.currentTarget)}>
-              <Icon name="file" /><span>{documents().get(id)?.title}</span>
+              onClick={event => openDocument(id, event.currentTarget)}>
+              <Icon name="file" /><span>{documents().titles.get(id)}</span>
             </Button>
           }</For>
         </section>
         <section class="project-links" aria-label="Project links">
-          <Index each={props.plan.resources}>{(link, index) =>
+          <Index each={links()}>{(link, index) =>
             <span class="project-web-link">
               <a class="project-inline" href={webLink(link().url)} title={link().url} target="_blank" rel="noopener noreferrer">
                 <Icon name="link" /><span>{link().title}</span>

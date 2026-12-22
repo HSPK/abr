@@ -98,6 +98,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   let retryDelay = 500;
   const pendingHistory = new Set<string>();
   let historyFlush: NodeJS.Timeout | undefined;
+  let lastHistoryFlush = -Infinity;
   let stopping = false;
   let inventoryCheck: NodeJS.Timeout | undefined;
   let checkingInventory = false;
@@ -223,6 +224,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   function flushHistoryChanges(): void {
     if (historyFlush) clearTimeout(historyFlush);
     historyFlush = undefined;
+    lastHistoryFlush = performance.now();
     for (const id of pendingHistory) {
       const session = store.getSession(id);
       if (!session) continue;
@@ -236,7 +238,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     if (stopping) return;
     if (pendingHistory.size >= 256 && !pendingHistory.has(sessionId)) flushHistoryChanges();
     pendingHistory.add(sessionId);
-    historyFlush ??= setTimeout(flushHistoryChanges, 50);
+    historyFlush ??= setTimeout(flushHistoryChanges, Math.max(0, 50 - (performance.now() - lastHistoryFlush)));
   }
 
   function publishEvent(event: BridgeEvent): void {

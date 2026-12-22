@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import { z } from "zod";
 import { effectiveMilestone, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
 import { shortId } from "../../shared/short-id.ts";
+import { issueIndex } from "./issues-model.ts";
 
 export const groupings = ["Status", "Priority", "Milestone", "No grouping"] as const;
 export const orderings = ["Issue ID", "Priority", "Due date", "Title"] as const;
@@ -36,57 +37,77 @@ export function issuePreferences(projectId: string) {
 }
 
 // Comments and subsequent property edits must not make a completed issue look newly finished.
+const completionTimes = new WeakMap<ProjectIssue, number>();
 function completedAt(issue: ProjectIssue) {
+  const cached = completionTimes.get(issue);
+  if (cached !== undefined) return cached;
   const change = issue.activity.findLast(entry => entry.kind === "change" && /\bstatus\b.*\bto Done\b/.test(entry.text))
     ?? issue.activity.find(entry => entry.kind === "change");
-  return change ? Date.parse(change.at) : 0;
+  const at = change ? Date.parse(change.at) : 0;
+  completionTimes.set(issue, at);
+  return at;
 }
 
 const priorities = [...issuePriorities.slice(1), "None"] as const;
 const rank = (item: ProjectIssue) => priorities.indexOf(item.priority);
 
-export function issueHierarchy(issues: ProjectIssue[], milestoneId: string | undefined, filters: IssueFilters, display: IssueDisplay) {
-  const byId = new Map(issues.map(issue => [issue.id, issue]));
-  const milestone = (issue: ProjectIssue) => effectiveMilestone(issue, issue.parentId ? byId.get(issue.parentId) : undefined);
-  const completed = new Map<number, number>();
-  const days = display.completed === "Past week" ? 7 : display.completed === "Past month" ? 30 : 0;
-  const cutoff = Date.now() - days * 86400000;
-  const visible = issues.filter(issue => {
-    if (!display.children && issue.parentId || milestoneId && milestone(issue) !== milestoneId ||
-        filters.status && filters.status !== issue.status || filters.priority && filters.priority !== issue.priority ||
-        filters.label && !issue.labels.includes(filters.label)) return false;
-    if (issue.status !== "Done") return true;
-    if (display.completed === "Hide") return false;
-    if (days || display.recent) {
-      const at = completedAt(issue);
-      if (days && at < cutoff) return false;
-      completed.set(issue.id, at);
-    }
-    return true;
-  });
-  const direction = display.reverseOrder ? -1 : 1;
+// Keep one full ordering per immutable snapshot. Filters and rolling cutoffs always run afresh.
+type IssueOrder = Pick<IssueDisplay, "ordering" | "reverseOrder" | "recent"> & { items: ProjectIssue[] };
+const orders = new WeakMap<ProjectIssue[], IssueOrder>();
+
+function sortIssues(visible: ProjectIssue[], { ordering, reverseOrder, recent }: IssueDisplay) {
+  const direction = reverseOrder ? -1 : 1;
   visible.sort((a, b) => {
-    if (display.recent && (a.status === "Done" || b.status === "Done")) {
+    if (recent && (a.status === "Done" || b.status === "Done")) {
       if (a.status !== b.status) return a.status === "Done" ? 1 : -1;
-      const difference = completed.get(b.id)! - completed.get(a.id)!;
+      const difference = completedAt(b) - completedAt(a);
       if (difference) return difference;
     }
-    if (display.ordering === "Priority") return direction * (rank(a) - rank(b));
-    if (display.ordering === "Title") return direction * a.title.localeCompare(b.title);
-    if (display.ordering === "Due date") {
+    if (ordering === "Priority") return direction * (rank(a) - rank(b));
+    if (ordering === "Title") return direction * a.title.localeCompare(b.title);
+    if (ordering === "Due date") {
       if (!a.dueDate || !b.dueDate) return Number(!!b.dueDate) - Number(!!a.dueDate);
       return direction * a.dueDate.localeCompare(b.dueDate);
     }
     return direction * (a.id - b.id);
   });
-  const matching = new Set(visible.map(issue => issue.id));
+}
+
+export function issueHierarchy(issues: ProjectIssue[], milestoneId: string | undefined, filters: IssueFilters, display: IssueDisplay) {
+  const { byId, hasChildren } = issueIndex(issues);
+  const milestone = (issue: ProjectIssue) => effectiveMilestone(issue, issue.parentId ? byId.get(issue.parentId) : undefined);
+  const days = display.completed === "Past week" ? 7 : display.completed === "Past month" ? 30 : 0;
+  const cutoff = Date.now() - days * 86400000;
+  const { ordering, reverseOrder, recent } = display;
+  const cached = orders.get(issues);
+  const ordered = cached && cached.ordering === ordering && cached.reverseOrder === reverseOrder && cached.recent === recent;
+  const visible = (ordered ? cached.items : issues).filter(issue => {
+    if (!display.children && issue.parentId || milestoneId && milestone(issue) !== milestoneId ||
+        filters.status && filters.status !== issue.status || filters.priority && filters.priority !== issue.priority ||
+        filters.label && !issue.labels.includes(filters.label)) return false;
+    if (issue.status !== "Done") return true;
+    if (display.completed === "Hide") return false;
+    if (days && completedAt(issue) < cutoff) return false;
+    return true;
+  });
+  if (!ordered) {
+    sortIssues(visible, display);
+    if (visible.length === issues.length) orders.set(issues, { ordering, reverseOrder, recent, items: visible });
+  }
+  const matching = new Set<number>();
   const children = new Map<number, number[]>();
   const roots: number[] = [];
+  const flat = !display.children || !hasChildren.size;
+  for (const issue of visible) {
+    matching.add(issue.id);
+    if (flat) roots.push(issue.id);
+  }
+  if (flat) return { byId, children, roots, matching, milestone, milestoneId, filters };
   for (const { id, parentId } of visible) {
     if (!parentId || !matching.has(parentId)) { roots.push(id); continue; }
-    const nested = children.get(parentId) ?? [];
-    nested.push(id);
-    children.set(parentId, nested);
+    const nested = children.get(parentId);
+    if (nested) nested.push(id);
+    else children.set(parentId, [id]);
   }
   return { byId, children, roots, matching, milestone, milestoneId, filters };
 }
@@ -130,8 +151,11 @@ export function issueSections(tree: ReturnType<typeof issueHierarchy>, milestone
     const item = tree.byId.get(id)!;
     const section = sections.get(group(display.grouping, item))!;
     const sub = group(display.subgroup, item);
-    const ids = section.rows.get(sub) ?? [];
-    section.rows.set(sub, ids);
+    let ids = section.rows.get(sub);
+    if (!ids) {
+      ids = [];
+      section.rows.set(sub, ids);
+    }
     section.count++;
     ids.push(id);
     const children = !display.board && tree.children.get(id);

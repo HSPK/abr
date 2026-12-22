@@ -40,6 +40,9 @@ export const pageStateSchema = z.object({
   page: z.enum(["sessions", "focus", "project", "machines", "connections", "settings"])
     .transform(page => page === "focus" ? "sessions" : page),
   projectId: z.string().max(26000).optional(),
+  openIssueWindows: z.array(target.extend({
+    projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), maximized: z.boolean(),
+  }).strict()).max(24).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   navigationCollapsed: z.boolean().optional(),
   sidebarGroups: z.object({ sessions: z.boolean(), machines: z.boolean(), connections: z.boolean() }).optional(),
@@ -75,6 +78,8 @@ export type SavedPageState = z.infer<typeof pageStateSchema>;
 export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
   sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
+}).extend({
+  issueWindow: z.object({ width: z.number().int().positive().nullable(), height: z.number().int().positive().nullable() }).strict().optional(),
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
 
@@ -106,7 +111,10 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
   const sessionFileStates = mergeSessionStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
   const sessionPanelStates = mergeSessionStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
+  const issueWindow = previous?.issueWindow?.width === incoming.issueWindow?.width && previous?.issueWindow?.height === incoming.issueWindow?.height
+    ? stored.issueWindow ?? incoming.issueWindow : incoming.issueWindow;
   return { ...incoming,
+    ...(issueWindow === undefined ? {} : { issueWindow }),
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }),
@@ -114,7 +122,7 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
     ...(sessionPanelStates === undefined ? {} : { sessionPanelStates }) };
 }
 
-export class PageStateStorage<T extends { scope: string } = SavedPageState> {
+export class PageStateStorage<T extends { scope: string; drafts?: SavedPageState["drafts"] } = SavedPageState> {
   private last: string | null = null;
   private failure = "";
   private readonly storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -173,8 +181,10 @@ export class PageStateStorage<T extends { scope: string } = SavedPageState> {
       this.report(`Page state could not be saved (invalid ${fields}). Keep a copy of your drafts before refreshing.`);
       return;
     }
-    const serialized = JSON.stringify(parsed.data);
-    if (serialized.length > maximumLength) {
+    // JSON escaping can only increase the length of the validated draft text.
+    const draftLength = parsed.data.drafts?.reduce((sum, draft) => sum + draft.text.length, 0) ?? 0;
+    const serialized = draftLength > maximumLength ? null : JSON.stringify(parsed.data);
+    if (serialized === null || serialized.length > maximumLength) {
       this.clear();
       this.report("Page state is too large to save. Keep a copy of your drafts before refreshing.");
       return;

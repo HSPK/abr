@@ -172,19 +172,24 @@ for (const width of [1440, 390]) test(`video preview plays and seeks inside the 
 });
 test("file rows switch hover backgrounds immediately during a fast sweep", async ({ page }) => {
   await login(page);
+  let radius;
   for (const name of ["src", "README.md", "README.txt", "src"]) {
     const row = page.getByRole("treeitem", { name, exact: true });
     await row.hover();
     const feedback = await row.evaluate(element => ({
-      hovered: element.matches(":hover"), background: getComputedStyle(element).backgroundColor, animations: element.getAnimations().length,
+      hovered: element.matches(":hover"), background: getComputedStyle(element).backgroundColor,
+      radius: getComputedStyle(element).borderRadius, animations: element.getAnimations().length,
     }));
     expect(feedback.hovered).toBe(true);
     expect(feedback.background).not.toBe("rgba(0, 0, 0, 0)");
+    radius ??= feedback.radius;
+    expect(feedback.radius).toBe(radius);
     expect(feedback.animations).toBe(0);
   }
   await page.getByRole("treeitem", { name: "src", exact: true }).click({ button: "right" });
   const item = page.getByRole("menuitem", { name: "Set as top-level folder", exact: true });
   await item.hover();
+  await expect(item).toHaveCSS("border-radius", radius);
   expect(await item.evaluate(element => element.getAnimations().length)).toBe(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("tree", { name: "Files", exact: true })).toBeFocused();
@@ -277,7 +282,7 @@ test("automatic file refresh keeps rendered content and display mode during a re
     await expect(source).toContainText("Preview guide");
     release();
     await expect(source).toContainText("Preview guide");
-    await expect(page.getByRole("button", { name: "Source", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".file-view-switch")).toHaveAccessibleDescription("Current view: Source");
     await expect(page.locator(".machine-files").getByRole("alert")).toBeVisible();
     await page.unroute("**/workspace");
     await page.clock.fastForward(30100);
@@ -470,7 +475,6 @@ test("the visible repository tree removes deleted files even when Git reports no
     const panel = await openSessionFiles(page);
     const input = panel.getByRole("textbox", { name: "Working folder" });
     await input.fill(root); await input.press("Enter");
-    await panel.getByRole("button", { name: "Repository", exact: true }).click();
     const row = panel.getByRole("treeitem", { name: folder.split("/").at(-1), exact: true });
     await row.click();
     const deleted = panel.getByRole("treeitem", { name: "ignored.log", exact: true });
@@ -566,7 +570,6 @@ test("Session Files updates Git decorations without reloading unchanged director
     await page.clock.fastForward(60100);
     await response;
   };
-  await files.getByRole("button", { name: "Repository", exact: true }).click();
   await expect(files.getByRole("treeitem", { name: "existing.ts M", exact: true })).toBeVisible();
   expect(directoryReads).toBe(1);
   entries = [entry(modified, "M", { staged: true, unstaged: false })];
@@ -824,13 +827,22 @@ test("large trees virtualize rows, paginate with the keyboard and defer hidden d
   await page.getByRole("button", { name: "Refresh files", exact: true }).click();
   await expect.poll(() => offsets.length).toBe(1);
   const tree = page.getByRole("tree", { name: "Files", exact: true });
+  await expect(tree).toHaveAttribute("aria-busy", "false");
   for (const offset of [200, 400]) {
     await tree.press("End");
     const more = page.getByRole("treeitem", { name: "Load more", exact: true });
     await expect(more).toBeVisible();
     await expect(more).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("ArrowUp");
+    const last = tree.getByRole("treeitem", { name: `file-${String(offset - 1).padStart(4, "0")}.txt`, exact: true });
+    await expect(last).toHaveAttribute("aria-selected", "true");
+    await expect(tree).toHaveAttribute("aria-activedescendant", await last.getAttribute("id"));
+    await page.keyboard.press("ArrowDown");
+    await expect(more).toHaveAttribute("aria-selected", "true");
+    await expect(tree).toBeFocused();
     await tree.press("Enter");
     await expect.poll(() => offsets.includes(offset)).toBe(true);
+    await expect(tree).toHaveAttribute("aria-busy", "false");
   }
   await tree.press("End");
   await expect(page.getByRole("treeitem", { name: "file-0479.txt", exact: true })).toBeVisible();

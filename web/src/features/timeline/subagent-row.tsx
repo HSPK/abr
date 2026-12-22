@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { Show, createMemo } from "solid-js";
 import { cleanText as safe, type TimelineItem } from "../../domain/model.ts";
 import { useSecondClock } from "../../shared/clock.ts";
 import { formatElapsedHMS } from "../../shared/format.ts";
@@ -17,7 +17,7 @@ export function SubagentRow(props: {
   const working = () => agent().state === "Working";
   const now = useSecondClock(() => working() && (props.active ? props.active() : true));
 
-  const elapsedText = () => {
+  const elapsedText = createMemo(() => {
     const current = agent();
     if (working()) {
       const startMs = Date.parse(current.startedAt ?? props.entry.event.timestamp);
@@ -32,9 +32,9 @@ export function SubagentRow(props: {
       return formatElapsedHMS(Math.max(0, endMs - startMs));
     }
     return "";
-  };
+  });
 
-  const progressText = () => {
+  const progressText = createMemo(() => {
     const current = agent();
     if (working()) return singleLine(current.currentActivity || current.description || "Running");
     if (current.state === "Failed") {
@@ -44,7 +44,7 @@ export function SubagentRow(props: {
     if (current.state === "Cancelled") return "Cancelled";
     if (current.state === "Completed") return singleLine(current.currentActivity || current.description || "Completed");
     return singleLine(current.currentActivity || current.description || "");
-  };
+  });
 
   const progressState = () => {
     const state = agent().state;

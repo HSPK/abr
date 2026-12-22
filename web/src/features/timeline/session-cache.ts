@@ -1,5 +1,6 @@
 import { BoundedCache, estimatedBytes } from "./state.ts";
 import type { TimelineController } from "./controller.ts";
+import type { MessageDetail } from "./types.ts";
 import type { Session } from "../../domain/model.ts";
 import { responseRevision } from "./bootstrap-data.ts";
 
@@ -7,6 +8,16 @@ const binding = (session: Session) => JSON.stringify([session.id, session.adapte
 const maximumEntry = 16 * 1024 * 1024;
 const lifetime = 60 * 60 * 1000;
 const capture = (timeline: TimelineController) => {
+  let weight = timeline.window.weight + timeline.live.weight + timeline.users.weight + timeline.lifecycle.weight;
+  if (weight > maximumEntry) return;
+  const fullEvents: [string, MessageDetail][] = [];
+  for (const entry of timeline.fullEvents.values) {
+    const [id, value] = entry;
+    if (!value.event || value.loading) continue;
+    weight += timeline.fullEvents.weights.get(id)!;
+    if (weight > maximumEntry) return;
+    fullEvents.push(entry);
+  }
   const metadata = {
     at: timeline.cacheAt || Date.now(), historyEpoch: timeline.historyEpoch,
     responseRevision: responseRevision(timeline.session!),
@@ -25,33 +36,34 @@ const capture = (timeline: TimelineController) => {
     heights: [...timeline.list.heights],
     width: timeline.list.layoutWidth,
   };
-  const fullEvents = [...timeline.fullEvents.values].filter(([, value]) => value.event && !value.loading);
-  const weight = estimatedBytes(metadata) + timeline.window.weight + timeline.live.weight + timeline.users.weight + timeline.lifecycle.weight +
-    fullEvents.reduce((total, [id]) => total + timeline.fullEvents.weights.get(id)!, 0);
-  return { ...metadata, events: timeline.window.entries, live: timeline.live.entries, users: timeline.users.entries,
-    lifecycle: timeline.lifecycle.entries, fullEvents, weight };
+  weight += estimatedBytes(metadata);
+  if (weight > maximumEntry) return;
+  return { ...metadata, events: timeline.window.snapshot(), live: timeline.live.snapshot(), users: timeline.users.snapshot(),
+    lifecycle: timeline.lifecycle.snapshot(), fullEvents, weight };
 };
-type Snapshot = ReturnType<typeof capture>;
+type Snapshot = NonNullable<ReturnType<typeof capture>>;
 
 export class SessionCache {
   readonly entries = new BoundedCache<string, Snapshot>(12, { maxWeight: 128 * 1024 * 1024, weigh: snapshot => snapshot.weight });
   clear() { this.entries.clear(); }
+  has(session: Session) { return this.entries.values.has(binding(session)); }
   forget(session: Session) { this.entries.delete(binding(session)); }
   remember(timeline: TimelineController) {
     if (!timeline.session || !timeline.booted || !timeline.windowReady || !timeline.historyEpoch) return;
     const snapshot = capture(timeline);
-    if (snapshot.weight <= maximumEntry) this.entries.set(binding(timeline.session), snapshot);
+    if (snapshot) this.entries.set(binding(timeline.session), snapshot);
   }
   restore(timeline: TimelineController, session: Session) {
     const key = binding(session), saved = this.entries.peek(key);
+    if (!saved) return false;
     this.entries.delete(key);
-    if (!saved || Date.now() - saved.at > lifetime) return false;
+    if (Date.now() - saved.at > lifetime) return false;
     timeline.historyEpoch = saved.historyEpoch;
     timeline.sourcePending = saved.sourcePending || session.adapter === "extension" && saved.responseRevision !== responseRevision(session);
     timeline.sourceUnavailable = saved.sourceUnavailable;
     timeline.runningTurnBinding = saved.runningTurnBinding;
-    timeline.window.replace(saved.events); timeline.live.replace(saved.live); timeline.users.replace(saved.users);
-    timeline.lifecycle.replace(saved.lifecycle);
+    timeline.window.restore(saved.events); timeline.live.restore(saved.live); timeline.users.restore(saved.users);
+    timeline.lifecycle.restore(saved.lifecycle);
     for (const [id, value] of saved.fullEvents) timeline.fullEvents.set(id, value);
     timeline.agents.records = new Map(saved.agents); timeline.agents.launches = new Map(saved.launches);
     timeline.agents.launchIds = new Set(saved.launchIds); timeline.agents.version = saved.agentVersion;
@@ -64,7 +76,9 @@ export class SessionCache {
     timeline.booted = timeline.windowReady = timeline.cached = true;
     timeline.cacheAt = saved.at;
     timeline.loading = false; timeline.mainTail = saved.follow;
-    if (saved.width === timeline.ui.events.clientWidth) timeline.list.heights = new Map(saved.heights);
+    if ((saved.heights.length || timeline.list.heights.size) && saved.width === timeline.ui.events.clientWidth) {
+      timeline.list.heights = new Map(saved.heights);
+    }
     timeline.paint(saved.follow, saved.anchor);
     timeline.paintUsers();
     if (!timeline.visible) timeline.savedView = { version: timeline.version, follow: saved.follow, anchor: saved.anchor,

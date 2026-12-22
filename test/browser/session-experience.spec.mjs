@@ -55,7 +55,7 @@ test("session actions open Files and resize handles occupy the gutters", async (
   await expect(page.locator('[role="menu"][aria-label="Actions"]')).toHaveCount(0);
   await expect(page.locator("#session-tools-panel")).toBeVisible();
   await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("complementary", { name: "Repository files" })).toBeVisible();
   await expect(page.locator(".session-files > .file-pane-note")).toHaveCount(0);
   await expect(page.locator(".session-files-status-host").getByRole("button", { name: "Refresh files", exact: true })).toHaveCount(0);
   const toolResize = page.getByRole("separator", { name: "Resize session tools" });
@@ -110,18 +110,18 @@ test("untracked files, including hidden files, show green U badges in both views
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   const repository = page.getByRole("button", { name: "Repository", exact: true });
   const changes = page.getByRole("button", { name: "Changes", exact: true });
-  await expect(repository).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("tree", { name: "Files", exact: true })).toBeVisible();
-  await expect.poll(() => repository.evaluate(el => getComputedStyle(el, "::before").width)).toBe("22px");
-  await changes.hover();
-  expect(await changes.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await expect(changes).toHaveAccessibleDescription("Current view: Repository");
+  await expect(repository).toHaveCount(0);
   await changes.click();
+  await expect(repository).toHaveAccessibleDescription("Current view: Changes");
+  await expect(changes).toHaveCount(0);
   const change = page.locator(".session-change-row").filter({ hasText: ".new.ts" });
   await expect(change.locator("abbr")).toHaveText("U");
   await expect(change.locator("abbr")).toHaveAccessibleName("Untracked");
   await expect(change.locator(".file-type-icon")).toHaveText("TS");
   await expect(change.locator("strong")).toHaveCSS("color", "rgb(37, 122, 62)");
-  await page.getByRole("button", { name: "Repository", exact: true }).click();
+  await repository.click();
   const file = page.getByRole("treeitem", { name: /^\.new\.ts\b/ });
   await expect(file.locator(".file-tree-status")).toHaveText("U");
   await expect(file.locator(".file-tree-status")).toHaveCSS("color", "rgb(37, 122, 62)");
@@ -193,7 +193,7 @@ for (const width of [1440, 390]) test(`Git refresh preserves unchanged rows and 
     await page.clock.fastForward(60100);
     await completed;
     if (stage === "failure") {
-      await expect(page.getByRole("button", { name: "Changes", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("complementary", { name: "Changed files" })).toBeVisible();
     }
     await expect(rows).toHaveCount(names.length);
     if (conflicted) await expect(rows.first().locator("abbr")).toHaveAccessibleName("Conflict");

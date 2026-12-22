@@ -9,13 +9,18 @@ export type DocumentDraft = ReturnType<typeof documentDraft>;
 
 function documentDraft(initial: Project, doc: ProjectDocument | undefined, request: ProjectRequest, pending?: Promise<Project>) {
   const [project, setProject] = createSignal(initial);
-  const [value, setValue] = createSignal(doc ?? { id: commandId(), title: "", markdown: "" });
+  const id = doc?.id ?? commandId();
+  const [value, setValue] = createSignal(doc ?? { id, title: "", markdown: "" });
   const [busy, setBusy] = createSignal(Boolean(pending));
   const [error, setError] = createSignal("");
   const [deleteError, setDeleteError] = createSignal("");
   const [conflict, setConflict] = createSignal(false);
-  const saved = () => project().documents.find(item => item.id === value().id);
-  const dirty = () => value().title.trim() !== (saved()?.title ?? "") || value().markdown !== (saved()?.markdown ?? "");
+  const saved = () => project().documents.find(item => item.id === id);
+  function dirty() {
+    const previous = saved();
+    const current = value();
+    return current.title.trim() !== (previous?.title ?? "") || current.markdown !== (previous?.markdown ?? "");
+  }
   const [returnRequested, requestReturn] = createSignal(false, { equals: false });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false, deleted = false;
@@ -85,7 +90,7 @@ function documentDraft(initial: Project, doc: ProjectDocument | undefined, reque
   function receive(newer: Project) {
     if (busy() || newer.revision <= project().revision || conflict()) return;
     const previous = saved();
-    const current = newer.documents.find(item => item.id === value().id);
+    const current = newer.documents.find(item => item.id === id);
     if (previous && (!current || dirty() && (previous.title !== current.title || previous.markdown !== current.markdown))) {
       setConflict(true);
       setError("This document changed elsewhere. Copy your edits before reopening it.");

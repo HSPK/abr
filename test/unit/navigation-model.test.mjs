@@ -1,15 +1,47 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal } from "../../web/src/features/timeline/navigation-model.ts";
+import { currentMarkerKey, navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal } from "../../web/src/features/timeline/navigation-model.ts";
 import { UserNavigation } from "../../web/src/features/timeline/user-navigation.ts";
 import { RecentQuestions } from "../../web/src/features/timeline/recent-questions.ts";
-import { mergeNavigationWindow, MAX_NAVIGATION_ENTRIES } from "../../web/src/features/timeline/navigation-window.ts";
+import { mergeNavigationWindow, MAX_NAVIGATION_ENTRIES, NavigationPages } from "../../web/src/features/timeline/navigation-window.ts";
 
 const entry = (ordinal, sequence = ordinal) => ({ ordinal, sequence, id: String(ordinal), sessionId: "session",
   generation: "native:epoch", timestamp: "2026-01-01T00:00:00.000Z", preview: `Question ${ordinal}` });
 const window = (offset, count = 48, matched = 1000) => ({
   offset, entries: Array.from({ length: count }, (_, index) => entry(offset + index + 1)),
   total: matched, matched, highWatermark: matched, hasMore: offset + count < matched,
+});
+
+test("shared search pages exclude partial scans, stale results and other session bindings", () => {
+  const timeline = { historyEpoch: "epoch", session: { id: "session", generation: "a" }, latestUserSequence: 90 };
+  const pages = new NavigationPages(timeline);
+  const page = { ...window(0), historyEpoch: "epoch" };
+  pages.accept({ ...page, complete: false }, 0, "question");
+  assert.equal(pages.get(0, "question"), undefined);
+  assert.throws(() => pages.accept({ ...page, historyEpoch: "replaced" }, 0, "question"), /history changed/);
+  assert.throws(() => pages.accept(page, 48, "question"), /Invalid message range/);
+  pages.accept(page, 0, "question");
+  assert.equal(pages.get(0, "question"), page);
+  timeline.session.generation = "b";
+  assert.deepEqual([...pages.values()], []);
+  assert.equal(pages.get(0, "question"), undefined);
+  pages.accept(page, 0, "question");
+  timeline.latestUserSequence = page.highWatermark + 1;
+  assert.equal(pages.get(0, "question"), undefined);
+  assert.deepEqual([...pages.values()], []);
+});
+
+test("a reply highlights only a known question, not a gap in filtered results", () => {
+  const rows = [2, 3, 6].map(n => ({ ...entry(n, n * 10), key: `user:${n}` }));
+  const marker = (sequence, currentId, total = 7) => currentMarkerKey(rows, sequence, currentId, total);
+  assert.equal(marker(null), undefined);
+  assert.equal(marker(19), undefined);
+  assert.equal(marker(29), "user:2");
+  assert.equal(marker(30), "user:3");
+  assert.equal(marker(39), undefined);
+  assert.equal(marker(39, "3"), "user:3");
+  assert.equal(marker(61), undefined);
+  assert.equal(marker(61, undefined, 6), "user:6");
 });
 
 test("infinite index windows merge contiguous pages in either direction and reject mixed positions", () => {
@@ -23,6 +55,8 @@ test("infinite index windows merge contiguous pages in either direction and reje
   assert.throws(() => mergeNavigationWindow(middle, conflict, "refresh"), /order changed/);
   const unordered = window(96); unordered.entries[0] = entry(48);
   assert.throws(() => mergeNavigationWindow(middle, unordered, "newer"), /order changed/);
+  const old = { ...middle, historyEpoch: "old" }, fresh = { ...window(96), historyEpoch: "new" };
+  assert.throws(() => mergeNavigationWindow(old, fresh, "newer"), { code: "history_changed" });
 });
 
 test("index retention stays bounded while preserving an anchor after a scroll direction reversal", () => {
@@ -41,10 +75,12 @@ test("index retention stays bounded while preserving an anchor after a scroll di
 
 test("a cold index pages past its retention limit, reverses direction, and keeps its range when indexing finishes", async () => {
   const recent = new RecentQuestions(), all = Array.from({ length: 420 }, (_, i) => entry(i + 1, (i + 1) * 5));
+  let reads = 0;
   const timeline = { session: { id: "session" }, historyEpoch: "epoch", users: { entries: [] }, userList: { items: [] },
     usersEarlier: true, userCursor: all.at(-1).sequence + 400,
     signal: signal => signal, path: suffix => new URL(suffix, "https://fixture.invalid"),
     request: async url => {
+      reads++;
       const before = Number(url.searchParams.get("before")), after = Number(url.searchParams.get("after"));
       const limit = Number(url.searchParams.get("limit"));
       if (before > all.at(-1).sequence + 1) return { messages: [], hasEarlier: true, hasMore: false, cursor: 0, scanBefore: all.at(-1).sequence + 1 };
@@ -59,6 +95,12 @@ test("a cold index pages past its retention limit, reverses direction, and keeps
   assert.deepEqual(recent.entries.map(row => row.id), all.slice(0, MAX_NAVIGATION_ENTRIES).map(row => row.id));
   const overview = { samples: [all[0], all.at(-1)], total: all.length, highWatermark: timeline.userCursor };
   assert.equal(recent.indexed(overview).offset, 0);
+  const before = reads;
+  assert.ok(await recent.load(timeline, "newer"));
+  assert.equal(recent.indexed(overview).offset, 36);
+  assert.ok(await recent.load(timeline, "older"));
+  assert.equal(recent.indexed(overview).offset, 0);
+  assert.equal(reads, before, "reversing a partial final page reuses its exact scan boundary");
   for (let i = 0; i < 3; i++) {
     assert.ok(await recent.load(timeline, "newer"));
     assert.ok(recent.entries.length <= MAX_NAVIGATION_ENTRIES);
@@ -67,6 +109,9 @@ test("a cold index pages past its retention limit, reverses direction, and keeps
   assert.deepEqual(recent.entries.map(row => row.id), all.slice(-MAX_NAVIGATION_ENTRIES).map(row => row.id));
   assert.equal(recent.indexed(overview).offset, all.length - MAX_NAVIGATION_ENTRIES);
   assert.equal(recent.indexed(overview).hasMore, false);
+  timeline.session.generation = "replacement";
+  assert.equal(await recent.load(timeline, "older"), false);
+  assert.equal(recent.entries, null);
 });
 
 test("search windows use matched offsets rather than original message ordinals and retain newer totals", () => {

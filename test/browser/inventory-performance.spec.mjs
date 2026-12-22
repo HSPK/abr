@@ -38,8 +38,8 @@ test("local search and selection reuse inventory projections while fresh snapsho
     state.machineFilter = "removed-machine";
     renderer.render(context);
     const local = { offscreenReads, revision: view.inventoryRevision - revision, matches: view.registry.matches,
-      selected: view.registry.sessions.find(session => session.selected)?.id,
-      draft: view.registry.sessions.find(session => session.selected)?.draftState, machine: state.machineFilter };
+      drafts: view.registry.sessions.filter(session => session.draftState === "draft").map(session => session.id),
+      machine: state.machineFilter };
     state.sessions = sessions.map((session, index) => index === 149
       ? { ...session, title: "Updated title", generation: "g2", tags: ["updated"], projectAlias: "New alias" } : session);
     state.inventory = new SessionInventory(state.sessions, [{ ...machine, hostname: "Renamed workstation", connected: false }, otherMachine]);
@@ -51,15 +51,32 @@ test("local search and selection reuse inventory projections while fresh snapsho
     ui["session-search"].value = "New alias";
     renderer.render(context);
     updated.alias = view.registry.sessions[0].projectAlias;
+    const { tags, counts, scopes } = view.registry;
+    const card = view.registry.sessions[0];
+    state.sessions = state.sessions.map(session => ({ ...session, tags: [...session.tags] }));
+    state.inventory = new SessionInventory(state.sessions, [{ ...machine, hostname: "Renamed workstation", connected: false }, otherMachine]);
+    renderer.render(context);
+    const repeated = { tags: tags === view.registry.tags, counts: counts === view.registry.counts,
+      scopes: scopes === view.registry.scopes, revision: view.inventoryRevision - revision };
+    ui["session-search"].value = "session-149";
+    state.sessions = state.sessions.with(-1, { ...state.sessions.at(-1), activity: "running", projectAlias: undefined,
+      model: "new-model", tags: [] });
+    state.inventory = new SessionInventory(state.sessions, [machine, otherMachine]);
+    renderer.render(context);
+    const changed = { sameCard: card === view.registry.sessions[0], status: card.status, alias: card.projectAlias ?? "",
+      model: card.model, machine: card.machineName, tags: [...card.tags], working: view.registry.counts.working };
     renderer.clear();
     resetView();
     renderer.render(context);
-    return { publication, local, updated, sessionsAfterReset: view.inventorySessions.length };
+    return { publication, local, updated, repeated, changed, sessionsAfterReset: view.inventorySessions.length };
   });
-  expect(result.publication).toEqual({ activityReads: 3, machineLabelReads: 252 });
-  expect(result.local).toEqual({ offscreenReads: 0, revision: 0, matches: 150, selected: "session-002", draft: "draft", machine: "all" });
+  expect(result.publication).toEqual({ activityReads: 3, machineLabelReads: 2 });
+  expect(result.local).toEqual({ offscreenReads: 0, revision: 0, matches: 150, drafts: ["session-002"], machine: "all" });
   expect(result.updated).toEqual({ title: "Updated title", generation: "g2", alias: "New alias", machine: "Renamed workstation",
     connected: false, tags: ["updated"], revision: 1 });
+  expect(result.repeated).toEqual({ tags: true, counts: true, scopes: true, revision: 2 });
+  expect(result.changed).toEqual({ sameCard: true, status: "Working", alias: "", model: "new-model",
+    machine: "Workstation", tags: [], working: 1 });
   expect(result.sessionsAfterReset).toBe(150);
 });
 

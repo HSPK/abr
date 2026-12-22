@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { TimelineController } from "../../web/src/features/timeline/controller.ts";
 import { cachedHistory, historyPath, loadHistory, sync } from "../../web/src/features/timeline/history.ts";
 import { applyLiveUpdate } from "../../web/src/features/timeline/live-update.ts";
-import { validateBootstrap } from "../../web/src/features/timeline/bootstrap-data.ts";
+import { BootstrapIntent, validateBootstrap } from "../../web/src/features/timeline/bootstrap-data.ts";
 import { ReadingView } from "../../web/src/features/timeline/reading-view.ts";
 import { retainReadingWindow } from "../../web/src/features/timeline/reading-window.ts";
 import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
@@ -63,6 +63,28 @@ function fixture(context) {
   t.publication = new TimelinePublication((follow, anchor) => t.paint(follow, anchor), () => {}, () => t.reading.capture());
   return { t, reads, paints, notices, run: () => bootstrap(t, t.version, t.signal()) };
 }
+
+test("a prepared journal read is discarded when its binding or response changes before selection", context => {
+  const { t } = fixture(context);
+  for (const change of [{ id: "other" }, { generation: "new" }, { lastResponse: { id: "next" } }]) {
+    const target = { ...t.session };
+    let read;
+    const intent = new BootstrapIntent(async (_, options) => { read = options.signal; return initial; }, target);
+    Object.assign(target, change);
+    assert.equal(intent.take(target, t.signal()), undefined);
+    assert.equal(read.aborted, true);
+  }
+});
+
+test("switching away cancels a prepared journal read after the active reader takes it", async context => {
+  const { t } = fixture(context);
+  const intent = new BootstrapIntent((_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }), t.session);
+  const read = intent.take(t.session, t.signal());
+  t.contextController.abort();
+  await assert.rejects(read, { name: "AbortError" });
+});
 
 test("sync validates the complete response before changing epochs, lifecycle entries or cursors", async context => {
   const { t } = fixture(context);

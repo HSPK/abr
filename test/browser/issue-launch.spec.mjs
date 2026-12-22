@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { CONTROL_URL, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
+import { CONTROL_URL, DOCS, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
 import { openSidebar, openWorkspaceControls } from "./panels.mjs";
 
 const headers = { authorization: `Bearer ${TEST_TOKEN}` };
@@ -114,10 +114,25 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   expect(floating.x + floating.width).toBeLessThan(workspace.x + workspace.width);
   expect(floating.y).toBeGreaterThan(title.y + title.height);
   expect(floating.width).toBeLessThan(workspace.width / 2);
+  const header = window.locator(".conversation-heading");
+  const crumb = header.getByRole("button", { name: "PAYMENTS-1", exact: true });
+  await expect(header.locator(".project-crumb")).toHaveCount(0);
   await window.getByLabel("Maximize session window").click();
   await expect(editor).toBeHidden();
   expect(await window.boundingBox()).toEqual(workspace);
+  await expect(header.getByRole("button", { name: "payments-api", exact: true })).toBeVisible();
+  await expect(crumb).toBeVisible();
+  await expect(header.locator("h1")).toHaveAccessibleName("Payments API");
+  await expect(header.locator(".session-indicator")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("issue-agent-expanded.png"), animations: "disabled" });
+  await crumb.click();
+  await expect(page.locator("#issue-detail")).toBeFocused();
+  await expect(page).toHaveURL(/\/i\/1$/);
+  await expect(comment).toHaveValue("Unfinished edit");
+  await expect(crumb).toHaveCount(0);
+  expect(await window.boundingBox()).toEqual(floating);
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
+  await window.getByLabel("Maximize session window").click();
   await page.keyboard.press("Escape");
   await expect(editor).toBeVisible();
   expect(await window.boundingBox()).toEqual(floating);
@@ -135,6 +150,160 @@ test("assigning opens a floating agent without sending the issue or replacing ei
     { sessionId: PAYMENTS, generation: "generation-1", text: "Follow-up" },
   ]);
   await page.screenshot({ path: info.outputPath("issue-agent.png"), animations: "disabled" });
+});
+
+test("project and issue navigation restore the window until explicitly closed", async ({ page, request }) => {
+  await start(page, request, { assign: true });
+  const header = page.locator("#sessions-page .conversation-heading");
+  await header.getByLabel("Maximize session window").click();
+  await header.getByRole("button", { name: "payments-api", exact: true }).click();
+  await expect(page).toHaveURL(/\/p\/[^/]+$/);
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await expect(page.locator("#project-heading")).toHaveText("payments-api");
+  await page.goBack();
+  await expect(header.getByLabel("Restore session window")).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("Keep my other draft");
+  await header.getByLabel("Restore session window").click();
+  await page.locator("#project-issue-dialog-title button").click();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+  await expect(header.getByLabel("Maximize session window")).toBeVisible();
+  await header.getByLabel("Close agent").click();
+  await page.goBack();
+  await page.goForward();
+  await expect(page.getByRole("button", { name: "Open session Payments API" })).toBeVisible();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  expect(await commands(request)).toEqual([]);
+});
+
+test("a replacement session generation never inherits a remembered issue window", async ({ page, request }) => {
+  await start(page, request, { assign: true });
+  await page.locator("#project-issue-dialog-title button").click();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  const patch = { generation: "generation-2", title: "Replacement" };
+  expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch } })).ok()).toBe(true);
+  await expect(page.locator(`#session-list [data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", patch.generation);
+  await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+  await expect(page.getByRole("button", { name: "Open session Replacement" })).toBeVisible();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  expect(await commands(request)).toEqual([]);
+});
+
+test("switching workspaces restores the exact issue session unless it was unlinked", async ({ page, request }) => {
+  await start(page, request, { assign: true });
+  const panel = page.locator("#sessions-page");
+  const group = page.locator(`#session-list [data-project="${cwd}"]`);
+  const docs = page.locator('#session-list [data-project="/workspace/docs"]');
+  const other = docs.locator(`[data-session-id="${DOCS}"]`);
+  await panel.getByLabel("Maximize session window").click();
+  if (await docs.locator(".project-toggle").getAttribute("aria-expanded") === "false") await docs.locator(".project-toggle").click();
+  await other.click();
+  await expect(page).toHaveURL(/\/s\/[^/]+$/);
+  await page.locator("#message").fill("Other session");
+  await group.locator(".project-open").click();
+  await expect(panel.getByLabel("Restore session window")).toBeVisible();
+  await expect(page.locator("#message")).toHaveValue("Keep my other draft");
+  await other.click();
+  await expect(page.locator("#message")).toHaveValue("Other session");
+  const data = await project(request);
+  data.plan.issues[0].sessionIds = [];
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  await group.locator(".project-open").click();
+  await expect(page.getByRole("combobox", { name: "Assign session" })).toBeVisible();
+  await expect(panel).toBeHidden();
+  expect(await commands(request)).toEqual([]);
+});
+
+test("the floating session resizes from the corner and edges without moving its anchor", async ({ page, request }, info) => {
+  await start(page, request, { assign: true });
+  const panel = page.locator("#sessions-page");
+  const corner = panel.getByRole("group", { name: "Resize session window" });
+  const left = panel.getByRole("separator", { name: "Resize session window width" });
+  const top = panel.getByRole("separator", { name: "Resize session window height" });
+  await expect(left).toHaveAttribute("aria-valuenow", /\d+/);
+  const initial = await panel.boundingBox();
+  const x = initial.x + 3, y = initial.y + 3;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 120, y - 80, { steps: 4 });
+  await page.mouse.up();
+  const resized = await panel.boundingBox();
+  expect(resized.width).toBe(Math.round(initial.width) + 120);
+  expect(resized.height).toBe(Math.round(initial.height) + 80);
+  expect(resized.x + resized.width).toBe(initial.x + initial.width);
+  expect(resized.y + resized.height).toBe(initial.y + initial.height);
+  await page.screenshot({ path: info.outputPath("session-resized.png"), animations: "disabled" });
+  await panel.getByLabel("Maximize session window").click();
+  await expect(left).toBeHidden();
+  await panel.getByLabel("Restore session window").click();
+  expect(await panel.boundingBox()).toEqual(resized);
+  await panel.getByLabel("Close agent").click();
+  await page.reload();
+  await page.getByRole("button", { name: "Open session Payments API" }).click();
+  await expect.poll(() => panel.boundingBox()).toEqual(resized);
+  await corner.hover();
+  await page.mouse.down();
+  await page.mouse.move(x, y);
+  await expect.poll(async () => (await panel.boundingBox()).width).toBe(Math.round(initial.width));
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await panel.boundingBox()).toEqual(resized);
+  await left.press("ArrowLeft");
+  expect((await panel.boundingBox()).width).toBe(resized.width + 10);
+  await panel.locator("#composer-resize").press("End");
+  const form = panel.locator("#message-form");
+  const expanded = await form.boundingBox();
+  await top.press("Home");
+  await expect.poll(async () => (await form.boundingBox()).height).toBeLessThan(expanded.height);
+  await expect(panel.locator("#message")).toBeInViewport({ ratio: 1 });
+  await top.press("End");
+  const header = await page.locator(".project-header").boundingBox();
+  expect((await panel.boundingBox()).y).toBeGreaterThan(header.y + header.height);
+  await corner.dblclick();
+  expect(await panel.boundingBox()).toEqual(initial);
+  await expect(panel.locator("#message")).toHaveValue("Keep my other draft");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Collapse session Payments API" })).toBeVisible();
+  await expect.poll(() => panel.boundingBox()).toEqual(initial);
+});
+
+test.describe("touch session resize", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("dragging the upper edge preserves the composer and clamps to a shorter screen", async ({ page, request }, info) => {
+    await start(page, request, { assign: true });
+    const panel = page.locator("#sessions-page");
+    const top = panel.getByRole("separator", { name: "Resize session window height" });
+    const grip = await top.boundingBox(), initial = await panel.boundingBox();
+    const touch = await page.context().newCDPSession(page);
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 100 }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => (await panel.boundingBox()).height).toBeCloseTo(initial.height + 100, 0);
+    expect((await panel.boundingBox()).width).toBe(initial.width);
+    await page.screenshot({ path: info.outputPath("session-touch.png"), animations: "disabled" });
+    await page.setViewportSize({ width: 320, height: 480 });
+    await expect.poll(async () => (await panel.boundingBox()).height).toBeLessThan(480);
+    expect((await panel.boundingBox()).x).toBeGreaterThan(0);
+    await expect(panel.locator("#message")).toBeInViewport();
+    await expect(panel.getByLabel("Close agent")).toBeInViewport();
+  });
+
+  test("the narrow header keeps the issue number tappable alongside the session title", async ({ page, request }, info) => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await start(page, request, { assign: true });
+    const panel = page.locator("#sessions-page");
+    await panel.getByLabel("Maximize session window").tap();
+    const header = panel.locator(".conversation-heading");
+    await expect(header.getByLabel("Restore session window")).toBeVisible();
+    await expect(header.getByRole("button", { name: "payments-api", exact: true })).toHaveCount(0);
+    await expect(header.getByLabel("Close agent")).toBeInViewport({ ratio: 1 });
+    expect((await header.locator("h1").boundingBox()).width).toBeGreaterThan(28);
+    await page.screenshot({ path: info.outputPath("issue-agent-narrow.png"), animations: "disabled" });
+    await header.getByRole("button", { name: "PAYMENTS-1", exact: true }).tap();
+    await expect(page.locator("#issue-title")).toBeVisible();
+    await expect(panel.locator("#message")).toHaveValue("Keep my other draft");
+  });
 });
 
 test("create and dispatch waits for registration and a confirmed assignment on mobile", async ({ page, request }, info) => {
@@ -178,6 +347,9 @@ test("create and dispatch waits for registration and a confirmed assignment on m
   await grip.press("Enter");
   await window.getByLabel("Maximize session window").click();
   await expect(page.locator("#issue-title")).toBeHidden();
+  await expect(window.getByRole("button", { name: "PAYMENTS-1", exact: true })).toBeVisible();
+  await expect(window.locator(".conversation-heading h1")).toHaveAccessibleName("Issue session");
+  await page.screenshot({ path: info.outputPath("issue-agent-expanded-mobile.png"), animations: "disabled" });
   expect((await composer.boundingBox()).height).toBeGreaterThan(form.height);
   expect(await composer.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBe(34);
   await window.getByLabel("Restore session window").click();

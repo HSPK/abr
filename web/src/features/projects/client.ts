@@ -7,6 +7,7 @@ export type ProjectRequest = (target: ProjectTarget, update?: Project, signal?: 
 
 export function createProjectRequest(request: Request, disconnect: (message: string) => void) {
   const cache = new BoundedCache<string, Project>(24, { maxWeight: 4 * 1024 * 1024, weigh: estimatedBytes });
+  let prepared: { id: string; controller: AbortController; result: Promise<Project>; timer: ReturnType<typeof setTimeout> } | undefined;
   let epoch = 0;
   const send: ProjectRequest = async ({ machineId, cwd }, update, signal) => {
     const version = epoch;
@@ -27,8 +28,33 @@ export function createProjectRequest(request: Request, disconnect: (message: str
       throw error;
     }
   };
+  function cancelPreparation() {
+    if (!prepared) return;
+    clearTimeout(prepared.timer);
+    prepared.controller.abort();
+    prepared = undefined;
+  }
+  function prepare(target: ProjectTarget) {
+    cancelPreparation();
+    const id = projectKey(target.machineId, target.cwd);
+    if (cache.peek(id)) return;
+    const controller = new AbortController();
+    const result = send(target, undefined, controller.signal);
+    prepared = { id, controller, result, timer: setTimeout(cancelPreparation, 1000) };
+    void result.catch(() => { if (prepared?.controller === controller) cancelPreparation(); });
+  }
+  function open(target: ProjectTarget, signal: AbortSignal) {
+    const read = prepared;
+    if (!read || read.id !== projectKey(target.machineId, target.cwd)) return send(target, undefined, signal);
+    prepared = undefined;
+    clearTimeout(read.timer);
+    const cancel = () => read.controller.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    return read.result.finally(() => signal.removeEventListener("abort", cancel));
+  }
   return Object.assign(send, {
+    prepare, open, cancelPreparation,
     cached: (key: string) => cache.get(key),
-    clear() { epoch++; cache.clear(); },
+    clear() { epoch++; cancelPreparation(); cache.clear(); },
   });
 }

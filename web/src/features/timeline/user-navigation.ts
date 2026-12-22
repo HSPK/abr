@@ -2,13 +2,13 @@ import { navigationPreview, userOverviewResponseSchema as overviewSchema, userWi
 import type { TimelineController } from "./controller.ts";
 import { isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";
-import { mergeNavigationWindow, type WindowMerge } from "./navigation-window.ts";
+import { mergeNavigationWindow, NavigationPages, validateNavigationEntries, type WindowMerge } from "./navigation-window.ts";
 import { RecentQuestions } from "./recent-questions.ts";
 import type { ScrollPosition } from "./virtual-list.ts";
 import {
-  navigationView as view, setNavigationView as setView, resetNavigationView,
+  navigationView as view, setNavigationView as setView, resetNavigationView, currentMarkerKey,
   navigationBuckets, navigationSampleIndices, ordinalAtPosition, positionAtOrdinal, NAVIGATION_PAGE_SIZE,
-  NAVIGATION_MARKER_SPACING, MAX_NAVIGATION_MARKERS,
+  NAVIGATION_MARKER_SPACING, MAX_NAVIGATION_MARKERS, messageSearchDelay,
   type NavigationEntry, type UserOverview, type UserWindow, type UserNavigationActions,
 } from "./navigation-model.ts";
 
@@ -23,12 +23,19 @@ const item = (entry: NavigationEntry): UserMessageItem => ({
 type WindowJob = { offset: number; q: string; ordinal?: number; commit: boolean; show: boolean; intent: number; preserve?: boolean; merge?: WindowMerge };
 type Drag = { id: number; top: number; height: number; total: number; start: number; moved: boolean };
 
+function setLabel(element: HTMLElement, value: string) {
+  const text = element.firstChild;
+  if (text instanceof Text) {
+    if (text.data !== value) text.data = value;
+  } else if (value) element.textContent = value;
+}
+
 export class UserNavigation implements UserNavigationActions {
   private readonly timeline: TimelineController;
   private overview: Overview | null = null;
   private deferredOverview: Overview | null = null;
   private readonly overviewCache = new Map<string, Overview>();
-  private readonly windows = new Map<string, UserWindow>();
+  readonly windows: NavigationPages;
   private source = "";
   private version = 0;
   private intent = 0;
@@ -36,6 +43,7 @@ export class UserNavigation implements UserNavigationActions {
   private pendingWindow: WindowJob | null = null;
   private running = false;
   private readAbort: AbortController | null = null;
+  private readingWindow = false;
   private overviewTimer: ReturnType<typeof setTimeout> | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -57,9 +65,11 @@ export class UserNavigation implements UserNavigationActions {
   private scrollDirection: ScrollPosition["direction"] = null;
   private fillFrame = 0;
   private recentFailed = false;
+  private markedKey?: string;
 
   constructor(timeline: TimelineController) {
     this.timeline = timeline;
+    this.windows = new NavigationPages(timeline);
     const list = timeline.userList;
     list.viewport.addEventListener("touchmove", () => {
       this.scroll({ direction: list.scrollDirection });
@@ -82,7 +92,6 @@ export class UserNavigation implements UserNavigationActions {
   }
   private get track() { return this.timeline.ui["user-overview"]; }
   private get panel() { return this.timeline.ui["user-index-panel"]; }
-  private key(offset: number, q: string) { return JSON.stringify([offset, q]); }
   private offset(ordinal: number) { return Math.floor((ordinal - 1) / NAVIGATION_PAGE_SIZE) * NAVIGATION_PAGE_SIZE; }
   private active(version: number) {
     return version === this.version && this.timeline.visible && !this.timeline.sourcePending && Boolean(this.timeline.session);
@@ -114,7 +123,8 @@ export class UserNavigation implements UserNavigationActions {
     if (!keepCache) this.overviewCache.clear();
     this.hidePreview();
     resetNavigationView(preserveView ? { open: view.open, query: view.query } : undefined);
-    this.timeline.ui["user-index-empty"].textContent = "Loading messages…";
+    this.updateMarker();
+    setLabel(this.timeline.ui["user-index-empty"], "Loading messages…");
   }
 
   suspend() {
@@ -175,27 +185,26 @@ export class UserNavigation implements UserNavigationActions {
         this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
     if (this.pendingOverview) { void this.pump(); return; }
     if (this.overviewTimer !== undefined || this.indexing) return;
+    if (!this.overview && !this.running && !t.rangedHistory) {
+      this.pendingOverview = true;
+      void this.pump();
+      return;
+    }
+    if (!this.overview && this.running && !this.readingWindow) return;
     this.overviewTimer = setTimeout(() => {
       this.overviewTimer = undefined;
       if (!t.visible || !t.session || !t.historyEpoch || t.sourcePending || t.sourceUnavailable || this.indexing ||
           this.overview && t.latestUserSequence <= this.overview.highWatermark) return;
-      if (t.rangedHistory && !view.open && (t.filling || t.list.interacting)) { this.scheduleOverview(); return; }
+      if (t.rangedHistory && !view.open && (t.fillFrame || t.filling || t.list.interacting)) { this.scheduleOverview(); return; }
       this.pendingOverview = true;
       void this.pump();
-    }, this.overview ? 350 : t.rangedHistory && !view.open ? 200 : 0);
-  }
-
-  private cacheWindow(window: UserWindow, q = "") {
-    const key = this.key(window.offset, q);
-    this.windows.delete(key);
-    this.windows.set(key, window);
-    while (this.windows.size > 8) this.windows.delete(this.windows.keys().next().value!);
+    }, this.overview ? 120 : t.rangedHistory && !view.open ? (t.filling || t.list.interacting ? 160 : 8) : 0);
   }
 
   private publishOverview(overview: Overview) {
     if (this.drag) { this.deferredOverview = overview; return; }
     this.overview = overview;
-    if (overview.window) this.cacheWindow(overview.window);
+    if (overview.window) this.windows.store(overview.window);
     this.overviewCache.delete(this.source);
     this.overviewCache.set(this.source, overview);
     while (this.overviewCache.size > 8) this.overviewCache.delete(this.overviewCache.keys().next().value!);
@@ -203,16 +212,20 @@ export class UserNavigation implements UserNavigationActions {
     this.layout();
   }
 
-  setCurrent(sequence: number | undefined) {
-    const moved = sequence !== view.currentSequence;
-    setView("currentSequence", sequence ?? null);
-    if (moved) for (const [index, entry] of this.timeline.userList.items.entries()) {
-      const element = this.timeline.userList.cache.get(entry.key)?.element;
-      if (!element) continue;
-      if (this.isCurrent(entry, index)) {
-        if (!element.hasAttribute("aria-current")) element.setAttribute("aria-current", "location");
-      } else element.removeAttribute("aria-current");
-    }
+  setCurrent(sequence: number | undefined, userChanged: boolean) {
+    const current = sequence ?? null;
+    if (current === view.currentSequence && !userChanged) return;
+    setView("currentSequence", current);
+    this.updateMarker();
+  }
+
+  private updateMarker() {
+    const { items, cache } = this.timeline.userList;
+    const key = currentMarkerKey(items, view.currentSequence, this.timeline.currentUser?.id, this.overview?.total);
+    if (key === this.markedKey) return;
+    if (this.markedKey) cache.get(this.markedKey)?.element?.removeAttribute("aria-current");
+    this.markedKey = key;
+    if (key) cache.get(key)?.element?.setAttribute("aria-current", "location");
   }
 
   private currentOrdinal() {
@@ -271,9 +284,9 @@ export class UserNavigation implements UserNavigationActions {
       this.panelTop = null;
       setView({ query: "", error: "", offset: 0 });
       const ordinal = targetOrdinal;
-      this.showRecent();
       if (this.overview) this.queueWindow({ offset: this.offset(Math.max(1, ordinal)), q: "", ordinal, show: true, commit: false, intent: ++this.intent });
       else {
+        this.showRecent();
         clearTimeout(this.overviewTimer);
         this.overviewTimer = undefined;
         setView("loading", true);
@@ -297,7 +310,7 @@ export class UserNavigation implements UserNavigationActions {
       }));
     const entries = this.recent.entries ?? available.slice(-NAVIGATION_PAGE_SIZE);
     this.timeline.userList.setItems(entries, { follow: false });
-    this.timeline.ui["user-index-empty"].textContent = this.timeline.rangedHistory || this.indexing ? "Indexing messages…" : "Loading messages…";
+    setLabel(this.timeline.ui["user-index-empty"], this.timeline.rangedHistory || this.indexing ? "Indexing messages…" : "Loading messages…");
     setView({ first: null, last: null, offset: 0, matched: null, hasMore: false });
   }
 
@@ -315,12 +328,13 @@ export class UserNavigation implements UserNavigationActions {
   }
 
   private queueWindow(job: WindowJob) {
-    const cached = this.windows.get(this.key(job.offset, job.q));
+    const cached = this.windows.get(job.offset, job.q);
     if (cached) { this.applyWindow(job, cached); return; }
     const local = this.localWindow(job);
     if (local) { this.applyWindow(job, local); return; }
     if (job.show) {
-      this.timeline.ui["user-index-empty"].textContent = job.q ? "Searching…" : "Loading messages…";
+      if (!job.merge && !job.q && job.ordinal) this.showRecent();
+      setLabel(this.timeline.ui["user-index-empty"], job.q ? "Searching…" : "Loading messages…");
       setView({ loading: true, loadingDirection: this.loadDirection(job) });
     }
     this.pendingWindow = job;
@@ -364,16 +378,6 @@ export class UserNavigation implements UserNavigationActions {
     return { offset: job.offset, entries, total, matched: total, highWatermark, hasMore: job.offset + entries.length < total };
   }
 
-  private validate(entries: NavigationEntry[], total: number, highWatermark: number, epoch: string) {
-    if (epoch !== this.timeline.historyEpoch) throw Object.assign(new Error("Native history changed"), { code: "history_changed" });
-    let ordinal = 0, sequence = 0;
-    for (const entry of entries) {
-      if (entry.sessionId !== this.timeline.session?.id || entry.ordinal <= ordinal || entry.ordinal > total ||
-          entry.sequence <= sequence || entry.sequence > highWatermark) throw new Error("Invalid message navigation response");
-      ordinal = entry.ordinal; sequence = entry.sequence;
-    }
-  }
-
   private async pump() {
     const t = this.timeline;
     if (this.running || !t.visible || !t.historyEpoch || t.sourcePending || t.sourceUnavailable) return;
@@ -384,34 +388,34 @@ export class UserNavigation implements UserNavigationActions {
         const job = this.pendingWindow;
         if (job) this.pendingWindow = null;
         else this.pendingOverview = false;
-        const cached = job ? this.windows.get(this.key(job.offset, job.q)) : undefined;
+        const cached = job ? this.windows.get(job.offset, job.q) : undefined;
         if (job && cached) { this.applyWindow(job, cached); continue; }
         const local = job ? this.localWindow(job) : undefined;
         if (job && local) { this.applyWindow(job, local); continue; }
         this.readAbort = new AbortController();
+        this.readingWindow = !!job;
         const signal = AbortSignal.any([t.contextController.signal, this.readAbort.signal]);
         setView({ loading: true, error: "", loadingDirection: this.loadDirection(job) });
         try {
           if (job) {
             const suffix = `user-window?offset=${job.offset}&limit=${NAVIGATION_PAGE_SIZE}${job.q ? `&q=${encodeURIComponent(job.q)}` : ""}`;
             const result = windowSchema.parse(await t.request(t.path(suffix), { signal }));
-            if (!this.active(version)) return;
-            this.validate(result.entries, result.total, result.highWatermark, result.historyEpoch);
+            if (!this.active(version) || signal.aborted) return;
+            this.windows.accept(result, job.offset, job.q);
             if (result.complete === false) { this.resumeIndex(version, result.scannedThrough, job); break; }
             this.indexing = false;
-            if (result.offset !== job.offset || result.entries.length > NAVIGATION_PAGE_SIZE || result.matched > result.total ||
-                result.hasMore !== (result.offset + result.entries.length < result.matched)) throw new Error("Invalid message range");
-            this.cacheWindow(result, job.q);
             if (!this.overview || result.total !== this.overview.total) this.pendingOverview = true;
             this.applyWindow(job, result);
             this.scheduleOverview();
           } else {
-            const result = overviewSchema.parse(await t.request(t.path("user-overview?includeWindow=true"), { signal }));
+            // localWindow rechecks the watermark and last sample before reusing the tail.
+            const includeWindow = t.users.entries.length < NAVIGATION_PAGE_SIZE || t.userCursor < t.liveCursor;
+            const result = overviewSchema.parse(await t.request(t.path(`user-overview?includeWindow=${includeWindow}`), { signal }));
             if (!this.active(version)) return;
-            this.validate(result.samples, result.total, result.highWatermark, result.historyEpoch);
+            validateNavigationEntries(t, result.samples, result.total, result.highWatermark, result.historyEpoch);
             if (result.window) {
               const window = result.window;
-              this.validate(window.entries, window.total, window.highWatermark, result.historyEpoch);
+              validateNavigationEntries(t, window.entries, window.total, window.highWatermark, result.historyEpoch);
               if (result.complete === false || window.complete === false || window.total !== result.total ||
                   window.highWatermark !== result.highWatermark || window.matched !== result.total ||
                   window.offset !== Math.floor(Math.max(0, result.total - 1) / NAVIGATION_PAGE_SIZE) * NAVIGATION_PAGE_SIZE ||
@@ -456,7 +460,7 @@ export class UserNavigation implements UserNavigationActions {
       }
     } finally {
       if (version === this.version) {
-        this.running = false; this.readAbort = null; setView("loading", this.indexing);
+        this.running = this.readingWindow = false; this.readAbort = null; setView("loading", this.indexing);
         if (!this.indexing && (!this.listWindow || this.renderedWindow() || view.error)) setView("loadingDirection", null);
         if (this.active(version) && (this.pendingWindow || this.pendingOverview)) void this.pump();
         else this.scheduleFill();
@@ -466,11 +470,11 @@ export class UserNavigation implements UserNavigationActions {
 
   private resumeIndex(version: number, scannedThrough: number | undefined, job?: WindowJob) {
     this.indexing = true;
-    const key = job ? this.key(job.offset, job.q) : "overview";
+    const key = job ? JSON.stringify([job.offset, job.q]) : "overview";
     const advancing = scannedThrough !== undefined && (key !== this.progressKey || scannedThrough > this.scannedThrough);
     this.progressKey = key;
     if (scannedThrough !== undefined) this.scannedThrough = scannedThrough;
-    this.timeline.ui["user-index-empty"].textContent = job?.q ? "Searching…" : "Indexing messages…";
+    setLabel(this.timeline.ui["user-index-empty"], job?.q ? "Searching…" : "Indexing messages…");
     clearTimeout(this.progressTimer);
     this.progressTimer = setTimeout(() => {
       this.progressTimer = undefined;
@@ -494,7 +498,7 @@ export class UserNavigation implements UserNavigationActions {
   private applyWindow(job: WindowJob, result: UserWindow) {
     if (job.intent !== this.intent) return;
     if (job.show && view.open && job.q === view.query.trim()) {
-      const list = this.timeline.userList, anchor = list.anchor();
+      const list = this.timeline.userList, anchor = job.merge && this.listWindow ? list.anchor() : null;
       const anchorId = anchor ? list.items.find(entry => entry.key === anchor.key)?.id : undefined;
       let window: UserWindow;
       try { window = job.merge && this.listWindow ? mergeNavigationWindow(this.listWindow, result, job.merge, anchorId) : result; }
@@ -512,8 +516,8 @@ export class UserNavigation implements UserNavigationActions {
       setView("error", "");
       const direction = this.loadDirection(job);
       if (direction) setView("loadingDirection", direction);
-      this.timeline.ui["user-index-empty"].textContent = result.entries.length ? "Loading messages…" :
-        job.q ? "No matching questions." : result.total === 0 ? "No user messages." : "No messages in this range.";
+      setLabel(this.timeline.ui["user-index-empty"], result.entries.length ? "Loading messages…" :
+        job.q ? "No matching questions." : result.total === 0 ? "No user messages." : "No messages in this range.");
       const selected = job.ordinal ? window.entries.find(entry => entry.ordinal === job.ordinal) : undefined;
       this.position();
       const fits = window.matched * USER_ROW_HEIGHT <= list.viewport.clientHeight;
@@ -523,21 +527,28 @@ export class UserNavigation implements UserNavigationActions {
       if (!this.running) setView("loading", false);
       this.scheduleFill();
     }
-    const selected = result.entries.find(entry => entry.ordinal === job.ordinal);
+    const selected = job.ordinal && result.entries.find(entry => entry.ordinal === job.ordinal);
     if (selected && job.ordinal === view.previewOrdinal && !view.open) this.preview(selected);
     if (selected && job.commit) this.choose(selected.sequence, selected.id);
   }
 
-  search(value: string) {
+  search(value: string, committed = false) {
     const q = value.slice(0, 256);
+    const immediate = committed || q.length > view.query.length + 1;
+    const settled = !!view.query.trim() && !!this.listWindow && !view.loading;
     setView({ query: q, offset: 0, matched: null, first: null, last: null, hasMore: false, error: "" });
     this.resetWindow();
-    this.timeline.userList.setItems([], { follow: false });
-    this.timeline.ui["user-index-empty"].textContent = "Searching…";
     clearTimeout(this.searchTimer);
     const intent = ++this.intent;
     this.pendingWindow = null;
-    this.searchTimer = setTimeout(() => this.queueWindow({ offset: 0, q: q.trim(), show: true, commit: false, intent }), 250);
+    if (this.readingWindow) this.readAbort?.abort();
+    const job = { offset: 0, q: q.trim(), show: true, commit: false, intent };
+    const ready = this.windows.get(0, job.q) ?? this.localWindow(job);
+    if (ready) { this.applyWindow(job, ready); return; }
+    if (this.timeline.userList.items.length || this.timeline.userList.hasPendingItems) this.timeline.userList.setItems([], { follow: false, anchor: null });
+    setLabel(this.timeline.ui["user-index-empty"], "Searching…");
+    if (!job.q || immediate) this.queueWindow(job);
+    else this.searchTimer = setTimeout(() => this.queueWindow(job), messageSearchDelay(settled));
   }
 
   private resetWindow() {
@@ -565,6 +576,7 @@ export class UserNavigation implements UserNavigationActions {
       items.at(-1)?.id === window.entries.at(-1)?.id ? window : null;
   }
   listLayout() {
+    this.updateMarker();
     const window = this.renderedWindow();
     if (window) setView({ offset: window.offset, matched: window.matched, first: window.entries[0]?.ordinal ?? null,
       last: window.entries.at(-1)?.ordinal ?? null, hasMore: window.hasMore });
@@ -611,20 +623,21 @@ export class UserNavigation implements UserNavigationActions {
     else if (!this.overview) { this.pendingOverview = true; void this.pump(); }
     else this.queueWindow({ offset: view.offset, q: view.query.trim(), show: view.open, commit: false, intent: ++this.intent, preserve: true });
   }
-
   private entry(ordinal: number) {
     const sampled = this.overview?.samples.find(entry => entry.ordinal === ordinal);
     if (sampled) return sampled;
-    return this.windows.get(this.key(this.offset(ordinal), ""))?.entries.find(entry => entry.ordinal === ordinal);
+    return this.windows.get(this.offset(ordinal), "")?.entries.find(entry => entry.ordinal === ordinal);
   }
   private preview(entry?: NavigationEntry, locating = false) {
     if (!this.timeline.visible || view.open) return;
     clearTimeout(this.hideTimer);
     const ui = this.timeline.ui;
-    ui["user-preview-time"].textContent = `#${view.previewOrdinal ?? entry?.ordinal ?? ""}${entry ? ` · ${date.format(new Date(entry.timestamp))}` : ""}`;
-    ui["user-preview-text"].textContent = entry ? entry.preview || "Image" :
+    const time = `#${view.previewOrdinal ?? entry?.ordinal ?? ""}${entry ? ` · ${date.format(new Date(entry.timestamp))}` : ""}`;
+    const text = entry ? entry.preview || "Image" :
       locating ? "Locating question…" : view.dragging ? "Release to jump" : "Loading preview…";
-    ui["user-message-preview"].hidden = false;
+    setLabel(ui["user-preview-time"], time);
+    setLabel(ui["user-preview-text"], text);
+    if (ui["user-message-preview"].hidden) ui["user-message-preview"].hidden = false;
     this.position();
   }
   private previewOrdinal(ordinal: number, fetch = true) {
@@ -637,7 +650,7 @@ export class UserNavigation implements UserNavigationActions {
       const intent = this.intent;
       this.previewTimer = setTimeout(() => this.queueWindow({
         offset: this.offset(ordinal), q: "", ordinal, show: false, commit: false, intent,
-      }), 180);
+      }), 90);
     }
   }
   private confirm(ordinal: number) {
@@ -741,21 +754,8 @@ export class UserNavigation implements UserNavigationActions {
     });
     if (number === undefined) delete marker.dataset.userOrdinal;
     else marker.dataset.userOrdinal = String(number);
-    if (this.isCurrent(entry)) marker.setAttribute("aria-current", "location");
-    else marker.removeAttribute("aria-current");
+    if (entry.key === this.markedKey && !marker.hasAttribute("aria-current")) marker.setAttribute("aria-current", "location");
     return marker;
-  }
-
-  private isCurrent(entry: UserMessageItem, position?: number) {
-    const sequence = view.currentSequence;
-    if (sequence === null || entry.sequence > sequence) return false;
-    if (entry.sequence === sequence || entry.id === this.timeline.currentUser?.id) return true;
-    const rows = this.timeline.userList.items;
-    const index = position ?? rows.findIndex(row => row.id === entry.id);
-    const next = index < 0 ? undefined : rows[index + 1];
-    return "ordinal" in entry && typeof entry.ordinal === "number" &&
-      (entry.ordinal === this.overview?.total || Boolean(next && "ordinal" in next &&
-        next.ordinal === entry.ordinal + 1 && sequence < next.sequence));
   }
 
   position() {
@@ -773,8 +773,9 @@ export class UserNavigation implements UserNavigationActions {
         : this.timeline.userList.items.length || (view.matched === null && (view.loading || view.query) ? 4 : 1);
       const height = Math.min(420, bottom - top - 16, Math.max(140, history.height - 16), Math.max(140, chrome + rows * USER_ROW_HEIGHT + 2));
       const lower = Math.min(bottom - 8, Math.max(history.bottom - 8, top + height + 8));
-      this.panel.style.setProperty("--user-index-height", `${height}px`);
-      this.panel.style.left = `${Math.max(8, Math.min(rect.left - this.panel.offsetWidth - 8, innerWidth - this.panel.offsetWidth - 8))}px`;
+      const width = this.panel.offsetWidth;
+      if (this.panel.style.getPropertyValue("--user-index-height") !== `${height}px`) this.panel.style.setProperty("--user-index-height", `${height}px`);
+      this.panel.style.left = `${Math.max(8, Math.min(rect.left, innerWidth) - width - 8)}px`;
       this.panelTop = Math.max(top + 8, Math.min(this.panelTop ?? (this.previewY || rect.top), lower - height));
       this.panel.style.top = `${this.panelTop}px`;
     }
@@ -782,14 +783,18 @@ export class UserNavigation implements UserNavigationActions {
       const width = Math.min(320, Math.max(120, rect.left - 16));
       preview.style.width = `${width}px`;
       preview.style.left = `${Math.max(8, rect.left - width - 8)}px`;
-      preview.style.top = `${Math.max(top + 8, Math.min((this.previewY || rect.top) - 24, bottom - preview.offsetHeight - 8))}px`;
+      // Only force layout near the bottom, where the 160px preview cap may not fit.
+      const y = (this.previewY || rect.top) - 24;
+      const clamped = y + 160 <= bottom - 8 ? y : Math.min(y, bottom - preview.offsetHeight - 8);
+      preview.style.top = `${Math.max(top + 8, clamped)}px`;
     }
   }
   hidePreview() {
     clearTimeout(this.hideTimer); clearTimeout(this.previewTimer);
-    this.timeline.ui["user-message-preview"].hidden = true;
-    this.timeline.ui["user-preview-text"].textContent = "";
-    this.timeline.ui["user-preview-time"].textContent = "";
+    const ui = this.timeline.ui;
+    if (!ui["user-message-preview"].hidden) ui["user-message-preview"].hidden = true;
+    setLabel(ui["user-preview-text"], "");
+    setLabel(ui["user-preview-time"], "");
     setView("previewOrdinal", null);
   }
 }

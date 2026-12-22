@@ -3,6 +3,7 @@ import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/i
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, setView } from "../../app/state.ts";
 import { tokenCount } from "../../app/usage.ts";
+import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { sessionToolsView } from "../session-tools/controller.ts";
 import "./context-details.css";
 
@@ -25,13 +26,23 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
   const data = () => { const snapshot = slot().data; return snapshot?.kind === "context" ? snapshot : undefined; };
   const summary = () => data()?.summary;
   const available = () => sessionToolsView.available.includes("context");
-  const share = (tokens: number) => summary()?.totalTokens
-    ? `${(tokens / summary()!.totalTokens * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%` : "—";
+  const percentage = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  const total = createMemo(() => summary()?.totalTokens);
+  const share = (tokens: number) => {
+    const count = total();
+    return count ? `${percentage.format(tokens / count * 100)}%` : "—";
+  };
   const parents = createMemo(() => new Map(data()?.rows.map(row => [row.id, row.label])));
-  const sources = createMemo(() => {
-    const search = query().trim().toLowerCase();
-    return data()?.rows.filter(row => !search || `${row.label} ${row.kind} ${parents().get(row.parentId ?? "") ?? ""}`.toLowerCase().includes(search)) ?? [];
-  });
+  const search = createMemo(() => query().trim().toLowerCase());
+  const searching = createMemo(() => !!search());
+  const searchRows = createMemo(() => searching() ? data()?.rows.map(row => ({
+    row, text: `${row.label} ${row.kind} ${parents().get(row.parentId ?? "") ?? ""}`.toLowerCase(),
+  })) : undefined);
+  const matches = createMemo(() => {
+    const term = search();
+    return searchRows()?.filter(item => item.text.includes(term)).map(item => item.row) ?? [];
+  }, [], { equals: sameOrder });
+  const sources = () => searching() ? matches() : data()?.rows ?? [];
   createEffect(() => { sessionToolsView.binding; setQuery(""); });
   return <section class="context-composition" aria-label="Context composition">
     <header class="context-composition-heading">
@@ -84,7 +95,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
                 </th><td>{tokenCount(row.tokens)}</td><td>{share(row.tokens)}</td>
               </tr>}</For></tbody>
             </table>
-            <Show when={!sources().length}><EmptyState layout="inline" message={query().trim() ? "No matching sources" : "No source attribution reported."} /></Show>
+            <Show when={!sources().length}><EmptyState layout="inline" message={searching() ? "No matching sources" : "No source attribution reported."} /></Show>
             <p class="field-help">Source entries can overlap; parent totals include their children.</p>
             <Show when={data()!.rows.length < data()!.total}><p class="field-help">{data()!.rows.length} of {data()!.total} sources shown.</p></Show>
           </section>

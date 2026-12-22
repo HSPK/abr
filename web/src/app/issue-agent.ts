@@ -18,12 +18,41 @@ export function createIssueAgent(context: {
   const { state, notify } = context;
   let previous: SessionTarget | null = null;
 
+  function saveWindow(projectId: string, issueId: number, target: SessionTarget & { maximized: boolean } | null) {
+    setView("openIssueWindows", windows => {
+      const next = windows.filter(item => item.projectId !== projectId || item.issueId !== issueId);
+      if (target) next.push({ projectId, issueId, ...target });
+      return next.slice(-24);
+    });
+  }
+
+  createEffect(() => {
+    const agent = view.issueAgent;
+    if (!agent || !issueAgentOpen() || !agent.generation || agent.status === "linking") return;
+    const { projectId, issueId, id, generation, maximized } = agent;
+    saveWindow(projectId, issueId, { id, generation, maximized });
+  });
+
+  function restore(project: Project, issueId: number) {
+    const projectId = projectKey(project.machineId, project.cwd);
+    if (view.issueAgent || view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
+    const saved = view.openIssueWindows.find(item => item.projectId === projectId && item.issueId === issueId);
+    if (!saved) return;
+    if (!project.plan?.issues.find(issue => issue.id === issueId)?.sessionIds.includes(saved.id) ||
+        !view.projectSessions.some(row => row.id === saved.id && row.generation === saved.generation)) {
+      saveWindow(projectId, issueId, null);
+      return;
+    }
+    open(issueId, saved.id, saved.generation, saved.maximized);
+  }
+
   function close() {
     const agent = view.issueAgent;
     if (!agent) return;
     const restore = previous;
     previous = null;
     batch(() => {
+      if (issueAgentOpen()) saveWindow(agent.projectId, agent.issueId, null);
       setView("issueAgent", null);
       if (state.page !== "project" || !state.authenticated) return;
       state.revision++;
@@ -43,7 +72,7 @@ export function createIssueAgent(context: {
       !view.projectSessions.some(row => row.id === agent.id && row.generation === agent.generation)));
   }, invalid => { if (invalid) close(); }));
 
-  function open(issueId: number, id: string, generation: string) {
+  function open(issueId: number, id: string, generation: string, maximized = false) {
     if (view.issueAgent?.id === id && view.issueAgent.generation === generation) return;
     if (state.page !== "project" || view.projectRoute !== `/i/${issueId}` ||
         generation && !state.sessions.some(s => s.id === id && s.generation === generation &&
@@ -51,7 +80,7 @@ export function createIssueAgent(context: {
     if (!view.issueAgent) previous = state.selection;
     batch(() => {
       setView("issueAgent", null);
-      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, commandId: "",
+      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, maximized, commandId: "",
         status: generation ? "ready" : "starting" });
       if (generation) context.select(id);
     });
@@ -92,5 +121,5 @@ export function createIssueAgent(context: {
     }
   }
 
-  return { open, close, registered, linked };
+  return { open, close, restore, registered, linked };
 }

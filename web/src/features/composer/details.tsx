@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createSelector, createSignal, createUniqueId, on, onCleanup, untrack } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import { Button, EmptyState, Icon, Notice, PopoverTrigger } from "../../components/index.ts";
 import { view, type ModelOption } from "../../app/state.ts";
@@ -6,11 +6,15 @@ import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import type { AgentMode } from "../../../../src/protocol.ts";
 import { formatClock, formatDuration, outputRate } from "../../shared/format.ts";
+import { sameOrder } from "../../shared/inventory-reorder.ts";
+import { createScrollIndicator } from "../../shared/scrollbar.ts";
 import { QuotaUsage } from "../session-tools/quota.tsx";
 import { ContextComposition, showUsagePage } from "./context-details.tsx";
 import { modelCatalogView as catalog } from "./model-catalog.ts";
 
-const contextSize = (tokens: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(tokens);
+let compactTokens: Intl.NumberFormat | undefined;
+const contextSize = (tokens: number) =>
+  (compactTokens ??= new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 })).format(tokens);
 function contextChoice({ id, contextWindowTokens, maxPromptTokens }: NonNullable<ModelOption["contextTiers"]>[number]) {
   const label = contextWindowTokens ? contextSize(contextWindowTokens) : id === "default" ? "Default" : "Long";
   const capacity = contextWindowTokens ? `${tokenCount(contextWindowTokens)} tokens`
@@ -26,12 +30,11 @@ const agentModes: readonly { id: AgentMode; icon: string; label: string; descrip
 
 export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const mode = () => agentModes.find(item => item.id === view.controls.agentMode) ?? agentModes[0]!;
-  const currentModel = () => view.controls.models.find(model => model.id === view.controls.modelId);
-  const currentEffort = () => view.controls.reasoningEffort ??
-    (currentModel()?.supportedReasoningEfforts?.length ? "—" : null);
   const canPick = () => view.controls.modelEnabled && view.controls.canChangeModel;
   const usage = () => view.composerPanel === "usage";
   const pickerOpen = () => view.composerPanel === "model" || usage();
+  // Direct Usage opens need no catalog. Keep an existing picker for Back, including its scroll position.
+  const keepPicker = createMemo<boolean>(mounted => view.composerPanel === "model" || mounted && usage(), false);
   return <>
     <Show when={view.controls.canChangeMode || view.controls.agentMode}>
       <Popover open={view.composerPanel === "mode"} modal={false} preventScroll={false} placement="top-start" gutter={8}
@@ -73,6 +76,11 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
       </Popover>
     </Show>
     <Popover open={pickerOpen()} modal={false} preventScroll={false} placement="top-start" gutter={8}
+      getAnchorRect={anchor => {
+        // Reposition on page changes without waiting for the next resize observation.
+        view.composerPanel; view.usagePage;
+        return anchor?.getBoundingClientRect();
+      }}
       onOpenChange={open => {
         if (open) canPick() ? props.actions().openModel() : props.actions().toggleUsage();
         else if (pickerOpen()) props.actions().closeComposerPanel();
@@ -94,22 +102,13 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
             if (focused instanceof HTMLElement && focused !== document.body && !focused.closest(".composer-popover")) event.preventDefault();
           }}>
           <Popover.Arrow class="composer-popover-arrow" />
-          <Show when={view.controls.canChangeModel}>
+          <Show when={keepPicker() && view.controls.canChangeModel}>
             <div hidden={usage()} class="model-picker"><ModelChoices actions={props.actions} /></div>
           </Show>
           <Show when={usage()}>
-            <div class="model-summary" hidden={view.usagePage === "context"}>
-              <Show when={currentEffort() || view.usage?.context?.tokenLimit}><span>Current</span></Show>
-              <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
-              <Show when={view.usage?.context?.tokenLimit}>{limit => <span class="composer-context-size" aria-label={`Current context length: ${tokenCount(limit())} tokens`}>{contextSize(limit())}</span>}</Show>
-              <Button id="usage-back" class="button usage-toggle" hidden={!canPick()} aria-label="Back to model selection"
-                onClick={() => {
-                  props.actions().openModel();
-                  document.getElementById("usage-toggle")?.focus({ preventScroll: true });
-                }}>
-                <Icon name="back" />Model
-              </Button>
-            </div>
+            <Show when={view.usagePage === "summary"}>
+              <UsageSummary actions={props.actions} canPick={canPick()} />
+            </Show>
             <div class="composer-popover-scroll">
               <Show when={view.usagePage === "context"} fallback={<UsageDetails actions={props.actions} />}>
                 <ContextComposition actions={props.actions} />
@@ -122,32 +121,55 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   </>;
 }
 
+function UsageSummary(props: { actions: () => ApplicationActions; canPick?: boolean }) {
+  const currentEffort = createMemo(() => view.controls.reasoningEffort ??
+    (view.controls.models.find(model => model.id === view.controls.modelId)?.supportedReasoningEfforts?.length ? "—" : null));
+  return <div class="model-summary">
+    <Show when={currentEffort() || view.usage?.context?.tokenLimit}><span>Current</span></Show>
+    <Show when={currentEffort()}>{effort => <span class="composer-effort" aria-label={effort() === "—" ? "Reasoning effort not reported" : `Reasoning effort: ${effort()}`}>{effort()}</span>}</Show>
+    <Show when={view.usage?.context?.tokenLimit}>{limit => <span class="composer-context-size" aria-label={`Current context length: ${tokenCount(limit())} tokens`}>{contextSize(limit())}</span>}</Show>
+    <Button id="usage-back" class="button usage-toggle" hidden={!props.canPick} aria-label="Back to model selection"
+      onClick={() => {
+        props.actions().openModel();
+        document.getElementById("usage-toggle")?.focus({ preventScroll: true });
+      }}>
+      <Icon name="back" />Model
+    </Button>
+  </div>;
+}
+
 function ModelChoices(props: { actions: () => ApplicationActions }) {
   const [selected, setSelected] = createSignal(view.controls.modelId ?? "");
+  const isSelected = createSelector(selected);
+  const percent = createMemo(() => view.composerPanel === "model" && view.selected ? contextPercent() : null);
   const [effort, setEffort] = createSignal<string | null>(view.controls.reasoningEffort ?? null);
   const [query, setQuery] = createSignal("");
   const effortGroup = createUniqueId();
   const contextGroup = createUniqueId();
   const modelsId = createUniqueId();
   let options: HTMLDivElement | undefined;
-  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(scrollTimer));
-  function showScrollbar(event: Event & { currentTarget: HTMLDivElement }) {
-    const list = event.currentTarget;
-    list.dataset.scrolling = "true";
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => delete list.dataset.scrolling, 700);
-  }
+  const showScrollbar = createScrollIndicator();
   const [contextTier, setContextTier] = createSignal<"default" | "long_context" | undefined>(view.controls.contextTier);
   // Key buttons by ID so the first inspection can replace session metadata without losing focus.
-  const models = createMemo(() => new Map(catalog.rows.map(item => [item.id, item])));
+  const rows = createMemo(() => catalog.rows);
+  const models = createMemo(() => new Map(rows().map(item => [item.id, item])));
   const model = createMemo(() => models().get(selected()));
-  const maxEfforts = createMemo(() => Math.max(0, ...catalog.rows.map(item => item.supportedReasoningEfforts?.length ?? 0)));
-  const hasContext = createMemo(() => catalog.rows.some(item => item.contextTiers?.length || item.contextWindowTokens));
+  const maxEfforts = createMemo(() => Math.max(0, ...rows().map(item => item.supportedReasoningEfforts?.length ?? 0)));
+  const hasContext = createMemo(() => rows().some(item => item.contextTiers?.length || item.contextWindowTokens));
+  const search = createMemo(() => query().trim().toLowerCase().replace(/\s+/g, " "));
+  const searching = createMemo(() => !!search());
+  const searchRows = createMemo(() => searching()
+    ? rows().map(({ id, name }) => ({ id, text: `${name} ${id}`.toLowerCase() })) : []);
   const matches = createMemo(() => {
-    const terms = query().trim().toLowerCase().split(/\s+/);
-    return catalog.rows.filter(item => terms.every(term => `${item.name} ${item.id}`.toLowerCase().includes(term))).map(item => item.id);
-  });
+    const text = search();
+    if (!text) return rows().map(row => row.id);
+    const terms = text.split(" ");
+    const ids: string[] = [];
+    for (const row of searchRows()) {
+      if (terms.every(term => row.text.includes(term))) ids.push(row.id);
+    }
+    return ids;
+  }, [], { equals: sameOrder });
   const efforts = () => model()?.supportedReasoningEfforts ?? [];
   const changed = () => selected() !== view.controls.modelId || efforts().length > 0 && effort() !== (view.controls.reasoningEffort ?? null)
     || contextTier() !== view.controls.contextTier;
@@ -175,7 +197,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
   }
   let positioned = false;
   createEffect(() => {
-    if (positioned || !options || view.composerPanel !== "model" || !catalog.rows.length) return;
+    if (positioned || !options || view.composerPanel !== "model" || !rows().length) return;
     if (query() || selected() !== view.controls.modelId || options.scrollTop) {
       positioned = true;
       return;
@@ -217,9 +239,9 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
               }
             }} />
         </div>
-        <div ref={element => { options = element; trackList(element); }} id={modelsId} class="model-options" role="group" aria-label="Available models" aria-busy={catalog.loading} onScroll={showScrollbar}
-          style={{ "--catalog-rows": catalog.rows.length || (catalog.loading ? undefined : 0) }}>
-          <Show when={catalog.rows.length} fallback={
+        <div ref={element => { options = element; trackList(element); }} id={modelsId} class="model-options" role="group" aria-label="Available models" aria-busy={catalog.loading} onScroll={event => showScrollbar(event.currentTarget)}
+          style={{ "--catalog-rows": rows().length || (catalog.loading ? undefined : 0) }}>
+          <Show when={rows().length} fallback={
             <p class="field-help model-catalog-empty" role="status">
               {catalog.loading ? "Loading models…" : catalog.error || (!catalog.supported
                 ? "Update abr and reload this session's extension to fetch models."
@@ -227,13 +249,13 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
             </p>
           }>
             <For each={matches()}>{id => <Button class="button menu-row model-option"
-              aria-pressed={id === selected()} disabled={!view.controls.modelEnabled}
+              aria-pressed={isSelected(id)} disabled={!view.controls.modelEnabled}
               onClick={() => chooseModel(id)}><span>{models().get(id)?.name}</span><Icon name="check" /></Button>}</For>
             <Show when={!matches().length}><EmptyState layout="inline" class="model-catalog-empty" role="status" message="No matching models." /></Show>
           </Show>
         </div>
-        <Show when={catalog.rows.length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>
-        <Show when={catalog.rows.length && !catalog.supported}><p class="field-help">Reload the updated abr extension to enable model refresh.</p></Show>
+        <Show when={rows().length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>
+        <Show when={rows().length && !catalog.supported}><p class="field-help">Reload the updated abr extension to enable model refresh.</p></Show>
         <Show when={catalog.truncated}><p class="field-help">The model list is shortened.</p></Show>
       </section>
       <Show when={efforts().length} fallback={
@@ -286,9 +308,9 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
           props.actions().toggleUsage();
           document.getElementById("usage-back")?.focus({ preventScroll: true });
         }}>
-        <Show when={contextPercent() !== null}>
-          <span class="context-meter" aria-hidden="true" style={{ "--context-fill": `${Math.min(100, contextPercent() ?? 0)}%` }} />
-          <span class="usage-label">{contextPercent()}%</span>
+        <Show when={percent() !== null}>
+          <span class="context-meter" aria-hidden="true" style={{ "--context-fill": `${Math.min(100, percent() ?? 0)}%` }} />
+          <span class="usage-label">{percent()}%</span>
         </Show>
         Usage<Icon name="forward" />
       </Button>
@@ -299,6 +321,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
 }
 
 function UsageDetails(props: { actions: () => ApplicationActions }) {
+  const percent = createMemo(contextPercent);
   return <div class="usage-details">
     <section><h3 class="usage-heading">Context window
       <span class="usage-context-actions">
@@ -309,9 +332,9 @@ function UsageDetails(props: { actions: () => ApplicationActions }) {
     </h3>
       <Show when={view.usage?.context} fallback={<p class="field-help">Context size has not been reported.</p>}>{context => <>
         <div class="context-bar" role="meter" aria-label="Context window used" aria-valuenow={context().currentTokens} aria-valuemin={0} aria-valuemax={Math.max(context().tokenLimit, context().currentTokens)}>
-          <span style={{ width: `${Math.min(100, contextPercent() ?? 0)}%` }} />
+          <span style={{ width: `${Math.min(100, percent() ?? 0)}%` }} />
         </div>
-        <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens · {contextPercent()}%</p>
+        <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens · {percent()}%</p>
       </>}</Show>
       <Show when={view.controls.contextTier}><p class="field-help">Context tier: {view.controls.contextTier === "long_context" ? "Long context" : "Default"}</p></Show>
     </section>

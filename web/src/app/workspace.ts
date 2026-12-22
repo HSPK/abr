@@ -6,6 +6,13 @@ import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY, inventoryWidth } from "../s
 
 const editable = "input,textarea,[contenteditable]:not([contenteditable=false])";
 
+function updateGrip(grip: HTMLElement, min: number, max: number, size: number) {
+  if (grip.getAttribute("aria-valuemin") !== String(min)) grip.setAttribute("aria-valuemin", String(min));
+  if (grip.getAttribute("aria-valuemax") !== String(max)) grip.setAttribute("aria-valuemax", String(max));
+  if (grip.getAttribute("aria-valuenow") !== String(size)) grip.setAttribute("aria-valuenow", String(size));
+  if (grip.getAttribute("aria-valuetext") !== `${size} pixels`) grip.setAttribute("aria-valuetext", `${size} pixels`);
+}
+
 function containFocus(event: KeyboardEvent, container: HTMLElement) {
   if (event.key !== "Tab") return;
   const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]")]
@@ -113,6 +120,7 @@ export class WorkspaceLayout {
     window.visualViewport?.addEventListener("scroll", resize);
     ui.message.addEventListener("input", () => this.requestComposerResize(true));
     const composerObserver = new ResizeObserver(() => this.requestComposerResize());
+    composerObserver.observe(ui.workspace);
     composerObserver.observe(ui["interaction-slot"]);
     composerObserver.observe(ui["message-form"]);
     this.updateViewport();
@@ -174,35 +182,39 @@ export class WorkspaceLayout {
     if (!this.composerFrame) this.composerFrame = requestAnimationFrame(() => {
       this.composerFrame = 0;
       const input = this.ui.message;
-      // Text that still fits at minimum height cannot change the workspace geometry.
-      if (!this.fullComposerResize && !input.hidden && input.style.height === "44px" &&
-          input.style.overflowY === "hidden" && input.scrollHeight <= input.clientHeight) return;
-      this.resizeComposer();
+      const onlyText = !this.fullComposerResize && !input.hidden;
+      if (onlyText && this.composer.hasStableHeight(input)) return;
+      this.resizeComposer(onlyText);
     });
   }
 
-  resizeComposer() {
+  resizeComposer(textOnly = false) {
     cancelAnimationFrame(this.composerFrame);
     this.composerFrame = 0;
     this.fullComposerResize = false;
-    const manualMax = Math.floor(this.composerLimits().max / this.composer.zoom);
-    const style = getComputedStyle(this.composer.visibleInput);
-    const fiveLines = Math.ceil(parseFloat(style.lineHeight) * 5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
-    const max = Math.min(manualMax, Math.max(44, fiveLines));
-    const changed = this.composer.resize(max, (change) => this.changeViewport(change), manualMax);
-    this.composerResize.update();
+    const input = this.composer.visibleInput;
+    const height = input.getBoundingClientRect().height;
+    if (!height) return false;
+    const style = getComputedStyle(input);
+    const wrappedHeight = textOnly && input === this.ui.message ? this.composer.wrappedTextHeight(style) : undefined;
+    if (wrappedHeight !== undefined && input.style.height === `${wrappedHeight}px`) return false;
+    const zoom = parseFloat(style.zoom) || 1;
+    const { min, max } = this.composerLimits(height, zoom);
+    const previous = input.style.height;
+    const changed = this.composer.resize(input, style, Math.floor(max / zoom), change => this.changeViewport(change), wrappedHeight);
+    const size = input.style.height === previous ? height : input.getBoundingClientRect().height;
+    updateGrip(this.ui["composer-resize"], min, max, Math.round(size));
     return changed;
   }
 
-  composerLimits() {
+  composerLimits(inputHeight = this.composer.visibleInput.getBoundingClientRect().height, zoom = this.composer.zoom) {
     const height = this.ui.workspace.clientHeight;
     const form = this.ui["message-form"];
     const style = getComputedStyle(form);
-    const chrome = form.getBoundingClientRect().height - this.composer.visibleInput.getBoundingClientRect().height
+    const chrome = form.getBoundingClientRect().height - inputHeight
       + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
     const available = height - this.ui["interaction-slot"].getBoundingClientRect().height;
     // The resize handle moves in viewport pixels; the input measures in local CSS pixels.
-    const zoom = this.composer.zoom;
     const min = Math.round(44 * zoom);
     return { min, max: Math.max(min, Math.floor(Math.min(420 * zoom, available * .55, available - chrome - 120))) };
   }
@@ -228,7 +240,7 @@ export class WorkspaceLayout {
     this.applySidebarWidth();
   }
 
-  applySidebarWidth() {
+  applySidebarWidth(resizeViewport = false) {
     const { min, max } = this.sidebarLimits();
     const standard = this.mobile.matches ? Math.min(360, max * .75) : inventoryWidth();
     const width = Math.round(Math.max(min, Math.min(max, this.sidebarWidth ?? standard)));
@@ -239,12 +251,8 @@ export class WorkspaceLayout {
         root.style.setProperty("--sidebar-width", value);
         this.resizeComposer();
       });
-    }
-    const grip = this.ui["sidebar-resize"];
-    grip.setAttribute("aria-valuemin", String(min));
-    grip.setAttribute("aria-valuemax", String(max));
-    grip.setAttribute("aria-valuenow", String(width));
-    grip.setAttribute("aria-valuetext", `${width} pixels`);
+    } else if (resizeViewport) this.resizeComposer();
+    updateGrip(this.ui["sidebar-resize"], min, max, width);
     if (width !== this.lastSidebarWidth) {
       this.lastSidebarWidth = width;
       document.dispatchEvent(new Event("abr:layout"));
@@ -255,7 +263,7 @@ export class WorkspaceLayout {
     if (document.visibilityState !== "visible") return;
     setView("compact", this.mobile.matches);
     const root = document.documentElement;
-    root.dataset.compact = String(this.mobile.matches);
+    if (root.dataset.compact !== String(this.mobile.matches)) root.dataset.compact = String(this.mobile.matches);
     const viewport = window.visualViewport;
     const unscaled = viewport && Math.abs(viewport.scale - 1) < .01;
     // Home Screen WebKit can subtract the status bar twice, then shrink both
@@ -275,12 +283,10 @@ export class WorkspaceLayout {
         root.style.setProperty("--viewport-height", height);
         root.style.setProperty("--viewport-top", top);
         root.dataset.keyboardOpen = String(keyboard);
-        this.applySidebarWidth();
-        this.resizeComposer();
+        this.applySidebarWidth(true);
       });
     } else {
-      this.applySidebarWidth();
-      this.resizeComposer();
+      this.applySidebarWidth(true);
     }
     if (this.filtersOpen) this.setFilters(true, false);
   }

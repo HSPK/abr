@@ -30,6 +30,7 @@ export class PageState {
   private scroll: Pick<SavedPageState, "sidebarScroll" | "machineScroll"> | null = null;
   private reading: SavedPageState["reading"] = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private flushAt = 0;
   private frame = 0;
   private options: PageStateOptions;
 
@@ -79,7 +80,9 @@ export class PageState {
     this.scope = scope;
     this.ready = false;
     this.saved = this.storage.read(scope);
+    setView("openIssueWindows", this.saved?.openIssueWindows ?? []);
     this.progress = this.progressStorage.read(scope);
+    setView("issueWindow", this.progress?.issueWindow ?? { width: null, height: null });
     const restoredExpanded = this.saved
       ? (this.saved.expandedProjects ?? (this.saved.collapsedProjects ? [] : this.progress?.expandedProjects ?? []))
       : (this.progress?.expandedProjects ?? []);
@@ -169,17 +172,24 @@ export class PageState {
   }
   schedule() {
     if (!this.ready || !this.scope || !this.options.state.authenticated) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), 100);
+    this.flushAt = performance.now() + 100;
+    if (this.timer === undefined) this.timer = setTimeout(this.flushWhenIdle, 100);
   }
+  private flushWhenIdle = () => {
+    const remaining = this.flushAt - performance.now();
+    if (remaining > 0) this.timer = setTimeout(this.flushWhenIdle, Math.ceil(remaining));
+    else this.flush();
+  };
   flush() {
     clearTimeout(this.timer);
+    this.timer = undefined;
     if (!this.ready || !this.scope || !this.options.state.authenticated) return;
     const snapshot = this.capture(this.scope);
     this.scroll = { sidebarScroll: snapshot.sidebarScroll, machineScroll: snapshot.machineScroll };
     this.storage.write(snapshot);
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
       reading: snapshot.reading,
+      issueWindow: { ...view.issueWindow },
       expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder,
       sessionFileStates: snapshot.sessionFileStates, sessionPanelStates: snapshot.sessionPanelStates };
@@ -190,6 +200,7 @@ export class PageState {
     if (preserve) this.flush();
     if (this.options.state.signingOut) history.replaceState(null, "", "/");
     clearTimeout(this.timer);
+    this.timer = undefined;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
@@ -234,6 +245,7 @@ export class PageState {
       sessionFileStates: savedSessionFileStates(),
       sessionPanelStates: this.options.sessionTools.savedPanels(),
       page: state.page, projectId: view.projectId, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
+      openIssueWindows: view.openIssueWindows,
       sidebarGroups: { ...view.sidebarGroups },
       selectedMachine: view.selectedMachine, selectedAccount: view.selectedAccount,
       filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],

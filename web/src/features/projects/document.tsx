@@ -1,23 +1,26 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { Show, createEffect, createSignal, on, onMount } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onMount } from "solid-js";
 import type { ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
 import type { DocumentDraft } from "./document-draft.ts";
-import { canEditFormatted, FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
+import { FormattedBody, parseFormatted, renderProjectMarkdown } from "./document-editor.tsx";
 import { ProjectMark } from "./identity.tsx";
 import "./document.css";
 
 function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(callback: () => void): void }) {
   const draft = props.draft;
-  const [writing, setWriting] = createSignal(!draft.saved() || !draft.value().markdown);
+  const markdown = createMemo(() => draft.value().markdown);
+  const [writing, setWriting] = createSignal(!draft.saved() || !markdown());
   let host!: HTMLDivElement;
   let body!: HTMLTextAreaElement;
+  let rendered: string | undefined;
   createEffect(() => {
-    if (writing()) return;
-    renderProjectMarkdown(host, draft.value().markdown);
+    if (writing() || rendered === markdown()) return;
+    renderProjectMarkdown(host, markdown());
+    rendered = markdown();
   });
-  function focus(at = draft.value().markdown.length) {
+  function focus(at = markdown().length) {
     setWriting(true);
     body.focus({ preventScroll: true });
     body.setSelectionRange(at, at);
@@ -34,7 +37,7 @@ function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(call
     let offset = 0;
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       const raw = text.textContent ?? "";
-      const start = draft.value().markdown.indexOf(raw, offset);
+      const start = markdown().indexOf(raw, offset);
       if (start < 0) continue;
       if (text === node) { focus(start + (caret?.offset ?? (range ? range.startOffset : 0))); return; }
       offset = start + raw.length;
@@ -43,10 +46,10 @@ function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(call
   }
   return <>
     <textarea ref={body} aria-label="Document Markdown" class="document-text" placeholder="Start writing…"
-      hidden={!writing()} readOnly={props.locked} maxLength={65536} value={draft.value().markdown}
+      hidden={!writing()} readOnly={props.locked} maxLength={65536} value={markdown()}
       onInput={event => draft.edit({ markdown: event.currentTarget.value }, event.isComposing)}
       onCompositionEnd={event => draft.edit({ markdown: event.currentTarget.value }, false)}
-      onBlur={() => setWriting(!draft.value().markdown)} />
+      onBlur={() => setWriting(!markdown())} />
     <div ref={host} class="project-markdown" hidden={writing()} tabIndex={0} role="textbox" aria-label="Document body"
       aria-multiline="true" onClick={edit} onKeyDown={event => {
         if (event.target !== host || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -63,7 +66,10 @@ export function DocumentPage(props: {
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [leaving, setLeaving] = createSignal(false);
-  const [sourceMode, setSourceMode] = createSignal(!canEditFormatted(draft.value().markdown));
+  const markdown = createMemo(() => draft.value().markdown);
+  const titleText = createMemo(() => draft.value().title);
+  const [formatted, setFormatted] = createSignal(parseFormatted(markdown()));
+  const available = createMemo(() => menuOpen() && !formatted() ? parseFormatted(markdown()) : undefined);
   let title!: HTMLTextAreaElement;
   let page!: HTMLElement;
   let focusBody!: () => void;
@@ -117,18 +123,20 @@ export function DocumentPage(props: {
         <Icon name="back" /><ProjectMark icon={props.projectIcon} /><span>{props.projectName}</span>
       </Button>
       <Icon name="forward" />
-      <span id="document-crumb"><Icon name="file" /><span>{draft.value().title.trim() || "Untitled"}</span></span>
+      <span id="document-crumb"><Icon name="file" /><span>{titleText().trim() || "Untitled"}</span></span>
       <DropdownMenu modal={false} placement="bottom-end" gutter={4} open={menuOpen()} onOpenChange={setMenuOpen}>
         <DropdownMenu.Trigger class="button icon-button" aria-label="Document actions" disabled={leaving() || !!confirm()}>
           <Icon name="ellipsis" />
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content class="context-menu" data-kb-top-layer="">
-            <Show when={!sourceMode() || canEditFormatted(draft.value().markdown)}>
+            <Show when={formatted() || available()}>
               <DropdownMenu.Item class="context-item" onSelect={() => {
-                setSourceMode(value => !value);
+                const next = available();
+                setMenuOpen(false);
+                setFormatted(next);
                 requestAnimationFrame(() => focusBody());
-              }}><Icon name="edit" />{sourceMode() ? "Edit formatted text" : "Edit Markdown source"}</DropdownMenu.Item>
+              }}><Icon name="edit" />{formatted() ? "Edit Markdown source" : "Edit formatted text"}</DropdownMenu.Item>
             </Show>
             <DropdownMenu.Item class="context-item" onSelect={copyMarkdown}><Icon name="copy" />Copy as Markdown</DropdownMenu.Item>
             <Show when={draft.saved()}>
@@ -162,17 +170,18 @@ export function DocumentPage(props: {
     <div class="document-scroll registry-scroll" inert={Boolean(confirm())}>
       <div class="document-content">
         <textarea ref={title} rows={1} id="document-title" aria-label="Document title" placeholder="Untitled"
-          value={draft.value().title} maxLength={128} readOnly={leaving()}
+          value={titleText()} maxLength={128} readOnly={leaving()}
           onInput={event => draft.edit({ title: event.currentTarget.value.replace(/[\r\n]+/g, " ") }, event.isComposing)}
           onCompositionEnd={event => draft.edit({ title: event.currentTarget.value }, false)}
           onKeyDown={event => {
             if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); focusBody(); }
           }} />
-        <Show when={!sourceMode()} fallback={<MarkdownBody draft={draft} locked={leaving()} focus={fn => { focusBody = fn; }} />}>
-          <FormattedBody label="Document body" placeholder="Start writing…" value={draft.value().markdown}
+        <Show when={formatted()} fallback={<MarkdownBody draft={draft} locked={leaving()} focus={fn => { focusBody = fn; }} />}>{initial =>
+          <FormattedBody label="Document body" placeholder="Start writing…" value={markdown()}
+            document={{ initial: initial(), showSource: () => setFormatted(undefined) }}
             change={(markdown, composing) => draft.edit({ markdown }, composing)}
-            locked={leaving()} focus={fn => { focusBody = fn; }} showSource={() => setSourceMode(true)} />
-        </Show>
+            locked={leaving()} focus={fn => { focusBody = fn; }} />
+        }</Show>
       </div>
     </div>
   </section>;

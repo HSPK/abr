@@ -21,6 +21,7 @@ interface ConversationDraft extends Destination, SessionTarget {
   selection?: { option: ModelOption; command: string; reasoningEffort?: string; contextTier?: "default" | "long_context" };
   launcher?: SessionLauncherKind;
   text: string;
+  hasText: boolean;
   busy: boolean;
   error: string;
   uncertain: boolean;
@@ -55,7 +56,8 @@ function revealDraft(draft: ConversationDraft) {
   const key = projectKey(draft.machineId, draft.cwd);
   if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
 }
-export const savedDrafts = () => Object.values(drafts).filter(draft => draft.text && !draft.busy);
+// Sidebar membership changes only when text crosses the empty boundary or a launch starts/stops.
+export const savedDrafts = () => Object.values(drafts).filter(draft => draft.hasText && !draft.busy);
 const discard = (id: string) => setDrafts(produce(items => { delete items[id]; }));
 
 export class ConversationDrafts {
@@ -87,7 +89,7 @@ export class ConversationDrafts {
     }
     if (Object.keys(drafts).length >= MAX_PENDING_COMMANDS) return this.context.notify("Finish an existing draft first.");
     const id = `draft:${++this.sequence}`;
-    setDrafts(id, { id, generation: "local", machineId, cwd, text: "", busy: false, error: "", uncertain: false });
+    setDrafts(id, { id, generation: "local", machineId, cwd, text: "", hasText: false, busy: false, error: "", uncertain: false });
     this.select(id);
   }
 
@@ -122,8 +124,8 @@ export class ConversationDrafts {
 
   store(draft: ConversationDraft, text: string) {
     if (draft.busy) return;
-    const first = !draft.text;
-    setDrafts(draft.id, { text, queued: this.context.input.mode === "enqueue" });
+    const first = !draft.hasText;
+    setDrafts(draft.id, { text, hasText: Boolean(text), queued: this.context.input.mode === "enqueue" });
     if (first) revealDraft(draft);
   }
 

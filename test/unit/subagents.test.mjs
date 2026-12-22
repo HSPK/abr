@@ -49,6 +49,30 @@ test("older metadata fills gaps without overwriting a newer lifecycle state", ()
   assert.equal(record.label, "Selected name");
 });
 
+test("reprojecting a swarm reuses lifecycle metadata but respects eviction and generation scope", () => {
+  const agents = new AgentDirectory(30);
+  let reads = 0;
+  const events = Array.from({ length: 30 }, (_, i) => entry(i + 1, "subagent.started", {
+    agentId: `worker-${i}`, get agentDescription() { reads++; return `Task ${i}`; },
+  }));
+  agents.observe(events, true);
+  reads = 0;
+  const rows = projectTimeline(events, { agents, mergeConnectionGenerations: true });
+  assert.equal(rows.length, 30);
+  assert.equal(reads, 0);
+  agents.observe([events[0]], true);
+  agents.observe([entry(31, "subagent.completed", { agentId: "extra" })], true);
+  assert.ok(agents.lifecycle(events[0].event, true));
+  assert.equal(agents.lifecycle(events[1].event, true), undefined);
+  agents.observe([events[1]], true);
+  assert.equal(agents.lifecycle(events[1].event, true).description, "Task 1");
+  agents.observe([events[1]], false);
+  assert.notEqual(agents.lifecycle(events[1].event, false), agents.lifecycle(events[1].event, true));
+  agents.clear();
+  agents.observe([events[1]], false);
+  assert.equal(agents.lifecycle(events[1].event, false).state, "Working");
+});
+
 test("a child named main stays distinct from the foreground across user turns", () => {
   const items = projectTimeline([
     entry(1, "user.message", { content: "First turn" }),

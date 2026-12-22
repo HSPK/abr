@@ -81,6 +81,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const [headerMenu, setHeaderMenu] = createSignal(false);
   let opener: HTMLElement | null | undefined;
   let restoreFocus = true;
+  let focusAtClose: Element | null = null;
   let deferredAction: { action: ContextAction; target: ContextTarget } | undefined;
   let pointerType = "mouse";
   const doubleTap = createTouchDoubleTap(event => {
@@ -139,6 +140,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
     shift={headerMenu() ? 0 : 2} flip={!headerMenu()} overlap={!headerMenu()}
     onOpenChange={open => {
       doubleTap.reset();
+      focusAtClose = open ? null : document.activeElement;
       if (opener?.hasAttribute("data-context-trigger")) opener.setAttribute("aria-expanded", String(open));
       setView("contextOpen", open);
     }}>
@@ -171,7 +173,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
         onCloseAutoFocus={event => {
           event.preventDefault();
           if (view.contextOpen) return;
-          if (restoreFocus && !Object.values(view.dialogs).some(Boolean) && opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
+          // A new keyboard target can take focus while the closing menu is still animating.
+          const focused = document.activeElement;
+          if (restoreFocus && (focused === focusAtClose || focused === document.body) &&
+              !Object.values(view.dialogs).some(Boolean) && opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
+          focusAtClose = null;
           if (deferredAction) {
             const pending = deferredAction;
             deferredAction = undefined;

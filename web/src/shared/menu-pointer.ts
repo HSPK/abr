@@ -15,8 +15,10 @@ export function stabilizeMenuPointer(content: HTMLElement) {
   };
   const leave = (event: PointerEvent) => {
     if (event.pointerType !== "mouse") return;
-    const item = itemFor(event.target), next = itemFor(event.relatedTarget);
-    if (item === event.target && next && next !== item && !next.hasAttribute("data-disabled")) event.stopPropagation();
+    const item = itemFor(event.target);
+    if (!item || item !== event.target) return;
+    const next = itemFor(event.relatedTarget);
+    if (next && next !== item && !next.hasAttribute("data-disabled")) event.stopPropagation();
   };
   content.addEventListener("pointermove", move, true);
   content.addEventListener("pointerleave", leave, true);

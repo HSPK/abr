@@ -30,6 +30,7 @@ for (const width of [1440, 390]) test(`restoring a working session includes prog
   const start = await row.getAttribute("data-started-at");
   await select(page, DOCS);
   await expect(page.locator("#events")).toContainText("Documentation build");
+  await expect(page.locator('.session-card[aria-pressed="true"]')).toHaveAttribute("data-session-id", DOCS);
   await expect(row).toHaveCount(0);
   let release;
   const hold = new Promise(resolve => { release = resolve; });
@@ -47,6 +48,7 @@ for (const width of [1440, 390]) test(`restoring a working session includes prog
       }));
     }, { capture: true, once: true }));
     await select(page, PAYMENTS);
+    await expect(page.locator('.session-card[aria-pressed="true"]')).toHaveAttribute("data-session-id", PAYMENTS);
     const first = await page.evaluate(() => window.firstProgressFrame);
     expect(first.start).toBe(start);
     expect(first.text).toMatch(/\d+s$/);

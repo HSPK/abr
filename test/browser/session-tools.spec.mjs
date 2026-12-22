@@ -25,8 +25,74 @@ async function useWorkspace(page, request, sessions = [PAYMENTS]) {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { operation: "info" },
   })).json();
   for (const id of sessions) await control(request, "session", { id, patch: { cwd: root } });
-  await expect(page.getByRole("button", { name: root.split("/").at(-1), exact: true })).toBeVisible();
+  await expect(page.locator("#session-list").getByRole("button", { name: root.split("/").at(-1), exact: true })).toBeVisible();
 }
+for (const width of [1440, 390]) test(`30 live agents update in place without loading child histories at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 780 });
+  const reads = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/events") && (url.searchParams.has("agentId") || url.searchParams.has("parentToolCallId"))) reads.push(url);
+  });
+  await login(page, request);
+  const composer = page.locator("#message");
+  const draft = "Keep this draft while agents update";
+  await composer.fill(draft);
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", total: 0, truncated: false, rows: [] } });
+  const agents = Array.from({ length: 30 }, (_, i) => ({ agentId: `worker-${i}`, agentDisplayName: `Worker ${i}` }));
+  const send = (data, description) => control(request, "events", {
+    type: "subagent.started", timestamp: "2026-01-02T12:00:00Z", data: { ...data, agentDescription: description },
+  });
+  await Promise.all(agents.map(data => send(data, "Starting")));
+  await open(page, "Agents");
+  const list = page.locator(".agents-list");
+  const rows = list.locator(".agent-list-row");
+  await expect(rows).toHaveCount(30);
+  const titles = rows.locator(".agent-list-title");
+  const activities = rows.locator(".agent-list-activity");
+  const originalNames = await titles.allTextContents();
+  expect([...originalNames].sort()).toEqual(agents.map(agent => agent.agentDisplayName).sort());
+  const selected = rows.nth(15);
+  await selected.focus();
+  const metrics = await list.evaluateHandle(el => {
+    const original = [...el.querySelectorAll(".agent-list-row")];
+    const result = { inserted: 0, removed: 0 };
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        result.inserted += record.addedNodes.length;
+        result.removed += record.removedNodes.length;
+      }
+    });
+    observer.observe(el, { childList: true });
+    return { original, observer, result };
+  });
+  await Promise.all(agents.map(data => send(data, "Reviewing files")));
+  await expect(activities).toHaveText(originalNames.map(() => "Reviewing files"));
+  await expect(titles).toHaveText(originalNames);
+  await expect(composer).toHaveValue(draft);
+  await send(agents[5], "Checking results");
+  await expect(activities).toHaveText(originalNames.map(name =>
+    name === agents[5].agentDisplayName ? "Checking results" : "Reviewing files"));
+  await expect(titles).toHaveText(originalNames);
+  await expect(composer).toHaveValue(draft);
+  const changes = await metrics.evaluate(({ original, observer, result }) => {
+    observer.disconnect();
+    return { ...result, retained: original.filter(el => el.isConnected).length };
+  });
+  await metrics.dispose();
+  await info.attach("agent-list-changes", { body: JSON.stringify(changes), contentType: "application/json" });
+  expect(changes).toEqual({ inserted: 0, removed: 0, retained: 30 });
+  await expect(selected).toBeFocused();
+  expect(reads).toHaveLength(0);
+  const clocks = await rows.locator(".agent-list-elapsed").evaluateAll(async times => {
+    const before = times.map(el => el.textContent);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    return times.filter((el, i) => el.textContent !== before[i]).length;
+  });
+  expect(clocks).toBeGreaterThan(0);
+  expect(clocks).toBeLessThan(30);
+});
+
 for (const width of [1440, 390]) test(`returning from agent details preserves the selected row at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 760 });
   await login(page, request);
@@ -37,6 +103,7 @@ for (const width of [1440, 390]) test(`returning from agent details preserves th
   await open(page, "Agents");
   const list = page.locator(".agents-list");
   await expect(list.locator(".agent-list-row")).toHaveCount(rows.length);
+  await expect(page.locator(".session-tools-list .session-tool-row")).toHaveCount(0);
   const row = list.locator(".agent-list-row").last();
   await row.scrollIntoViewIfNeeded();
   const top = await list.evaluate(el => el.scrollTop);
@@ -645,7 +712,6 @@ test("session files repository preserves expanded folders across refresh and pag
   await useWorkspace(page, request);
   await open(page, "Files");
   const panel = page.locator("#session-tools-panel");
-  await panel.getByRole("button", { name: "Repository", exact: true }).click();
   const srcFolder = panel.getByRole("treeitem", { name: "src", exact: true });
   await expect(srcFolder).toHaveAttribute("aria-expanded", "false");
   await srcFolder.click();
@@ -684,7 +750,6 @@ test("switching sessions in one folder reuses file reads but keeps tabs and expa
   });
   await open(page, "Files");
   const panel = page.locator("#session-tools-panel"), src = panel.getByRole("treeitem", { name: "src", exact: true });
-  await panel.getByRole("button", { name: "Repository", exact: true }).click();
   await src.click();
   await panel.getByRole("treeitem", { name: "note.txt", exact: true }).click();
   const source = panel.getByRole("textbox", { name: "File source" });
@@ -699,7 +764,6 @@ test("switching sessions in one folder reuses file reads but keeps tabs and expa
   await open(page, "Files");
   await expect(grid).toHaveAttribute("data-panel-side", "right");
   expect((await panel.boundingBox()).width).toBeLessThan(width);
-  await panel.getByRole("button", { name: "Repository", exact: true }).click();
   await expect(src).toHaveAttribute("aria-expanded", "false");
   await expect(panel.getByRole("tab", { name: "note.txt" })).toHaveCount(0);
   await panel.getByRole("button", { name: "Close session tools" }).click();
@@ -748,7 +812,6 @@ test("stale session files stay visible during revalidation without showing anoth
   try {
     await open(page, "Files");
     const panel = page.locator("#session-tools-panel"), source = panel.getByRole("textbox", { name: "File source" });
-    await panel.getByRole("button", { name: "Repository", exact: true }).click();
     await panel.getByRole("treeitem", { name: /payments\.txt/ }).click();
     await expect(source).toContainText("original text");
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();

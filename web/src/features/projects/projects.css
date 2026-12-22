@@ -41,6 +41,9 @@
 }
 :is(.project-header, .conversation-identity) .icon-forward { width: 13px; height: 13px; flex: none; color: var(--muted); }
 .project-crumb-host { max-width: 44%; }
+.project-crumb-host:has(.project-crumb), .conversation-identity .project-crumb {
+  margin-inline-start: calc(-1 * var(--sidebar-toggle-gap));
+}
 .project-crumb-host, .project-crumb {
   display: flex;
   align-items: center;
@@ -48,15 +51,17 @@
   min-width: 0;
 }
 .project-crumb {
+  --highlight-radius: var(--radius);
   max-width: 100%;
   min-height: var(--panel-header-action-size);
-  padding: 0;
+  padding: 0 6px;
   border: none;
   border-radius: var(--radius);
   background: transparent;
   color: inherit;
   font: var(--panel-title-weight) var(--text-list)/var(--panel-title-line) var(--ui-font);
 }
+.project-crumb::before { transition: background-color var(--motion-hover); }
 .conversation-identity .project-crumb {
   flex: none;
   max-width: 40%;
@@ -83,6 +88,10 @@
 .project-insights-toggle .ui-icon { transform: scaleX(-1); }
 .project-workspace { display: flex; position: relative; flex: 1; min-height: 0; overflow: clip; }
 .project-scroll.registry-scroll { position: relative; min-width: 0; padding: 0; }
+.project-scroll:has(> .project-body[data-tab="Overview"]):not([data-scrolling]) {
+  &::-webkit-scrollbar-thumb { background-color: transparent; }
+  @supports not selector(::-webkit-scrollbar) { scrollbar-color: transparent transparent; }
+}
 .project-body {
   width: min(100%, 920px);
   margin-inline: auto;

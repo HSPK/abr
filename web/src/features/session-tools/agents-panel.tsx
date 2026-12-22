@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSignal, mapArray, onCleanup, onMount } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { textHint } from "../../shared/text-hint.ts";
 import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
@@ -41,6 +42,7 @@ interface MergedAgent {
   provider: ModelProvider;
   progressText: string;
   startedAt?: string;
+  startMs?: number;
   endedAt?: string;
   durationMs?: number;
   description?: string;
@@ -75,24 +77,23 @@ function toProgressState(status: string): ProgressState {
   return "pending";
 }
 
-function parseMs(value?: string): number {
-  if (!value) return Number.NaN;
+function parseMs(value?: string): number | undefined {
+  if (!value) return undefined;
   const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function settledDurationMs(durationMs?: number, startedAt?: string, endedAt?: string): number | undefined {
+function settledDurationMs(durationMs?: number, start?: number, endedAt?: string): number | undefined {
   if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0) return durationMs;
-  const start = parseMs(startedAt);
   const end = parseMs(endedAt);
-  if (Number.isFinite(start) && Number.isFinite(end) && end >= start) return end - start;
+  if (start !== undefined && end !== undefined && end >= start) return end - start;
   return undefined;
 }
 
 function buildMergedAgent(
   row: TaskInspectionRow | undefined,
   record: AgentRecord | undefined,
-  launchTools: ReadonlyMap<string, TimelineItem> | undefined,
+  models: typeof sessionToolsView.models,
 ): MergedAgent {
   const selectionKey = record?.key || `task:${row!.id}`;
   const id = record?.id ?? row?.id;
@@ -102,11 +103,12 @@ function buildMergedAgent(
     : normalizeStatus(row?.status);
   const progressState = toProgressState(status);
   const model = row?.resolvedModel || record?.model || row?.model;
-  const modelName = resolveModelDisplayName(model, undefined, sessionToolsView.models);
+  const modelName = resolveModelDisplayName(model, undefined, models);
   const provider = resolveModelProvider(model, modelName);
   const startedAt = record?.startedAt || row?.startedAt;
+  const startMs = parseMs(startedAt);
   const endedAt = record?.endedAt || row?.completedAt;
-  const durationMs = settledDurationMs(record?.durationMs, startedAt, endedAt);
+  const durationMs = settledDurationMs(record?.durationMs, startMs, endedAt);
   const description = record?.description || row?.description;
   const error = record?.error;
   const progressText = safe(progressState === "running"
@@ -124,6 +126,7 @@ function buildMergedAgent(
     provider,
     progressText,
     startedAt,
+    startMs,
     endedAt,
     durationMs,
     description,
@@ -134,15 +137,38 @@ function buildMergedAgent(
     parentId: record?.parentId,
     toolCallId: record?.toolCallId,
     error,
-    launchTool: record ? launchTools?.get(record.key) : undefined,
     timelineRecord: record,
   };
 }
 
-function agentElapsed(agent: MergedAgent, nowMs: number): string {
+function sameRecord(previous?: AgentRecord, record?: AgentRecord) {
+  // Snapshots copy records. The directory signature includes the derived label, not its source.
+  if (!record || !previous) return previous === record;
+  return record.key === previous.key && record.signature !== undefined && record.signature === previous.signature &&
+    record.id === previous.id && record.displayName === previous.displayName && record.name === previous.name;
+}
+
+function compareAgents(left: MergedAgent, right: MergedAgent) {
+  const runningDiff = Number(right.progressState === "running") - Number(left.progressState === "running");
+  if (runningDiff !== 0) return runningDiff;
+  if (left.startMs !== right.startMs) {
+    if (left.startMs === undefined) return 1;
+    if (right.startMs === undefined) return -1;
+    return right.startMs - left.startMs;
+  }
+  return left.selectionKey.localeCompare(right.selectionKey);
+}
+
+function listRow(agent: MergedAgent) {
+  const { selectionKey, id, toolCallId, label, progressState, status, startMs, durationMs, progressText } = agent;
+  return { selectionKey, id, toolCallId, label, progressState, status, startMs, durationMs, progressText,
+    meta: agent.modelName || agent.agentType || "" };
+}
+
+function agentElapsed(agent: Pick<MergedAgent, "progressState" | "startMs" | "durationMs">, now: () => number): string {
   if (agent.progressState === "running") {
-    const start = parseMs(agent.startedAt);
-    return Number.isFinite(start) ? formatElapsedHMS(Math.max(0, nowMs - start)) : "";
+    const start = agent.startMs;
+    return start !== undefined ? formatElapsedHMS(Math.max(0, now() - start)) : "";
   }
   return formatElapsedHMS(agent.durationMs);
 }
@@ -174,46 +200,61 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     return snapshot && (!sessionId || snapshot.sessionId === sessionId) ? snapshot : null;
   });
 
-  const mergedAgents = createMemo<MergedAgent[]>(() => {
+  // Inspection reconciles store rows in place. Snapshot each row only when its own fields change.
+  const taskSnapshots = mapArray(() => {
     const data = sessionToolsView.slots.tasks.data;
-    const taskRows = data?.kind === "tasks" ? data.rows.filter(row => row.type === "agent") : [];
-    const snapshot = activeSnapshot();
-    const timelineAgents = snapshot?.agents ?? [];
-    const launchTools = snapshot?.launchTools;
-
+    return data?.kind === "tasks" ? data.rows.filter(row => row.type === "agent") : [];
+  }, row => createMemo(() => ({ ...row })));
+  const agentTasks = createMemo(() => {
+    const taskRows = taskSnapshots().map(read => read());
     const tasksById = new Map<string, TaskInspectionRow>();
     for (const row of taskRows) tasksById.set(row.id, row);
+    return { taskRows, tasksById };
+  });
 
+  const context = createMemo(() => ({
+    binding: sessionToolsView.binding,
+    models: sessionToolsView.models.map(({ id, name }) => ({ id, name })),
+  }));
+  // Keep one snapshot in source order and reuse its display order for activity-only updates.
+  const sources: { row?: TaskInspectionRow; context: ReturnType<typeof context>; agent: MergedAgent }[] = [];
+  let order: number[] = [];
+  const mergedAgents = createMemo<MergedAgent[]>(previous => {
+    const { taskRows, tasksById } = agentTasks();
+    const timelineAgents = activeSnapshot()?.agents ?? [];
+    const current = context();
     const consumedTaskIds = new Set<string>();
-    const list: MergedAgent[] = [];
+    let count = 0, changed = false, resort = false;
+    function add(row?: TaskInspectionRow, record?: AgentRecord) {
+      const index = count++;
+      const cached = sources[index];
+      if (cached && cached.context === current && cached.row === row && sameRecord(cached.agent.timelineRecord, record)) return;
+      const agent = buildMergedAgent(row, record, current.models);
+      sources[index] = { row, context: current, agent };
+      changed = true;
+      if (!cached || cached.agent.selectionKey !== agent.selectionKey || cached.agent.startMs !== agent.startMs ||
+          (cached.agent.progressState === "running") !== (agent.progressState === "running")) resort = true;
+    }
 
     for (const record of timelineAgents) {
       const matchedRow = record.id ? tasksById.get(record.id) : undefined;
       if (matchedRow) consumedTaskIds.add(matchedRow.id);
-      list.push(buildMergedAgent(matchedRow, record, launchTools));
+      add(matchedRow, record);
     }
 
     for (const row of taskRows) {
       if (consumedTaskIds.has(row.id)) continue;
-      list.push(buildMergedAgent(row, undefined, launchTools));
+      add(row);
     }
 
-    return list.sort((left, right) => {
-      const runningDiff = Number(right.progressState === "running") - Number(left.progressState === "running");
-      if (runningDiff !== 0) return runningDiff;
-      const leftStart = parseMs(left.startedAt);
-      const rightStart = parseMs(right.startedAt);
-      if (Number.isFinite(leftStart) && Number.isFinite(rightStart) && leftStart !== rightStart) {
-        return rightStart - leftStart;
-      }
-      if (Number.isFinite(rightStart) !== Number.isFinite(leftStart)) {
-        return Number(Number.isFinite(rightStart)) - Number(Number.isFinite(leftStart));
-      }
-      return left.selectionKey.localeCompare(right.selectionKey);
-    });
-  });
+    sources.length = count;
+    if (resort || count !== order.length) {
+      order = sources.map((_, i) => i).sort((a, b) => compareAgents(sources[a].agent, sources[b].agent));
+    } else if (!changed) return previous;
+    return order.map(i => sources[i].agent);
+  }, []);
 
-  const activeAgent = createMemo<MergedAgent | null>(() => {
+  const selectedAgent = createMemo<MergedAgent | null>(() => {
     const target = sessionToolsView.selectedAgent;
     if (!target) return null;
     if (target.token) {
@@ -239,7 +280,18 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     };
   });
 
+  // A launch can appear or disappear independently of the agent's lifecycle.
+  const selectedLaunch = createMemo(() => {
+    const record = selectedAgent()?.timelineRecord;
+    return record && activeSnapshot()?.launchTools.get(record.key);
+  });
+  const activeAgent = createMemo(() => {
+    const agent = selectedAgent(), launchTool = selectedLaunch();
+    return agent && launchTool ? { ...agent, launchTool } : agent;
+  });
+
   const filteredAgents = createMemo(() => {
+    if (activeAgent()) return [];
     const search = props.query.trim().toLowerCase();
     if (!search) return mergedAgents();
     return mergedAgents().filter(agent =>
@@ -250,6 +302,27 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         .includes(search),
     );
   });
+
+  // Keep the reactive list flat: launch tools and history belong only to the detail view.
+  const [rows, setRows] = createStore<ReturnType<typeof listRow>[]>([]);
+  createRenderEffect<MergedAgent[]>(previous => {
+    const next = filteredAgents();
+    if (next.length !== previous.length || next.some((agent, i) => agent.selectionKey !== previous[i].selectionKey)) {
+      setRows(reconcile(next.map(listRow), { key: "selectionKey" }));
+    } else {
+      batch(() => {
+        next.forEach((agent, i) => {
+          if (agent !== previous[i]) setRows(i, listRow(agent));
+        });
+      });
+    }
+    return next;
+  }, []);
+  const visibility = new WeakMap<Element, (visible: boolean) => void>();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting);
+  });
+  onCleanup(() => observer.disconnect());
 
   const panelVisible = () => isConversationPage(view.page) && view.sessionPanel === "agents";
   const [docHidden, setDocHidden] = createSignal(document.hidden);
@@ -281,53 +354,76 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   const hasVisibleRunning = () => {
     if (!panelVisible()) return false;
     const current = activeAgent();
-    if (current) return current.progressState === "running" && Number.isFinite(parseMs(current.startedAt));
-    return filteredAgents().some(agent => agent.progressState === "running" && Number.isFinite(parseMs(agent.startedAt)));
+    if (current) return current.progressState === "running" && current.startMs !== undefined;
+    return filteredAgents().some(agent => agent.progressState === "running" && agent.startMs !== undefined);
   };
 
   const now = useSecondClock(hasVisibleRunning);
 
-  const observedAgents = createMemo(() => {
-    const snapshot = activeSnapshot();
-    if (!snapshot) return undefined;
-    const subagentEntries = activeHistory()?.entries ?? [];
-    const directory = new AgentDirectory(Math.max(64, snapshot.entries.length + subagentEntries.length + snapshot.agents.length + 16));
-    directory.observe(snapshot.entries, snapshot.mergeConnectionGenerations);
-    if (subagentEntries.length) directory.observe(subagentEntries, snapshot.mergeConnectionGenerations);
-    return directory;
+  const activeEntries = createMemo(() => activeHistory()?.entries);
+  const historyReady = createMemo(() => Boolean(activeHistory()?.loaded && !activeHistory()?.loading));
+  const conversationAgent = createMemo(activeAgent, undefined, {
+    equals: (a, b) => a === b || Boolean(a && b && a.selectionKey === b.selectionKey && a.id === b.id &&
+      a.toolCallId === b.toolCallId && a.model === b.model && a.modelName === b.modelName &&
+      a.progressState === b.progressState && a.startedAt === b.startedAt &&
+      a.launchTool?.sequence === b.launchTool?.sequence && a.timelineRecord?.key === b.timelineRecord?.key &&
+      a.timelineRecord?.signature === b.timelineRecord?.signature),
   });
+  const mergeGenerations = createMemo(() => activeSnapshot()?.mergeConnectionGenerations);
+  const sessionIdle = createMemo(() => activeSnapshot()?.sessionIdle);
+  const directoryEntries = createMemo(() => {
+    const subagentEntries = activeEntries();
+    if (!subagentEntries?.length) return [];
+    const current = conversationAgent();
+    const entries = activeSnapshot()?.entries ?? [];
+    const ids = new Set([current?.id]);
+    const calls = new Set([current?.toolCallId]);
+    for (const { event: { data } } of subagentEntries) {
+      if (data.agentId) ids.add(data.agentId);
+      if (data.toolCallId) calls.add(data.toolCallId);
+    }
+    // Include agents launched by loaded tools even when their lifecycle is only in the main window.
+    for (const { event: { type, data } } of entries) {
+      if (type.startsWith("subagent.") && data.toolCallId && calls.has(data.toolCallId) && data.agentId) ids.add(data.agentId);
+    }
+    return entries.filter(({ event: { data } }) =>
+      (data.agentId && ids.has(data.agentId)) || (data.toolCallId && calls.has(data.toolCallId)));
+  }, [], { equals: (a, b) => a.length === b.length && a.every((entry, i) => entry === b[i]) });
 
-  const conversationItems = createMemo<TimelineItem[]>(() => {
-    const current = activeAgent();
-    const snapshot = activeSnapshot();
-    const history = activeHistory();
-    if (!current || !snapshot) return [];
-    const subagentEntries = history?.entries ?? [];
-    const agents = observedAgents();
-    if (agents && current.model) {
+  const projection = createMemo<TimelineItem[]>(() => {
+    const current = conversationAgent();
+    const subagentEntries = activeEntries();
+    const merge = mergeGenerations();
+    if (!current || !subagentEntries?.length || merge === undefined) return [];
+    const entries = directoryEntries();
+    const agents = new AgentDirectory(Math.max(64, entries.length + subagentEntries.length + 16));
+    agents.observe(entries, merge);
+    agents.observe(subagentEntries, merge);
+    if (current.model) {
       const record = current.timelineRecord?.key
         ? agents.records.get(current.timelineRecord.key)
         : [...agents.records.values()].find(candidate =>
             (current.id && candidate.id === current.id) || (current.toolCallId && candidate.toolCallId === current.toolCallId));
       if (record && !record.model) record.model = current.model;
     }
+    return projectSubagentTimeline(subagentEntries, current, { mergeConnectionGenerations: merge, sessionIdle: sessionIdle(), agents });
+  });
+
+  const conversation = createMemo(() => {
+    const current = conversationAgent();
+    const snapshot = activeSnapshot();
+    if (!current || !snapshot) return null;
+    const source = projection();
     const host = subagentConversationHost();
-    const projected = projectSubagentTimeline(
-      subagentEntries,
-      { id: current.id, toolCallId: current.toolCallId },
-      {
-        mergeConnectionGenerations: snapshot.mergeConnectionGenerations,
-        sessionIdle: snapshot.sessionIdle,
-        agents,
-      },
-    ).map(item => host ? host.decorate(item) : item);
+    // Hydration can change on a snapshot even when the selected history has not changed.
+    const projected = host ? source.map(item => host.decorate(item)) : source;
     const isRunning = current.progressState === "running";
     const items = presentTimeline(projected, snapshot.session, { preferModelSpeaker: true });
-    if (isRunning && (items.length > 0 || projected.length > 0 || (history?.loaded && !history.loading))) {
+    if (isRunning && (items.length > 0 || projected.length > 0 || historyReady())) {
       const tail = items.at(-1) ?? projected.at(-1);
       const startedAt = current.startedAt ?? tail?.event.timestamp;
       if (startedAt) {
-        const progress = subagentTurnProgress(subagentEntries, { id: current.id, toolCallId: current.toolCallId });
+        const progress = subagentTurnProgress(activeEntries() ?? [], current);
         attachRunProgress(items, { startedAt, progress, subagent: true }, () => assistantSpeakerHeader({
           key: `subagent:${current.selectionKey}`, revision: startedAt,
           sequence: tail?.sequence ?? current.launchTool?.sequence ?? 0,
@@ -337,7 +433,11 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         }, snapshot.session, { preferModelSpeaker: true }), current.id);
       }
     }
-    return items;
+    return { source, items };
+  }, null, {
+    equals: (a, b) => a === b || Boolean(a && b && a.source === b.source && a.items.length === b.items.length &&
+      a.items.every((item, i) => item.revision === b.items[i].revision &&
+        item.event === b.items[i].event && item.detailError === b.items[i].detailError)),
   });
 
   const tasksInitialLoading = () =>
@@ -387,12 +487,17 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
               <p role="status">Linked subagent not found in the loaded history.</p>
               <Button class="button text-button" onClick={returnToList}>Back to all agents</Button>
             </Show>
-            <For each={filteredAgents()}>
+            <For each={rows}>
               {agent => {
-                const elapsed = () => agentElapsed(agent, now());
-                const metaLabel = () => agent.modelName || agent.agentType || "";
+                const [visible, setVisible] = createSignal(false);
+                const elapsed = createMemo(() => agentElapsed(agent, () => visible() ? now() : Date.now()));
                 return (
                   <button
+                    ref={el => {
+                      visibility.set(el, setVisible);
+                      observer.observe(el);
+                      onCleanup(() => observer.unobserve(el));
+                    }}
                     type="button"
                     class="agent-list-row"
                     data-progress={agent.progressState}
@@ -411,12 +516,12 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
                       </Show>
                       <span class="agent-list-chevron" aria-hidden="true"><Icon name="forward" /></span>
                     </span>
-                    <Show when={agent.progressText || metaLabel()}>
+                    <Show when={agent.progressText || agent.meta}>
                       <span class="agent-list-sub">
                         <Show when={agent.progressText}>
                           <span class="agent-list-activity" ref={textHint}>{agent.progressText}</span>
                         </Show>
-                        <Show when={metaLabel()}>
+                        <Show when={agent.meta}>
                           {meta => <span class="agent-list-meta" ref={textHint}>{meta()}</span>}
                         </Show>
                       </span>
@@ -434,7 +539,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
         {agent => {
           const [detailsOpen, setDetailsOpen] = createSignal(false);
           let detailsContent: HTMLDivElement | undefined;
-          const elapsed = () => agentElapsed(agent(), now());
+          const elapsed = createMemo(() => agentElapsed(agent(), now));
           const details = () => metadataEntries(agent());
           const emptyText = () => {
             if (agent().progressState === "running") return "Waiting for subagent output\u2026";
@@ -551,7 +656,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
               <div class="subagent-detail-body">
                 <SubagentConversation
                   agentKey={agent().selectionKey}
-                  items={conversationItems()}
+                  items={conversation()?.items ?? []}
                   active={panelVisible() && !docHidden()}
                   loading={Boolean(activeHistory()?.loading || (activeHistory() === null && Boolean(agent().id || agent().toolCallId)))}
                   loadingEarlier={Boolean(activeHistory()?.loadingEarlier)}

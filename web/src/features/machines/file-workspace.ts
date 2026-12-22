@@ -277,8 +277,14 @@ export function createFileWorkspace(
   function restoreFile(path: string, line?: number, column?: number) {
     const hit = cache?.document.get(path);
     if (!hit || hit.value.targetLine !== line || hit.value.column !== (line ? column ?? 1 : undefined)) return;
+    fileVersion++;
+    fileController?.abort();
+    refreshingFile = false;
     fileRevision = hit.value.revision;
-    batch(() => { setActivePath(path); setDocument(hit.value); setFileProblem(undefined); });
+    batch(() => {
+      setActivePath(path); setDocument(hit.value); setFileProblem(undefined);
+      setOpening(false); setOpeningPath(""); setError("");
+    });
     return recentFileRead(hit.at) ? "fresh" : "stale";
   }
   function toggle(row: TreeRow) {

@@ -40,7 +40,7 @@ export class ResizeHandle {
     grip.addEventListener("pointermove", event => {
       if (this.drag?.id !== event.pointerId) return;
       this.pending = this.drag.size + this.sign * (this.coordinate(event) - this.drag.coordinate);
-      if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.apply(this.pending); });
+      if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.apply(this.pending, options.preferred()); });
     }, listeners);
     grip.addEventListener("pointerup", event => {
       if (this.drag?.id !== event.pointerId) return;
@@ -73,9 +73,10 @@ export class ResizeHandle {
     document.documentElement.classList.toggle("pane-resizing", ResizeHandle.active.size > 0);
     document.documentElement.classList.toggle("pane-resizing-y", [...ResizeHandle.active].some(handle => handle.horizontal));
   }
-  private apply(size: number) {
+  private apply(size: number, preferred?: number | null) {
     const { min, max } = this.options.limits();
-    this.options.change(Math.min(max, Math.max(min, Math.round(size))));
+    const next = Math.min(max, Math.max(min, Math.round(size)));
+    if (next !== preferred) this.options.change(next);
   }
 
   private finish(cancel: boolean) {
@@ -87,7 +88,7 @@ export class ResizeHandle {
     ResizeHandle.active.delete(this);
     this.updateActive();
     if (cancel) this.options.change(drag.previous);
-    else this.apply(this.pending);
+    else this.apply(this.pending, this.options.preferred());
     if (this.grip.hasPointerCapture(drag.id)) this.grip.releasePointerCapture(drag.id);
   }
 

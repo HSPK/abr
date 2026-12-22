@@ -1,4 +1,4 @@
-import { Show, createEffect, on, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createMemo, on, onCleanup, onMount } from "solid-js";
 import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
@@ -86,7 +86,8 @@ export function SubagentConversation(props: {
     list?.setVisible(active);
   }, { defer: true }));
 
-  createEffect(on(() => [props.agentKey, props.items] as const, ([agentKey, items]) => {
+  const selectedKey = createMemo(() => props.agentKey);
+  createEffect(on(() => [selectedKey(), props.items] as const, ([agentKey, items]) => {
     if (!list) return;
     const switched = agentKey !== lastAgentKey;
     lastAgentKey = agentKey;

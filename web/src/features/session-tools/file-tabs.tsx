@@ -1,4 +1,4 @@
-import { For, createEffect, createSignal, on } from "solid-js";
+import { For, createEffect, createSelector, createSignal, on } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
 import type { SessionFileTab } from "./file-state.ts";
 import type { FileWorkspace } from "../machines/file-workspace.ts";
@@ -13,6 +13,7 @@ export function SessionFileTabs(props: {
   close(path: string, scope?: CloseFileTabs): void; move(path: string, index: number): void;
 }) {
   let strip!: HTMLDivElement;
+  const isActive = createSelector(() => props.active);
   const [dragged, setDragged] = createSignal("");
   const [dropMark, setDropMark] = createSignal<{ path: string; side: "before" | "after" }>();
   const indexOf = (path: string) => props.files.findIndex(file => file.path === path);
@@ -64,12 +65,14 @@ export function SessionFileTabs(props: {
     "aria-label": "Open session files", get hidden() { return !props.files.length; }, onKeyDown: keyboard }}>
     <For each={props.files.map(file => file.path)}>{(path, index) => {
       const name = fileName(path);
-      return <span class="session-file-tab" data-active={props.active === path} data-preview={Boolean(props.files[index()]?.preview)}
+      return <span class="session-file-tab" data-active={isActive(path)} data-preview={Boolean(props.files[index()]?.preview)}
         data-dragging={dragged() === path} data-drop={dropMark()?.path === path ? dropMark()?.side : undefined}
         onDragOver={event => {
           if (!dragged() || !event.dataTransfer) return;
           event.preventDefault(); event.dataTransfer.dropEffect = "move";
           const target = placement(event, path);
+          const mark = dropMark();
+          if (target && mark?.path === path && mark.side === target.side) return;
           setDropMark(target && { path, side: target.side });
         }}
         onDragLeave={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropMark(undefined); }}
@@ -81,7 +84,7 @@ export function SessionFileTabs(props: {
           endDrag();
         }}>
         <Button class="session-file-tab-select" role="tab" data-path={path} data-file-action="file" aria-description={path}
-          aria-controls="session-file-preview" aria-selected={props.active === path} tabIndex={props.active === path ? 0 : -1}
+          aria-controls="session-file-preview" aria-selected={isActive(path)} tabIndex={isActive(path) ? 0 : -1}
           aria-keyshortcuts="Alt+Shift+ArrowLeft Alt+Shift+ArrowRight" draggable={props.files.length > 1}
           onDragStart={event => {
             if (!event.dataTransfer) return;

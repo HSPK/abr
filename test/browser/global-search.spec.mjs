@@ -99,6 +99,48 @@ for (const [name, viewport, colorScheme, hasTouch] of [
   });
 });
 
+test("refining a session search keeps matching rows and opens the current keyboard target", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  const input = page.locator("#global-search-input");
+  const first = page.locator(".global-search-result").first();
+  const initial = await first.elementHandle();
+  await input.press("ArrowDown");
+  await input.fill("ABR interface");
+  await expect(first).toHaveAttribute("aria-selected", "true");
+  expect(await first.evaluate((row, before) => row === before, initial)).toBe(true);
+  await input.fill("Training results");
+  await expect(first).toHaveText("Training results and evaluation");
+  await input.press("Enter");
+  await expect(page.locator(".session-card[aria-pressed=true]")).toHaveAttribute("data-session-id", `${MACHINE}:extension:extra-1`);
+});
+
+test("global history refinements reuse result rows and share complete searches with the message index", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  const queries = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/user-window") && url.searchParams.has("q")) queries.push(url.searchParams.get("q"));
+  });
+  await page.locator("#global-search-tab-messages").click();
+  const input = page.locator("#global-search-input"), first = page.locator(".global-search-result").first();
+  await input.fill("retry");
+  await expect(first).toContainText(/retry/i);
+  const initial = await first.elementHandle();
+  await input.fill("retr");
+  await expect(page.locator("#global-search-results")).toHaveAttribute("aria-busy", "false");
+  expect(await first.evaluate((row, original) => row === original, initial)).toBe(true);
+  await input.press("y");
+  await expect(first).toContainText(/retry/i);
+  await input.press("Escape");
+  await page.locator("#user-overview").press("ArrowRight");
+  await page.locator("#user-index-search").fill("retry");
+  await expect(page.locator(".message-marker").first()).toContainText(/retry/i);
+  await expect(page.locator(".navigation-summary")).toContainText("result");
+  expect(queries).toEqual(["retry", "retr"]);
+});
+
 test("Enter cannot open a previous message result while a new search is pending", async ({ page, request }) => {
   await seed(request);
   await login(page);
@@ -110,6 +152,67 @@ test("Enter cannot open a previous message result while a new search is pending"
   await input.press("Enter");
   await expect(page.locator(".global-search-empty")).toContainText("No results");
   await expect(input).toBeFocused();
+});
+
+test("message search coalesces typing and reads pasted or IME-committed text immediately", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  await page.locator("#global-search-tab-messages").click();
+  const input = page.locator("#global-search-input");
+  const reads = await input.evaluate(element => {
+    const searches = [], fetch = window.fetch;
+    window.fetch = (url, options) => {
+      const target = new URL(url, location.href);
+      if (target.pathname.endsWith("/user-window")) searches.push(target.searchParams.get("q"));
+      return fetch(url, options);
+    };
+    function edit(value, data, inputType, isComposing = false) {
+      element.value = value;
+      element.dispatchEvent(new InputEvent("input", { bubbles: true, data, inputType, isComposing }));
+    }
+    edit("r", "r", "insertText");
+    edit("re", "e", "insertText");
+    edit("重", "重", "insertFromPaste");
+    element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    edit("重shi", "shi", "insertCompositionText", true);
+    edit("重试", "试", "insertCompositionText", true);
+    element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "试" }));
+    return searches;
+  });
+  expect(reads).toEqual(["重", "重试"]);
+  await input.fill("retr");
+  await input.press("y");
+  await expect(page.locator(".global-search-result").first()).toContainText(/retry/i);
+});
+
+test("message search continues partial native scans and abandons the old generation", async ({ page, request }) => {
+  await seed(request);
+  await login(page);
+  let reads = 0, release;
+  await page.route("**/user-window?**", async route => {
+    if (new URL(route.request().url()).searchParams.get("q") !== "retry") return route.continue();
+    const read = ++reads;
+    const response = await route.fetch();
+    const data = await response.json();
+    if (read === 1) return route.fulfill({ json: { ...data, entries: [], matched: 0, complete: false, scannedThrough: 1 } });
+    if (read === 2) {
+      await new Promise(resolve => { release = resolve; });
+      data.entries[0].preview = "Obsolete result";
+    }
+    await route.fulfill({ json: data });
+  });
+  try {
+    await page.locator("#global-search-tab-messages").click();
+    await page.locator("#global-search-input").fill("retry");
+    await expect.poll(() => typeof release).toBe("function");
+    await expect(page.locator("#global-search-results")).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator(".global-search-empty")).toBeHidden();
+    await control(request, "session", { id: PAYMENTS, patch: { generation: "reconnected" } });
+    await expect(page.locator(".global-search-result").first()).toContainText(/retry/i);
+    release();
+    await expect(page.locator("#global-search-results")).toHaveAttribute("aria-busy", "false");
+    await expect(page.locator("#global-search-results")).not.toContainText("Obsolete result");
+  } finally { release?.(); }
 });
 
 test("global search opens a machine and a Teams account without expanding their groups", async ({ page, request }) => {

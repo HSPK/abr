@@ -150,6 +150,7 @@ test("saved windows remain stable when the current session appends, prepends or 
   const source = timeline("stable-window"), cache = new SessionCache();
   const original = { sequence: 20, event: { id: "one", data: { content: "Original" } } };
   for (const window of [source.window, source.live, source.users, source.lifecycle]) window.replace([original]);
+  const savedEntries = source.window.entries;
   cache.remember(source);
   source.window.merge([{ sequence: 21 }]);
   source.live.merge([{ sequence: 19 }], "older");
@@ -157,6 +158,7 @@ test("saved windows remain stable when the current session appends, prepends or 
   source.lifecycle.replace([]);
   const restored = timeline("stable-window");
   assert.equal(cache.restore(restored, restored.session), true);
+  assert.equal(restored.window.entries, savedEntries);
   for (const window of [restored.window, restored.live, restored.users, restored.lifecycle]) {
     assert.deepEqual(window.entries, [original]);
     assert.equal(window.weight, estimatedBytes(original));

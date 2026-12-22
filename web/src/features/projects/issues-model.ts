@@ -1,10 +1,32 @@
-import { effectiveMilestone, issueScope, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 export { recordActivity, removeIssue } from "../../../../src/protocol/projects.ts";
 
 const emptyProgress = { total: 0, done: 0, started: 0, percent: 0 };
 
-function indexProgress(plan: ProjectPlan) {
-  const byId = new Map(plan.issues.map(issue => [issue.id, issue]));
+// Overview, Insights and the issue list share an immutable issue snapshot.
+type IssueIndex = {
+  byId: Map<number, ProjectIssue>;
+  hasChildren: Set<number>;
+  progress?: ReturnType<typeof indexProgress>;
+};
+const indexes = new WeakMap<ProjectIssue[], IssueIndex>();
+
+export function issueIndex(issues: ProjectIssue[]): IssueIndex {
+  const cached = indexes.get(issues);
+  if (cached) return cached;
+  const byId = new Map<number, ProjectIssue>();
+  const hasChildren = new Set<number>();
+  for (const issue of issues) {
+    byId.set(issue.id, issue);
+    // Even canceled children make their parent a non-leaf, as in issueScope.
+    if (issue.parentId !== undefined) hasChildren.add(issue.parentId);
+  }
+  const index = { byId, hasChildren };
+  indexes.set(issues, index);
+  return index;
+}
+
+function indexProgress(byId: Map<number, ProjectIssue>, hasChildren: Set<number>) {
   const progress = new Map<string | undefined, typeof emptyProgress>();
   function count(id: string | undefined, issue: ProjectIssue) {
     let stats = progress.get(id);
@@ -16,7 +38,8 @@ function indexProgress(plan: ProjectPlan) {
     if (issue.status === "Done") stats.done++;
     if (issue.status === "In progress" || issue.status === "In review") stats.started++;
   }
-  for (const issue of issueScope(plan)) {
+  for (const issue of byId.values()) {
+    if (hasChildren.has(issue.id) || issue.status === "Canceled") continue;
     count(undefined, issue);
     const parent = issue.parentId ? byId.get(issue.parentId) : undefined;
     const id = effectiveMilestone(issue, parent);
@@ -26,15 +49,9 @@ function indexProgress(plan: ProjectPlan) {
   return progress;
 }
 
-// Overview and Insights can both stay mounted with the same immutable issue snapshot.
-const progressByIssues = new WeakMap<ProjectIssue[], ReturnType<typeof indexProgress>>();
-
 export function issueProgress(plan: ProjectPlan, milestoneId?: string): Readonly<typeof emptyProgress> {
-  let progress = progressByIssues.get(plan.issues);
-  if (!progress) {
-    progress = indexProgress(plan);
-    progressByIssues.set(plan.issues, progress);
-  }
+  const index = issueIndex(plan.issues);
+  const progress = index.progress ??= indexProgress(index.byId, index.hasChildren);
   return progress.get(milestoneId) ?? emptyProgress;
 }
 

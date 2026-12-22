@@ -1,9 +1,9 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createMemo, createSelector } from "solid-js";
 import type { Project } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { textHint } from "../../shared/text-hint.ts";
 import { issueProgress } from "./issues-model.ts";
-import { createMilestoneOrder, MilestoneDate, MilestoneMark, MilestoneStats } from "./milestones.tsx";
+import { createMilestoneOrder, createMilestoneSummary, MilestoneDate, MilestoneMark, MilestoneStats } from "./milestones.tsx";
 import { PlanTiming } from "./plan-facts.tsx";
 import { PlanSection } from "./plan-section.tsx";
 import { ProjectProperties } from "./properties.tsx";
@@ -14,7 +14,12 @@ export function ProjectInsights(props: PlanningProps & {
   saveProject(project: Project): Promise<boolean>; openActivity(): void;
 }) {
   const order = createMilestoneOrder(props);
-  const progress = createMemo(() => issueProgress(props.plan, props.milestoneId));
+  const isActive = createSelector(() => props.milestoneId);
+  const progress = createMemo<ReturnType<typeof issueProgress>>(previous => {
+    const next = issueProgress(props.plan, props.milestoneId);
+    return previous?.total === next.total && previous.done === next.done && previous.started === next.started ? previous : next;
+  });
+  const updates = createMemo(() => props.plan.updates.length);
   const width = (count: number) => `${count / (progress().total || 1) * 100}%`;
   return <>
     <PlanSection title="Properties">
@@ -23,13 +28,13 @@ export function ProjectInsights(props: PlanningProps & {
         <PlanTiming {...props} labeled />
       </div>
     </PlanSection>
-    <Show when={props.plan.milestones.length}>
+    <Show when={order.items().size}>
       <PlanSection title="Milestones">
         <div class="inventory-list milestone-list">
           <For each={order.ids()}>{id => {
             const item = () => order.items().get(id)!;
-            const stats = createMemo(() => issueProgress(props.plan, id));
-            const active = () => props.milestoneId === id;
+            const stats = createMilestoneSummary(props, id);
+            const active = () => isActive(id);
             return <div class="plan-milestone milestone-filter" {...order.row(id)}>
               <Button class="inventory-row" aria-label={`Filter by ${item().title}`} aria-pressed={active()}
                 onClick={event => {
@@ -63,7 +68,7 @@ export function ProjectInsights(props: PlanningProps & {
     <PlanSection title="Activity" collapsed>
       <Button class="inventory-row" onClick={props.openActivity}>
         <Icon name="pulse" />
-        <span class="inventory-title">{props.plan.updates.length} {props.plan.updates.length === 1 ? "update" : "updates"}</span>
+        <span class="inventory-title">{updates()} {updates() === 1 ? "update" : "updates"}</span>
         <Icon name="arrow" />
       </Button>
     </PlanSection>

@@ -47,21 +47,29 @@ export interface SelectControlProps {
   sameWidth?: boolean;
 }
 
-// Dense lists only need the selected icon until a user interacts with the field.
-export function DeferredSelect(props: SelectControlProps) {
+// Mount the full listbox only when the trigger is used.
+export function DeferredSelect(props: SelectControlProps & { showLabel?: boolean }) {
   const [activation, setActivation] = createSignal<"focus" | "open">();
   const selected = createMemo(() => {
     const value = props.value;
     return props.options.find(option => option.value === value);
   });
-  return <>{activation() ?
-    <SelectControl {...props} activation={activation()} onRelease={() => setActivation(undefined)} /> :
+  const trigger = () =>
     <button type="button" id={props.id} class="select-control-trigger" title={props.title} data-value={props.value}
+      data-placeholder-shown={!selected() ? "" : undefined}
       aria-label={props.label} aria-description={selected()?.label} aria-haspopup="listbox" aria-expanded="false" disabled={props.disabled}
       onFocus={event => { if (event.currentTarget.matches(":focus-visible")) setActivation("focus"); }}
       onClick={() => setActivation("open")}>
-      {selected()?.icon?.() ?? selected()?.label}
-    </button>
+      {props.showLabel ? <>
+        <span classList={{ "select-icon-label": !!selected()?.icon }}>
+          {selected()?.icon?.()}<span>{props.triggerLabel ?? selected()?.label ?? props.placeholder ?? "Choose…"}</span>
+        </span>
+        <span><Icon name="chevron" /></span>
+      </> : selected()?.icon?.() ?? selected()?.label}
+    </button>;
+  return <>{activation() ?
+    <SelectControl {...props} activation={activation()} onRelease={() => setActivation(undefined)} /> :
+    props.showLabel ? <div class="select-control">{trigger()}</div> : trigger()
   }</>;
 }
 
@@ -74,7 +82,10 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
     ...(props.clearable ? [{ key: "unset", value: undefined, label: props.placeholder ?? "Choose…" }] : []),
     ...props.options.map(option => ({ ...option, key: optionKey(option) })),
   ]);
-  const selected = () => props.value === undefined ? null : options().find(option => option.value === props.value) ?? null;
+  const selected = createMemo(() => {
+    const value = props.value;
+    return value === undefined ? null : options().find(option => option.value === value) ?? null;
+  });
   if (props.activation) onMount(() => {
     if (props.activation === "open") setOpen(true);
     else trigger.focus({ preventScroll: true });
@@ -173,6 +184,19 @@ function SearchItem(props: ComboboxRootItemComponentProps<Choice>) {
   </Combobox.Item>;
 }
 
+function PickerItem(props: ComboboxRootItemComponentProps<Choice>) {
+  const context = useComboboxContext();
+  const heading = () => {
+    const { rawValue, prevKey } = props.item;
+    if (!rawValue.group || prevKey && context.listState().collection().getItem(prevKey)?.rawValue.group === rawValue.group) return;
+    return rawValue.group;
+  };
+  return <>
+    <Show when={heading()}>{label => <li role="presentation" class="picker-group">{label()}</li>}</Show>
+    <SearchItem item={props.item} />
+  </>;
+}
+
 export function PickerPopover(props: {
   id?: string; label: string; description?: string; disabled?: boolean; class: string; trigger: JSX.Element;
   open?: boolean; onOpenChange?: (open: boolean) => void;
@@ -211,7 +235,12 @@ export function PickerList(props: PickerListProps) {
   onMount(() => input.focus({ preventScroll: true }));
   const matches = createSearchFilter();
   const selected = createMemo(() => selectedChoice(props));
-  const groups = createMemo(() => {
+  // Kobalte gives sections the same empty key. Keep options uniquely keyed and
+  // show each heading with its first visible option, including after filtering.
+  const options = createMemo(() => {
+    if (!props.options.some(option => option.group)) {
+      return props.clearable && props.value ? [{ value: "", label: "None" }, ...props.options] : props.options;
+    }
     const groups = new Map<string, Choice[]>();
     if (props.clearable && props.value) groups.set("", [{ value: "", label: "None" }]);
     for (const option of props.options) {
@@ -219,15 +248,14 @@ export function PickerList(props: PickerListProps) {
       if (!groups.has(name)) groups.set(name, []);
       groups.get(name)!.push(option);
     }
-    return [...groups].map(([label, items]) => ({ label, items }));
+    return [...groups.values()].flat();
   });
-  return <Combobox<Choice, { label: string; items: Choice[] }> open allowsEmptyCollection
-    options={groups()} optionGroupChildren="items" optionValue={optionKey} optionTextValue="label"
+  return <Combobox<Choice> open allowsEmptyCollection
+    options={options()} optionValue={optionKey} optionTextValue="label"
     optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents disallowEmptySelection
     value={selected()}
     onChange={o => { if (o && !o.disabled) props.onChange(o.value || undefined); }}
-    modal={false} preventScroll={false} itemComponent={SearchItem}
-    sectionComponent={p => <Show when={p.section.rawValue.label}><li role="presentation" class="picker-group">{p.section.rawValue.label}</li></Show>}>
+    modal={false} preventScroll={false} itemComponent={PickerItem}>
     <Combobox.Control class="picker-search">
       <Show when={props.back} fallback={<Icon name="search" />}>
         <button type="button" aria-label="Back" onClick={props.back}><Icon name="back" /></button>

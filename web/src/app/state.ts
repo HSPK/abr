@@ -8,11 +8,14 @@ export type WorkspacePage = "sessions" | "project" | "machines" | "connections" 
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project">;
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string; draftId?: string }
-export interface IssueAgent {
+export interface IssueWindow {
   projectId: string;
   issueId: number;
   id: string;
   generation: string;
+  maximized: boolean;
+}
+export interface IssueAgent extends IssueWindow {
   status: "starting" | "linking" | "ready" | "sending" | "queued" | "accepted" | "delivery_unknown" | "rejected";
   commandId: string;
 }
@@ -26,7 +29,6 @@ export interface SessionRow {
   title: string;
   cwd: string;
   path: string;
-  selected: boolean;
   starred: boolean;
   status: string;
   statusTone: string;
@@ -112,6 +114,8 @@ export interface UIState {
   projectRefresh: number;
   projectSessions: SessionRow[];
   issueAgent: IssueAgent | null;
+  openIssueWindows: IssueWindow[];
+  issueWindow: { width: number | null; height: number | null };
   sidebar: boolean;
   sidebarCollapsed: boolean;
   sidebarGroups: Record<SidebarGroup, boolean>;
@@ -204,6 +208,8 @@ function initialView(): UIState { return {
   projectRefresh: 0,
   projectSessions: [],
   issueAgent: null,
+  openIssueWindows: [],
+  issueWindow: { width: null, height: null },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
   dialogs: {},
   toast: "",

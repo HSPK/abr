@@ -222,6 +222,6 @@ export interface TimelineAgentsSnapshot {
   sessionIdle: boolean;
   agents: AgentRecord[];
   launchTools: Map<string, TimelineItem>;
-  entries: TimelineEntry[];
+  entries: readonly TimelineEntry[];
   revision: number;
 }

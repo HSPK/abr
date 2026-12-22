@@ -325,8 +325,11 @@ test("revocation and expiration prevent already queued pushes without waiting fo
     const closed = once(inbox.socket, "close");
     service.store.addEvent(event());
     const hash = hashWebSessionSecret(cookie.slice(cookie.indexOf("=") + 1));
-    if (expire) await service.store.saveBrowserSession(hash, credentialFingerprint(TOKEN), "2000-01-01T00:00:00.000Z");
-    else await service.store.revokeBrowserSession(hash);
+    const pending = expire
+      ? service.store.saveBrowserSession(hash, credentialFingerprint(TOKEN), "2000-01-01T00:00:00.000Z")
+      : service.store.revokeBrowserSession(hash);
+    assert.equal(service.store.validBrowserSession(hash, credentialFingerprint(TOKEN)), undefined);
+    await pending;
     const [code] = await closed as [number];
     assert.equal(code, 4401);
     assert.deepEqual(inbox.frames, []);
@@ -377,8 +380,9 @@ class ControlledSocket extends EventEmitter {
   }
 }
 
-test("bounded coalescing sends at most every 50ms, disconnects slow sockets, and detaches on shutdown", (context) => {
+test("idle history wakes promptly, then coalesces bursts at 50ms and disconnects slow sockets", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
+  context.mock.method(performance, "now", () => 0);
   const store = new BridgeStore(":memory:");
   const wss = new WebSocketServer({ noServer: true });
   const sync = new BrowserSync(wss, store, new WebAuth(TOKEN, store));
@@ -392,7 +396,7 @@ test("bounded coalescing sends at most every 50ms, disconnects slow sockets, and
     socket.emit("message", Buffer.from(JSON.stringify({ type: "subscribe", sessionId: "session-a" })), false);
     assert.deepEqual(socket.frames.splice(0), [{ type: "subscribed", sessionId: "session-a" }]);
     for (let i = 0; i < 100; i++) store.addEvent(event());
-    context.mock.timers.tick(49);
+    context.mock.timers.tick(7);
     assert.deepEqual(socket.frames, []);
     context.mock.timers.tick(1);
     assert.deepEqual(socket.frames.splice(0), [EVENTS]);
@@ -492,6 +496,14 @@ test("extension history hints and durable command receipts flow into bounded bro
   const page = await response.json() as SyncPage;
   assert.equal(page.events.events.length, 0, "SDK activity hints never populate the synthetic native provider");
   assert.doesNotMatch(JSON.stringify(page), new RegExp(TOKEN));
+  // Initial directory metadata can commit separately from the registration and first activity.
+  while (!service.store.getSession(target)?.nativeDirectory) {
+    if (Date.now() > registeredBy) throw new Error("Initial session inventory did not settle");
+    await delay(10);
+  }
+  await service.store.flush();
+  await delay(125);
+  if (inbox.frames.length) assert.deepEqual(inbox.frames.splice(0), [SESSIONS]);
   extension.send(JSON.stringify({ type: "event", event: emitted }));
   await extensionInbox.next("ack");
   assert.deepEqual(await inbox.next("changed"), EVENTS);

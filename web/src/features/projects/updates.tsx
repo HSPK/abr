@@ -71,9 +71,18 @@ function UpdateText(props: { text: string }) {
   return <div ref={body} class="project-markdown update-text" />;
 }
 
+function sameUpdate(a?: ProjectUpdate, b?: ProjectUpdate) {
+  return a === b || !!a && !!b && a.id === b.id && a.at === b.at && a.health === b.health && a.text === b.text;
+}
+
+function sameUpdates(previous: ProjectUpdate[], next: ProjectUpdate[]) {
+  return previous === next || previous.length === next.length && previous.every((item, index) => sameUpdate(item, next[index]));
+}
+
 export function Updates(props: PlanningProps & { latest?: boolean }) {
   const [editing, setEditing] = createSignal<string>();
-  const items = createMemo(() => new Map(props.plan.updates.toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  const updates = createMemo(() => props.plan.updates, [], { equals: sameUpdates });
+  const items = createMemo(() => new Map(updates().toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .map(update => [update.id, update])));
   const visible = () => [...items().keys()].slice(0, props.latest ? 1 : undefined);
   return <>
@@ -87,8 +96,9 @@ export function Updates(props: PlanningProps & { latest?: boolean }) {
           <Button class="project-inline" aria-label="New update" disabled={props.disabled || !!editing() || items().size >= 128}
             onClick={() => setEditing(commandId())}><Icon name="edit" />Update</Button>
         </div>
-        <For each={visible()} fallback={<p class="project-empty">No updates yet</p>}>{id =>
-          <Show when={items().get(id)}>{item =>
+        <For each={visible()} fallback={<p class="project-empty">No updates yet</p>}>{id => {
+          const update = createMemo(() => items().get(id), undefined, { equals: sameUpdate });
+          return <Show when={update()}>{item =>
             <article class="plan-update" data-update-id={id}>
               <header>
                 <Show when={item().health}>{health =>
@@ -102,8 +112,8 @@ export function Updates(props: PlanningProps & { latest?: boolean }) {
               </header>
               <UpdateText text={item().text} />
             </article>
-          }</Show>
-        }</For>
+          }</Show>;
+        }}</For>
       </section>
     </Show>
   </>;

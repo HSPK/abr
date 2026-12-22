@@ -27,6 +27,14 @@ export class OrderedWindow<T extends Sequenced = Sequenced> {
     this.version = 0;
   }
   clear() { this.entries = []; this.weight = 0; this.version++; }
+  // Merge replaces the array, so a validated window can be handed back without another sort or weigh pass.
+  snapshot() { return { entries: this.entries, weight: this.weight }; }
+  restore(snapshot: Pick<OrderedWindow<T>, "entries" | "weight">) {
+    if (snapshot.entries.length > this.limit || snapshot.weight > this.maxWeight) return this.replace(snapshot.entries);
+    this.entries = snapshot.entries;
+    this.weight = snapshot.weight;
+    this.version++;
+  }
   replace(entries: readonly T[]) { this.clear(); this.merge(entries); }
   merge(incoming: readonly T[], direction: Direction = "newer", anchor?: number) {
     if (!incoming.length) return false;
@@ -41,15 +49,36 @@ export class OrderedWindow<T extends Sequenced = Sequenced> {
       merged = [...additions, ...this.entries];
       weight = this.weight + additions.reduce((total, entry) => total + this.weigh(entry), 0);
     } else {
-      merged = [];
-      let left = 0, right = 0;
-      while (left < this.entries.length || right < additions.length) {
-        const a = this.entries[left], b = additions[right];
-        if (!b || (a && a.sequence < b.sequence)) { merged.push(a); left++; }
-        else if (!a || b.sequence < a.sequence) { merged.push(b); right++; }
-        else { merged.push(b); left++; right++; }
+      let left = 0, high = this.entries.length;
+      while (left < high) {
+        const middle = (left + high) >>> 1;
+        if (this.entries[middle].sequence < additions[0].sequence) left = middle + 1;
+        else high = middle;
       }
-      weight = merged.reduce((total, entry) => total + this.weigh(entry), 0);
+      // Replayed references need neither a new array nor another weight measurement.
+      let updated: T[] | undefined;
+      weight = this.weight;
+      for (const entry of additions) {
+        while (left < this.entries.length && this.entries[left].sequence < entry.sequence) {
+          updated?.push(this.entries[left]);
+          left++;
+        }
+        const current = this.entries[left];
+        const replaces = current?.sequence === entry.sequence;
+        if (current !== entry) {
+          updated ??= this.entries.slice(0, left);
+          weight += this.weigh(entry) - (replaces ? this.weigh(current) : 0);
+        }
+        updated?.push(entry);
+        if (replaces) left++;
+      }
+      if (updated) {
+        while (left < this.entries.length) updated.push(this.entries[left++]);
+        merged = updated;
+      } else {
+        if (this.entries.length === 1 || (this.entries.length <= this.limit && weight <= this.maxWeight)) return false;
+        merged = this.entries.slice();
+      }
     }
     let start = 0, end = merged.length;
     // Keep a contiguous range containing the reading anchor, even when a page is larger than the budget.
@@ -57,7 +86,13 @@ export class OrderedWindow<T extends Sequenced = Sequenced> {
       if ((direction === "older" && merged[end - 1].sequence !== anchor) || merged[start].sequence === anchor) weight -= this.weigh(merged[--end]);
       else weight -= this.weigh(merged[start++]);
     }
-    this.entries = start || end < merged.length ? merged.slice(start, end) : merged;
+    // Trim the private copy in place when only a small part of the window rolls off.
+    if (start > end - start) merged = merged.slice(start, end);
+    else {
+      if (end < merged.length) merged.length = end;
+      if (start) merged.splice(0, start);
+    }
+    this.entries = merged;
     this.weight = weight;
     this.version++;
     return true;
@@ -123,9 +158,13 @@ export function mountedRowRange(rows: readonly PackedRow[], prefix: readonly num
   const visibleLast = Math.min(rows.length, lowerBound(prefix, top + height) + 1);
   // Spend some of the mounted overscan before moving the window, keeping a buffer in both directions.
   const reserve = Math.floor(overscan / 2);
-  if (previous && previous.first <= Math.max(0, visibleFirst - reserve) && previous.last >= Math.min(rows.length, visibleLast + reserve) &&
+  const start = Math.max(0, visibleFirst - reserve), end = Math.min(rows.length, visibleLast + reserve);
+  if (previous && previous.first <= start && previous.last >= end &&
       rows[previous.last - 1].end - rows[previous.first].start <= maximum) return previous;
-  let first = Math.max(0, visibleFirst - overscan), last = Math.min(rows.length, visibleLast + overscan);
+  // Shift spare rows towards travel without increasing the mounted budget or losing the reverse buffer.
+  const shift = previous ? Math.max(0, overscan - reserve - 1) : 0;
+  const bias = previous && previous.first > start ? -shift : previous && previous.last < end ? shift : 0;
+  let first = Math.max(0, visibleFirst - overscan + bias), last = Math.min(rows.length, visibleLast + overscan + bias);
   // Trim overscan, never part of a visible wrapped row.
   while (rows[last - 1].end - rows[first].start > maximum) {
     if (first < visibleFirst) first++;

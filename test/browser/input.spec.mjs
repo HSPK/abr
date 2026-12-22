@@ -64,6 +64,68 @@ test("typing batches composer measurements per frame while updating the draft im
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
+for (const width of [1440, 390]) test(`capped drafts skip duplicate layout and shrink after deletion at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await control(request, "reset");
+  await login(page);
+  const input = page.locator("#message");
+  await input.evaluate(element => { element.style.scrollbarWidth = "none"; });
+  await input.fill("中文 draft ".repeat(2000));
+  await expect(input).toHaveCSS("overflow-y", "auto");
+  const result = await input.evaluate(async element => {
+    await document.fonts.ready;
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    await frame();
+    const measure = document.querySelector(".composer-measure");
+    let reads = 0;
+    Object.defineProperty(measure, "scrollHeight", { configurable: true, get() {
+      reads++;
+      return Reflect.get(Element.prototype, "scrollHeight", this);
+    } });
+    const height = element.clientHeight;
+    for (const ch of "输入\nabc") {
+      element.setRangeText(ch, element.value.length, element.value.length, "end");
+      element.dispatchEvent(new InputEvent("input", { bubbles: true, data: ch, inputType: "insertText" }));
+      await frame();
+    }
+    delete measure.scrollHeight;
+    return { reads, height, after: element.clientHeight };
+  });
+  expect(result.reads).toBe(0);
+  expect(result.after).toBe(result.height);
+  await input.fill("短草稿");
+  await expect(input).toHaveCSS("overflow-y", "hidden");
+  expect(await input.evaluate(element => element.clientHeight)).toBeLessThan(result.height);
+});
+
+test("manual height skips duplicate layout for multiline pastes and still tracks overflow and reset", async ({ page, request }) => {
+  await control(request, "reset");
+  await login(page);
+  const input = page.locator("#message"), grip = page.locator("#composer-resize");
+  await grip.press("End");
+  const manual = await input.evaluate(element => element.clientHeight);
+  await input.fill("abc中文 input\n".repeat(80));
+  await expect(input).toHaveCSS("overflow-y", "auto");
+  await input.evaluate(element => {
+    element.style.scrollbarWidth = "thin";
+    const measure = document.querySelector(".composer-measure");
+    window.measureReads = 0;
+    Object.defineProperty(measure, "scrollHeight", { configurable: true, get() {
+      window.measureReads++;
+      return Reflect.get(Element.prototype, "scrollHeight", this);
+    } });
+  });
+  await page.keyboard.insertText("继续输入");
+  await input.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.measureReads)).toBe(0);
+  await input.fill("短草稿");
+  await expect(input).toHaveCSS("overflow-y", "hidden");
+  expect(await input.evaluate(element => element.clientHeight)).toBe(manual);
+  await grip.press("Enter");
+  await expect(input).toHaveCSS("height", "44px");
+});
+
 test("a failed submission shows visible delivery text without declaring the healthy connection offline or resending", async ({ page, request }) => {
   await control(request, "reset");
   await login(page);
@@ -464,6 +526,36 @@ test("a permanently unconfirmed delivery settles to Delivery unconfirmed, stops 
 
 test.describe("touch input", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("IME confirmation preserves a near-limit draft and Send uses only the shortened text", async ({ page, request }) => {
+    await control(request, "reset");
+    await login(page);
+    const input = page.locator("#message"), send = page.locator("#send");
+    const draft = "草".repeat(65_530);
+    await input.fill(draft);
+    await expect(input).toHaveCSS("overflow-y", "auto");
+    const capped = await input.evaluate(element => element.clientHeight);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+    await input.dispatchEvent("keydown", { key: "Enter" });
+    await cdp.send("Input.insertText", { text: "中文" });
+    await cdp.detach();
+    await expect(input).toHaveValue(`${draft}中文`);
+    await expect(page.locator("#character-count")).toHaveText("4 characters left");
+    await expect(send).toBeEnabled();
+    expect((await control(request, "commands")).commands).toHaveLength(0);
+
+    await input.fill("短草稿");
+    await expect(input).toHaveCSS("overflow-y", "hidden");
+    expect(await input.evaluate(element => element.clientHeight)).toBeLessThan(capped);
+    await expect(page.locator("#character-count")).toBeHidden();
+    await send.tap();
+    await expect(input).toHaveValue("");
+    await expect(send).toHaveCount(0);
+    await expect.poll(async () => (await control(request, "commands")).commands).toMatchObject([
+      { kind: "prompt", text: "短草稿", sessionId: PAYMENTS },
+    ]);
+  });
+
   test("slash completion and queue selection remain usable above the mobile composer", async ({ page, request }, info) => {
     await control(request, "reset");
     await login(page);

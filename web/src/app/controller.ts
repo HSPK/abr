@@ -9,7 +9,7 @@ import { supportsSecureIds } from "../shared/command-id.ts";
 import { WorkspaceLayout } from "./workspace.ts";
 import { InputComposer, inputOptions } from "../features/composer/controller.ts";
 import { ImageDrafts } from "../features/composer/images.ts";
-import { reconcile } from "solid-js/store";
+import { reconcile, unwrap } from "solid-js/store";
 import { batch, createEffect, on } from "solid-js";
 import { createReadMarkers } from "../features/sessions/read-markers.ts";
 import type { UIElements } from "../shared/dom.ts";
@@ -52,9 +52,12 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
   const mobile = matchMedia(COMPACT_LAYOUT_QUERY);
   const state: RuntimeState = createRuntimeState();
+  let sessionIndex = -1;
+  let binding: { session: RuntimeState["sessions"][number]; ready: boolean } | undefined;
   const registry = new RegistryRenderer();
   let machineInventory: typeof state.inventory | undefined;
   const request = createRequest(state);
+  const renderRefresh = () => setView("refreshing", state.manualRefresh);
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
   sessionViewport.addEventListener("scroll", () => inventoryRequest.scrolled(), { passive: true });
   const pwa = new BrowserPwa(notify);
@@ -99,13 +102,19 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { safe } = render;
   const input = new InputComposer({
     ui, render,
-    onChange: () => { state.inputVersion++; notice("draft-notice"); storeDraft(); draftControls(); },
+    onChange: (text, valid) => {
+      state.inputVersion++;
+      if (unwrap(view).notices["draft-notice"]) notice("draft-notice");
+      storeDraft(text);
+      draftControls(text, activeDraft(), valid);
+    },
     onResize: () => layout.requestComposerResize(),
   });
   const images = new ImageDrafts(
     () => { state.inputVersion++; storeDraft(); controls(); layout.requestComposerResize(); },
     () => { controls(); layout.requestComposerResize(); }, message => { if (message) notify(message); },
     (key, names) => dropImageDraftMarkers(state.drafts, key, names, state.selection?.id ?? activeDraft()?.id, ui.message));
+  const renderDraftIndicator = (id: string) => registry.draftIndicator(id, state, ui, images);
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
   const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
   const timeline = new TimelineController({
@@ -137,6 +146,11 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     decorate: (item) => timeline.decorate(item),
     onMount: (item) => { if (timeline.visible || timeline.panelActive) timeline.messageRecovery.ensureItem(item); },
   });
+  const sessionVisible = () => state.authenticated && state.viewVisible && isConversationPage(state.page) && Boolean(state.selection);
+  const conversationVisible = () => sessionVisible() && (!sessionToolsView.singlePanel || !view.sessionPanel);
+  const agentsPanelVisible = () => sessionVisible() && view.sessionPanel === "agents";
+  const sessionHistoryActive = () => conversationVisible() || agentsPanelVisible();
+  const markCurrentResponseRead = () => state.selection && conversationVisible() && readMarkers.set(state.selection, false, true);
   const historyReader = new ActiveReader({
     current: () => {
       const session = currentSession();
@@ -165,13 +179,16 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       renderConnection();
       controls();
     },
-    onReady: () => { inventoryRequest.connected(); requestSync({ sessions: true, events: true, commands: true });
+    onReady: () => {
+      inventoryRequest.connected(); projectRequest.cancelPreparation();
+      requestSync({ sessions: true, events: true, commands: true });
       if (state.page === "project") setView("projectRefresh", n => n + 1); },
     onChange: change => {
+      if (change.projects) projectRequest.cancelPreparation();
       if (change.projects && (state.page === "project" || view.dialogs["inspector-dialog"])) setView("projectRefresh", n => n + 1);
       if (change.events) sessionTools.notifyLiveActivity();
       if (change.sessions && inventoryRequest.deferNotification()) change = { ...change, sessions: false };
-      if (change.sessions || change.events || change.commands) requestSync(change);
+      if (change.sessions || change.events || change.commands) requestSync(change, change.events ? 0 : undefined);
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
@@ -253,10 +270,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     renderRefresh();
   }
 
-  function renderRefresh() {
-    setView("refreshing", state.manualRefresh);
-  }
-
   function manualRefresh(change: SyncChange) {
     if (!state.authenticated || state.manualRefresh) return;
     if (state.page === "connections") {
@@ -279,7 +292,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     activate: scope => {
       pageState?.activate(scope);
       connection("Connecting"); renderAuth(); browserConnection.start();
-      requestSync({ sessions: true, events: true, commands: true });
+      requestSync({ sessions: true, events: true, commands: true }, 0);
     },
   });
 
@@ -294,33 +307,27 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     sessionUserSwitch.syncSessions();
   }
 
-  function markCurrentResponseRead() {
-    if (state.selection && conversationVisible()) readMarkers.set(state.selection, false, true);
+  function currentSession(id = state.selection?.id) {
+    if (id === undefined) return;
+    if (state.sessions[sessionIndex]?.id !== id) sessionIndex = state.sessions.findIndex(session => session.id === id);
+    return state.sessions[sessionIndex];
   }
-
-  function currentSession() { return state.sessions.find((session) => session.id === state.selection?.id); }
-  function confirmedTarget() {
-    const session = currentSession();
-    return session && state.selection && session.generation === state.selection.generation ? session : null;
+  function confirmedTarget(session = currentSession()) {
+    return session && session.id === state.selection?.id && session.generation === state.selection.generation ? session : null;
   }
-  function storeDraft() {
+  function storeDraft(text = ui.message.value) {
     if (!state.selection) {
       const draft = activeDraft();
-      if (draft) conversations.store(draft, ui.message.value);
-      else if (view.activeCreation) sessionCreations.storeDraft(view.activeCreation, ui.message.value);
+      if (draft) conversations.store(draft, text);
+      else if (view.activeCreation) sessionCreations.storeDraft(view.activeCreation, text);
       return;
     }
-    const key = draftKey(state.selection);
-    const text = ui.message.value, hadText = Boolean(state.drafts.get(key)?.text);
+    const key = draftKey(state.selection), hadText = Boolean(state.drafts.get(key)?.text);
     if (text || input.mode !== input.defaultMode) state.drafts.set(key, { text, mode: input.mode });
     else state.drafts.delete(key);
     if (Boolean(text) !== hadText) renderDraftIndicator(state.selection.id);
-    if (!text) pageState?.flush();
+    if (!text && hadText) pageState?.flush();
     else pageState?.schedule();
-  }
-
-  function renderDraftIndicator(id: string) {
-    registry.draftIndicator(id, state, ui, images);
   }
 
   function setSidebar(open: boolean) {
@@ -378,22 +385,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     focusNavigationTrigger(ui);
   }
 
-  function conversationVisible() {
-    return state.authenticated && state.viewVisible && isConversationPage(state.page) && Boolean(state.selection) &&
-      (!sessionToolsView.singlePanel || !view.sessionPanel);
-  }
-  function agentsPanelVisible() {
-    return state.authenticated && state.viewVisible && isConversationPage(state.page) && Boolean(state.selection) &&
-      view.sessionPanel === "agents";
-  }
-  function sessionHistoryActive() {
-    return conversationVisible() || agentsPanelVisible();
-  }
   function updateReaders() {
     const session = currentSession();
-    const visible = conversationVisible();
-    const active = sessionHistoryActive();
-    const agentsOpen = agentsPanelVisible();
+    const visible = conversationVisible(), agentsOpen = agentsPanelVisible();
+    const active = visible || agentsOpen;
     browserConnection.subscribe(active && session?.capabilities.read ? session.id : null);
     timeline.setVisible(visible && Boolean(session?.capabilities.read), {
       retainInteraction: (state.authenticated && !state.viewVisible && isConversationPage(state.page)) || agentsOpen,
@@ -402,18 +397,20 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     if (!active || !session?.capabilities.read) historyReader.clear();
   }
 
-  function draftControls() {
-    const text = ui.message.value, showCharacters = text.length >= 60000;
-    const draft = activeDraft(), target = state.selection ?? draft;
-    const hasDraft = Boolean(text.trim() || target && images.has(target));
+  function draftControls(text: string, draft: ReturnType<typeof activeDraft>, valid?: boolean) {
+    const target = state.selection ?? draft;
+    const hasDraft = /\S/.test(text) || Boolean(target && images.has(target));
     const available = !draft || !draft.uncertain && state.online && state.socketStatus.state === "connected" && state.inventory.machineById.get(draft.machineId)?.connected;
-    state.canSend = Boolean(available && input.enabled && hasDraft && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
-    setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft: showCharacters ? (65536 - text.length).toLocaleString() : "" });
+    state.canSend = Boolean(available && input.enabled && hasDraft && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS &&
+      images.canSend && (valid ?? input.valid));
+    const previous = unwrap(view).controls, showCharacters = text.length >= 60000;
+    const charactersLeft = showCharacters ? (65536 - text.length).toLocaleString() : "";
+    if (previous.hasDraft !== hasDraft || previous.canSend !== state.canSend || previous.showCharacters !== showCharacters || previous.charactersLeft !== charactersLeft)
+      setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft });
   }
   function controls() {
     if (state.selection) renderDraftIndicator(state.selection.id);
-    const session = currentSession();
-    const target = confirmedTarget();
+    const session = currentSession(), target = confirmedTarget(session);
     // Transport readiness gates commands, not the last confirmed turn.
     const socketState = state.socketStatus.state;
     const interrupted = target && !target.connected && !target.restarting && target.processState !== "missing" &&
@@ -429,20 +426,22 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     const changingModel = modelChangePending(state, target);
     const draft = activeDraft(), writing = !!draft && !draft.busy && state.page === "sessions" && !state.authBusy && !state.sending && uuidAvailable;
     images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft);
-    interactions.setSession(session ?? null, responseReady);
-    sessionTools.setSession(session ?? null, responseReady);
-    setView("usage", reconcile(session?.usage ?? null));
-    updateRows("controls", "models", draft?.selection ? [draft.selection.option] : session?.models ?? []);
+    if (!session || session !== binding?.session || responseReady !== binding.ready || draft) {
+      binding = !session || draft ? undefined : { session, ready: responseReady };
+      interactions.setSession(session ?? null, responseReady);
+      sessionTools.setSession(session ?? null, responseReady);
+      setView("usage", reconcile(session?.usage ?? null));
+      updateRows("controls", "models", draft?.selection ? [draft.selection.option] : session?.models ?? []);
+    }
     input.setEnabled(writing || Boolean(ready && !changingModel && session?.capabilities.prompt));
-    draftControls();
+    draftControls(ui.message.value, draft);
     notice("composer-target", state.pendingCommands.size >= MAX_PENDING_COMMANDS ? "Too many pending requests. Wait for confirmation." : "");
-    const userNavigation = isConversationPage(state.page) && session?.adapter === "extension";
     setView("controls", {
       sending: Boolean(state.sending), agentMode: session?.agentMode, model: safe(currentModelName(session)), modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
       runReconnecting, metadataLive: Boolean(session?.connected && state.online),
       readOnly: draft ? !writing : !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
       interrupt: Boolean(session?.connected && session.capabilities.interrupt),
-      userNavigation: Boolean(userNavigation),
+      userNavigation: isConversationPage(state.page) && session?.adapter === "extension",
       canChangeMode: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "mode")),
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
       modelEnabled: ready && !changingModel && Boolean(session?.capabilities.prompt) && state.pendingCommands.size < MAX_PENDING_COMMANDS,
@@ -537,8 +536,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     if (!restored) {
       state.recentSessions = [id, ...state.recentSessions.filter(item => item !== id)].slice(0, 100);
       pageState?.schedule();
+      readMarkers.set(session, false);
     }
-    if (!restored) readMarkers.set(session, false);
     if (!embedded && (!isConversationPage(state.page) || view.issueAgent && view.issueAgent.id !== id)) setPage("sessions", false);
     if (!registering) setView("sidebarPreview", false);
     if (!restored && state.selection?.id === id && state.selection.generation === session.generation) {
@@ -566,7 +565,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     browserConnection.subscribe(isConversationPage(state.page) && session.capabilities.read ? session.id : null);
     layout.close();
     notice("action-error");
-    renderSessions();
+    if (restored || registering || embedded) renderSessions();
     renderTarget();
     if (!registering) {
       setSidebar(false);
@@ -637,10 +636,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
         sessionRestart.reconcile();
       }
       state.online = true;
+      if (refreshInventory) historyReader.request(0, state.authenticating);
       state.authenticating = false;
       setView("signedIn", true);
       renderAuth();
-      if (refreshInventory) historyReader.request();
       if (refreshPending) await refreshCommands(epoch, signal);
       if (epoch !== state.epoch || signal.aborted) return;
       await pageState?.afterSync();
@@ -730,6 +729,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     state.drafts.clear();
     images.clear();
     messageImages.clear();
+    binding = undefined;
     interactions.clear();
     sessionTools.clear();
     setSubagentSnapshot(null);
@@ -776,7 +776,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     { defer: true },
   ));
   const { clearFilters, setSessionFilter, renderTheme } = bindEvents({
-    state, ui, input, layout, timeline, browserConnection, mobile, controls,
+    state, ui, input, layout, timeline, projectRequest, browserConnection, mobile, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut: async () => { if (confirmSignOut()) await signOut(); }, requestSync,
     setSidebar, showSessions, sendCommand: kind => activeDraft() && kind === "prompt" ? conversations.submit() : sendCommand(kind), connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },

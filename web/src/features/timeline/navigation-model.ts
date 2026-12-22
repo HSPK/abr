@@ -1,16 +1,53 @@
-import { createStore, reconcile } from "solid-js/store";
+import { createStore } from "solid-js/store";
 import type { NavigationEntry, UserOverview, UserWindow } from "../../../../src/protocol/navigation-protocol.ts";
 export type { NavigationEntry, UserOverview, UserWindow };
 
 export const NAVIGATION_PAGE_SIZE = 48;
 export const NAVIGATION_MARKER_SPACING = 12;
 export const MAX_NAVIGATION_MARKERS = 48;
+
+// Refine a settled page within one frame, but coalesce edits while a read is pending.
+export const messageSearchDelay = (settled: boolean) => settled ? 12 : 45;
+
+function indexAt<T>(rows: readonly T[], value: number, start: (row: T) => number) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (start(rows[middle]!) <= value) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+export function userIndexAt(rows: readonly { sequence: number }[], sequence: number | null | undefined) {
+  return sequence == null ? -1 : indexAt(rows, sequence, row => row.sequence);
+}
+
+export function currentMarkerKey(rows: readonly { key: string; id: string; sequence: number; ordinal?: number }[],
+  sequence: number | null, currentId: string | undefined, total: number | undefined) {
+  const index = userIndexAt(rows, sequence);
+  const entry = rows[index];
+  if (!entry) return;
+  if (entry.sequence === sequence || entry.id === currentId) return entry.key;
+  // A filtered index may skip the question that actually owns this reply.
+  if (entry.ordinal !== undefined && (entry.ordinal === total || rows[index + 1]?.ordinal === entry.ordinal + 1)) return entry.key;
+}
+
 export interface NavigationBucket {
   entry: NavigationEntry;
   start: number;
   end: number;
   nextSequence: number;
   position: number;
+}
+
+export function navigationBucketIndex(buckets: readonly NavigationBucket[], value: number, by: "sequence" | "ordinal") {
+  if (by === "sequence") {
+    const index = indexAt(buckets, value, bucket => bucket.entry.sequence);
+    return index >= 0 && value < buckets[index]!.nextSequence ? index : -1;
+  }
+  const index = indexAt(buckets, value, bucket => bucket.start);
+  return index >= 0 && value <= buckets[index]!.end ? index : -1;
 }
 
 export function navigationSampleIndices(length: number, capacity: number): number[] {
@@ -24,40 +61,39 @@ export function navigationSampleIndices(length: number, capacity: number): numbe
 }
 
 export function navigationBuckets(overview: UserOverview, capacity: number): NavigationBucket[] {
-  const samples = navigationSampleIndices(overview.samples.length, capacity).map(index => overview.samples[index]!);
-  return samples.map((entry, index) => ({
-    entry, start: entry.ordinal, end: (samples[index + 1]?.ordinal ?? overview.total + 1) - 1,
-    nextSequence: samples[index + 1]?.sequence ?? Infinity,
-    position: (index - (samples.length - 1) / 2) * NAVIGATION_MARKER_SPACING,
-  }));
+  const indices = navigationSampleIndices(overview.samples.length, capacity);
+  return indices.map((sample, index) => {
+    const entry = overview.samples[sample]!, nextIndex = indices[index + 1];
+    const next = nextIndex === undefined ? undefined : overview.samples[nextIndex];
+    return {
+      entry, start: entry.ordinal, end: next ? next.ordinal - 1 : overview.total,
+      nextSequence: next?.sequence ?? Infinity,
+      position: (index - (indices.length - 1) / 2) * NAVIGATION_MARKER_SPACING,
+    };
+  });
 }
 
 export function ordinalAtPosition(y: number, top: number, height: number, total: number, buckets: NavigationBucket[] = []) {
   if (total <= 1 || height <= 0) return 1;
   if (buckets.length > 1) {
     const position = y - top - height / 2;
-    if (position <= buckets[0]!.position) return buckets[0]!.start;
-    for (let index = 1; index < buckets.length; index++) {
-      const next = buckets[index]!, previous = buckets[index - 1]!;
-      if (position <= next.position) {
-        return previous.start + Math.round((position - previous.position) * (next.start - previous.start) / NAVIGATION_MARKER_SPACING);
-      }
-    }
-    return total;
+    const first = buckets[0]!;
+    if (position <= first.position) return first.start;
+    const index = Math.ceil((position - first.position) / NAVIGATION_MARKER_SPACING);
+    if (index >= buckets.length) return total;
+    const next = buckets[index]!, previous = buckets[index - 1]!;
+    return previous.start + Math.round((position - previous.position) * (next.start - previous.start) / NAVIGATION_MARKER_SPACING);
   }
   return 1 + Math.round(Math.max(0, Math.min(1, (y - top) / height)) * (total - 1));
 }
 
 export function positionAtOrdinal(ordinal: number, height: number, total: number, buckets: NavigationBucket[]) {
   if (buckets.length > 1) {
-    if (ordinal <= buckets[0]!.start) return height / 2 + buckets[0]!.position;
-    for (let index = 1; index < buckets.length; index++) {
-      const next = buckets[index]!, previous = buckets[index - 1]!;
-      if (ordinal <= next.start) {
-        return height / 2 + previous.position + (ordinal - previous.start) * NAVIGATION_MARKER_SPACING / (next.start - previous.start);
-      }
-    }
-    return height / 2 + buckets.at(-1)!.position;
+    const index = indexAt(buckets, ordinal, bucket => bucket.start);
+    if (index < 0) return height / 2 + buckets[0]!.position;
+    const previous = buckets[index]!, next = buckets[index + 1];
+    if (!next) return height / 2 + previous.position;
+    return height / 2 + previous.position + (ordinal - previous.start) * NAVIGATION_MARKER_SPACING / (next.start - previous.start);
   }
   return total <= 1 ? height / 2 : height * Math.max(0, Math.min(1, (ordinal - 1) / (total - 1)));
 }
@@ -86,7 +122,8 @@ const initial = (): NavigationView => ({
 });
 export const [navigationView, setNavigationView] = createStore<NavigationView>(initial());
 export function resetNavigationView(state: Partial<Pick<NavigationView, "open" | "query">> = {}) {
-  setNavigationView(reconcile({ ...initial(), ...state }));
+  // Replace the bucket array just like layout does; the rail tracks its identity, not its fields.
+  setNavigationView({ ...initial(), ...state });
 }
 
 export interface UserNavigationActions {
@@ -96,7 +133,7 @@ export interface UserNavigationActions {
   pointerCancel(): void;
   pointerLeave(): void;
   keyDown(event: KeyboardEvent): void;
-  search(value: string): void;
+  search(value: string, committed?: boolean): void;
   choose(sequence: number): void;
   retry(): void;
 }

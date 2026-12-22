@@ -1,11 +1,13 @@
-import { For, Show, createEffect, createMemo, createSignal, getOwner, onMount, runWithOwner } from "solid-js";
+import { For, Show, createEffect, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
+import { projectKey } from "../../../src/protocol/favorites.ts";
+import { issueKey } from "../../../src/protocol/projects.ts";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { projectFolderName } from "../domain/project-groups.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
-import { view, isConversationPage, issueAgentOpen, notice } from "./state.ts";
+import { view, setView, isConversationPage, issueAgentOpen, notice } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
@@ -17,6 +19,7 @@ import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page
 import { MachineBrowser, MachinesPage } from "../features/machines/page.tsx";
 import { ProjectPage } from "../features/projects/page.tsx";
 import { ProjectCrumb } from "../features/projects/identity.tsx";
+import { SessionWindowResize } from "./session-window-resize.tsx";
 import { createDocumentWorkspace } from "../features/projects/document-draft.ts";
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
@@ -70,7 +73,14 @@ export function App() {
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
   const statusState = () => view.activeCreation ? "creating" : view.target.statusState;
   const statusText = () => view.activeCreation ? "Creating" : view.target.status;
+  const expandedIssue = () => issueAgentOpen() && view.issueAgent?.maximized ? view.issueAgent : null;
+  const maximized = () => !!expandedIssue();
+  function setMaximized(maximized: boolean) {
+    if (view.issueAgent) setView("issueAgent", "maximized", maximized);
+  }
   const sessionProject = createMemo(() => {
+    const agent = expandedIssue();
+    if (agent) return view.inventorySessions.find(row => projectKey(row.machineId, row.cwd) === agent.projectId);
     if (view.page !== "sessions") return;
     const draft = activeDraft();
     if (draft) return view.inventorySessions.find(row => row.machineId === draft.machineId && row.cwd === draft.cwd);
@@ -80,8 +90,6 @@ export function App() {
   });
   const showStatus = () => statusState() === "creating" || statusState() === "restarting";
   const mobileMergedHeader = () => view.compact && view.page === "sessions" && (view.selected || Boolean(view.activeCreation));
-  const [maximized, setMaximized] = createSignal(false);
-  createEffect(() => { if (!issueAgentOpen()) setMaximized(false); });
   const controlsOnTools = () => !!view.sessionPanel &&
     (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation || view.sessionPanelSide === "right");
   function closeWindow() {
@@ -92,7 +100,7 @@ export function App() {
   function WindowControls() {
     const label = () => maximized() ? "Restore session window" : "Maximize session window";
     return <>
-      <Button class="button icon-button" aria-label={label()} title={label()} onClick={() => setMaximized(value => !value)}>
+      <Button class="button icon-button" aria-label={label()} title={label()} onClick={() => setMaximized(!maximized())}>
         <Icon name={maximized() ? "shrink" : "expand"} />
       </Button>
       <Button class="button icon-button" aria-label="Close agent" title="Return to issue" onClick={closeWindow}>
@@ -202,6 +210,10 @@ export function App() {
             <ProjectPage id={id} app={actions} documents={documents} actions={callbacks} selectCreation={selectCreation} />
           }</Show>
           <section id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!isConversationPage(view.page)}
+            style={{
+              "--agent-width": view.issueWindow.width ? `${view.issueWindow.width}px` : undefined,
+              "--agent-height": view.issueWindow.height ? `${view.issueWindow.height}px` : undefined,
+            }}
             onKeyDown={event => {
               if (!issueAgentOpen() || event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
                 !event.currentTarget.contains(event.target) || event.target.closest("[aria-expanded=true], input, [contenteditable=true]")) return;
@@ -227,12 +239,25 @@ export function App() {
                     <SessionPanelHeading actions={() => actions} kind="conversation" path={view.activeCreation ? undefined : view.target.path}
                       label={view.activeCreation ? "New session" : view.target.title}
                       leading={<Show when={sessionProject()}>{session => <>
-                        <ProjectCrumb session={session()} open={callbacks.openProject} />
-                        <Icon name="forward" />
+                        <Show when={!expandedIssue() || !view.compact}>
+                          <ProjectCrumb session={session()} open={callbacks.openProject} />
+                          <Icon name="forward" />
+                        </Show>
+                        <Show when={expandedIssue()}>{agent => <>
+                          <Button class="project-crumb issue-session-crumb" aria-description="Return to issue"
+                            aria-label={issueKey(session(), agent().issueId)} data-number={agent().issueId}
+                            onClick={() => {
+                              setMaximized(false);
+                              document.getElementById("issue-detail")?.focus({ preventScroll: true });
+                            }}>
+                            <span>{issueKey(session(), agent().issueId)}</span>
+                          </Button>
+                          <Icon name="forward" />
+                        </>}</Show>
                       </>}</Show>}
                       showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}
                       trailing={<span class="conversation-status" hidden={!!activeDraft() && !activeDraft()?.busy} title={statusText()}>
-                        <Show when={sessionToolsView.singlePanel || showStatus()}>
+                        <Show when={expandedIssue() || sessionToolsView.singlePanel || showStatus()}>
                           <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
                         </Show>
                         <span role="status" aria-label="Session status" classList={{ "visually-hidden": !showStatus() }}>{statusText()}</span>
@@ -337,6 +362,7 @@ export function App() {
               </SessionToolsPanel></div>
             </div>
           </section>
+          <Show when={issueAgentOpen() && !maximized()}><SessionWindowResize /></Show>
         </section>
         <MachinesPage actions={callbacks} />
       </div>

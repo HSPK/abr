@@ -63,14 +63,19 @@ test("mount notifications read a fully committed virtual range without per-row l
   const before = await cdp.send("Performance.getMetrics");
   const result = await page.evaluate(() => {
     const f = window.scrollWork;
+    const observer = new MutationObserver(() => {});
+    observer.observe(f.list.rows, { childList: true });
     f.list.setItems(f.items, { follow: false });
-    return { notifications: f.mounted, mounted: f.list.mounted.size };
+    const inserts = observer.takeRecords().filter(record => record.addedNodes.length).length;
+    observer.disconnect();
+    return { notifications: f.mounted, mounted: f.list.mounted.size, inserts };
   });
   const after = await cdp.send("Performance.getMetrics");
   const layouts = after.metrics.find(item => item.name === "LayoutCount").value - before.metrics.find(item => item.name === "LayoutCount").value;
   await info.attach("mount-work", { body: JSON.stringify({ ...result, layouts }), contentType: "application/json" });
   await writeFile(info.outputPath("mount-work.json"), JSON.stringify({ ...result, layouts }, null, 2));
   expect(result.notifications.length).toBeGreaterThan(10);
+  expect(result.inserts).toBe(1);
   expect(result.notifications.every(item => item.count === result.mounted)).toBe(true);
   expect(layouts).toBeLessThan(6);
 });
@@ -153,5 +158,5 @@ test("reading consecutive rows reuses overscan without gaps on direction changes
   await info.attach("overscan-work", { body: JSON.stringify(result), contentType: "application/json" });
   expect(result.uncovered).toBe(0);
   expect(result.maxMounted).toBeLessThan(21);
-  expect(result.changes).toBeLessThan(result.steps / 2);
+  expect(result.changes).toBeLessThan(result.steps / 3);
 });

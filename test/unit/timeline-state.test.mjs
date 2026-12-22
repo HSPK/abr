@@ -255,6 +255,21 @@ test("disjoint history pages only weigh additions and evictions without mutating
   }
 });
 
+test("replaying a retained range preserves its snapshot but replacing a sequence updates the weight", () => {
+  const window = new OrderedWindow(3, { weigh: entry => entry.size });
+  const rows = [1, 2, 3].map(sequence => ({ sequence, size: 1 }));
+  window.merge(rows);
+  const saved = window.snapshot();
+  assert.equal(window.merge([rows[0], rows[2]]), false);
+  assert.equal(window.entries, saved.entries);
+  const replacement = { sequence: 2, size: 4 };
+  assert.equal(window.merge([rows[0], replacement, rows[2]]), true);
+  assert.equal(window.weight, 6);
+  assert.equal(window.entries[1], replacement);
+  window.merge([{ sequence: 4, size: 1 }]);
+  assert.deepEqual(saved.entries, rows);
+});
+
 test("incremental history merges match contiguous weighted trimming for duplicates, overlaps and oversized pages", () => {
   const rows = sequences => sequences.map((sequence, index) => ({ sequence, size: index % 4 + 1 }));
   for (const direction of ["older", "newer"]) for (const anchor of [undefined, 10, 11, 12, 100]) {

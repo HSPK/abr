@@ -161,6 +161,7 @@ test("swiping beyond nested machine and connection lists does not move the sideb
     await page.locator(`#${group}-tab`).tap();
     const list = page.locator(`#${group}-group .registry-scroll`);
     await expect.poll(() => list.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+    await expect(page.locator(`#${group}-group`)).not.toHaveAttribute("data-folding");
     await list.scrollIntoViewIfNeeded();
     const top = await navigation.evaluate(el => el.scrollTop);
     expect(top).toBeGreaterThan(0);

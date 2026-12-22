@@ -9,6 +9,31 @@ export function retainsSuffix(previous: readonly VirtualItem[], next: readonly V
   });
 }
 
+// Mounted keys follow DOM order after a committed draw. A key migration invalidates that
+// guarantee; use the DOM cursor for that draw and whenever retained items change order.
+export function retainMountedRows<T extends VirtualItem>(list: VirtualList<T>, first: number, last: number, ordered: boolean) {
+  let previous = -1, retained = 0;
+  for (const key of list.mounted) {
+    const index = list.positions.get(key);
+    if (index !== undefined && index >= first && index < last) {
+      if (index <= previous) ordered = false;
+      previous = index;
+      retained++;
+      continue;
+    }
+    const cached = list.cache.get(key);
+    if (!cached) continue;
+    if (cached.observed) list.observer.unobserve(cached.wrapper);
+    cached.observed = false;
+    if (cached.element) list.onItemActive?.(cached.element, false);
+    cached.wrapper.remove();
+    list.cache.delete(key);
+    list.cache.set(key, cached);
+  }
+  const unchanged = ordered && retained === list.mounted.size && retained === last - first;
+  return { ordered, unchanged };
+}
+
 // Earlier context can reorder tool rows or remove a speaker header without moving the message identity.
 // The old DOM is still mounted here; the new positions tell us which reading targets survive the update.
 export function visiblePrependAnchor<T extends VirtualItem>(list: VirtualList<T>): ReadingAnchor | null {

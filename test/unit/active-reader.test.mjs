@@ -31,6 +31,30 @@ test("explicit selection starts the bound read before painting chrome and consum
   assert.equal(f.pending.at(-1), false);
 });
 
+test("live notifications share a microtask, then yield to input while draining a backlog", async context => {
+  const f = fixture(context);
+  f.reader.request();
+  f.reader.clear();
+  await Promise.resolve();
+  assert.equal(f.reads.length, 0);
+  f.backlog(true);
+  f.reader.request();
+  f.reader.request();
+  assert.equal(f.reads.length, 0);
+  await Promise.resolve();
+  assert.equal(f.reads.length, 1);
+  f.reads[0].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(f.reads.length, 2);
+  f.reads[1].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(f.reads.length, 2);
+  await f.tick();
+  assert.equal(f.reads.length, 3);
+});
+
 test("updates during a read coalesce into one immediate follow-up using current metadata", async context => {
   const f = fixture(context);
   f.reader.request(); await f.tick();

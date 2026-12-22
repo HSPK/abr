@@ -108,18 +108,19 @@ export async function prepareImage(file: File, maxBytes = MAX_IMAGE_BYTES, maxEd
   } finally { decoded.close(); canvas.width = canvas.height = 0; }
 }
 
-function preview(attachment: ImageAttachment): DraftImage {
+function previewUrl(attachment: ImageAttachment) {
   const blob = thumbnails.get(attachment) ?? new Blob([binaryBytes(atob(attachment.data))], { type: attachment.mimeType });
-  return { id: `${Date.now()}-${++imageSequence}`, attachment, url: URL.createObjectURL(blob) };
+  return URL.createObjectURL(blob);
 }
 let imageSequence = 0;
 
 export class ImageDrafts {
   private drafts = new Map<string, DraftImage[]>();
+  private publishedItems: DraftImage[] | undefined;
   private key = "";
   private epoch = 0;
   private processing = false;
-  private ready = false;
+  private ready: boolean | undefined;
   private supported = false;
   private pickerTarget: SessionTarget | null = null;
   constructor(private changed: () => void, private refresh: () => void, private notice: (message: string) => void,
@@ -131,6 +132,9 @@ export class ImageDrafts {
   }
   configure(session: Session | null, ready: boolean, local?: SessionTarget) {
     const key = session ? draftKey(session) : local ? draftKey(local) : "";
+    const supported = Boolean(local || session?.capabilities.input?.images &&
+      session.models?.find(model => model.id === session.model)?.supportsImages !== false);
+    if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
     if (key !== this.key) {
       this.epoch++;
       this.discardPending(this.key);
@@ -144,24 +148,28 @@ export class ImageDrafts {
       }
     }
     this.ready = ready;
-    this.supported = Boolean(local || session?.capabilities.input?.images &&
-      session.models?.find(model => model.id === session.model)?.supportsImages !== false);
+    this.supported = supported;
     this.publish();
   }
   private publish() {
-    const full = (this.drafts.get(this.key)?.length ?? 0) >= MAX_IMAGES;
-    batch(() => { setImageView({
-      binding: this.key,
-      supported: this.supported,
-      enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
-      busy: this.processing,
-      hint: !this.supported ? "Image input is unavailable for this extension or model"
-        : full ? `Attach up to ${MAX_IMAGES} images`
-        : this.processing ? "Processing image..."
-        : !this.ready ? "Session is not ready for images"
-        : "Add images",
-    });
-    setImageView("items", reconcile((this.drafts.get(this.key) ?? []).map(image => ({ id: image.id, url: image.url, name: image.attachment.name ?? "image" }))));
+    const items = this.drafts.get(this.key);
+    const full = (items?.length ?? 0) >= MAX_IMAGES;
+    batch(() => {
+      setImageView({
+        binding: this.key,
+        supported: this.supported,
+        enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
+        busy: this.processing,
+        hint: !this.supported ? "Image input is unavailable for this extension or model"
+          : full ? `Attach up to ${MAX_IMAGES} images`
+          : this.processing ? "Processing image..."
+          : !this.ready ? "Session is not ready for images"
+          : "Add images",
+      });
+      // Structural edits replace the array; completed previews update only their URL.
+      if (items === this.publishedItems) return;
+      this.publishedItems = items;
+      setImageView("items", reconcile((items ?? []).map(image => ({ id: image.id, url: image.url, name: image.attachment.name ?? "image" }))));
     });
   }
   has(target: SessionTarget) { return Boolean(this.drafts.get(draftKey(target))?.length); }
@@ -185,7 +193,10 @@ export class ImageDrafts {
     for (const image of this.drafts.get(draftKey(target)) ?? []) text = text.split(imageToken(image.attachment.name ?? "")).join("");
     return text;
   }
-  get canSend() { return !this.processing && !(this.drafts.get(this.key) ?? []).some(image => !image.attachment.data) && (!this.drafts.get(this.key)?.length || this.supported); }
+  get canSend() {
+    const items = this.drafts.get(this.key);
+    return !this.processing && (!items?.length || this.supported && items.every(image => image.attachment.data));
+  }
   capturePicker() {
     const separator = this.key.lastIndexOf("\0");
     this.pickerTarget = imageView.enabled ? { id: this.key.slice(0, separator), generation: this.key.slice(separator + 1) } : null;
@@ -241,15 +252,21 @@ export class ImageDrafts {
         else requestAnimationFrame(() => setTimeout(resolve, 0));
       });
       for (const item of pending) {
-        if (!(this.drafts.get(key) ?? []).some(image => image.id === item.image.id)) continue;
+        if (!this.drafts.get(key)?.includes(item.image)) continue;
         const attachment = await prepareImage(item.file);
         if (epoch !== this.epoch || key !== this.key) return;
-        if (!(this.drafts.get(key) ?? []).some(image => image.id === item.image.id)) continue;
+        const items = this.drafts.get(key);
+        if (!items) continue;
+        const index = items.indexOf(item.image);
+        if (index < 0) continue;
         attachment.name = item.image.attachment.name;
         const bytes = [...this.drafts.values()].flat().reduce((total, image) => total + image.attachment.data.length, attachment.data.length);
-        if (bytes > 16 * 1024 * 1024 || !this.drafts.has(key) && this.drafts.size >= 100) throw new Error("Too many image drafts. Remove or send existing images first.");
-        this.drafts.set(key, (this.drafts.get(key) ?? []).map(image => image.id === item.image.id ? { ...preview(attachment), id: image.id } : image));
-        this.publish(); this.changed();
+        if (bytes > 16 * 1024 * 1024) throw new Error("Too many image drafts. Remove or send existing images first.");
+        const url = previewUrl(attachment);
+        items[index] = { id: item.image.id, url, attachment };
+        if (items === this.publishedItems) setImageView("items", index, "url", url);
+        else this.publish();
+        this.changed();
       }
       this.notice("");
     } catch (error) {
@@ -273,7 +290,9 @@ export class ImageDrafts {
   }
   restore(target: SessionTarget, attachments: ImageAttachment[] | undefined) {
     if (!attachments?.length || this.has(target)) return;
-    this.drafts.set(draftKey(target), attachments.map(preview));
+    this.drafts.set(draftKey(target), attachments.map(attachment => ({
+      id: `${Date.now()}-${++imageSequence}`, attachment, url: previewUrl(attachment),
+    })));
     this.publish();
   }
   private removeDraft(key: string) {

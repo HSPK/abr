@@ -132,8 +132,11 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
 
 export async function bootstrap(t: TimelineController, version: number, signal: AbortSignal) {
   const session = t.session!;
+  const intent = t.bootstrapIntent?.id === session.id ? t.bootstrapIntent : undefined;
+  if (intent) t.bootstrapIntent = undefined;
+  const preparedRead = intent?.take(session, signal);
   const source = session.adapter === "extension"
-    ? await readBootstrap(t.request, session, signal) : null;
+    ? await (preparedRead ?? readBootstrap(t.request, session, signal)) : null;
   if (!t.active(version) || signal.aborted) return;
   let events: TimelinePage, users: UserPage;
   let epoch = source?.epoch ?? null;
@@ -161,6 +164,8 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
       if (prepared.position.revision !== t.reading.revision) { t.onHistoryReset?.(); return; }
       resetSourceData(t, epoch);
       seedBootstrap(t, { epoch, events, users, highWatermark: source?.highWatermark });
+      // The press may have read the journal before the socket subscribed to this session.
+      if (preparedRead) t.moreSync = true;
       if (prepared.detail?.event) t.fullEvents.set(prepared.detail.event.id, prepared.detail);
       t.reading.commit(prepared.page, { follow: prepared.position.follow, anchor: prepared.position.anchor,
         anchorSequence: prepared.position.sequence, activeSequence: prepared.activeSequence });

@@ -40,7 +40,7 @@
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
 }
 .button > .ui-icon { transition: transform var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out); }
-.button:active:not(:disabled, .inventory-row, .project-toggle) > .ui-icon { scale: .94; }
+.button:active:not(:disabled, .inventory-row, .project-toggle) > .ui-icon { scale: .94; transition: none; }
 .button[aria-busy="true"] .icon-refresh { animation: refresh-turn .9s linear infinite; }
 @keyframes refresh-turn { to { transform: rotate(360deg); } }
 .button[aria-busy="true"] { cursor: progress; }
@@ -84,7 +84,7 @@
 }
 /* Keep the painted surface centered inside the full mouse and touch target. */
 :is(
-  .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, [role="tab"]),
+  .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, .project-crumb, [role="tab"]),
   .group-action, .group-toggle, .plan-actions .icon-button:where(:not(.chip)),
   :is(.file-workspace-toolbar, .file-document-footer) .button,
   .composer-controls > .button, .draft-destination .select-control-trigger

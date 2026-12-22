@@ -13,10 +13,12 @@ import { ReadingView } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
 import { rebind, reloadSource } from "./source-handoff.ts";
 import { SessionCache } from "./session-cache.ts";
+import { BootstrapIntent } from "./bootstrap-data.ts";
 import { Outbox } from "./outbox.ts";
 import { TimelinePublication } from "./publication.ts";
 import { paint, publishAgentsSnapshot, toggleToolGroup } from "./presentation.ts";
 import { UserNavigation, USER_ROW_HEIGHT } from "./user-navigation.ts";
+import { userIndexAt } from "./navigation-model.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
 import { MessageArrival } from "./message-arrival.ts";
 import { setTimelineScroll, TimelineScrollState } from "./scroll-state.ts";
@@ -26,6 +28,10 @@ import type { TimelineOptions, TimelinePage, UserPage, HistorySource, MessageDet
 const HISTORY_TIMEOUT_MS = 35000;
 const MiB = 1024 * 1024;
 const encode = encodeURIComponent;
+
+function setStatusText(element: HTMLElement, text: string) {
+  if (element.textContent !== text) element.textContent = text;
+}
 
 export class TimelineController {
   declare ui: TimelineOptions["ui"];
@@ -120,13 +126,24 @@ export class TimelineController {
     () => this.messageRecovery.refresh(), () => this.reading.capture());
   paint = paint;
   readonly sessions = new SessionCache();
+  bootstrapIntent?: BootstrapIntent;
   readonly outbox: Outbox;
   private readonly listeners = new AbortController();
   readonly messageRecovery = new MessageRecovery(this);
   readonly messageArrival = new MessageArrival();
   readonly scrollState: TimelineScrollState;
   readonly scrollDiagnostics?: ScrollDiagnostics;
-  updateLoading = updateLoading;
+  private steadySync?: boolean;
+  updateLoading(this: TimelineController) {
+    // Between history transitions, scroll, paint and reader callbacks can all report the same sync.
+    const syncing = Boolean(this.busy || this.syncPending || this.reconnecting);
+    const steady = this.session && this.visible && this.list.items.length && !this.cached &&
+      !this.sourcePending && !this.loading && !this.filling && !this.historyNavigation &&
+      (syncing || !this.publication.active && !this.reading.pending && !this.fullEvents.values.size);
+    if (steady && syncing === this.steadySync) return;
+    this.steadySync = steady ? syncing : undefined;
+    updateLoading.call(this);
+  }
   reconnecting = false;
   setReconnecting(reconnecting: boolean) {
     if (this.reconnecting === reconnecting) return;
@@ -302,8 +319,8 @@ export class TimelineController {
     this.sourceMissing = false;
     this.cached = false;
     this.cacheAt = Date.now();
-    this.ui["history-source-notice"].hidden = true;
-    this.ui["history-status-retry"].hidden = true;
+    if (!this.ui["history-source-notice"].hidden) this.ui["history-source-notice"].hidden = true;
+    if (!this.ui["history-status-retry"].hidden) this.ui["history-status-retry"].hidden = true;
   }
   firstMessageReady(): boolean { return firstMessageReady(this); }
   handleSourceError(error: unknown): boolean {
@@ -336,15 +353,16 @@ export class TimelineController {
     this.cancelOlderUsers();
     this.loading = false;
     console.warn("[abr history]", code, error.sourceMessage || "");
-    this.ui["history-source-message"].textContent = missingNativeReply(this.session)
+    setStatusText(this.ui["history-source-message"], missingNativeReply(this.session)
       ? "Native history is missing on this machine and the session has ended. Restore that history to recover the recorded reply; no input was resent."
       : this.list.items.length
         ? "History unavailable · Loaded messages are preserved; native history reads will retry automatically."
       : code === "history_missing"
       ? "History file not found." : code === "history_busy" ? "History busy" :
-      typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable";
-    this.ui["history-source-notice"].hidden = awaitingFirstJournal(this);
-    this.ui["history-empty"].textContent = code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.";
+      typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable");
+    const notice = this.ui["history-source-notice"], hideNotice = awaitingFirstJournal(this);
+    if (notice.hidden !== hideNotice) notice.hidden = hideNotice;
+    setStatusText(this.ui["history-empty"], code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.");
     this.stateChanged();
     return true;
   }
@@ -354,22 +372,34 @@ export class TimelineController {
     this.sourceRetryAt = 0;
     this.lastSourceReset = 0;
     this.loading = !this.windowReady;
-    this.ui["history-source-message"].textContent = "Loading history…";
+    setStatusText(this.ui["history-source-message"], "Loading history…");
     this.stateChanged();
   }
   signal(external?: AbortSignal) { return external ? AbortSignal.any([external, this.contextController.signal]) : this.contextController.signal; }
   active(version: number) { return version === this.version && this.session && !this.contextController.signal.aborted; }
+  private hasHistory?: boolean;
   stateChanged() {
     this.scrollState.update();
-    this.ui.events.closest(".history-panel")?.setAttribute("data-has-history", String(this.list.items.length > 0));
-    this.ui["history-source-retry"].disabled = Boolean(this.busy);
-    this.ui["history-status-retry"].disabled = Boolean(this.busy);
-    this.ui["history-status-retry"].hidden = !this.sourceUnavailable || !this.list.items.length || awaitingFirstJournal(this);
+    const hasHistory = this.list.items.length > 0;
+    if (this.hasHistory !== hasHistory) {
+      const panel = this.ui.events.closest<HTMLElement>(".history-panel");
+      if (panel) {
+        if (panel.dataset.hasHistory !== String(hasHistory)) panel.dataset.hasHistory = String(hasHistory);
+        this.hasHistory = hasHistory;
+      }
+    }
+    const retry = this.ui["history-status-retry"], sourceRetry = this.ui["history-source-retry"];
+    const busy = Boolean(this.busy);
+    if (sourceRetry.disabled !== busy) sourceRetry.disabled = busy;
+    if (retry.disabled !== busy) retry.disabled = busy;
+    const hideRetry = !this.sourceUnavailable || !hasHistory || awaitingFirstJournal(this);
+    if (retry.hidden !== hideRetry) retry.hidden = hideRetry;
     this.updateLoading();
     this.updateViewportState();
-    this.ui["history-progress"].hidden = true;
-    this.ui["history-progress"].textContent = "";
-    this.ui["history-footer"].hidden = true;
+    const progress = this.ui["history-progress"], footer = this.ui["history-footer"];
+    if (!progress.hidden) progress.hidden = true;
+    if (progress.firstChild) progress.textContent = "";
+    if (!footer.hidden) footer.hidden = true;
     this.onChange?.();
   }
   sampleScroll(top: number, direction?: Direction | null, settledTop = top) {
@@ -402,7 +432,16 @@ export class TimelineController {
     return validated;
   }
 
+  prepareSelection(session?: Session) {
+    this.bootstrapIntent?.cancel();
+    this.bootstrapIntent = undefined;
+    if (session?.adapter === "extension" && session.capabilities.read &&
+        session.id !== this.session?.id && !this.sessions.has(session)) {
+      this.bootstrapIntent = new BootstrapIntent(this.request, session);
+    }
+  }
   select(session: Session, restore = true) {
+    if (!restore || !this.bootstrapIntent?.matches(session)) this.prepareSelection();
     if (restore && this.session?.id === session.id && session.adapter === "extension") {
       if (this.session.generation !== session.generation) rebind(this, session);
       return;
@@ -413,7 +452,7 @@ export class TimelineController {
     this.session = { ...session };
     this.mainTail = true;
     this.loading = true;
-    this.ui["history-empty"].textContent = "Loading conversation…";
+    setStatusText(this.ui["history-empty"], "Loading conversation…");
     if (restore) this.sessions.restore(this, session);
     this.stateChanged();
   }
@@ -521,7 +560,7 @@ export class TimelineController {
     this.navigation.clear(keepSessions);
     this.projectionDirty = true;
     this.publication.reset();
-    if (!keepSessions) { this.sessions.clear(); this.outbox.clear(); }
+    if (!keepSessions) { this.prepareSelection(); this.sessions.clear(); this.outbox.clear(); }
     this.render.setRunningEntry(null);
     this.hidePreview();
     this.render.closeToolDialog(false);
@@ -542,9 +581,9 @@ export class TimelineController {
     this.cacheAt = 0;
     this.runningTurnBinding = null;
     this.lastSourceReset = 0;
-    this.ui["history-source-notice"].hidden = true;
-    this.ui["history-status-retry"].hidden = true;
-    this.ui["history-source-message"].textContent = "";
+    if (!this.ui["history-source-notice"].hidden) this.ui["history-source-notice"].hidden = true;
+    if (!this.ui["history-status-retry"].hidden) this.ui["history-status-retry"].hidden = true;
+    setStatusText(this.ui["history-source-message"], "");
     this.busy = false;
     this.syncPending = false;
     this.loading = false;
@@ -689,22 +728,15 @@ export class TimelineController {
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const sequence = (this.historyNavigation ? this.historySequence : undefined) ??
       this.pendingJump ?? (anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence);
-    this.navigation.setCurrent(sequence);
     const users = this.users.entries;
-    let low = 0, high = users.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (sequence !== undefined && users[middle].sequence <= sequence) low = middle + 1;
-      else high = middle;
-    }
     const current = sequence === undefined || (sequence > this.users.newest && this.users.newest < this.latestUserSequence)
-      ? undefined : users[low - 1];
-    if (current?.id === this.currentUser?.id) return;
-    if (this.currentUser) this.userList.cache.get(`user:${this.currentUser.id}`)?.element?.removeAttribute("aria-current");
+      ? undefined : users[userIndexAt(users, sequence)];
+    const changed = current?.id !== this.currentUser?.id;
     this.currentUser = current ?? null;
+    this.navigation.setCurrent(sequence, changed);
+    if (!changed) return;
     if (current) {
       this.ui["user-message-rail"].dataset.currentUserSequence = String(current.sequence);
-      this.userList.cache.get(`user:${current.id}`)?.element?.setAttribute("aria-current", "location");
     } else delete this.ui["user-message-rail"].dataset.currentUserSequence;
   }
   setIndexOpen(open: boolean, { focus = true, paint = true } = {}) {

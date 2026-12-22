@@ -35,7 +35,6 @@ interface CacheEntry {
   target: SubagentHistoryTarget;
   epoch: string | null;
   window: OrderedWindow<TimelineEntry>;
-  entries: TimelineEntry[];
   liveCursor: number;
   beforeCursor: number | null;
   hasEarlier: boolean;
@@ -146,20 +145,14 @@ export class SubagentHistoryController {
       toolCallId: normalizeId(target.toolCallId) || undefined,
     } : null;
     const nextCacheKey = nextTarget ? targetCacheKey(nextTarget) : "";
-    const changed = this.active !== active || this.activeCacheKey !== nextCacheKey ||
+    const targetChanged = this.activeCacheKey !== nextCacheKey;
+    const changed = this.active !== active || targetChanged ||
       (this.activeTarget?.key ?? "") !== (nextTarget?.key ?? "");
     this.active = active;
     this.activeTarget = nextTarget;
     this.activeCacheKey = nextCacheKey;
 
-    if (!active || !nextTarget || !nextCacheKey) {
-      this.abortInflight();
-      this.clearLiveTimer();
-      this.liveDirty = false;
-      if (changed) this.publish();
-      return;
-    }
-    if (this.inflight && this.inflight.cacheKey !== nextCacheKey) {
+    if (targetChanged || !active || !nextTarget || !nextCacheKey) {
       this.abortInflight();
       this.clearLiveTimer();
       this.liveDirty = false;
@@ -298,7 +291,7 @@ export class SubagentHistoryController {
       if (tail.events.length) this.mergeEntries(entry, tail.events, "newer");
 
       let nextBefore: number | null = entry.beforeCursor;
-      for (let slice = 0; slice < MAX_EMPTY_SLICES && !entry.entries.length && entry.hasEarlier && nextBefore !== null && nextBefore > 1; slice++) {
+      for (let slice = 0; slice < MAX_EMPTY_SLICES && !entry.window.entries.length && entry.hasEarlier && nextBefore !== null && nextBefore > 1; slice++) {
         const older = await this.fetchPage(session, target, `before=${nextBefore}&limit=${SUBAGENT_PAGE_LIMIT}`, controller.signal);
         if (this.stale(version, controller.signal, cacheKey)) return;
         const prevBefore: number = nextBefore;
@@ -315,8 +308,8 @@ export class SubagentHistoryController {
       if (this.stale(version, controller.signal, cacheKey) || cancelled(error)) return;
       this.handleError(entry, error);
     } finally {
-      if (this.inflight?.controller === controller) this.inflight = null;
-      if (version === this.version) {
+      if (this.inflight?.controller === controller) {
+        this.inflight = null;
         this.publish();
         const dirty = this.liveDirty;
         this.liveDirty = false;
@@ -329,8 +322,8 @@ export class SubagentHistoryController {
   }
 
   private scheduleLiveSync(delay = LIVE_COALESCE_MS) {
-    if (!this.active || !this.activeCacheKey || !this.session?.capabilities.read) return;
-    if (this.inflight) { this.liveDirty = true; return; }
+    // In-flight reads recheck cursor hints on completion. Only unscoped activity needs liveDirty.
+    if (this.inflight || !this.active || !this.activeCacheKey || !this.session?.capabilities.read) return;
     if (this.liveTimer !== undefined && delay > 0) return;
     this.clearLiveTimer();
     this.liveTimer = setTimeout(() => {
@@ -348,6 +341,7 @@ export class SubagentHistoryController {
     if (!entry?.loaded) return;
 
     const version = this.version;
+    const sessionCursorAtStart = this.sessionLiveCursor;
     const controller = new AbortController();
     this.inflight = { kind: "live", cacheKey, controller };
 
@@ -378,7 +372,9 @@ export class SubagentHistoryController {
         this.inflight = null;
         const dirty = this.liveDirty;
         this.liveDirty = false;
-        if (needMore || dirty) this.scheduleLiveSync(0);
+        const missedCursor = this.sessionLiveCursor > sessionCursorAtStart && this.sessionLiveCursor > entry.liveCursor;
+        if (needMore) this.scheduleLiveSync(0);
+        else if (dirty || missedCursor) this.scheduleLiveSync();
       }
     }
   }
@@ -402,7 +398,6 @@ export class SubagentHistoryController {
   private mergeEntries(entry: CacheEntry, incoming: readonly TimelineEntry[], direction: "older" | "newer") {
     if (!incoming.length) return;
     entry.window.merge(incoming, direction);
-    entry.entries = [...entry.window.entries];
     this.onEventsLoaded?.(incoming);
   }
 
@@ -440,7 +435,6 @@ export class SubagentHistoryController {
       target,
       epoch: this.historyEpoch,
       window: new OrderedWindow<TimelineEntry>(1500, { maxWeight: 4 * MiB, weigh: estimatedBytes }),
-      entries: [],
       liveCursor: 0,
       beforeCursor: null,
       hasEarlier: false,
@@ -498,7 +492,7 @@ export class SubagentHistoryController {
     const loadingEarlier = this.inflight?.kind === "earlier" && this.inflight.cacheKey === cacheKey;
     setState({
       targetKey: target.key,
-      entries: entry ? [...entry.entries] : [],
+      entries: entry?.window.entries ?? EMPTY_STATE.entries,
       loading,
       loadingEarlier,
       loaded: Boolean(entry?.loaded),

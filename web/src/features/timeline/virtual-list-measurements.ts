@@ -1,7 +1,34 @@
-import type { PackedRow } from "./state.ts";
+import type { PackedRow, RowInsets } from "./state.ts";
 import type { CachedItem, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
 
 export interface RowMeasurement<T> { cached: CachedItem; item: T; key: string; row: number }
+
+export function applyRowGeometry(cached: CachedItem, row: PackedRow, index: number, width: number, insets: RowInsets,
+  applyGap: boolean, applyAfter: boolean) {
+  const insetStart = width && index === row.start ? insets.start : 0;
+  const insetEnd = width && index === row.end - 1 ? insets.end : 0;
+  if ((cached.insetStart ?? 0) !== insetStart) {
+    cached.wrapper.style.marginInlineStart = insetStart ? `${insetStart}px` : "";
+    cached.insetStart = insetStart;
+  }
+  if ((cached.insetEnd ?? 0) !== insetEnd) {
+    cached.wrapper.style.marginInlineEnd = insetEnd ? `${insetEnd}px` : "";
+    cached.insetEnd = insetEnd;
+  }
+  if (cached.gap !== row.gap) {
+    if (applyGap) cached.wrapper.style.paddingTop = `${row.gap}px`;
+    cached.gap = row.gap;
+  }
+  if (cached.after !== row.after) {
+    if (applyAfter) cached.wrapper.style.paddingBottom = `${row.after}px`;
+    cached.after = row.after;
+  }
+  if ((cached.width ?? 0) !== width) {
+    cached.wrapper.style.width = width ? `${width}px` : "";
+    if (Boolean(cached.width) !== Boolean(width)) cached.wrapper.classList.toggle("virtual-inline", width > 0);
+    cached.width = width;
+  }
+}
 
 export function pruneHeights(heights: Map<string, number>, positions: ReadonlyMap<string, number>) {
   if (heights.size <= Math.max(6000, positions.size + 1000)) return;

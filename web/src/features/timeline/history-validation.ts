@@ -38,6 +38,7 @@ export function userPage(page: unknown, session: Session, epoch: string | null):
     throw new Error("Invalid user-message index");
   }
   historyEpoch(page, epoch);
+  if (page.messages.length === 0) return page as UserPage;
   for (const item of page.messages as unknown[]) {
     if (!validObject(item) || !Number.isSafeInteger(item.sequence) || item.sessionId !== session.id || typeof item.preview !== "string") {
       throw new Error("Invalid user-message entry");

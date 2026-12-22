@@ -1,6 +1,19 @@
+import { projectTimeline, type AgentDirectory, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 
+interface ProjectionOptions {
+  mergeConnectionGenerations: boolean;
+  sessionIdle: boolean;
+  agents?: AgentDirectory;
+}
+
 export class TimelinePublication {
+  private projection?: ProjectionOptions & {
+    entries: readonly TimelineEntry[];
+    agentVersion?: number;
+    agentCount?: number;
+    items: readonly TimelineItem[];
+  };
   private depth = 0;
   private version = 0;
   private pending: { follow: boolean; anchor?: ReadingAnchor | null; intent?: number } | null = null;
@@ -16,6 +29,25 @@ export class TimelinePublication {
     this.position = position;
   }
   get active() { return this.depth > 0; }
+  project(entries: readonly TimelineEntry[], options: ProjectionOptions, agentsOnly = false) {
+    // Tool overlays can rebuild the array without changing any of its immutable entries.
+    const prior = this.projection, { mergeConnectionGenerations, sessionIdle, agents } = options;
+    if (prior && prior.mergeConnectionGenerations === mergeConnectionGenerations &&
+        prior.sessionIdle === sessionIdle && prior.agents === agents && prior.agentVersion === agents?.version &&
+        prior.agentCount === agents?.records.size &&
+        (prior.entries === entries || prior.entries.length === entries.length && entries.every((entry, i) => entry === prior.entries[i])) &&
+        !agents?.observe(entries, mergeConnectionGenerations)) return prior.items;
+    // The hidden panel only needs projected launch tools, which require a lifecycle row.
+    // Still observe child activity, and never cache an incomplete projection for the visible list.
+    if (agentsOnly && !entries.some(({ event }) => event.type.startsWith("subagent."))) {
+      agents?.observe(entries, mergeConnectionGenerations);
+      this.projection = undefined;
+      return [];
+    }
+    const items = projectTimeline(entries, options);
+    this.projection = { ...options, entries, agentVersion: agents?.version, agentCount: agents?.records.size, items };
+    return items;
+  }
   hold() {
     const version = this.version;
     let released = false;
@@ -49,5 +81,5 @@ export class TimelinePublication {
     this.commit = commit;
     return true;
   }
-  reset() { this.version++; this.depth = 0; this.pending = this.commit = null; }
+  reset() { this.version++; this.depth = 0; this.pending = this.commit = null; this.projection = undefined; }
 }

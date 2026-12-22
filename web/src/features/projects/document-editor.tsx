@@ -5,8 +5,10 @@ import { baseKeymap, chainCommands, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
-import { defaultMarkdownParser, defaultMarkdownSerializer, MarkdownParser, MarkdownSerializer, schema } from "prosemirror-markdown";
-import { Schema, Slice, type MarkType } from "prosemirror-model";
+import {
+  defaultMarkdownParser, defaultMarkdownSerializer, MarkdownParser, MarkdownSerializer, schema, type MarkdownSerializerState,
+} from "prosemirror-markdown";
+import { Schema, Slice, type MarkType, type Node } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-list";
 import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
@@ -26,17 +28,43 @@ const markdownMarks = {
   ...defaultMarkdownSerializer.marks,
   strike: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
 };
-const cellSerializer = new MarkdownSerializer(defaultMarkdownSerializer.nodes, markdownMarks);
+const blockSerializer = new MarkdownSerializer(defaultMarkdownSerializer.nodes, markdownMarks);
+// ProseMirror shares immutable text blocks and table cells across edits.
+const blockMarkdown = new WeakMap<Node, string>();
+function renderTextBlock(state: MarkdownSerializerState, node: Node, parent: Node, index: number) {
+  const topLevel = parent.type === node.type.schema.topNodeType;
+  // A lone text block changes on every edit, so there's nothing else to reuse.
+  if (!node.childCount || (topLevel ? parent.childCount === 1 : node.type.name !== "paragraph")) {
+    defaultMarkdownSerializer.nodes[node.type.name](state, node, parent, index);
+    return;
+  }
+  let text = blockMarkdown.get(node);
+  if (text === undefined) {
+    text = blockSerializer.serialize(node.type.schema.topNodeType.create(null, node));
+    blockMarkdown.set(node, text);
+  }
+  // Nested paragraphs need the outer list or quote delimiter on every line.
+  if (topLevel || !text.includes("\n")) state.write(text);
+  else state.text(text, false);
+  state.closeBlock(node);
+}
 const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.nodes,
+  paragraph: renderTextBlock,
+  heading: renderTextBlock,
+  code_block: renderTextBlock,
   bullet_list(state, node) { state.renderList(node, "  ", () => "- "); },
   table(state, node) {
     node.forEach((row, _, index) => {
       state.write("|");
       row.forEach(cell => {
-        const paragraph = node.type.schema.nodes.paragraph.create(null, cell.content);
-        const text = cellSerializer.serialize(node.type.schema.nodes.doc.create(null, paragraph));
-        state.write(` ${text.replaceAll("|", "\\|")} |`);
+        let text = blockMarkdown.get(cell);
+        if (text === undefined) {
+          const { paragraph, doc } = node.type.schema.nodes;
+          text = blockSerializer.serialize(doc.create(null, paragraph.create(null, cell.content))).replaceAll("|", "\\|");
+          blockMarkdown.set(cell, text);
+        }
+        state.write(` ${text} |`);
       });
       state.ensureNewLine();
       if (!index) state.write(`|${" --- |".repeat(row.childCount)}\n`);
@@ -45,10 +73,11 @@ const serializer = new MarkdownSerializer({
   },
 }, markdownMarks);
 
-export function canEditFormatted(source: string) {
+export function parseFormatted(source: string) {
   // Keep source editing for GFM extensions and anything that wouldn't round-trip.
-  if (/~~|^\s*\|.*\||<[/!a-z]|!\[/im.test(source)) return false;
-  return serializer.serialize(defaultMarkdownParser.parse(source)) === source;
+  if (/~~|^[^\S\r\n\u2028\u2029]*\|.*\||<[/!a-z]|!\[/im.test(source)) return;
+  const doc = defaultMarkdownParser.parse(source);
+  return serializer.serialize(doc) === source ? doc : undefined;
 }
 
 const issueSchema = new Schema({
@@ -77,9 +106,8 @@ function inlineRule(pattern: RegExp, mark: MarkType) {
     return state.tr.insertText(text, start, end).addMark(start, start + text.length, mark.create()).removeStoredMark(mark);
   }, { inCodeMark: false });
 }
-function stateFor(markdown: string, parser: MarkdownParser, images?: ImageAttachment[]) {
-  const { nodes, marks } = parser.schema;
-  const doc = parser.parse(markdown);
+function stateFor(doc: Node, images?: ImageAttachment[]) {
+  const { nodes, marks } = doc.type.schema;
   return EditorState.create({
     doc: images?.length ? loadIssueImages(doc, images) : doc,
     plugins: [
@@ -120,14 +148,16 @@ export function FormattedBody(props: {
   editorRef?(editor: EditorView): void;
   addImages?(files: File[], pos?: number): void;
   focus?(callback: () => void): void;
-  showSource?(): void;
+  document?: { initial: Node; showSource(): void };
   locked: boolean;
 }) {
   let host!: HTMLDivElement;
   onMount(() => {
     let source = props.value;
     let images = props.images;
-    const parser = props.showSource ? defaultMarkdownParser : issueParser;
+    const initialLocked = props.locked;
+    const documentMode = props.document;
+    const parse = documentMode ? parseFormatted : (text: string) => issueParser.parse(text);
     function transfer(event: ClipboardEvent | DragEvent, data: DataTransfer | null) {
       const files = [...(data?.files ?? [])].filter(isImageFile);
       if (!props.addImages || !files.length) return false;
@@ -137,7 +167,8 @@ export function FormattedBody(props: {
       return true;
     }
     const editor = new EditorView({ mount: host }, {
-      state: stateFor(source, parser, images),
+      state: stateFor(documentMode?.initial ?? issueParser.parse(source), images),
+      editable: () => !initialLocked,
       attributes: state => ({
         class: "project-markdown", role: "textbox", "aria-label": props.label, "aria-multiline": "true",
         "data-placeholder": props.placeholder,
@@ -169,10 +200,10 @@ export function FormattedBody(props: {
       handlePaste(view, event) {
         const data = event.clipboardData;
         const text = data?.getData("text/plain");
-        if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code ||
-            props.showSource && !canEditFormatted(text)) return false;
-        const content = parser.parse(text).content;
-        const slice = view.state.doc.textContent || view.state.doc.content.size > 2 ? Slice.maxOpen(content) : new Slice(content, 0, 0);
+        if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code) return false;
+        const content = parse(text)?.content;
+        if (!content) return false;
+        const slice = view.state.doc.content.size > 2 || view.state.doc.textContent ? Slice.maxOpen(content) : new Slice(content, 0, 0);
         view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
         return true;
       },
@@ -180,8 +211,9 @@ export function FormattedBody(props: {
         const previous = editor.state.doc;
         const nextImages = props.addImages && transaction.docChanged ? syncIssueImages(transaction) : images;
         editor.updateState(editor.state.apply(transaction));
-        if (previous.eq(editor.state.doc)) return;
-        source = serializer.serialize(editor.state.doc);
+        const doc = editor.state.doc;
+        if (previous.content.size === doc.content.size && previous.eq(doc)) return;
+        source = serializer.serialize(doc);
         images = nextImages;
         props.change(source, editor.composing, images);
       },
@@ -199,15 +231,17 @@ export function FormattedBody(props: {
     createEffect(() => {
       const next = props.value;
       if (next === source && props.images === images) return;
-      if (props.showSource && !canEditFormatted(next)) { props.showSource(); return; }
+      const doc = parse(next);
+      if (!doc) { documentMode?.showSource(); return; }
       source = next;
       images = props.images;
-      editor.updateState(stateFor(source, parser, images));
+      editor.updateState(stateFor(doc, images));
     });
-    createEffect(() => {
+    createEffect(previous => {
       const locked = props.locked;
-      editor.setProps({ editable: () => !locked });
-    });
+      if (locked !== previous) editor.setProps({ editable: () => !locked });
+      return locked;
+    }, initialLocked);
     onCleanup(() => editor.destroy());
   });
   return <div ref={host} id={props.id} />;

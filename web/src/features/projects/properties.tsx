@@ -1,9 +1,9 @@
-import { For, Show, createUniqueId } from "solid-js";
+import { For, Show, createMemo, createUniqueId } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import { folderColors, projectIcons, type ProjectColorMutation, type ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import { issuePriorities, projectStatuses, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { Icon, PopoverTrigger } from "../../components/index.ts";
-import { SelectControl } from "../../components/select-control.tsx";
+import { DeferredSelect } from "../../components/select-control.tsx";
 import { projectAppearance } from "../sessions/project-colors.ts";
 import { ProjectMark } from "./identity.tsx";
 import { priorities } from "./issues-fields.tsx";
@@ -68,10 +68,12 @@ export function ProjectProperties(props: {
   value: Project; busy: boolean; save(next: Project): Promise<boolean>; labeled?: boolean;
 }) {
   const prefix = props.labeled ? "insights" : "project";
+  const status = createMemo(() => props.value.status);
+  const priority = createMemo(() => props.value.priority ?? "None");
   return <>
     <Show when={props.labeled}><span>Status</span></Show>
-    <div class="project-status" data-status={props.value.status}>
-      <SelectControl id={`${prefix}-status`} label="Project status" value={props.value.status} disabled={props.busy}
+    <div class="project-status" data-status={status()}>
+      <DeferredSelect showLabel id={`${prefix}-status`} label="Project status" value={status()} disabled={props.busy}
         options={statusOptions} sameWidth={false} contentClass="project-status-options"
         onChange={selected => {
           const status = projectStatuses.find(s => s === selected);
@@ -79,9 +81,9 @@ export function ProjectProperties(props: {
         }} />
     </div>
     <Show when={props.labeled}><span>Priority</span></Show>
-    <div class="project-status" data-priority={props.value.priority ?? "None"}>
-      <SelectControl id={`${prefix}-priority`} label="Project priority" value={props.value.priority ?? "None"}
-        triggerLabel={!props.labeled && (!props.value.priority || props.value.priority === "None") ? "Priority" : undefined}
+    <div class="project-status" data-priority={priority()}>
+      <DeferredSelect showLabel id={`${prefix}-priority`} label="Project priority" value={priority()}
+        triggerLabel={!props.labeled && priority() === "None" ? "Priority" : undefined}
         options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.busy}
         onChange={value => {
           const priority = issuePriorities.find(item => item === value);

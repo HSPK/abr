@@ -112,6 +112,33 @@ test("a cold conversation opens with one small bootstrap without waiting for a s
   } finally { release?.(); }
 });
 
+test("pressing a cold session starts one read without switching and catches up after release", async ({ page, request }) => {
+  await login(page);
+  const card = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  const bootstrap = url => url.pathname.endsWith(`/${encodeURIComponent(DOCS)}/bootstrap`);
+  let reads = 0;
+  page.on("request", req => { if (bootstrap(new URL(req.url()))) reads++; });
+  await card.hover();
+  await Promise.all([page.waitForResponse(response => bootstrap(new URL(response.url()))), page.mouse.down()]);
+  await expect(page.locator("#events")).toContainText("Retry strategy");
+  await control(request, "events", { id: DOCS, type: "assistant.message", prefix: "During press", count: 1 });
+  await page.mouse.up();
+  await expect(page.locator("#events")).toContainText("During press");
+  expect(reads).toBe(1);
+});
+
+test("a canceled touch does not select a session or reuse its speculative response", async ({ page }) => {
+  await login(page);
+  const card = page.locator(`.session-card[data-session-id="${DOCS}"]`);
+  const nextRead = () => page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith(`/${encodeURIComponent(DOCS)}/bootstrap`));
+  await Promise.all([nextRead(), card.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, button: 0 })]);
+  await card.dispatchEvent("pointercancel", { pointerType: "touch", isPrimary: true });
+  await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
+  await Promise.all([nextRead(), card.press("Enter")]);
+  await expect(page.locator("#events")).toContainText("Documentation build is complete");
+});
+
 test("opening another session reads its history while the previous command response is pending", async ({ page, request }) => {
   await login(page);
   let release, submissions = 0;

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 
 const [now, setNow] = createSignal(Date.now());
 let activeSubscribers = 0;
@@ -51,7 +51,7 @@ function subscribe(): () => void {
   let released = false;
   activeSubscribers++;
   bindVisibility();
-  setNow(Date.now());
+  if (activeSubscribers === 1) setNow(Date.now());
   syncInterval();
   return () => {
     if (released) return;
@@ -65,12 +65,13 @@ function subscribe(): () => void {
 }
 
 export function useSecondClock(active: () => boolean): () => number {
+  const enabled = createMemo(active);
   createEffect(() => {
-    if (!active()) return;
+    if (!enabled()) return;
     const unsubscribe = subscribe();
     onCleanup(unsubscribe);
   });
-  return now;
+  return () => enabled() ? now() : untrack(now);
 }
 
 export const useElapsedClock = useSecondClock;

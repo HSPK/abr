@@ -1,4 +1,4 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from "solid-js";
 import { removeMilestone, type ProjectMilestone, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
@@ -14,12 +14,18 @@ function same(a?: ProjectMilestone, b?: ProjectMilestone) {
   return a?.title === b?.title && a?.description === b?.description && a?.targetDate === b?.targetDate;
 }
 
+function sameMilestones(previous: ProjectMilestone[], next: ProjectMilestone[]) {
+  return previous === next || previous.length === next.length && previous.every((item, index) =>
+    item.id === next[index].id && same(item, next[index]));
+}
+
 export function MilestoneMark(props: { percent?: number }) {
   const diamond = "M8 1.5 13 8 8 14.5 3 8Z";
-  return <svg class="milestone-mark" viewBox="0 0 16 16" aria-hidden="true" data-complete={props.percent === 100}>
-    <Show when={props.percent !== undefined} fallback={<path d={diamond} stroke="var(--muted)" stroke-dasharray="2 2" opacity=".65" />}>
+  const percent = createMemo(() => props.percent);
+  return <svg class="milestone-mark" viewBox="0 0 16 16" aria-hidden="true" data-complete={percent() === 100}>
+    <Show when={percent() !== undefined} fallback={<path d={diamond} stroke="var(--muted)" stroke-dasharray="2 2" opacity=".65" />}>
       <path d={diamond} opacity=".28" />
-      <path d={diamond} pathLength="100" stroke-dasharray={`${props.percent} 100`} />
+      <path d={diamond} pathLength="100" stroke-dasharray={`${percent()} 100`} />
     </Show>
   </svg>;
 }
@@ -30,7 +36,16 @@ export function milestoneChoices(plan: ProjectPlan) {
   }));
 }
 
-export function MilestoneStats(props: { progress: ReturnType<typeof issueProgress> }) {
+type MilestoneSummary = Pick<ReturnType<typeof issueProgress>, "total" | "percent">;
+
+export function createMilestoneSummary(props: PlanningProps, id: string) {
+  return createMemo<MilestoneSummary>(previous => {
+    const { total, percent } = issueProgress(props.plan, id);
+    return previous?.total === total && previous.percent === percent ? previous : { total, percent };
+  });
+}
+
+export function MilestoneStats(props: { progress: MilestoneSummary }) {
   return <span class="milestone-stats">
     <span>{props.progress.total}</span> <span>{props.progress.total === 1 ? "issue" : "issues"}</span>
     {" · "}<span>{props.progress.percent}%</span>
@@ -46,10 +61,12 @@ export function MilestoneDate(props: {
 }
 
 export function createMilestoneOrder(props: PlanningProps) {
-  const items = createMemo(() => new Map(props.plan.milestones.map(item => [item.id, item])));
+  const milestones = createMemo(() => props.plan.milestones, [], { equals: sameMilestones });
+  const items = createMemo(() => new Map(milestones().map(item => [item.id, item])));
   const saved = createMemo(() => [...items().keys()], undefined, { equals: sameOrder });
   const [preview, setPreview] = createSignal<string[]>();
   const [dragging, setDragging] = createSignal<string | null>(null);
+  const isDragging = createSelector(dragging);
   const ids = () => preview() ?? saved();
   let cancel: (() => void) | undefined;
   let suppressClick = false;
@@ -63,7 +80,7 @@ export function createMilestoneOrder(props: PlanningProps) {
   function row(id: string) {
     return {
       "data-milestone-id": id,
-      get "data-dragging"() { return dragging() === id || undefined; },
+      get "data-dragging"() { return isDragging(id) || undefined; },
       onPointerDown(event: PointerEvent) {
         if (event.target instanceof HTMLInputElement || event.button !== 0 || !event.isPrimary) return;
         suppressClick = false;
@@ -118,7 +135,7 @@ function MilestoneRow(props: PlanningProps & {
   }
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
   const [removing, setRemoving] = createSignal(false);
-  const progress = createMemo(() => issueProgress(props.plan, props.id));
+  const progress = createMilestoneSummary(props, props.id);
   let base = props.item;
   // A later queued edit may still be displaying our optimistic value when a write fails.
   const problem = () => !failed() ? undefined : same(base, props.item) ? "failed" : "changed";
@@ -319,7 +336,7 @@ export function Milestones(props: PlanningProps) {
   const [retained, setRetained] = createSignal<string[]>([]);
   const order = createMilestoneOrder(props);
   const items = order.items;
-  const ids = createMemo(() => [...new Set([...order.ids(), ...retained()])]);
+  const ids = createMemo(() => [...new Set([...order.ids(), ...retained()])], undefined, { equals: sameOrder });
   let add!: HTMLButtonElement;
   const focusAdd = () => queueMicrotask(() => add.focus({ preventScroll: true }));
   createEffect(() => {
@@ -327,14 +344,15 @@ export function Milestones(props: PlanningProps) {
   });
   return <PlanSection title="Milestones">
     <div class="inventory-list milestone-list">
-      <For each={ids()}>{id =>
-        <MilestoneRow {...props} order={order} id={id} item={items().get(id)} focusAdd={focusAdd}
+      <For each={ids()}>{id => {
+        const item = createMemo(() => items().get(id), undefined, { equals: same });
+        return <MilestoneRow {...props} order={order} id={id} item={item()} focusAdd={focusAdd}
           retain={() => setRetained(ids => ids.includes(id) ? ids : [...ids, id])}
           release={() => {
             if (creating() === id) setCreating(undefined);
             setRetained(ids => ids.filter(key => key !== id));
-          }} />
-      }</For>
+          }} />;
+      }}</For>
       <InventoryRow ref={add} class="plan-add" aria-label="New milestone" title="Milestone" leading={<Icon name="plus" />}
         disabled={props.disabled || !!creating() || items().size >= 64} onClick={() => {
           if (props.editingMilestone) props.editMilestone();

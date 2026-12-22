@@ -110,6 +110,12 @@ test("the first two index openings show indexing until a partial source is ready
 
 test("a bundled window from another session is rejected before it can populate the message list", async ({ page, request }) => {
   await control(request, "reset", { smoothHistory: 120 });
+  await page.route("**/bootstrap?**", async route => {
+    const response = await route.fetch(), data = await response.json();
+    data.users.messages = data.users.messages.slice(-1);
+    data.users.oldestCursor = data.users.messages[0].sequence;
+    await route.fulfill({ response, json: data });
+  });
   await page.route("**/user-overview?**", async route => {
     const response = await route.fetch(), data = await response.json();
     expect(new URL(route.request().url()).searchParams.get("includeWindow")).toBe("true");
@@ -126,8 +132,9 @@ test("a bundled window from another session is rejected before it can populate t
 for (const count of [20, 120]) test(`opening the index reuses ${count === 20 ? "complete overview samples" : "the loaded tail"} without another window read`, async ({ page, request }) => {
   await control(request, "reset", { smoothHistory: count });
   await page.route("**/user-overview?**", async route => {
+    expect(new URL(route.request().url()).searchParams.get("includeWindow")).toBe(count === 20 ? "true" : "false");
     const response = await route.fetch(), data = await response.json();
-    delete data.window;
+    expect(data.window).toBeUndefined();
     await route.fulfill({ response, json: data });
   });
   if (count === 20) await page.route("**/bootstrap?**", async route => {
@@ -199,9 +206,24 @@ for (const width of [1440, 390]) test(`large-source navigation automatically fil
     await expect(page.locator("#events")).toContainText("Response 0119");
     await expect(page.locator("#history-source-notice")).toBeHidden();
     await expect(page.locator("#message")).toHaveValue("Keep reading while the index is built.");
+    const inserts = await rail.evaluateHandle(track => {
+      const batches = [];
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          const count = [...record.addedNodes].filter(node => node.matches?.(".overview-marker[data-start]")).length;
+          if (count) batches.push(count);
+        }
+      });
+      observer.observe(track, { childList: true });
+      return { observer, batches };
+    });
     release();
     await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "120");
     await expect.poll(() => page.locator(".overview-marker").count()).toBeGreaterThan(1);
+    expect(await inserts.evaluate(({ observer, batches }) => {
+      observer.disconnect();
+      return batches;
+    })).toEqual([await rail.locator(".overview-marker").count()]);
     expect(await page.locator(".overview-marker").count()).toBeLessThanOrEqual(48);
     expect(windowReads).toBe(0);
     await expect(page.locator("#user-index-panel")).toBeHidden();

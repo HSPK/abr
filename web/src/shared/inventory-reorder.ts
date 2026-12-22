@@ -63,7 +63,8 @@ function animateFlip(container: HTMLElement | null, spec: SortableSpec, commit: 
     if (key && key !== skipId) before.set(key, element.getBoundingClientRect().top);
   }
   commit();
-  const moved: HTMLElement[] = [];
+  // Reset all siblings before measuring so each read sees clean layout.
+  const resting: { element: HTMLElement; oldTop: number }[] = [];
   for (const element of sortableElements(container, spec)) {
     const key = spec.keyOf(element);
     if (!key || key === skipId) continue;
@@ -71,14 +72,20 @@ function animateFlip(container: HTMLElement | null, spec: SortableSpec, commit: 
     if (oldTop === undefined) continue;
     element.style.transition = "none";
     element.style.transform = "";
+    resting.push({ element, oldTop });
+  }
+  const moved: { element: HTMLElement; delta: number }[] = [];
+  for (const { element, oldTop } of resting) {
     const delta = oldTop - element.getBoundingClientRect().top;
     if (Math.abs(delta) < 0.5) continue;
-    element.style.transform = `translate3d(0, ${delta}px, 0)`;
-    moved.push(element);
+    moved.push({ element, delta });
   }
   if (!moved.length) return;
+  for (const { element, delta } of moved) {
+    element.style.transform = `translate3d(0, ${delta}px, 0)`;
+  }
   void container.getBoundingClientRect();
-  for (const element of moved) {
+  for (const { element } of moved) {
     element.style.transition = `transform ${FLIP_MS}ms ${FLIP_EASING}`;
     element.style.transform = "translate3d(0, 0, 0)";
     const cleanup = () => {

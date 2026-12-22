@@ -1,5 +1,22 @@
 import type { JSX } from "solid-js";
+import { Button, Icon } from "../../components/index.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
+
+const views = {
+  repository: { label: "Repository", icon: "file-tree" },
+  changes: { label: "Changes", icon: "changes" },
+  source: { label: "Source", icon: "brackets" },
+  diff: { label: "Diff", icon: "diff" },
+  preview: { label: "Preview", icon: "preview" },
+};
+
+export function FileViewSwitch(props: { current: keyof typeof views; next: keyof typeof views; onClick(): void }) {
+  const current = () => views[props.current], next = () => views[props.next].label;
+  return <Button class="button icon-button file-view-switch" aria-label={next()}
+    aria-description={`Current view: ${current().label}`} title={`${current().label} → ${next()}`} onClick={props.onClick}>
+    <Icon name={current().icon} />
+  </Button>;
+}
 
 export function FileToolbar(props: {
   model: FileWorkspace;

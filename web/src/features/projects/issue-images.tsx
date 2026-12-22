@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { closeHistory } from "prosemirror-history";
 import { Fragment, Slice, type Node, type Schema } from "prosemirror-model";
@@ -32,16 +33,46 @@ export function loadIssueImages(doc: Node, images: ImageAttachment[]) {
   return tr.doc;
 }
 
+// A text edit cannot change attachment order. Reuse only a previously normalized
+// document's list, falling back to a full scan for multi-step or attribute edits.
+const attachments = new WeakMap<Node, ImageAttachment[] | undefined>();
+function touchesImage(doc: Node, from: number, to: number) {
+  let found = false;
+  if (from < to) doc.nodesBetween(from, to, node => {
+    if (node.attrs.attachment) found = true;
+    return !found;
+  });
+  return found;
+}
+
 export function syncIssueImages(tr: Transaction) {
+  if (tr.steps.length === 1 && attachments.has(tr.before)) {
+    let mapped = false, changed = false;
+    tr.mapping.maps[0].forEach((from, to, start, end) => {
+      mapped = true;
+      changed ||= touchesImage(tr.before, from, to) || touchesImage(tr.doc, start, end);
+    });
+    if (mapped && !changed) {
+      const images = attachments.get(tr.before);
+      attachments.set(tr.doc, images);
+      return images;
+    }
+  }
   const images: ImageAttachment[] = [];
   tr.doc.descendants((node, pos) => {
     const image: ImageAttachment | undefined = node.attrs.attachment;
     if (!image) return;
-    if (!images.includes(image)) images.push(image);
-    const src = reference(images.indexOf(image));
+    let index = images.indexOf(image);
+    if (index === -1) {
+      index = images.length;
+      images.push(image);
+    }
+    const src = reference(index);
     if (src !== node.attrs.src) tr.setNodeAttribute(pos, "src", src);
   });
-  return images.length ? images : undefined;
+  const result = images.length ? images : undefined;
+  attachments.set(tr.doc, result);
+  return result;
 }
 
 export function insertIssueImages(view: EditorView, selection: Selection, images: ImageAttachment[], offset: number) {
@@ -59,12 +90,13 @@ export const issueImageView: NodeViewConstructor = (node, view, getPos) => {
     return { dom };
   }
   dom.className = "issue-inline-image";
+  const [src, setSrc] = createSignal<string>(node.attrs.src);
   const url = URL.createObjectURL(new Blob([binaryBytes(atob(image.data))], { type: image.mimeType }));
   const dispose = render(() => <span>
     <a href={url} target="_blank" rel="noopener noreferrer" draggable={false}>
       <img src={url} alt={node.attrs.alt || image.name || "Issue image"} draggable={false} />
     </a>
-    <Button class="button icon-button" aria-label={`Remove image ${node.attrs.src.slice("abr-image:".length)}`}
+    <Button class="button icon-button" aria-label={`Remove image ${src().slice("abr-image:".length)}`}
       title="Remove image" onClick={event => {
         event.preventDefault();
         const pos = getPos();
@@ -75,6 +107,11 @@ export const issueImageView: NodeViewConstructor = (node, view, getPos) => {
   </span>, dom);
   return {
     dom,
+    update(next) {
+      if (next.attrs.attachment !== image || next.attrs.alt !== node.attrs.alt) return false;
+      setSrc(next.attrs.src);
+      return true;
+    },
     stopEvent: event => event.type === "click" || (event.target instanceof Element && !!event.target.closest("button")),
     destroy() { dispose(); URL.revokeObjectURL(url); },
   };

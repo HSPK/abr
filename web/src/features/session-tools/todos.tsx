@@ -1,7 +1,8 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createMemo, createRenderEffect } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { textHint } from "../../shared/text-hint.ts";
 import { EmptyState, Icon } from "../../components/index.ts";
-import { layoutTodoGraph, type TodoNode, type TodoProgress, type TodoRowInput } from "./todo-graph.ts";
+import { layoutTodoGraph, type TodoGroup, type TodoNode, type TodoProgress, type TodoRowInput } from "./todo-graph.ts";
 import "./todos.css";
 
 export function TodoStatusIcon(props: { status: string; progress: TodoProgress }) {
@@ -61,12 +62,13 @@ export function TodoGraphList(props: { rows: readonly TodoRowInput[]; query: str
     return props.rows.filter(row =>
       `${row.title ?? ""} ${row.id ?? ""} ${row.status ?? ""} ${row.description ?? ""}`.toLowerCase().includes(search));
   });
-  const groups = createMemo(() => layoutTodoGraph(filtered()));
+  const [groups, setGroups] = createStore<TodoGroup[]>([]);
+  createRenderEffect(() => setGroups(reconcile(layoutTodoGraph(filtered()), { key: "key" })));
 
-  return <Show when={groups().length} fallback={<EmptyState message={props.query.trim() ? "No matching items" : "No plan reported"} />}>
+  return <Show when={groups.length} fallback={<EmptyState message={props.query.trim() ? "No matching items" : "No plan reported"} />}>
     <div class="todo-graph" role="list" aria-label="Tasks">
       <div class="todo-graph-heading">Tasks</div>
-      <For each={groups()}>{group =>
+      <For each={groups}>{group =>
         <div class="todo-group" role="listitem">
           <For each={group.stages}>{stage =>
             stage.kind === "single" ? (
@@ -84,7 +86,7 @@ export function TodoGraphList(props: { rows: readonly TodoRowInput[]; query: str
                 data-connector-in={stage.incoming?.tone ?? undefined}
                 data-connector-out={stage.connectorOut ?? undefined}>
                 <Show when={stage.incoming?.kind === "branch"}>
-                  <span class="todo-branch-elbow" data-tone={stage.incoming!.tone} aria-hidden="true" />
+                  <span class="todo-branch-elbow" data-tone={stage.incoming?.tone} aria-hidden="true" />
                 </Show>
                 <div class="todo-parallel-card" role="group" aria-label="Parallel tasks">
                   <For each={stage.nodes}>{node => <TodoItem node={node} />}</For>

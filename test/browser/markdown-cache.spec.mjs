@@ -91,10 +91,13 @@ test("hydrating a compact reply retains the reading range but replaces changed M
     range.selectNodeContents(node);
     const before = range.getBoundingClientRect().top;
     render.event({ ...entry(prefix + "Last *partial paragraph*, now complete."), messageDetailLoaded: true }, row);
+    const hydratedLink = row.querySelector(".markdown a");
+    render.event(entry(prefix + "Last *partial paragraph*, now complete.\n\nA live update."), row);
     const currentLink = row.querySelector(".markdown a");
     currentLink.click();
     return { connected: node.isConnected, text: range.toString(), shift: range.getBoundingClientRect().top - before,
-      newLink: link !== currentLink, linkWorks: window.openedFile?.id === "one", completed: row.querySelector("em")?.textContent };
+      newLink: link !== hydratedLink && hydratedLink !== currentLink, linkWorks: window.openedFile?.id === "one",
+      completed: row.querySelector("em")?.textContent };
   });
   expect(result).toEqual({ connected: true, text: "reading line", shift: 0, newLink: true, linkWorks: true, completed: "partial paragraph" });
 });

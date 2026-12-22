@@ -64,7 +64,7 @@ for (const width of [1440, 390]) test(`message index loads upward and downward w
   await page.locator("#user-index-search").press("Tab");
   await expect(first).toBeFocused();
   expect(await firstVisible(page)).toEqual(initial);
-  await first.hover(); await expect(first).toHaveCSS("border-radius", "999px");
+  await first.hover(); await expect(first).toHaveCSS("border-radius", "5px");
   const before = Number(await list.getAttribute("data-total-items"));
   await edge(page, "older");
   await expect.poll(async () => Number(await list.getAttribute("data-total-items"))).toBeGreaterThan(before);

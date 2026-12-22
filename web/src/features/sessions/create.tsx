@@ -103,6 +103,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   }));
   const projects = createMemo(() => opened() && !fixedTarget()
     ? projectChoices(view.inventorySessions.filter(s => s.machineId === machine())) : []);
+  const projectIdsByDirectory = createMemo(() => new Map(projects().map(p => [p.cwd, p.value])));
+  const selectedProjectId = createMemo(() => projectIdsByDirectory().get(directory()));
   const launcherLabels = { tmux: "tmux", herdr: "Herdr" };
   const launchers = () => capabilities()?.launchers ?? [];
   const launcherAvailable = () => launchers().some(item => item.id === launcher() && item.available);
@@ -267,7 +269,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         <Show when={!fixedTarget() && projects().length}><div class="new-session-field new-session-wide">
           <label for="new-session-project">Project</label>
           <SearchSelectControl id="new-session-project" label="Project" placeholder="Find a project by name or path…"
-            options={projects()} value={projects().find(p => p.cwd === directory())?.value} disabled={attempted() || loading()}
+            options={projects()} value={selectedProjectId()} disabled={attempted() || loading()}
             onChange={id => { const project = projects().find(p => p.value === id); if (project) changeDirectory(project.cwd); }} />
         </div></Show>
         <div class="new-session-field new-session-wide"><label for="new-session-directory">Working directory</label>

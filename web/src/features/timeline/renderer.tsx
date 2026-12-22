@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, untrack, type Accessor, type JSX, type Setter } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type JSX, type Setter } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { insert, render as mount } from "solid-js/web";
 import { secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
@@ -110,8 +110,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     markdownCache.prepare(safe(text));
     return true;
   }
-  function markdown(value: unknown, citations?: unknown, sessionId?: string) {
-    const text = safe(value);
+  function markdown(text: string, citations?: unknown, sessionId?: string) {
     const { fragment, tables: tableSources, formulas: mathSources } = markdownCache.read(text);
     for (const placeholder of fragment.querySelectorAll("[data-abr-math]")) {
       const formula = mathSources.get(placeholder.getAttribute("data-abr-math") ?? "");
@@ -152,14 +151,15 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     }</Show>;
   }
   function Speaker(props: EntryProps) {
-    const speaker = () => props.entry.speaker ?? messageSpeaker(props.entry);
+    const speaker = createMemo(() => props.entry.speaker ?? messageSpeaker(props.entry));
+    const timestamp = createMemo(() => props.entry.event.timestamp);
     const time = () => {
-      const date = new Date(props.entry.event.timestamp);
+      const date = new Date(timestamp());
       return Number.isFinite(date.valueOf()) ? senderTime.format(date) : "Time unavailable";
     };
     return <><MessageAvatar speaker={speaker()} /><div class="event-header"><div class="sender-line">
       <h3 class="event-label">{safe(speaker().name)}</h3>
-      <time dateTime={props.entry.event.timestamp}>{time()}</time>
+      <time dateTime={timestamp()}>{time()}</time>
       <MessageLoading entry={props.entry} />
       <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
       <Show when={props.entry.localDeliveryUnconfirmed}>
@@ -207,23 +207,31 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       </Show>
     }</Show>;
   }
-  function Message(props: EntryProps) {
-    const assistant = createMemo(() => props.entry.event.type === "assistant.message");
+  function MarkdownBody(props: EntryProps & { text: string }) {
     const citations = createMemo(() => props.entry.event.data.citations);
     const sessionId = createMemo(() => props.entry.event.sessionId);
-    const content = createMemo(() => safe(props.entry.messageText ?? messageText(props.entry.event.data)));
-    let preview: ChildNode[] | undefined;
-    const rendered = createMemo(() => {
-      if (!assistant()) return plainMessage(content());
-      const blocks = markdown(content(), citations(), sessionId());
-      if (preview) retainPreviewBlocks(preview, blocks);
-      preview = untrack(() => props.entry.event.data.contentTruncated && !props.entry.messageDetailLoaded) ? blocks : undefined;
+    let previous: ChildNode[] | undefined;
+    const rendered = () => {
+      const blocks = markdown(props.text, citations(), sessionId());
+      // Preserve unchanged inert blocks across both live updates and preview hydration.
+      if (previous) retainPreviewBlocks(previous, blocks);
+      previous = blocks;
       return blocks;
-    });
-    const automatic = createMemo(() => props.entry.isUserMessage && !props.entry.localCommandId ? automaticInput(content()) : undefined);
+    };
+    return <div class="markdown">{rendered()}</div>;
+  }
+  function Message(props: EntryProps) {
+    const assistant = createMemo(() => props.entry.event.type === "assistant.message");
+    const rawContent = createMemo(() => props.entry.messageText ?? messageText(props.entry.event.data));
+    const content = createMemo(() => safe(rawContent()));
+    const checkAutomatic = createMemo(() => props.entry.isUserMessage && !props.entry.localCommandId);
+    const automatic = createMemo(() => checkAutomatic() ? automaticInput(content()) : undefined);
     const showHeader = () => !assistant() || props.entry.showAssistantHeader !== false;
     const context = () => props.entry.ownerAgent?.description ?? props.entry.event.data.agentDescription;
-    const readState = () => messageReadState(props.entry, content().length);
+    const readState = () => {
+      const state = messageReadState(props.entry, content().length);
+      return state?.state === "loading" ? null : state;
+    };
     return <article class={`event ${assistant() ? "assistant" : props.entry.isUserMessage ? "user" : "agent-message"}${showHeader() ? "" : " continuation"}${props.entry.activeAnchor ? " user-anchor-active" : ""}`}
       ref={element => messageContents.set(element, { text: content, automatic })}
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
@@ -232,12 +240,12 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       <Show when={showHeader()}><Speaker entry={props.entry} /></Show>
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
       <Show when={messageControls()?.editing(props.entry.event)} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
-        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{rendered()}</pre>}>
+        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{plainMessage(content())}</pre>}>
           <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
-        </Show>}><div class="markdown">{rendered()}</div></Show>}>
+        </Show>}><MarkdownBody entry={props.entry} text={content()} /></Show>}>
         {input => <Notice entry={props.entry} input={input()} />}
       </Show>}><InlineMessageEditor controller={messageControls()!} /></Show>
-      <Show when={readState()?.state !== "loading" && readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
+      <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
         <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
     </article>;
   }
@@ -254,7 +262,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   }
   function Task(props: EntryProps) {
     const name = () => props.entry.tool?.toolName;
-    const label = () => safe(toolActivityLabel(props.entry.tool?.toolDescription, name()));
+    const label = createMemo(() => safe(toolActivityLabel(props.entry.tool?.toolDescription, name())));
     const status = () => props.entry.tool?.status;
     return <div class="activity-entry tool-call" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
       data-tool-call-id={props.entry.tool?.toolCallId}
@@ -272,13 +280,14 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   }
   function ToolGroup(props: EntryProps & { toggle?: (key: string) => void }) {
     const group = () => props.entry.toolGroup!;
+    const label = createMemo(() => safe(group().label));
     return <div class="activity-entry tool-call-group" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
       data-phase={group().running ? "running" : "finished"}>
       <button class="activity-row activity-action tool-toggle" type="button" aria-expanded={group().expanded}
-        aria-label={`${safe(group().label)}, ${group().count} tool calls${group().failed ? `, ${group().failed} failed` : ""}`}
+        aria-label={`${label()}, ${group().count} tool calls${group().failed ? `, ${group().failed} failed` : ""}`}
         onClick={() => props.toggle?.(props.entry.key)}>
         <ActivityMarker icon={group().expanded ? "chevron" : "forward"} />
-        <span class="tool-caption"><span class="tool-name">{safe(group().label)}</span>
+        <span class="tool-caption"><span class="tool-name">{label()}</span>
           <Show when={group().failed}><span class="tool-failure">{group().failed} failed</span></Show>
         </span>
       </button>
@@ -287,15 +296,16 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   function Activity(props: EntryProps) {
     const data = () => props.entry.event;
     const permission = () => /permission|user_input/.test(data().type);
-    const info = () => lifecycleEvent(data());
+    const info = createMemo(() => lifecycleEvent(data()));
     const failed = () => info()?.quiet === false || /error|failure/.test(data().type) || data().data.success === false;
     const description = () =>
       ["toolName", "toolCallId", "success", "status", "message", "errorType", "kind", "requestId", "permissionRequest", "aborted", "shutdownType", "errorReason", "title"]
         .filter(key => data().data[key] !== undefined).map(key => `${key}: ${safe(data().data[key])}`).join("\n") || "No additional event metadata.";
+    const input = createMemo<AutomaticInput>(() => ({ kind: "notification", label: "Notification",
+      preview: info()?.label ?? data().type, body: description() }));
     return <article class={`event activity-entry compact-notification${permission() ? " permission" : failed() ? " error" : ""}`}
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}>
-      <Notice entry={props.entry} input={{ kind: "notification", label: "Notification",
-        preview: info()?.label ?? data().type, body: description() }} />
+      <Notice entry={props.entry} input={input()} />
     </article>;
   }
   function event(entry: TimelineItem, existing?: HTMLElement | null, toggleGroup?: (key: string) => void): HTMLElement {
@@ -361,11 +371,17 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
 
   function createInputView(ui: UIElements, choose: (command: SlashCommand) => void) {
     const [suggestions, setSuggestions] = createSignal<SlashCommand[]>([]);
-    mount(() => <For each={suggestions()}>{(command, index) =>
-      <Button class="menu-row slash-option" role="option" id={`slash-option-${index()}`} onClick={() => choose(command)}>
-        <strong>/{command.name}</strong><span>{command.description}</span>
+    // Reuse at most 16 option slots across prefix edits, clearing them on reconfiguration.
+    const slots = createMemo<SlashCommand[]>(previous => {
+      const next = suggestions();
+      return next.length && next.length < previous.length ? next.concat(previous.slice(next.length)) : next;
+    }, []);
+    mount(() => <Index each={slots()}>{(command, index) =>
+      <Button class="menu-row slash-option" role="option" id={`slash-option-${index}`} hidden={index >= suggestions().length}
+        onClick={() => { if (index < suggestions().length) choose(command()); }}>
+        <strong>{`/${command().name}`}</strong><span>{command().description}</span>
       </Button>
-    }</For>, ui["slash-list"]);
+    }</Index>, ui["slash-list"]);
     return { suggestions: setSuggestions };
   }
   function marker(item: UserMessageMarker, existing: HTMLElement | undefined | null, handlers: MarkerHandlers): HTMLElement {
@@ -373,9 +389,10 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     if (previous) { previous.update(() => item); return existing; }
     return createRoot(dispose => {
       const [current, update] = createSignal(item);
+      const preview = createMemo(() => safe(current().preview));
       const description = () => {
         const count = current().imageIndices?.length;
-        return [count && `${count} image${count === 1 ? "" : "s"}`, safe(current().preview)].filter(Boolean).join(", ");
+        return [count && `${count} image${count === 1 ? "" : "s"}`, preview()].filter(Boolean).join(", ");
       };
       let button!: HTMLButtonElement;
       const element = <button ref={button} type="button" class="message-marker" data-user-sequence={current().sequence}
@@ -386,7 +403,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
         <time class="marker-time" dateTime={current().time.dateTime}>{current().time.label}</time>
         <span class="marker-body">
           <Show when={readImage && current().imageIndices?.length}><MarkerImages entry={current()} read={readImage!} /></Show>
-          <span class="marker-preview">{safe(current().preview)}</span>
+          <span class="marker-preview">{preview()}</span>
         </span>
       </button>;
       if (!(element instanceof HTMLElement)) { dispose(); throw new Error("Message marker did not render an HTML element"); }

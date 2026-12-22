@@ -70,7 +70,13 @@
 .issue-create-footer .icon-button { margin-left: -8px; }
 .issue-create .issue-create-footer .picker-trigger { margin-right: auto; color: var(--muted); font-size: var(--text-caption); max-width: 40%; }
 .issue-create-footer label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); margin-right: 12px; }
-.issue-create-footer .primary { min-height: var(--create-action); padding-inline: 14px; font-weight: var(--weight-medium); font-size: var(--text-list); }
+.issue-create-footer .primary {
+  min-height: var(--create-action);
+  padding-inline: 14px;
+  border-radius: var(--highlight-radius);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-list);
+}
 .dialog-backdrop:has(+ .issue-discard) { z-index: 82; }
 .modal.issue-discard {
   z-index: 83;

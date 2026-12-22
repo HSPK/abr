@@ -99,14 +99,12 @@ test("Files hover stays centered inside the navigation and footer controls", asy
     expect(hover).not.toBe(clear);
     expect(await background(button)).toBe(hover);
     expect(await button.boundingBox()).toEqual(before);
-    if (name !== "Source") {
-      const size = await button.evaluate(el => {
-        const surface = getComputedStyle(el, "::before");
-        return [surface.width, surface.height, surface.top, surface.bottom];
-      });
-      expect(size[0]).toBe(size[1]);
-      expect(size[2]).toBe(size[3]);
-    }
+    const size = await button.evaluate(el => {
+      const surface = getComputedStyle(el, "::before");
+      return [surface.width, surface.height, surface.top, surface.bottom];
+    });
+    expect(size[0]).toBe(size[1]);
+    expect(size[2]).toBe(size[3]);
   }
   await page.screenshot({ path: info.outputPath("files-hover-dark.png"), animations: "disabled" });
 });
@@ -215,6 +213,7 @@ test("sending leaves Session Files untouched and a resumed diff stays visible un
   await page.route("**/api/commands", async route => { await command.promise; await route.continue(); });
   await page.getByRole("link", { name: "Open report" }).click();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByRole("button", { name: "Diff", exact: true }).click();
   const diff = page.getByRole("textbox", { name: "Git diff" }), row = page.locator(".session-change-row");
   await expect(diff).toHaveText("+diff version 0");
@@ -334,6 +333,45 @@ test("overflowing file tabs scroll without a visible bar or hover path and doubl
   expect([...reads.values()]).toEqual([1, 1, 1, 1, 1]);
 });
 
+test("returning to a file tab shows cached text while its revision is checked", async ({ page, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message",
+    prefix: `[Open small](${root}/small.txt) [Open README](${root}/README.txt)`, count: 1 });
+  const gate = Promise.withResolvers();
+  let reads = 0, checks = 0;
+  await page.route("**/workspace", async route => {
+    const { operation, path } = route.request().postDataJSON();
+    if (path !== `${root}/small.txt`) return route.continue();
+    if (operation === "file-stat") {
+      checks++;
+      await gate.promise;
+      return route.fulfill({ json: { operation, path, revision: "second" } });
+    }
+    if (operation !== "file-document") return route.continue();
+    const content = ++reads === 1 ? "Original text" : "Updated text";
+    return route.fulfill({ json: { operation, path, content, revision: reads === 1 ? "first" : "second",
+      size: content.length, binary: false, truncated: false } });
+  });
+  const source = page.getByRole("textbox", { name: "File source", exact: true });
+  const tab = page.getByRole("tab", { name: "small.txt", exact: true });
+  try {
+    await page.getByRole("link", { name: "Open report" }).click();
+    await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading", { name: "Interactive local report" })).toBeVisible();
+    await page.getByRole("link", { name: "Open small" }).click();
+    await expect(source).toContainText("Original text");
+    await tab.dblclick();
+    await page.getByRole("link", { name: "Open README" }).click();
+    await expect(source).toContainText("Machine workspace fixture");
+    await tab.click();
+    await expect.poll(() => checks).toBe(1);
+    await expect(source).toContainText("Original text");
+    expect(reads).toBe(1);
+    gate.resolve();
+    await expect(source).toContainText("Updated text");
+    expect(reads).toBe(2);
+  } finally { gate.resolve(); }
+});
+
 test("editor tabs reorder without switching files and close relative to the clicked tab", async ({ page, request }, info) => {
   const { root } = await setup(page, request, "relative");
   await control(request, "events", { id: PAYMENTS, type: "assistant.message",
@@ -395,6 +433,12 @@ test.describe("touch file tabs", () => {
     await expect(strip).toBeVisible();
     await expect(page.locator("#session-file-list")).toBeHidden();
     await expect(page.frameLocator(".file-html-preview:visible").getByRole("heading")).toBeVisible();
+    const center = async icon => {
+      const box = await icon.boundingBox();
+      return box.x + box.width / 2;
+    };
+    expect(await center(page.locator(".file-navigation-actions .icon-sidebar")))
+      .toBe(await center(page.locator("#session-tools-nav-toggle .icon-sidebar")));
     await page.screenshot({ path: info.outputPath("editor-tabs-mobile.png") });
     await page.getByRole("button", { name: "Show file sidebar" }).tap();
     await expect(page.locator("#session-file-list")).toBeVisible();
@@ -601,8 +645,12 @@ for (const width of [1440, 390]) test.describe(`Files title at ${width}px`, () =
       expect((await source.boundingBox()).height).toBeGreaterThanOrEqual(40);
       await source.tap();
     } else await source.press("Enter");
-    await expect(source).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".session-files-status-host .icon-brackets")).toBeVisible();
     await expect(page.getByRole("textbox", { name: "File source", exact: true })).toContainText("window.count");
+    const preview = page.getByRole("button", { name: "Preview", exact: true });
+    if (width < 820) await preview.tap();
+    else { await expect(preview).toBeFocused(); await preview.press("Enter"); }
+    await expect(source.locator(".icon-preview")).toBeVisible();
   });
 });
 
@@ -624,13 +672,19 @@ for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file
     } });
   });
   await page.getByRole("link", { name: "Open report", exact: true }).click();
-  const mode = page.getByRole("button", { name: "Diff", exact: true });
-  await expect(mode).toBeVisible();
   const footer = page.locator(".session-files-status-host footer");
-  await expect(footer).toHaveText(/^\s*Source\s*Preview\s*Diff\s*$/);
+  await expect(footer.locator(".file-view-switch")).toHaveCount(2);
+  await expect(footer).toHaveText("");
   await expect(footer.getByRole("button", { name: "Close file preview" })).toHaveCount(0);
-  await expect(footer.getByRole("button", { name: "Repository", exact: true })).toBeVisible();
-  await expect(footer.getByRole("button", { name: "Changes", exact: true })).toBeVisible();
+  const scope = footer.getByRole("button", { name: "Changes", exact: true });
+  const source = footer.getByRole("button", { name: "Source", exact: true });
+  await expect(source.locator(".icon-preview")).toBeVisible();
+  const left = await scope.boundingBox(), right = await source.boundingBox();
+  expect(left.x - (await footer.boundingBox()).x).toBeLessThan(12);
+  expect(right.x - left.x - left.width).toBeLessThan(8);
+  await source.click();
+  const mode = footer.getByRole("button", { name: "Diff", exact: true });
+  await expect(mode.locator(".icon-brackets")).toBeVisible();
   expect(reads).toBe(0);
   await mode.click();
   const diff = page.getByRole("textbox", { name: "Git diff", exact: true });
@@ -652,7 +706,10 @@ for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file
   await expect(tag).not.toHaveCSS("color", await added.evaluate(el => getComputedStyle(el).color));
   await expect(page.locator(".file-html-preview")).toBeHidden();
   await expect(page.locator(".file-diff-view .cm-scroller")).toHaveCSS("overscroll-behavior", "none");
-  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  const preview = footer.getByRole("button", { name: "Preview", exact: true });
+  await expect(preview.locator(".icon-diff")).toBeVisible();
+  const stroke = await page.locator(".file-navigation-actions .icon-sidebar").evaluate(el => getComputedStyle(el).strokeWidth);
+  for (const icon of await footer.locator(".file-view-switch .ui-icon").all()) await expect(icon).toHaveCSS("stroke-width", stroke);
   expect(await footer.evaluate(element => {
     const buttons = [...element.querySelectorAll("button")].filter(button => button.getClientRects().length);
     const centers = buttons.map(button => { const r = button.getBoundingClientRect(); return r.y + r.height / 2; });
@@ -669,7 +726,8 @@ for (const width of [1440, 390, 320]) test(`Git Diff mode keeps the session file
   failed = true;
   await page.clock.fastForward(15100);
   await expect(page.locator(".file-diff-view [role=alert]")).toContainText("Git diff read temporarily unavailable");
-  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await preview.click();
+  await source.click();
   await expect(page.getByRole("textbox", { name: "File source", exact: true })).toContainText("window.count");
   const before = reads;
   await page.clock.fastForward(6100);
@@ -752,6 +810,7 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   const before = await panel.boundingBox(), separator = page.getByRole("separator", { name: "Resize session tools", exact: true });
   await separator.press("ArrowLeft");
   await expect.poll(async () => (await panel.boundingBox()).width).toBeLessThan(before.width);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const movedGrip = await handle.boundingBox();
   await page.mouse.move(movedGrip.x + movedGrip.width / 2, movedGrip.y + movedGrip.height / 2);
   await page.mouse.down();
@@ -760,6 +819,8 @@ test("Files panel reorders live, cancels cleanly, resizes from its new edge and 
   await expectUnclipped();
   await page.keyboard.press("Escape"); await page.mouse.up();
   await expect(grid).toHaveAttribute("data-panel-side", "left");
+  expect(await grid.evaluate(element => [...element.querySelectorAll("#session-tools-panel, #conversation-column")]
+    .flatMap(panel => panel.getAnimations()).filter(animation => animation.constructor === Animation).length)).toBe(0);
   await handle.press("ArrowRight");
   await expect(grid).toHaveAttribute("data-panel-side", "right");
   await handle.press("ArrowLeft");

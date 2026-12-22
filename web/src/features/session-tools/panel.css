@@ -74,9 +74,9 @@
 .session-files-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
 .session-files-status-host { order: 1; flex: 0 0 auto; min-width: 0; }
 .session-files-status-host .file-document-footer { width: 100%; gap: 4px; padding: 2px 6px; }
-.session-files-status-host .file-preview-actions { margin-inline-start: auto; }
-.session-files-status-host .file-document-footer .button { min-height: 32px; padding: 3px 7px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
-.session-files-status-host .file-document-footer .icon-button { width: 32px; height: 32px; padding: 0; }
+.session-files-status-host .file-document-footer:not(:has(.file-view-switch)) { display: none; }
+.session-files[data-compact="true"][data-document="true"] .file-document-footer:has(.file-explorer-back) { display: flex; }
+.session-files-status-host .file-document-footer .icon-button { width: 32px; height: 32px; min-height: 32px; padding: 0; color: var(--muted); }
 @media (pointer: coarse) {
   .session-files-status-host .file-document-footer .button { min-height: 40px; min-width: 40px; }
 }
@@ -141,11 +141,10 @@
 .file-tree-status[data-git-status="R"] { color: light-dark(#6456b7, #b4a0ff); }
 .session-change-row[data-git-status="M"] strong,
 .file-tree-row:has(.file-tree-status[data-git-status="M"]) .file-tree-name { color: light-dark(#9a6700, #e2c08d); }
-.session-file-scope { display: flex; gap: 2px; flex: 0 0 auto; --action-highlight-size: 22px; --action-hover-background: transparent; }
 .session-files[data-compact="true"] .session-files-list { flex: 1; min-width: 0; border-right: 0; }
 .session-files[data-compact="true"][data-document="false"] .session-files-editor,
 .session-files[data-compact="true"][data-document="true"] .session-files-list { display: none; }
-.session-files[data-compact="true"] .file-document-footer .file-explorer-back { display: inline-flex; }
+.session-files[data-compact="true"][data-document="true"] .file-document-footer .file-explorer-back { display: inline-flex; }
 .quota-usage > .usage-heading { align-items: center; }
 .quota-usage h3 { margin: 0; }
 .quota-usage .quota-refresh { width: 20px; height: 20px; min-height: 20px; padding: 3px; color: var(--muted); }

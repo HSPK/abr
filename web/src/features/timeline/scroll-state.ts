@@ -50,17 +50,18 @@ export class TimelineScrollState {
   updateFade() {
     const list = this.timeline.list;
     const startFade = list.items.length ? edgeFade(list.scrollTop, 12) : 0;
-    if (startFade !== timelineScroll.startFade) setTimelineScroll("startFade", startFade);
     const fade = list.items.length ? edgeFade(list.distanceFromEnd, 72) : 0;
+    if (startFade !== timelineScroll.startFade) setTimelineScroll("startFade", startFade);
     if (fade !== timelineScroll.fade) setTimelineScroll("fade", fade);
   }
 
   scroll(following: boolean) {
     const t = this.timeline;
     const behindLive = Boolean(t.booted && t.windowReady && t.window.newest < t.live.newest);
-    const distance = t.list.nearEndDistance * (timelineScroll.awayFromBottom ? 1 : 2);
-    const away = Boolean(t.session && (behindLive || !following && t.list.distanceFromEnd > distance));
-    setTimelineScrollAway(away);
+    const wasAway = timelineScroll.awayFromBottom;
+    const away = Boolean(t.session && (behindLive ||
+      !following && t.list.distanceFromEnd > t.list.nearEndDistance * (wasAway ? 1 : 2)));
+    if (away !== wasAway) setTimelineScrollAway(away);
     return away;
   }
 
@@ -68,9 +69,10 @@ export class TimelineScrollState {
     const t = this.timeline;
     batch(() => {
       const away = this.scroll(t.list.following);
-      setTimelineScroll("hasItems", t.list.items.length > 0);
+      const hasItems = t.list.items.length > 0;
+      if (timelineScroll.hasItems !== hasItems) setTimelineScroll("hasItems", hasItems);
       if (!t.booted || t.sourcePending) return;
-      if (this.ready && this.epoch === t.historyEpoch && t.live.newest > this.newest && away) {
+      if (this.ready && this.epoch === t.historyEpoch && t.live.newest > this.newest && away && !timelineScroll.hasNewActivity) {
         setTimelineScroll("hasNewActivity", true);
       }
       this.epoch = t.historyEpoch;

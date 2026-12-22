@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSelector, createSignal } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow, toggleInventorySection } from "../../components/inventory.tsx";
@@ -33,8 +33,16 @@ function sharedNames<T extends { machineId: string }>(items: Iterable<T>, label:
   return shared;
 }
 
+function sameNames(before: Set<string>, after: Set<string>) {
+  if (before.size !== after.size) return false;
+  for (const name of before) if (!after.has(name)) return false;
+  return true;
+}
+
 export function SessionList(props: SessionListProps) {
   const groups = createMemo(() => sidebarProjects(props.projectId));
+  const selected = createSelector(() => view.page === "sessions" ? view.selectedId : "");
+  const selectedProject = createSelector(() => view.page === "project" ? view.projectId : "");
   const drafts = createMemo(() => {
     const buckets = new Map<string, ReturnType<typeof savedDrafts>>();
     for (const draft of savedDrafts()) {
@@ -45,9 +53,23 @@ export function SessionList(props: SessionListProps) {
     }
     return buckets;
   });
-  const projectNames = createMemo(() => sharedNames(groups().values(), group => group.label));
-  const machineNames = createMemo(() => sharedNames(groups().values(), group => group.machine));
-  const sessionNames = createMemo(() => sharedNames(props.projectId ? view.projectSessions : view.registry.sessions, row => row.title));
+  // A single visible machine needs no disambiguation or subscriptions to every session title.
+  const multipleMachines = createMemo(() => {
+    let first: string | undefined;
+    for (const { machineId } of groups().values()) {
+      first ??= machineId;
+      if (machineId !== first) return true;
+    }
+    return false;
+  });
+  const emptyNames = new Set<string>();
+  const projectNames = createMemo(() => multipleMachines() ? sharedNames(groups().values(), group => group.label) : emptyNames,
+    undefined, { equals: sameNames });
+  const machineNames = createMemo(() => multipleMachines() ? sharedNames(groups().values(), group => group.machine) : emptyNames,
+    undefined, { equals: sameNames });
+  const sessionNames = createMemo(() => multipleMachines()
+    ? sharedNames(props.projectId ? view.projectSessions : view.registry.sessions, row => row.title) : emptyNames,
+    undefined, { equals: sameNames });
   const groupIds = createMemo(() => [...groups().keys()], undefined, { equals: sameOrder });
   const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
@@ -116,7 +138,7 @@ export function SessionList(props: SessionListProps) {
     return <ProjectGroup group={group()} projectId={props.projectId} collapsed={!props.projectId && !view.registry.filtered && !expanded().has(id)} actions={props.actions} selectCreation={props.selectCreation}
       sharedProject={projectNames().has(group().label)} sharedSessions={sessionNames()} sharedMachine={machineNames().has(group().machine ?? "")}
       drafts={drafts().get(id)} dragging={draggingId() === id}
-      draggingSessionId={draggingSessionId}
+      draggingSessionId={draggingSessionId} selected={selected} selectedProject={selectedProject(id)}
       shouldSuppressClick={() => suppressClick}
       onPointerDown={event => beginPointerDrag(id, event)}
       onMove={direction => move(id, direction)}
@@ -145,6 +167,8 @@ interface ProjectGroupProps extends SessionListProps {
   collapsed: boolean;
   dragging: boolean;
   draggingSessionId: () => string | null;
+  selected(id: string): boolean;
+  selectedProject: boolean;
   shouldSuppressClick: () => boolean;
   onPointerDown: (event: PointerEvent) => void;
   onMove: (direction: -1 | 1) => void;
@@ -172,7 +196,7 @@ function ProjectGroup(props: ProjectGroupProps) {
     data-project-key={props.group.id} data-dragging={props.dragging || undefined}>
     <Show when={!props.projectId}>
     <div class="project-heading inventory-row-shell" onPointerDown={event => { if (!rename()) props.onPointerDown(event); }}
-      data-selected={view.page === "project" && view.projectId === props.group.id || undefined}
+      data-selected={props.selectedProject || undefined}
         onKeyDown={event => {
           if (rename() || view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
           event.preventDefault();
@@ -185,7 +209,7 @@ function ProjectGroup(props: ProjectGroupProps) {
         <ProjectLeading id={props.group.id} />
       </Button>
       <Show keyed when={rename()} fallback={
-        <Button class="inventory-row project-open" aria-current={view.page === "project" && view.projectId === props.group.id ? "page" : undefined}
+        <Button class="inventory-row project-open" aria-current={props.selectedProject ? "page" : undefined}
           onClick={() => { if (!props.shouldSuppressClick()) props.actions.openProject(props.group.id); }}>
           <span class="project-name" ref={el => textHint(el, () => props.group.path)}>{props.group.label}</span>
           <Show when={props.sharedProject}>{machineLabel()}</Show>
@@ -206,7 +230,7 @@ function ProjectGroup(props: ProjectGroupProps) {
         tooltip={session.cwd} indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === (session.draftId ?? session.id)}
         onClick={() => props.selectCreation(session.draftId ?? session.id)} /> :
       <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
-        data-draft-state={session.draftState} selected={view.page === "sessions" && session.selected}
+        data-draft-state={session.draftState} selected={props.selected(session.id)}
         onClick={() => { if (!props.shouldSuppressClick()) props.actions.selectSession(session.id); }}
         onKeyDown={event => {
           if (view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
