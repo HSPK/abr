@@ -3,6 +3,14 @@ import type { CachedItem, VirtualItem, VirtualListOptions } from "./virtual-list
 
 export interface RowMeasurement<T> { cached: CachedItem; item: T; key: string; row: number }
 
+export function pruneHeights(heights: Map<string, number>, positions: ReadonlyMap<string, number>) {
+  if (heights.size <= Math.max(6000, positions.size + 1000)) return;
+  for (const key of heights.keys()) {
+    if (!positions.has(key)) heights.delete(key);
+    if (heights.size <= 4000) break;
+  }
+}
+
 export function measureRows<T extends VirtualItem>(container: HTMLElement, measurements: RowMeasurement<T>[],
   rows: PackedRow[], heights: Map<string, number>, availableWidth: number, anchorElement: VirtualListOptions<T>["anchorElement"]) {
   let firstChanged = rows.length;

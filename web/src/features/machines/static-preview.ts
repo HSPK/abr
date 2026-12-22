@@ -9,8 +9,8 @@ import type { MachineActions } from "./types.ts";
 import type { OpenFile } from "./file-workspace.ts";
 
 type Asset = Extract<WorkspaceReply, { operation: "asset" }>;
-const baseStyle = `body{margin:0;padding:20px;font:14px/1.65 system-ui,sans-serif;color:#202124;background:#fff;overflow-wrap:anywhere}
-body[data-dark=true]{color:#dedee3;background:#171717}h1,h2,h3{line-height:1.35}pre{overflow:auto;padding:12px;background:#8881;border-radius:6px}
+const baseStyle = (theme: CSSStyleDeclaration) => `body{margin:0;padding:20px;font:14px/1.65 system-ui,sans-serif;color:#202124;background:#fff;overflow-wrap:anywhere}
+body[data-dark=true]{color:${theme.color};background:${theme.backgroundColor}}h1,h2,h3{line-height:1.35}pre{overflow:auto;padding:12px;background:#8881;border-radius:6px}
 code{font:12px/1.6 ui-monospace,monospace}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{padding:6px 10px;border:1px solid #8885}
 a{color:#2563ab}body[data-dark=true] a{color:#8cb7ed}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #8885}hr{border:0;border-top:1px solid #8885}`;
 
@@ -143,7 +143,9 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   for (const attribute of [...clean.attributes]) doc.documentElement.setAttribute(attribute.name, attribute.value);
   if (body) for (const attribute of [...body.attributes]) doc.body.setAttribute(attribute.name, attribute.value);
   if (markdown || image) {
-    const style = doc.createElement("style"); style.textContent = baseStyle; doc.head.prepend(style);
+    const style = doc.createElement("style");
+    style.textContent = baseStyle(getComputedStyle(frame.ownerDocument.body));
+    doc.head.prepend(style);
     doc.body.dataset.dark = String(options.dark);
   }
   const scrollStyle = doc.createElement("style");

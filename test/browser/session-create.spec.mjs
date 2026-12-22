@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
-import { openMachine, openSidebar } from "./panels.mjs";
+import { openMachine, openSidebar, openLaunchDialog } from "./panels.mjs";
 
 async function setup(page, request) {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
@@ -13,6 +13,295 @@ async function setup(page, request) {
   await expect(page.locator("#session-add")).toBeVisible();
 }
 
+for (const width of [1440, 390]) test(`first message starts exactly one session at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: 844 });
+  await setup(page, request);
+  const starts = [], commands = [];
+  page.on("request", r => {
+    if (r.method() !== "POST") return;
+    if (r.url().endsWith("/workspace") && r.postDataJSON().operation === "session-open") starts.push(r.postDataJSON());
+    if (r.url().endsWith("/api/commands")) commands.push(r.postDataJSON());
+  });
+  const add = page.locator("#session-add"), message = page.locator("#message");
+  await expect(add).not.toHaveAttribute("title");
+  await add.click();
+  await expect(message).toBeFocused();
+  await expect(page.locator("#new-session-dialog")).toBeHidden();
+  await expect(page.locator("[data-creating-id]")).toHaveCount(0);
+  await page.locator("#draft-project").click();
+  await page.getByRole("option", { name: "New project" }).click();
+  await page.locator("#draft-directory").fill("src");
+  await page.getByRole("button", { name: "Use directory" }).click();
+  await message.fill("First message");
+  await openSidebar(page);
+  await add.click();
+  await expect(message).toHaveValue("First message");
+  await expect(page.locator("#draft-project")).toContainText("src");
+  const machine = page.locator("#draft-machine");
+  await machine.hover();
+  expect(await machine.evaluate(el => {
+    const paint = getComputedStyle(el, "::before");
+    return [paint.height, paint.borderRadius, getComputedStyle(el).backgroundColor];
+  })).toEqual(["28px", "999px", "rgba(0, 0, 0, 0)"]);
+  await page.screenshot({ path: info.outputPath("draft.png"), fullPage: true, animations: "disabled" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(starts).toHaveLength(0);
+  expect(commands).toHaveLength(0);
+  await message.press("Enter");
+  await page.locator("#message-form").evaluate(form => form.requestSubmit());
+  await expect.poll(() => commands.length).toBe(1);
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toMatchObject({ launcher: "tmux", tmux: { mode: "isolated" }, names: { project: "src" } });
+  expect(commands[0]).toMatchObject({ kind: "prompt", text: "First message", generation: "created-session",
+    sessionId: `${MACHINE}:extension:${starts[0].id}` });
+  await expect(message).toHaveValue("");
+});
+
+test("first message keeps images after rejection and uses the saved Herdr launcher", async ({ page, request }) => {
+  await setup(page, request);
+  await page.locator("#session-add").click();
+  await page.locator("#message").fill("Review this image");
+  await page.locator("#workspace-menu-toggle").click();
+  const saved = page.waitForResponse(r => r.url().endsWith("/workspace") && r.request().postDataJSON().settings?.defaultLauncher === "herdr");
+  await page.getByRole("radio", { name: "Herdr" }).check();
+  expect((await saved).ok()).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#message")).toHaveValue("Review this image");
+  const starts = [];
+  await page.route("**/api/machines/*/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.operation === "session-open") {
+      starts.push(query);
+      if (starts.length === 1) return route.fulfill({ status: 400, json: { error: "Launch rejected" } });
+    }
+    return route.continue();
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images" }).click();
+  await (await chooser).setFiles({ name: "image.png", mimeType: "image/png",
+    buffer: Buffer.from((await page.evaluate(() => document.createElement("canvas").toDataURL())).split(",")[1], "base64") });
+  await expect(page.locator("#message-rich img")).toHaveCount(1);
+  await page.locator("#send").click();
+  await expect(page.locator(".draft-options [role=alert]")).toBeVisible();
+  await expect(page.locator("#message-rich img")).toHaveCount(1);
+  const posted = page.waitForRequest(r => r.url().endsWith("/api/commands") && r.method() === "POST");
+  await page.locator("#send").click();
+  const command = (await posted).postDataJSON();
+  expect(starts).toHaveLength(2);
+  expect(starts[1].herdr).toEqual({ session: "", space: { mode: "new", name: starts[1].names.project },
+    tab: `New session · ${starts[1].id.slice(0, 8)}` });
+  expect(command.text).toContain("Review this image");
+  expect(command.attachments).toHaveLength(1);
+});
+
+test("first message restores the local project draft and waits for exact registration", async ({ page, request }) => {
+  await setup(page, request);
+  const payments = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
+  await payments.click();
+  const message = page.locator("#message");
+  await message.fill("Original draft");
+  await page.locator("#session-add").click();
+  await expect(page.locator("#draft-project")).toContainText("payments-api");
+  await message.fill("Only after registration");
+  await expect(page.locator(`.project-group:has([data-session-id="${PAYMENTS}"]) .project-sessions [data-draft-id]`)).toHaveText("Draft");
+  await payments.click();
+  await expect(message).toHaveValue("Original draft");
+  await page.locator("[data-draft-id]").click();
+  await expect(message).toHaveValue("Only after registration");
+  const commands = [];
+  page.on("request", r => { if (r.url().endsWith("/api/commands") && r.method() === "POST") commands.push(r.postDataJSON()); });
+  await page.route("**/api/machines/*/workspace", route => {
+    const query = route.request().postDataJSON();
+    if (query.operation !== "session-open") return route.continue();
+    return route.fulfill({ json: { operation: query.operation, id: query.id, cwd: query.cwd,
+      nativeSessionId: query.id, launcher: "tmux", attach: "tmux attach-session" } });
+  });
+  const receipt = page.waitForResponse(r => r.url().endsWith("/workspace") && r.request().postDataJSON().operation === "session-open");
+  await message.press("Enter");
+  const { id, cwd } = await (await receipt).json();
+  await expect(message).not.toBeEditable();
+  await expect(message).toHaveValue("");
+  await expect(page.locator(".draft-outgoing .event-content")).toHaveText("Only after registration");
+  expect(commands).toHaveLength(0);
+  const sessionId = `${MACHINE}:extension:${id}`;
+  expect((await request.post(`${CONTROL_URL}/session`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    data: { id: PAYMENTS, patch: { id: sessionId, nativeSessionId: id, cwd, generation: "late", activity: "idle" } } })).ok()).toBe(true);
+  await expect.poll(() => commands.length).toBe(1);
+  expect(commands[0]).toMatchObject({ sessionId, generation: "late", text: "Only after registration" });
+  await expect(page.locator(".draft-outgoing")).toHaveCount(0);
+});
+
+test.describe("touch draft", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("destination menus switch without stacking or painting the whole trigger", async ({ page, request }, info) => {
+    await setup(page, request);
+    await page.locator("#session-add").tap();
+    for (const id of ["project", "launcher", "machine", "project"]) {
+      const trigger = page.locator(`#draft-${id}`);
+      await trigger.tap();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator(".draft-destination [aria-expanded=true]")).toHaveCount(1);
+      await expect(page.locator(".select-control-content:visible")).toHaveCount(1);
+      await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(page.locator(".select-control-option:visible").first()).toHaveCSS("border-radius", "5px");
+    }
+    await page.screenshot({ path: info.outputPath("project-touch.png"), fullPage: true, animations: "disabled" });
+    await page.getByRole("option", { name: "Home", exact: true }).tap();
+    await expect(page.locator(".select-control-content:visible")).toHaveCount(0);
+  });
+
+  test("first message stays editable when the model change is deferred", async ({ page, request }, info) => {
+    await setup(page, request);
+    await page.locator("#session-add").tap();
+    await page.locator("#model-settings").tap();
+    await page.locator(".model-option").filter({ hasText: "Fixture model" }).tap();
+    await page.getByRole("button", { name: "Use model" }).tap();
+    const commands = [];
+    await page.route("**/api/commands", async route => {
+      const command = route.request().postDataJSON();
+      commands.push(command);
+      const { id, sessionId, generation } = command;
+      await route.fulfill({ json: { result: { commandId: id, sessionId, generation, status: "accepted" } } });
+    });
+    const message = page.locator("#message");
+    await message.fill("Keep this message");
+    await page.screenshot({ path: info.outputPath("draft-touch.png"), fullPage: true, animations: "disabled" });
+    await page.locator("#send").tap();
+    await expect(page.locator(".draft-options")).toHaveCount(0);
+    await expect(message).toHaveValue("Keep this message");
+    await expect(message).toBeEditable();
+    expect(commands.map(c => c.kind)).toEqual(["slash"]);
+  });
+});
+
+test("first message applies draft model and queue only to the registered session", async ({ page, request }) => {
+  await setup(page, request);
+  const commands = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && r.url().endsWith("/api/commands")) commands.push(r.postDataJSON());
+  });
+  await page.locator("#session-add").click();
+  await page.locator("#input-mode").click();
+  await page.locator("#agent-mode-settings").click();
+  await expect(page.locator("#mode-popover")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("#model-settings").click();
+  await page.locator(".model-option").filter({ hasText: "Fixture model" }).click();
+  await page.getByRole("button", { name: "Use model" }).click();
+  await expect(page.locator("#composer-model")).toHaveText("Fixture model");
+  expect(commands).toHaveLength(0);
+  await page.locator("#message").fill("Use this model");
+  await page.locator("#send").click();
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({ generation: "created-session", kind: "slash", text: "/model gpt-fixture" });
+  expect(commands[1]).toMatchObject({ sessionId: commands[0].sessionId, generation: "created-session",
+    kind: "prompt", text: "Use this model", mode: "enqueue" });
+});
+
+test("first message remains a draft if model confirmation overlaps a failed sign-out", async ({ page, request }) => {
+  await setup(page, request);
+  const model = Promise.withResolvers(), logout = Promise.withResolvers();
+  const commands = [];
+  await page.route("**/api/commands", route => {
+    commands.push(route.request().postDataJSON());
+    model.resolve(route);
+  });
+  await page.route("**/api/auth/logout", route => logout.resolve(route));
+  await page.locator("#session-add").click();
+  await page.locator("#model-settings").click();
+  await page.locator(".model-option").filter({ hasText: "Fixture model" }).click();
+  await page.getByRole("button", { name: "Use model" }).click();
+  await page.locator("#message").fill("Keep until reviewed");
+  await page.locator("#send").click();
+  const confirmation = await model.promise;
+  const { id, sessionId, generation } = commands[0];
+  await page.locator("#workspace-menu-toggle").click();
+  await page.locator("#disconnect").click();
+  const pending = await logout.promise;
+  await confirmation.fulfill({ json: { result: { commandId: id, sessionId, generation, status: "completed" } } });
+  const card = page.locator(`.session-card[data-session-id="${sessionId}"]`);
+  await expect(card).toHaveAttribute("data-draft-state", "draft");
+  await pending.fulfill({ status: 503, json: { error: "Unavailable" } });
+  await expect(page.locator("#disconnect")).toBeEnabled();
+  await card.click();
+  await expect(page.locator("#message")).toHaveValue("Keep until reviewed");
+  expect(commands.map(command => command.kind)).toEqual(["slash"]);
+});
+
+test("first message is not retried when the launch is uncertain", async ({ page, request }) => {
+  await setup(page, request);
+  let launches = 0;
+  await page.route("**/api/machines/*/workspace", route => {
+    if (route.request().postDataJSON().operation !== "session-open") return route.continue();
+    launches++;
+    return route.fulfill({ status: 504, json: { error: "Startup response was lost" } });
+  });
+  await page.locator("#session-add").click();
+  const message = page.locator("#message");
+  await message.fill("Not twice");
+  await message.press("Enter");
+  await expect(page.locator(".draft-options [role=alert]")).toContainText("Check the session list");
+  await message.press("Enter");
+  await expect(message).toHaveValue("Not twice");
+  await expect(page.locator("#send")).toBeDisabled();
+  expect(launches).toBe(1);
+});
+
+test("first message waits for the launch receipt and never follows navigation", async ({ page, request }) => {
+  await setup(page, request);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const commands = [];
+  page.on("request", r => { if (r.url().endsWith("/api/commands") && r.method() === "POST") commands.push(r.postDataJSON()); });
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON().operation !== "session-open") return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.locator("#session-add").click();
+  await page.locator("#message").fill("Do not redirect");
+  await page.locator("#send").click();
+  const card = page.locator(".session-card", { hasText: "New Copilot session" });
+  await expect(card).toBeVisible();
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  release();
+  await expect(card).toHaveAttribute("data-draft-state", "draft");
+  await expect(page.locator("#message")).toHaveValue("");
+  await card.click();
+  await expect(page.locator("#message")).toHaveValue("Do not redirect");
+  expect(commands).toEqual([]);
+});
+
+test("session dialogs, dropdowns and context menus share a raised surface across themes", async ({ page, request }) => {
+  await setup(page, request);
+  const surface = element => {
+    const style = getComputedStyle(element);
+    return [style.backgroundColor, style.borderTopColor, style.color];
+  };
+  const card = page.locator(`.session-card[data-session-id="${PAYMENTS}"]`);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await card.click({ button: "right" });
+    const menu = page.locator(".context-menu[data-expanded]");
+    const palette = await menu.evaluate(surface);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await openLaunchDialog(page);
+    const dialog = page.locator("#new-session-dialog");
+    await expect(dialog.locator(".primary")).toBeEnabled();
+    expect(await dialog.evaluate(surface)).toEqual(palette);
+    expect(palette[0]).not.toBe(await page.locator("body").evaluate(el => getComputedStyle(el).backgroundColor));
+    await page.locator("#new-session-launcher").click();
+    const dropdown = dialog.locator(".select-control-content");
+    expect(await dropdown.evaluate(surface)).toEqual(palette);
+    await page.keyboard.press("Escape");
+    await expect(dropdown).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});
+
 test("retrying unavailable launch options preserves the directory and never submits", async ({ page, request }, info) => {
   await setup(page, request);
   let reads = 0, starts = 0;
@@ -23,7 +312,7 @@ test("retrying unavailable launch options preserves the directory and never subm
       return route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } });
     return route.continue();
   });
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const dialog = page.locator("#new-session-dialog"), launcher = dialog.locator("#new-session-launcher");
   const directory = dialog.locator("#new-session-directory"), submit = dialog.getByRole("button", { name: "Create session" });
   await expect(launcher).toHaveText("Unavailable");
@@ -46,7 +335,7 @@ test("a missing launch directory can be corrected by choosing a project", async 
   await page.route("**/api/machines/*/workspace", route => route.request().postDataJSON().operation === "session-open"
     ? route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } })
     : route.continue());
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const directory = page.locator("#new-session-directory");
   await directory.fill("/removed-project");
   await page.getByRole("button", { name: "Create session", exact: true }).click();
@@ -67,7 +356,7 @@ for (const status of [400, 409, 408, 503]) test(`launch HTTP ${status} distingui
     submissions++;
     return route.fulfill({ status, json: { error: "Launch request rejected" } });
   });
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const submit = page.getByRole("button", { name: "Create session", exact: true });
   await expect(submit).toBeEnabled();
   await page.locator("#new-session-directory").fill("/chosen-launch-directory");
@@ -101,7 +390,7 @@ test("launch selection uses an available method and retains the selected workspa
     return route.fulfill({ response, json: reply });
   });
 
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   await expect(page.locator("#new-session-launcher")).toHaveText("Herdr");
   await expect(page.locator("#new-session-directory")).toHaveValue("/workspace/services/payments-api");
 });
@@ -112,7 +401,7 @@ test("searching known projects changes the launch directory only on choice and d
   page.on("request", r => {
     if (r.method() === "POST" && r.url().endsWith("/workspace") && r.postDataJSON()?.operation === "session-open") starts.push(r.postDataJSON());
   });
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const project = page.getByRole("combobox", { name: "Project" }), cwd = page.locator("#new-session-directory");
   await expect(project).toBeEnabled();
   const initial = await cwd.inputValue();
@@ -138,7 +427,7 @@ test("dismissed Fork keeps its exit title and immediate New session never inheri
     return document.querySelector("#new-session-dialog h2")?.textContent;
   });
   expect(title).toBe("Fork session");
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("dialog", { name: "New session", exact: true })).toBeVisible();
   await expect(page.locator("#new-session-machine")).toBeEnabled();
   await expect(page.locator("#new-session-machine")).toBeFocused();
@@ -158,7 +447,7 @@ for (const kind of ["create", "fork"]) test(`${kind} opens a connected session w
   if (kind === "fork") {
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
-  } else await page.getByRole("button", { name: "New session", exact: true }).click();
+  } else await openLaunchDialog(page);
   const submit = page.getByRole("button", { name: kind === "fork" ? "Fork session" : "Create session", exact: true });
   await expect(submit).toBeEnabled();
   await page.evaluate(() => {
@@ -194,7 +483,7 @@ for (const width of [1440, 390]) for (const kind of ["create", "fork"]) test(`${
   if (kind === "fork") {
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Fork session", exact: true }).click();
-  } else await page.getByRole("button", { name: "New session", exact: true }).click();
+  } else await openLaunchDialog(page);
   const submit = page.getByRole("button", { name: kind === "fork" ? "Fork session" : "Create session", exact: true });
   await expect(submit).toBeEnabled();
   await submit.click();
@@ -227,7 +516,7 @@ for (const width of [1440, 390]) for (const kind of ["create", "fork"]) test(`${
 for (const width of [1440, 390]) test(`Info fields stay anchored through loading and Copy feedback at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await setup(page, request);
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const submit = page.getByRole("button", { name: "Create session", exact: true });
   await expect(submit).toBeEnabled();
   await submit.click();
@@ -259,7 +548,7 @@ for (const width of [1440, 390]) test(`Info fields stay anchored through loading
 
 test("Info read failures require explicit retry and dismissed reads never leak to another session", async ({ page, request }) => {
   await setup(page, request);
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(page.locator(".conversation-identity h1")).toHaveText("New Copilot session");
@@ -303,7 +592,7 @@ for (const dismiss of [false, true]) test(`late extension registration ${dismiss
     return route.fulfill({ json: { operation: query.operation, id: query.id, cwd: query.cwd,
       nativeSessionId: query.id, launcher: "tmux", attach: "tmux -L test attach-session" } });
   });
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.evaluate(() => {
     const original = window.setInterval;
@@ -363,7 +652,7 @@ test("a relative launch immediately appears in a new project on its chosen machi
       launcher: "tmux", attach: "tmux attach-session" } });
   });
   try {
-    await page.locator("#session-add").click();
+    await openLaunchDialog(page);
     await page.locator("#new-session-machine").click();
     await page.getByRole("option", { name: "review-node", exact: true }).click();
     const directory = page.locator("#new-session-directory");
@@ -391,7 +680,7 @@ for (const width of [1440, 390]) test(`session Add creates on the chosen directo
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep my existing draft");
   await openSidebar(page);
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
   await expect(page.locator("#new-session-dialog")).not.toContainText("abr terminal");
@@ -416,7 +705,7 @@ for (const width of [1440, 390]) test(`session Add creates on the chosen directo
 
 for (const mode of ["tmux", "Herdr"]) test(`session creation sends the explicit ${mode} choice`, async ({ page, request }, info) => {
   await setup(page, request);
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.locator("#new-session-launcher").click();
   await page.getByRole("option", { name: mode, exact: true }).click();
@@ -435,7 +724,7 @@ test("unavailable launch methods are not chosen as the initial default", async (
       background: true, settings: { revision: 0, tmux: { mode: "isolated" } },
       launchers: [{ id: "tmux", available: false }, { id: "herdr", available: true }] }) });
   });
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
   await expect(page.locator("#new-session-launcher")).toHaveText("Herdr");
   await page.locator("#new-session-launcher").click();
@@ -449,7 +738,7 @@ test.describe("touch launch form", () => {
   test.use({ viewport: { width: 402, height: 812 }, isMobile: true, hasTouch: true });
   test("shared tmux fields match the other controls and keep their tap areas", async ({ page, request }, info) => {
     await setup(page, request);
-    await page.locator("#session-add").tap();
+    await openLaunchDialog(page);
     const dialog = page.locator("#new-session-dialog");
     await dialog.getByRole("button", { name: /tmux target/i }).tap();
     await page.getByRole("option", { name: "Shared tmux session" }).tap();
@@ -499,7 +788,7 @@ for (const width of [1440, 390, 320]) test(`background startup waits quietly bef
     return route.fulfill({ json: { operation: query.operation, id: query.id, cwd: "/fixture", nativeSessionId: query.id,
       launcher: "tmux", attach: "tmux -L shared attach-session -t work:copilot" } });
   });
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.locator("#new-session-dialog .tmux-target-fields .select-control-trigger").click();
   await page.getByRole("option", { name: "Shared tmux session", exact: true }).click();
@@ -537,7 +826,7 @@ test("machine launch defaults persist and are used by new session creation", asy
     response.request().postDataJSON()?.settings?.tmux?.session === "work");
   await page.getByLabel("Target session", { exact: true }).fill("work");
   expect((await saved).ok()).toBe(true);
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.locator("#new-session-dialog").getByLabel("Target session", { exact: true })).toHaveValue("work");
   await expect(page.locator("#new-session-dialog").getByLabel("Socket name", { exact: true })).toHaveValue("default");
 });
@@ -552,7 +841,7 @@ test("saved default launcher survives refresh and a create override does not lea
   await page.reload();
   await expect(page.getByRole("radio", { name: "Herdr" })).toBeChecked();
   await expect(page.locator("#machine-overview .tmux-target-fields")).toHaveCount(0);
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   const launcher = page.locator("#new-session-launcher");
   await expect(launcher).toHaveText("Herdr");
   await launcher.click();
@@ -578,7 +867,7 @@ test("an unavailable saved default falls back to an available launcher", async (
     data.launchers.find(launcher => launcher.id === "herdr").available = false;
     return route.fulfill({ json: data });
   });
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.locator("#new-session-launcher")).toHaveText("tmux");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
 });
@@ -602,7 +891,7 @@ test("old daemon capabilities cannot enable a foreground terminal fallback", asy
   await setup(page, request);
   await page.route("**/api/machines/*/workspace", route => route.request().postDataJSON()?.operation === "session-capabilities"
     ? route.fulfill({ json: { operation: "session-capabilities", available: false, reason: "Update the owning daemon for background sessions." } }) : route.continue());
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.locator("#new-session-dialog")).toContainText("Update the owning daemon");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();
   await expect(page.locator("#new-session-dialog")).not.toContainText("abr terminal");
@@ -625,7 +914,7 @@ test("keyboard group navigation preserves shared pinning and new sessions reopen
   await expect(page.locator(".app-shell")).not.toHaveClass(/sidebar-collapsed/);
   await expect(page.locator("#machine-panel")).toBeVisible();
   await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "false");
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   await page.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(page.locator("#sessions-tab")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
@@ -642,7 +931,7 @@ test("uncertain session creation is not automatically repeated or allowed to con
     attempts++;
     return route.fulfill({ status: 504, contentType: "application/json", body: JSON.stringify({ error: "Startup response was lost" }) });
   });
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(page.locator("#new-session-dialog [role=alert]")).toContainText("no automatic retry");
@@ -650,6 +939,7 @@ test("uncertain session creation is not automatically repeated or allowed to con
   await page.locator("#new-session-dialog form").evaluate(form => form.requestSubmit());
   expect(attempts).toBe(1);
   await page.keyboard.press("Escape");
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#message")).toHaveValue("Still my draft");
   await expect(page.locator(".conversation-identity h1")).toHaveText("Payments API");
 });

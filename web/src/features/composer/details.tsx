@@ -55,7 +55,7 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
             <Popover.Arrow class="composer-popover-arrow" />
             <div class="mode-options" role="group" aria-label="Agent modes">
               <For each={agentModes}>{option =>
-                <Button class="button mode-option" data-agent-mode={option.id}
+                <Button class="button menu-row mode-option" data-agent-mode={option.id}
                   aria-pressed={(view.controls.agentMode ?? "interactive") === option.id}
                   disabled={!view.controls.modelEnabled || !view.controls.canChangeMode}
                   onClick={() => props.actions().applyMode(option.id)}>
@@ -77,7 +77,7 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         if (open) canPick() ? props.actions().openModel() : props.actions().toggleUsage();
         else if (pickerOpen()) props.actions().closeComposerPanel();
       }}>
-      <PopoverTrigger id="model-settings" class="button composer-model-button" disabled={!view.selected}
+      <PopoverTrigger id="model-settings" class="button composer-model-button" disabled={!view.selected && !canPick()}
         aria-label={canPick() ? "Change model" : "Context and token usage"}>
         <span id="composer-model" class="composer-model" aria-label="Current model">{view.controls.model || "Model"}</span>
         <Icon name="chevron" />
@@ -226,7 +226,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
                 : !catalog.online ? "Reconnect this session to load models." : "No models returned. Reopen the picker to try again.")}
             </p>
           }>
-            <For each={matches()}>{id => <Button class="button model-option"
+            <For each={matches()}>{id => <Button class="button menu-row model-option"
               aria-pressed={id === selected()} disabled={!view.controls.modelEnabled}
               onClick={() => chooseModel(id)}><span>{models().get(id)?.name}</span><Icon name="check" /></Button>}</For>
             <Show when={!matches().length}><EmptyState layout="inline" class="model-catalog-empty" role="status" message="No matching models." /></Show>
@@ -242,11 +242,11 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
         <div class="reasoning-options" role="radiogroup" aria-label="Reasoning effort">
           <h3>Effort</h3>
           <div ref={trackList} class="reasoning-choices">
-            <label class="effort-option" data-selected={effort() === null}>
+            <label class="menu-row effort-option" data-selected={effort() === null}>
               <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === null} aria-label="Model default" onChange={() => setEffort(null)} />
               <span>Default</span><Icon name="check" />
             </label>
-            <For each={efforts()}>{level => <label class="effort-option" data-selected={effort() === level}>
+            <For each={efforts()}>{level => <label class="menu-row effort-option" data-selected={effort() === level}>
               <input class="effort-input" type="radio" name={effortGroup} disabled={!view.controls.modelEnabled} checked={effort() === level} aria-label={level} onChange={() => setEffort(level)} />
               <span class="effort-label">{level === "xhigh" ? "X-High" : level}</span><Icon name="check" />
             </label>}</For>
@@ -281,7 +281,7 @@ function ModelChoices(props: { actions: () => ApplicationActions }) {
       </section>
     </Show>
     <div class="model-picker-footer">
-      <Button id="usage-toggle" class="button usage-toggle" aria-label="Context and token usage"
+      <Button id="usage-toggle" class="button usage-toggle" hidden={!view.selected} aria-label="Context and token usage"
         onClick={() => {
           props.actions().toggleUsage();
           document.getElementById("usage-back")?.focus({ preventScroll: true });

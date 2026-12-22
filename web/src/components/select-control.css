@@ -1,7 +1,7 @@
 .select-control { min-width: 0; width: 100%; }
 .select-control-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; }
 .select-control-trigger > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.select-control-trigger .ui-icon, .select-control-option .ui-icon { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.select-control-trigger .ui-icon, .select-control-option .ui-icon { width: 14px; height: 14px; flex: 0 0 auto; }
 .select-control-trigger[data-placeholder-shown] { color: var(--muted); }
 .select-control-trigger .icon-chevron { transition: transform var(--motion-fast) var(--ease-out); }
 .select-control-trigger[data-expanded] .icon-chevron { transform: rotate(180deg); }
@@ -10,12 +10,12 @@
 .select-control-options { margin: 0; padding: 0; list-style: none; max-height: min(260px, calc(var(--kb-popper-content-available-height, 100dvh) - 10px)); overflow: auto; overscroll-behavior: none; }
 .select-control-option { justify-content: space-between; }
 .select-icon-label { display: flex; align-items: center; gap: 7px; }
-.select-control-option > span:first-child { min-width: 0; }
+.select-control-option > :first-child { min-width: 0; }
 .select-search-control { display: flex; align-items: stretch; }
 .select-control .select-search-control input { flex: 1; width: 0; min-width: 0; padding: 6px 10px; outline: none; border: 0; background: transparent; color: var(--text); font: inherit; }
 .select-search-control button { flex: none; width: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); }
 .select-search-control .ui-icon { width: 14px; height: 14px; }
-.select-control-option small { display: block; color: var(--muted); font-size: 11px; }
+.select-control-option small { display: block; color: var(--muted); font-size: var(--text-meta); }
 .picker-trigger.select-control-trigger { justify-content: flex-start; gap: 6px; }
 .picker-trigger > span:last-child, .picker-group {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -28,18 +28,17 @@
 .picker-search button { display: grid; place-items: center; flex: none; width: var(--menu-row-height); height: var(--menu-row-height); margin-left: -8px; border: 0; border-radius: var(--radius); background: transparent; color: inherit; }
 .picker-search button:is(:hover, :focus-visible) { background: var(--hover); }
 .picker-popup .picker-search input { min-height: var(--field-height); border: none; font-size: var(--field-text); color: var(--text); background: transparent; }
-.picker-group { padding: 6px 9px 3px; font-size: 11px; color: var(--muted); }
-.picker-popup .context-item { width: 100%; background: transparent; color: inherit; border: 0; }
-.picker-popup .context-item:is(:focus-visible, :has(:focus-visible)) { outline: 1px solid var(--muted); outline-offset: -1px; }
+.picker-group { padding: 6px 9px 3px; font-size: var(--text-meta); color: var(--muted); }
+.picker-popup .context-item:is(:focus-visible, :has(:focus-visible)) { background: var(--control-focus); }
 @media (hover: hover) and (pointer: fine) {
   .picker-popup .context-item:hover:not(:disabled) { background: var(--hover); }
 }
 .picker-popup .context-item .icon-chevron { margin-left: auto; transform: rotate(-90deg); }
-.select-control-empty { display: none; padding: 8px 10px; color: var(--muted); font-size: 13px; }
+.select-control-empty { display: none; padding: 8px 10px; color: var(--muted); font-size: var(--text-list); }
 .select-control-options:empty + .select-control-empty { display: block; }
 .select-inline-options { margin-top: 4px; padding: 2px; border-left: 2px solid var(--line); }
 .select-inline-options .select-control-options { max-height: 144px; }
 @media (any-pointer: coarse), (max-width: 820px) {
-  .select-control .select-search-control input { font-size: 16px; }
+  .select-control .select-search-control input { font-size: var(--text-input); }
   .picker-popup .select-control-option { min-height: var(--menu-row-height); }
 }

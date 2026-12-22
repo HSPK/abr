@@ -1,0 +1,26 @@
+.selected-workspace[data-draft] :is(#conversation-view, #history-footer, #interaction-slot, #session-notice, #history-source-notice) { display: none; }
+.selected-workspace[data-draft]:not([data-creating]) .history-state { display: grid; }
+.selected-workspace[data-draft] .history-first-message { display: flex; }
+.draft-outgoing {
+  grid-area: 2 / 1; min-width: 0; overflow: auto; padding: 18px var(--reading-gutter);
+  font-size: var(--prose-size); --message-edge: var(--reading-edge); --message-inset-end: var(--reading-edge);
+}
+.draft-outgoing .event.user::before { border-radius: var(--radius); }
+.draft-outgoing img { display: block; max-width: min(100%, 240px); max-height: 160px; margin-top: 6px; }
+.selected-workspace[data-draft] .composer { margin-bottom: 0; }
+.selected-workspace[data-draft] .operation-grid[data-single-panel="true"] { grid-template-rows: minmax(0, 1fr) repeat(4, auto); }
+.draft-options {
+  grid-area: 5 / 1;
+  margin: 4px var(--reading-gutter) max(4px, var(--composer-inset) - var(--canvas-bottom));
+  min-width: 0;
+}
+.draft-options > .field-help { margin: 4px 6px; overflow-wrap: anywhere; }
+.draft-destination { display: flex; align-items: center; gap: 4px; }
+.draft-destination .select-control { width: auto; min-width: 0; }
+.draft-destination .select-control:last-child { flex: none; }
+.draft-destination .select-control-trigger {
+  width: auto; max-width: 100%; gap: 5px; padding: 4px 7px; font-size: var(--text-caption);
+  color: var(--muted); border: 0; background: transparent;
+}
+.draft-destination .select-icon-label > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.draft-destination .project-leading { flex: none; }

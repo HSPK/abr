@@ -11,7 +11,7 @@
   color: var(--muted);
 }
 .usage-context-arrow .ui-icon, .context-composition-heading .ui-icon { width: 13px; height: 13px; }
-.context-composition { font-size: 11px; }
+.context-composition { font-size: var(--text-meta); }
 .context-composition-heading {
   position: sticky;
   top: 0;
@@ -20,25 +20,25 @@
   align-items: center;
   gap: 6px;
   padding-bottom: 8px;
-  background: var(--panel);
+  background: var(--raised);
 }
-.context-composition-heading h3 { flex: 1; margin: 0; font-size: 11px; font-weight: 500; }
+.context-composition-heading h3 { flex: 1; margin: 0; font-size: var(--text-meta); font-weight: var(--weight-medium); }
 .context-composition-body {
   display: grid;
   gap: 12px;
   min-height: 0;
 }
 .context-composition-total { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.context-composition-total strong { font-weight: 500; }
+.context-composition-total strong { font-weight: var(--weight-medium); }
 .context-model { margin-top: 8px; overflow-wrap: anywhere; }
-.context-composition-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11px; }
+.context-composition-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--text-meta); }
 .context-composition-table th, .context-composition-table td { padding: 8px 4px; vertical-align: top; }
-.context-composition-table th { font-weight: 400; text-align: left; overflow-wrap: anywhere; }
-.context-composition-table thead th { color: var(--muted); font-size: 11px; }
+.context-composition-table th { font-weight: var(--weight-regular); text-align: left; overflow-wrap: anywhere; }
+.context-composition-table thead th { color: var(--muted); font-size: var(--text-meta); }
 .context-composition-table th:first-child { width: 50%; }
 .context-composition-table td, .context-composition-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .context-composition-table tbody tr + tr { border-top: 1px solid var(--line); }
-.context-composition-table small { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.context-composition-table small { display: block; color: var(--muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
 .context-capacity { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; margin: 0; }
 .context-capacity dt { color: var(--muted); }
 .context-capacity dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

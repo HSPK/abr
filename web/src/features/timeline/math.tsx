@@ -6,7 +6,6 @@ import { fitFormula } from "./math-layout.ts";
 import { FormulaCache, mountFormula, sanitizeFormula, type FormulaTemplate } from "./math-cache.ts";
 import type { Formula, FormulaFormat } from "./math-syntax.ts";
 import "katex/dist/katex.min.css";
-import "@fontsource/noto-sans-sc/chinese-simplified-400.css";
 import "./math.css";
 
 const formulas = new WeakMap<Element, Formula>();

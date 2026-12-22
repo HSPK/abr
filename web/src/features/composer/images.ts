@@ -129,8 +129,8 @@ export class ImageDrafts {
       event.preventDefault(); event.returnValue = "";
     });
   }
-  configure(session: Session | null, ready: boolean) {
-    const key = session ? draftKey(session) : "";
+  configure(session: Session | null, ready: boolean, local?: SessionTarget) {
+    const key = session ? draftKey(session) : local ? draftKey(local) : "";
     if (key !== this.key) {
       this.epoch++;
       this.discardPending(this.key);
@@ -144,7 +144,7 @@ export class ImageDrafts {
       }
     }
     this.ready = ready;
-    this.supported = Boolean(session?.capabilities.input?.images &&
+    this.supported = Boolean(local || session?.capabilities.input?.images &&
       session.models?.find(model => model.id === session.model)?.supportsImages !== false);
     this.publish();
   }
@@ -165,6 +165,12 @@ export class ImageDrafts {
     });
   }
   has(target: SessionTarget) { return Boolean(this.drafts.get(draftKey(target))?.length); }
+  move(from: SessionTarget, to: SessionTarget) {
+    const items = this.drafts.get(draftKey(from));
+    if (!items) return;
+    this.drafts.delete(draftKey(from));
+    this.drafts.set(draftKey(to), items);
+  }
   previewBlob(id: string) {
     const attachment = this.drafts.get(this.key)?.find(image => image.id === id)?.attachment;
     return attachment?.data ? new Blob([binaryBytes(atob(attachment.data))],

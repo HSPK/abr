@@ -65,6 +65,7 @@ test("desktop overview expands only the preview and its neighbors without moving
   const bounds = await track.boundingBox();
   await page.mouse.move(bounds.x + 2, idle[index].middle);
   await expect(markers.nth(index)).toHaveAttribute("data-preview", "true");
+  await expect(track).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect(await opacity(markers.first())).toBeGreaterThan(resting);
   expect(await opacity(markers.nth(index))).toBeGreaterThan(await opacity(markers.first()));
   const preview = await ticks();
@@ -138,7 +139,8 @@ test("the overview contains only ticks and retains exact keyboard jumps", async 
   await page.locator("#user-index-search").press("Escape");
   await expect(page.locator("#user-index-panel")).toBeHidden();
   await expect(track).toBeFocused();
-  await track.focus();
+  await expect(track).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(track).toHaveCSS("border-width", "0px");
   await track.press("Home");
   await expect(page.locator("#user-message-preview")).toContainText("User request 0000");
   await track.press("Enter");

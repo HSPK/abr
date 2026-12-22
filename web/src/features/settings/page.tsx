@@ -1,16 +1,32 @@
-import { Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { bindSearchTimeZone, searchTimeZone, searchTimeZones } from "./search-time-zone.ts";
 import { view } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
 import { confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
+import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
+import { activeDraft } from "../sessions/conversation-drafts.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
 
 declare const __ABR_WEB_BUILD__: { version: string; git?: string; builtAt: string };
 const { version, git, builtAt } = __ABR_WEB_BUILD__;
+
+function LauncherSettings(props: { actions: ApplicationActions }) {
+  const [selected, setSelected] = createSignal(activeDraft()?.machineId ?? view.target.machineId ?? view.selectedMachine ??
+    view.machine.all.find(machine => machine.connected)?.id);
+  const machine = () => view.machine.all.find(item => item.id === selected());
+  return <div class="settings-launcher">
+    <div class="settings-row">
+      <span class="settings-row-copy"><strong>New sessions</strong></span>
+      <SelectControl id="settings-launch-machine" label="Launch machine" value={selected()} onChange={setSelected} sameWidth={false}
+        options={view.machine.all.map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} />
+    </div>
+    <SessionLaunchSettingsPanel launcherOnly machineId={selected() ?? ""} online={!!machine()?.connected} active actions={props.actions} />
+  </div>;
+}
 
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
   const setTimeZone = bindSearchTimeZone(message => props.actions().notify(message));
@@ -52,6 +68,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           <section class="settings-group" aria-labelledby="settings-sessions-heading">
             <h2 id="settings-sessions-heading" class="settings-group-title">Sessions</h2>
             <div class="settings-rows">
+              <Show when={view.page === "settings" && view.machine.all.length}><LauncherSettings actions={props.actions()} /></Show>
               <div class="settings-row">
                 <span class="settings-row-copy"><strong>Search result time zone</strong></span>
                 <div class="settings-row-control">

@@ -53,13 +53,17 @@ Under **Projects**, click a project name to open its overview or the icon to exp
 
 Use **Description** in **Overview** for formatted project notes, separate from the short summary. Type or paste Markdown directly; edits save automatically (up to 8,192 Markdown characters).
 
-Select a milestone's name to edit it, or its progress to open **Issues** filtered to that milestone. Issues and milestones open in a right-hand panel on desktop and full screen on phones. **Issues** groups the list by status and also offers a Board view. Use **Project insights** to change project properties, filter by milestone and see progress. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only; Started includes work in progress or in review. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update.
+**Overview**, **Activity** and **Issues** share one **Project insights** panel. Switching tabs keeps its width, scroll position and expanded sections. Select a milestone in the panel to open **Issues** filtered to that milestone. In the **Overview** body, select a milestone's name to edit it inline or its progress to open its issues. Click or tap the project name in the header to return to its **Overview**.
+
+**Issues** groups the list by status and also offers a Board view. Issues open in the project workspace with the issue ID in the project header and all properties visible. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only; Started includes work in progress or in review. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update.
 
 **New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images or relations.
 
-**Start session** on an issue opens the task context as an unsent draft. Link existing sessions from the issue, or choose **Create issue from message** from a message's context menu. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
+In an issue’s **Properties**, **Assign session** opens a project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links. **+** starts a new session with a draft to review, or **Create & dispatch** sends the task once the session connects and the link is confirmed. Closing the window before confirmation cancels dispatch, not the launch.
 
-The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. Use **+** next to **Sessions** to start a session in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
+Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
+
+The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. Use the pencil next to **Sessions** to draft a conversation in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
 
 ### Releases and updates
 
@@ -301,6 +305,13 @@ abr session launch herdr-workspaces <machine> --herdr-session ""
 abr session create <machine> --launcher herdr --herdr-session "" \
   --herdr-new-space Research --herdr-tab Agent
 ```
+
+Click the pencil beside **Projects** or inside a project to draft a conversation.
+Choose the machine, project and launcher below the message. **New project** lets
+you use another existing directory. Nothing starts until you send. If you leave
+during startup, review the draft in the new session before sending it. To launch
+an empty session or configure a manager target, use **… → Start session**.
+Choose the machine's default launcher under **Settings → Sessions**.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first

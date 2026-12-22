@@ -3,11 +3,13 @@ import { createStore, reconcile } from "solid-js/store";
 import { connectionsSchema, teamsStatusSchema, teamsCheckSchema, type TeamsAccounts, type TeamsStatus } from "../../../../src/protocol/teams-protocol.ts";
 import type { RuntimeState, NamedSession, SessionTarget } from "../../app/runtime-state.ts";
 import { view } from "../../app/state.ts";
+import { sessionStatus } from "../../domain/model.ts";
+import type { SessionIndicatorInput } from "../../domain/types.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 
 export interface ConnectionContext { state: RuntimeState; request: Request; disconnect(message?: string): void; notify(message: string): void }
-interface ConnectionSession extends SessionTarget { title: string; machine: string }
+interface ConnectionSession extends SessionTarget, SessionIndicatorInput { title: string; machine: string }
 interface ConnectionRow {
   selected: SessionTarget | null;
   revision: string;
@@ -70,8 +72,12 @@ export class ConnectionsController {
       const known = new Set([...statuses.map(status => status.accountId), ...(this.view.accounts?.accounts.map(account => account.id) ?? [])]);
       this.retain(status => known.has(status.accountId) || Boolean(status.accountId && this.row(status.accountId).busy));
       this.store[1]("sessions", reconcile(sessions.filter(session => session.connected && session.capabilities.prompt && session.capabilities.read)
-        .map(session => ({ id: session.id, generation: session.generation, title: session.title,
-          machine: session.machineName || this.context.state.inventory.machineById.get(session.machineId)?.hostname || session.machineId }))));
+        .map(session => {
+          const status = sessionStatus(session);
+          return { id: session.id, generation: session.generation, title: session.title,
+            status: status.label, statusTone: status.tone,
+            machine: session.machineName || this.context.state.inventory.machineById.get(session.machineId)?.hostname || "" };
+        })));
     });
   }
   private retain(keep: (status: TeamsStatus) => boolean) {

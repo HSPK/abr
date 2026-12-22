@@ -6,16 +6,20 @@ import { projectKey } from "../../../../src/protocol/favorites.ts";
 import type { ProjectRequest } from "../projects/client.ts";
 import { linkIssueSession, type IssueLaunch } from "../projects/issue-launch.ts";
 import { sessionToolsView } from "../session-tools/controller.ts";
+import type { ApplicationActions } from "../../app/contracts.ts";
+import { RequestFailure } from "../../shared/request.ts";
 
 interface PendingIssue {
   target: IssueLaunch;
   request: ProjectRequest;
   text: string | undefined;
   confirmed?: boolean;
+  dispatch: boolean;
 }
 
 interface Context {
   state: RuntimeState;
+  issueAgent: ApplicationActions["issueAgent"];
   release(target: SessionTarget): (() => void) | undefined;
   closeSidebar(): void;
   showDraft(text: string): void;
@@ -67,8 +71,11 @@ export class SessionCreations {
   begin(id: string, machineId: string, cwd: string, issue?: PendingIssue) {
     if (this.attempts.size >= MAX_PENDING_COMMANDS || this.attempts.has(id)) return false;
     this.attempts.set(id, { issue });
-    setView("sidebarGroups", "sessions", true);
-    this.expandProject(machineId, cwd);
+    if (issue) this.context.issueAgent.open(issue.target.issueId, id, "");
+    else {
+      setView("sidebarGroups", "sessions", true);
+      this.expandProject(machineId, cwd);
+    }
     setView("creations", rows => [{ id, machineId, cwd, projectAlias: this.context.projectAlias(machineId, cwd) }, ...rows]);
     this.select(id);
     queueMicrotask(() => {
@@ -106,7 +113,7 @@ export class SessionCreations {
       candidate.connected && candidate.adapter === "extension" && sessionKey(candidate.machineId, "extension", candidate.nativeSessionId) === id &&
       projectKey(candidate.machineId, candidate.cwd) === projectKey(target.machineId, target.cwd);
     if (!matches(session)) return false;
-    const text = issue.text ?? target.draft;
+    const text = issue.text ?? (issue.dispatch ? "" : target.draft);
     if (text && state.selection?.id !== id && !restoreDraft(state.drafts, session)) {
       state.drafts.set(draftKey(session), { text });
       this.context.persist();
@@ -114,7 +121,13 @@ export class SessionCreations {
     }
     const epoch = state.epoch;
     const active = () => state.authenticated && !state.signingOut && state.epoch === epoch;
-    void linkIssueSession(target, id, issue.request, () => active() && state.sessions.some(matches)).catch(() => {
+    const agent = view.issueAgent?.id === id ? view.issueAgent : null;
+    void linkIssueSession(target, id, issue.request, () => active() && state.sessions.some(matches), issue.dispatch).then(project => {
+      if (!active() || !agent || agent !== view.issueAgent) return;
+      if (!project || !state.sessions.some(matches)) throw new RequestFailure("cancelled");
+      this.context.issueAgent.linked(target, project, issue.dispatch);
+    }).catch(() => {
+      if (agent && agent === view.issueAgent) this.context.issueAgent.close();
       if (active()) notify("Session started, but the issue link could not be confirmed. Check linked sessions on the issue.");
     });
     return true;
@@ -128,13 +141,15 @@ export class SessionCreations {
       const selected = this.current(id);
       if (attempt.issue && !this.prepareIssue(attempt.issue, session)) {
         this.remove(id);
-        if (selected) attempt.restore?.();
+        if (view.issueAgent?.id === id) this.context.issueAgent.close();
+        else if (selected) attempt.restore?.();
         this.context.notify("The session registered outside this project. No issue draft or link was added.");
         continue;
       }
       if (selected) {
         this.confirmDirectory(id, session.cwd);
-        this.context.selectSession(id);
+        if (view.issueAgent?.id === id) this.context.issueAgent.registered(session);
+        else this.context.selectSession(id);
       }
       this.remove(id);
       this.context.markUnread(session);
@@ -145,8 +160,10 @@ export class SessionCreations {
     const attempt = this.attempts.get(id);
     if (!attempt) return false;
     const selected = this.current(id) && !Object.values(view.dialogs).some(Boolean);
+    const embedded = view.issueAgent?.id === id;
     this.remove(id);
-    if (selected) attempt.restore?.();
+    if (embedded) this.context.issueAgent.close();
+    else if (selected) attempt.restore?.();
     else if (attempt.issue && view.signedIn && !this.context.state.signingOut) this.context.notify(message);
     return selected;
   }

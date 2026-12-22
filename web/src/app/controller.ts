@@ -19,6 +19,8 @@ import { isRecord as object } from "../shared/guards.ts";
 import { validSession, validMachine, validAnnotations, createMachineRequest } from "./api.ts";
 import { createCommands } from "./commands.ts";
 import { createSessionActions } from "./session-actions.ts";
+import { activeDraft, ConversationDrafts, draftMetadata } from "../features/sessions/conversation-drafts.ts";
+import { watchDraftModels } from "../features/composer/model-catalog.ts";
 import { bindEvents } from "./events.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { SessionAnnotations } from "../../../src/protocol.ts";
@@ -103,7 +105,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const images = new ImageDrafts(
     () => { state.inputVersion++; storeDraft(); controls(); layout.requestComposerResize(); },
     () => { controls(); layout.requestComposerResize(); }, message => { if (message) notify(message); },
-    (key, names) => dropImageDraftMarkers(state.drafts, key, names, state.selection?.id, ui.message));
+    (key, names) => dropImageDraftMarkers(state.drafts, key, names, state.selection?.id ?? activeDraft()?.id, ui.message));
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
   const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
   const timeline = new TimelineController({
@@ -181,9 +183,14 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
-  const { closeSelection, messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+  const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, images, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
+    selectEmbedded: (id, restored) => {
+      selectSession(id, restored, true);
+      if (!restored && view.sessionPanel) setView("sessionPanel", "");
+    },
+    refreshEmbedded: () => { input.close(); layout.close(); renderTarget(); },
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
     restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); },
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
@@ -193,6 +200,11 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     closeSidebar: () => { setView("sidebarPreview", false); setSidebar(false); }, persist: () => pageState?.schedule(),
   });
+  const machineRequest = createMachineRequest(request, disconnect);
+  watchDraftModels(state, request);
+  const conversations = new ConversationDrafts({ state, request, images, input, aliases, machineRequest, notify, selectSession, closeSelection,
+    message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"), send: target => sendCommand("prompt", target),
+    refresh: () => { renderSessions(); controls(); layout.resizeComposer(); } });
   pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
     closeSelection, connections: teamsConnection.panel,
     savedDraftText: (target, text) => images.storageText(target, text),
@@ -293,7 +305,9 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   }
   function storeDraft() {
     if (!state.selection) {
-      if (view.activeCreation) sessionCreations.storeDraft(view.activeCreation, ui.message.value);
+      const draft = activeDraft();
+      if (draft) conversations.store(draft, ui.message.value);
+      else if (view.activeCreation) sessionCreations.storeDraft(view.activeCreation, ui.message.value);
       return;
     }
     const key = draftKey(state.selection);
@@ -306,12 +320,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   }
 
   function renderDraftIndicator(id: string) {
-    const index = view.registry.sessions.findIndex(session => session.id === id);
-    if (index < 0) return;
-    const card = view.registry.sessions[index];
-    const selected = state.selection?.id === id;
-    const text = selected ? ui.message.value : state.drafts.get(draftKey({ id, generation: card.generation }))?.text;
-    setView("registry", "sessions", index, { draftState: text || images.has(card) ? "draft" : "" });
+    registry.draftIndicator(id, state, ui, images);
   }
 
   function setSidebar(open: boolean) {
@@ -339,7 +348,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
 
   function setPage(page: Page, focus = true) {
     if (state.page === page) return;
-    setView("activeCreation", "");
+    if (activeDraft()) state.revision++;
+    if (!activeDraft() || page !== "settings" && !(state.page === "settings" && page === "sessions")) setView("activeCreation", "");
     if (page === "settings" && state.page !== "settings") settingsReturnPage = state.page;
     storeDraft();
     layout.close();
@@ -394,8 +404,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
 
   function draftControls() {
     const text = ui.message.value, showCharacters = text.length >= 60000;
-    const hasDraft = Boolean(text.trim() || state.selection && images.has(state.selection));
-    state.canSend = Boolean(input.enabled && hasDraft && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
+    const draft = activeDraft(), target = state.selection ?? draft;
+    const hasDraft = Boolean(text.trim() || target && images.has(target));
+    const available = !draft || !draft.uncertain && state.online && state.socketStatus.state === "connected" && state.inventory.machineById.get(draft.machineId)?.connected;
+    state.canSend = Boolean(available && input.enabled && hasDraft && images.canSend && input.valid && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS);
     setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft: showCharacters ? (65536 - text.length).toLocaleString() : "" });
   }
   function controls() {
@@ -415,32 +427,31 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     const responseReady = Boolean(state.viewVisible && isConversationPage(state.page) && target?.connected && !target.restarting && state.online && socketState === "connected" && !state.authBusy && uuidAvailable);
     const ready = responseReady && !state.sending;
     const changingModel = modelChangePending(state, target);
-    images.configure(target, Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable));
+    const draft = activeDraft(), writing = !!draft && !draft.busy && state.page === "sessions" && !state.authBusy && !state.sending && uuidAvailable;
+    images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft);
     interactions.setSession(session ?? null, responseReady);
     sessionTools.setSession(session ?? null, responseReady);
-    const model = safe(currentModelName(session));
     setView("usage", reconcile(session?.usage ?? null));
-    updateRows("controls", "models", session?.models ?? []);
-    input.setEnabled(Boolean(ready && !changingModel && session?.capabilities.prompt));
+    updateRows("controls", "models", draft?.selection ? [draft.selection.option] : session?.models ?? []);
+    input.setEnabled(writing || Boolean(ready && !changingModel && session?.capabilities.prompt));
     draftControls();
     notice("composer-target", state.pendingCommands.size >= MAX_PENDING_COMMANDS ? "Too many pending requests. Wait for confirmation." : "");
     const userNavigation = isConversationPage(state.page) && session?.adapter === "extension";
     setView("controls", {
-      sending: Boolean(state.sending), agentMode: session?.agentMode, model, modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
+      sending: Boolean(state.sending), agentMode: session?.agentMode, model: safe(currentModelName(session)), modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running,
       runReconnecting, metadataLive: Boolean(session?.connected && state.online),
-      readOnly: !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
+      readOnly: draft ? !writing : !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
       interrupt: Boolean(session?.connected && session.capabilities.interrupt),
       userNavigation: Boolean(userNavigation),
       canChangeMode: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "mode")),
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
       modelEnabled: ready && !changingModel && Boolean(session?.capabilities.prompt) && state.pendingCommands.size < MAX_PENDING_COMMANDS,
+      ...draft && draftMetadata(draft, writing),
     });
     if (activityChanged) timeline.schedulePaint();
   }
 
-  function shortMachineId(id: string) {
-    return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
-  }
+  const shortMachineId = (id: string) => id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
 
   function machineLabel(id: string) {
     const machine = state.inventory.machineById.get(id);
@@ -518,7 +529,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     updateReaders();
   }
 
-  function selectSession(id: string, restored?: Selection) {
+  function selectSession(id: string, restored?: Selection, embedded = false) {
     const session = state.sessions.find((item) => item.id === id);
     if (!session) return;
     const registering = view.activeCreation === id;
@@ -528,9 +539,10 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       pageState?.schedule();
     }
     if (!restored) readMarkers.set(session, false);
-    if (!isConversationPage(state.page)) setPage("sessions", false);
+    if (!embedded && (!isConversationPage(state.page) || view.issueAgent && view.issueAgent.id !== id)) setPage("sessions", false);
     if (!registering) setView("sidebarPreview", false);
     if (!restored && state.selection?.id === id && state.selection.generation === session.generation) {
+      if (embedded) { renderTarget(); layout.resizeComposer(); requestSync({ events: true, commands: true }, 0); }
       markCurrentResponseRead(); setSidebar(false);
       return;
     }
@@ -551,7 +563,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     pageState?.prepareReading();
     const openingHistory = !restored && session.capabilities.read && sessionHistoryActive();
     if (openingHistory) historyReader.request(0, true);
-    browserConnection.subscribe(session.capabilities.read ? session.id : null);
+    browserConnection.subscribe(isConversationPage(state.page) && session.capabilities.read ? session.id : null);
     layout.close();
     notice("action-error");
     renderSessions();
@@ -766,7 +778,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { clearFilters, setSessionFilter, renderTheme } = bindEvents({
     state, ui, input, layout, timeline, browserConnection, mobile, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut: async () => { if (confirmSignOut()) await signOut(); }, requestSync,
-    setSidebar, showSessions, sendCommand, connection, restoreSession,
+    setSidebar, showSessions, sendCommand: kind => activeDraft() && kind === "prompt" ? conversations.submit() : sendCommand(kind), connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
   });
@@ -781,8 +793,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
-    machineRequest: createMachineRequest(request, disconnect),
+    machineRequest, conversations,
     ...createGlobalSearchActions({ state, timeline, request }),
-    messageControls, teamsConnection, sessionCreations, sessionUserSwitch, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
+    messageControls, teamsConnection, issueAgent, sessionCreations, sessionUserSwitch, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

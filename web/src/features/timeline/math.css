@@ -8,8 +8,8 @@
 .math-content .vlist > span, .math-content .pstrut { pointer-events: none; }
 .math-content .vlist > span > :not(.pstrut) { pointer-events: auto; }
 .math-content .katex { font-size: calc(1.1em * var(--math-scale, 1)); }
-.math-content .cjk_fallback { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; }
-.math-status { display: block; color: var(--muted); font-size: 11px; }
+.math-content .cjk_fallback { font-family: var(--cjk-font); }
+.math-status { display: block; color: var(--muted); font-size: var(--text-meta); }
 .math-formula code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .math-formula .formula-actions { position: absolute; top: 4px; right: 0; display: grid; place-items: center; width: 28px; height: 28px; padding: 6px; opacity: 0; pointer-events: none; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
 .formula-actions .ui-icon { width: 14px; height: 14px; fill: none; }

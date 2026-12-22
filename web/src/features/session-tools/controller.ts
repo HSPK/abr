@@ -14,6 +14,16 @@ import { setSessionFileTarget } from "./file-state.ts";
 import type { MachineFileTarget } from "../machines/file-navigation.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 
+export async function readInspection(request: Request, target: Pick<Session, "id" | "generation">, kind: InspectionKind, signal: AbortSignal) {
+  const query = new URLSearchParams({ generation: target.generation, kind });
+  const reply = await request(`/api/sessions/${encodeURIComponent(target.id)}/inspect?${query}`, { signal });
+  if (!isRecord(reply) || reply.sessionId !== target.id || reply.generation !== target.generation) throw new RequestFailure("protocol");
+  const parsed = inspectionSnapshotSchema.safeParse(reply.snapshot);
+  if (!parsed.success || !matchesInspection(parsed.data, kind) || parsed.data.kind === "models" &&
+      new Set(parsed.data.rows.map(row => row.id)).size !== parsed.data.rows.length) throw new RequestFailure("protocol");
+  return parsed.data;
+}
+
 const LIVE_DEBOUNCE_MS = 600;
 const LIVE_COOLDOWN_MS = 1200;
 
@@ -290,14 +300,9 @@ export class SessionToolsController {
     setTools("slots", kind, { loading: true, refreshing: options.manual });
     if (kind === "models") setTools("slots", kind, "error", "");
     try {
-      const query = new URLSearchParams({ generation: target.generation, kind });
-      const reply = await this.request(`/api/sessions/${encodeURIComponent(target.id)}/inspect?${query}`, { signal: controller.signal });
+      const snapshot = await readInspection(this.request, target, kind, controller.signal);
       if (epoch !== this.epoch || controller.signal.aborted) return;
-      if (!isRecord(reply) || reply.sessionId !== target.id || reply.generation !== target.generation) throw new RequestFailure("protocol");
-      const parsed = inspectionSnapshotSchema.safeParse(reply.snapshot);
-      if (!parsed.success || !matchesInspection(parsed.data, kind) || parsed.data.kind === "models" &&
-          new Set(parsed.data.rows.map(row => row.id)).size !== parsed.data.rows.length) throw new RequestFailure("protocol");
-      setTools("slots", kind, "data", reconcile(parsed.data));
+      setTools("slots", kind, "data", reconcile(snapshot));
       setTools("slots", kind, { error: "", updatedAt: Date.now() });
       this.failures.delete(kind);
       this.nextRead.set(kind, kind === "models" ? Infinity : performance.now() + 5000);

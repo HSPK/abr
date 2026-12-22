@@ -175,7 +175,9 @@ test("navigation and toolbar icons stay aligned and overflow actions use visible
     expect(bounds.x + bounds.width / 2).toBe(12);
     expect(bounds.y + bounds.height / 2).toBe(12);
   };
-  expect(await iconStyle(page.locator("#workspace-menu-toggle svg"))).toEqual(standard);
+  const sidebar = await iconStyle(page.locator("#workspace-menu-toggle svg"));
+  expect((await iconStyle(page.locator("#session-list .project-leading svg").first())).slice(0, 2)).toEqual(sidebar.slice(0, 2));
+  expect(sidebar.slice(2)).toEqual(standard.slice(2));
   expect(await iconStyle(page.locator("#session-pin svg"))).toEqual(await iconStyle(page.locator("#session-add svg")));
   for (const icon of await page.locator(".composer-controls > button > svg").all()) {
     expect(await iconStyle(icon)).toEqual(actionStyle);
@@ -241,8 +243,8 @@ for (const width of [780, 1440]) test(`toolbar hover stays centered without resi
     const style = await button.evaluate(sample);
     if (!paints.has(style.composer)) paints.set(style.composer, style.fill);
     expect(style.fill, selector).not.toBe(clear);
-    const highlightSize = sidebarActions.includes(selector) ? "28px" : "32px";
-    expect(style, selector).toMatchObject({ background: clear, fill: paints.get(style.composer), height: highlightSize, radius: "8px" });
+    const highlightSize = "28px";
+    expect(style, selector).toMatchObject({ background: clear, fill: paints.get(style.composer), height: highlightSize, radius: "999px" });
     expect(style.top).toBe(style.bottom);
     if (style.square) expect(style.width).toBe(highlightSize);
     expect(await button.boundingBox()).toEqual(before);

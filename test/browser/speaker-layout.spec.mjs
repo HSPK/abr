@@ -135,6 +135,31 @@ for (const width of [1440, 390]) {
     await page.mouse.move(0, 0);
     await expect(page.locator("#tool-preview")).toBeHidden();
     await page.screenshot({ path: info.outputPath("sender-message-stream.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const band = page.locator(".dark-workspace #events .event.user").first();
+    await expect(band).toBeVisible();
+    const bandFits = (rounded) => band.evaluate((el, rounded) => {
+      const viewport = el.closest("#events");
+      const bounds = (rounded ? document.querySelector("#message-form") : viewport).getBoundingClientRect();
+      const box = el.getBoundingClientRect(), style = getComputedStyle(el, "::before");
+      const left = box.left + parseFloat(style.left), right = box.right - parseFloat(style.right);
+      return style.borderRadius === (rounded ? "8px" : "0px") && style.borderWidth === "0px" && viewport.scrollWidth === viewport.clientWidth &&
+        parseFloat(getComputedStyle(el).paddingTop) - parseFloat(style.top) === 10 &&
+        parseFloat(getComputedStyle(el).paddingBottom) - parseFloat(style.bottom) === 10 &&
+        Math.abs(left - bounds.left) < .5 && Math.abs(right - bounds.right) < .5 &&
+        [".message-avatar", ".event-label", "time", ".event-content"].every(selector => {
+        const rect = el.querySelector(selector).getBoundingClientRect();
+        return rect.left >= left && rect.right <= right &&
+          rect.top > box.top + parseFloat(style.top) && rect.bottom < box.bottom - parseFloat(style.bottom);
+      });
+    }, rounded);
+    expect(await bandFits(width === 1440)).toBe(true);
+    await page.screenshot({ path: info.outputPath("sender-dark.png") });
+    if (width === 1440) {
+      await page.setViewportSize({ width: 1100, height: 1200 });
+      await expect.poll(() => bandFits(false)).toBe(true);
+      await page.screenshot({ path: info.outputPath("sender-narrow-desktop.png") });
+    }
   });
 }
 

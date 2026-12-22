@@ -240,12 +240,25 @@ test("workspace hierarchy keeps wide-screen prose readable and selection stable"
   await expect(page.locator("#session-panel")).not.toHaveClass(/is-open/);
 });
 
-test("navigation, composer and prose use system fonts while code stays monospace", async ({ page }) => {
+test("navigation, composer and prose share Inter and Chinese fallbacks while code stays monospace", async ({ page }) => {
   await login(page);
   await select(page);
-  for (const selector of [".session-card[aria-pressed=true] .card-title", "#message", ".markdown"]) {
-    await expect(page.locator(selector).first()).toHaveCSS("font-family", /^(?:"Inventory Han", )?system-ui\b/);
+  const family = await page.locator("html").evaluate(el => getComputedStyle(el).fontFamily);
+  expect(family).toMatch(/^"Inter Variable", .*system-ui, .*"ABR Han", sans-serif$/);
+  const chinese = await page.evaluate(async () => {
+    const face = async weight => (await document.fonts.load(`${weight} 15px "ABR Han"`, "项目，进度"))[0];
+    const regular = await face(450), button = await face(500), title = await face(600);
+    return { loaded: regular?.status === "loaded" && title?.status === "loaded",
+      sameButton: button === regular, distinctTitle: title !== regular };
+  });
+  expect(chinese).toEqual({ loaded: true, sameButton: true, distinctTitle: true });
+  for (const [selector, weight] of [[".session-card[aria-pressed=true] .card-title", "475"], ["#message", "450"], [".markdown", "450"]]) {
+    const text = page.locator(selector).first();
+    await expect(text).toHaveCSS("font-family", family);
+    await expect(text).toHaveCSS("font-weight", weight);
+    await expect(text).toHaveCSS("text-rendering", /optimizelegibility/i);
   }
+  await expect(page.locator(".markdown").first()).toHaveCSS("line-height", "24px");
   await expect(page.locator(".code-block code").first()).toHaveCSS("font-family", /monospace/);
 });
 

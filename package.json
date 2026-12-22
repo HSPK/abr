@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Non-invasive Copilot session bridge",
   "type": "module",
   "private": true,
@@ -39,6 +39,7 @@
     "@codemirror/search": "^6.5.0",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
+    "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/ibm-plex-sans": "^5.2.0",
     "@fontsource/noto-sans-sc": "^5.3.1",

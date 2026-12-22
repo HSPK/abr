@@ -6,6 +6,7 @@ import { allowHistoryChange, view, setView, type WorkspacePage } from "./state.t
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
+import { projectNavigation } from "../features/projects/navigation.ts";
 import { bindWorkspaceHistory, type WorkspaceNavigation } from "./workspace-history.ts";
 
 interface PageStateOptions extends WorkspaceNavigation {
@@ -40,7 +41,8 @@ export class PageState {
     for (const event of ["input", "change", "click", "keydown", "pointerup"]) document.addEventListener(event, () => this.schedule(), true);
     document.addEventListener("abr:layout", () => this.schedule());
     document.addEventListener("abr:page-state", () => this.schedule());
-    document.addEventListener("scroll", () => this.schedule(), true);
+    document.addEventListener("onscrollend" in document ? "scrollend" : "scroll", () => this.schedule(),
+      { capture: true, passive: true });
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(); });
     window.addEventListener("pagehide", () => this.flush());
     for (const event of ["wheel", "pointerdown", "keydown"]) options.ui.events.addEventListener(event, () => {
@@ -49,7 +51,7 @@ export class PageState {
         options.timeline.cancelHistory();
       }
       this.reading = null;
-    });
+    }, { passive: true });
     options.ui.message.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && options.state.canSend) this.reading = null;
     });
@@ -67,7 +69,8 @@ export class PageState {
   };
   openProject = (id: string, issueId?: number) => {
     if (view.page === "project" && !allowHistoryChange()) return;
-    setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : "" });
+    const resume = view.page === "project" && view.projectId === id ? "" : projectNavigation.peek(id)?.route ?? "";
+    setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : resume });
     if (view.page === "project") this.options.renderSessions();
     this.openWorkspace("project");
     this.schedule();
@@ -191,6 +194,7 @@ export class PageState {
     this.frame = 0;
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     restoreSessionFileStates([]);
+    projectNavigation.clear();
     this.options.sessionTools.restorePanels([]);
     if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
   }

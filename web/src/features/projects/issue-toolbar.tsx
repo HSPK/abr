@@ -4,12 +4,13 @@ import { Button, Icon, PopoverTrigger } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { completedOptions, groupings, orderings, type IssueDisplay, type IssueFilters } from "./issue-view.ts";
 import { priorities, statuses } from "./issues-fields.tsx";
+import { milestoneChoices } from "./milestones.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-toolbar.css";
 
 function IssuePopup(props: { label: string; icon: string; active?: boolean; children: JSX.Element }) {
   return <Popover modal={false} preventScroll={false} placement="bottom-end" gutter={6} fitViewport overflowPadding={8}>
-    <PopoverTrigger class="button icon-button" title={props.label} aria-label={props.label} data-active={props.active}>
+    <PopoverTrigger class="button chip icon-button" title={props.label} aria-label={props.label} data-active={props.active}>
       <Icon name={props.icon} />
     </PopoverTrigger>
     <Popover.Portal>
@@ -68,7 +69,7 @@ function DisplayOptions(props: { display: IssueDisplay; change(patch: Partial<Is
 
 export function IssueToolbar(props: {
   planning: PlanningProps; display: IssueDisplay; change(patch: Partial<IssueDisplay>): void;
-  filters: IssueFilters; filter(next: IssueFilters): void; panel: boolean; togglePanel(): void;
+  filters: IssueFilters; filter(next: IssueFilters): void;
 }) {
   const p = props.planning;
   const filtered = () => !!(props.filters.priority || props.filters.status || props.filters.label || p.milestoneId);
@@ -84,7 +85,7 @@ export function IssueToolbar(props: {
       </div>
       <div class="issue-option"><span>Milestone</span>
         <SelectControl id="issue-filter-milestone" label="Filter milestone" value={p.milestoneId} clearable placeholder="All"
-          options={p.plan.milestones.map(item => ({ label: item.title, value: item.id }))} onChange={p.filterMilestone} />
+          options={milestoneChoices(p.plan)} sameWidth={false} onChange={p.filterMilestone} />
       </div>
       <div class="issue-option"><span>Label</span>
         <SelectControl id="issue-filter-label" label="Filter label" value={props.filters.label} clearable placeholder="All"
@@ -102,7 +103,5 @@ export function IssueToolbar(props: {
     <IssuePopup label="Display options" icon="sliders">
       <DisplayOptions display={props.display} change={props.change} />
     </IssuePopup>
-    <Button class="button icon-button issue-insights-toggle" title="Project insights" aria-label="Project insights"
-      aria-expanded={props.panel} aria-controls="issue-insights" onClick={props.togglePanel}><Icon name="sidebar" /></Button>
   </div>;
 }

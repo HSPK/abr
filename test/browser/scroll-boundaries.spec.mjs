@@ -203,7 +203,7 @@ test("navigation, search, menus and project lists suppress bounce without trappi
   await page.locator("#project-status").tap();
   await expect(page.getByRole("listbox", { name: "Project status" })).toHaveCSS("overscroll-behavior-y", "none");
   await page.keyboard.press("Escape");
-  await page.locator(".project-header .project-emblem").tap();
+  await page.locator(".project-intro .project-emblem").tap();
   await expect(page.getByRole("dialog", { name: "Project appearance" })).toHaveCSS("overscroll-behavior-y", "none");
   await page.keyboard.press("Escape");
   const bottom = await project.evaluate(el => el.scrollHeight - el.clientHeight);

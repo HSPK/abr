@@ -1,10 +1,12 @@
-.page-panel.project-page {
+.workspace-pages > .page-panel.project-page {
+  --project-canvas: light-dark(#f9f9fa, var(--panel));
+  --project-card: var(--raised);
   container: project / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  background: var(--panel);
+  background: var(--project-canvas);
 }
 :is(.project-page, .plan-dialog) .project-inline {
   min-width: 0;
@@ -18,43 +20,80 @@
   min-height: 30px;
   padding: 4px 8px;
   border-radius: var(--radius);
-  line-height: 20px;
+  line-height: var(--line-list);
 }
 .project-inline .ui-icon { width: 15px; height: 15px; flex: none; color: var(--muted); }
-:is(.project-page, .plan-dialog) .project-inline:focus-visible { background: var(--hover); text-decoration: none; }
+:is(.project-page, .plan-dialog) .project-inline:where(:not(.chip)):focus-visible { background: var(--hover); text-decoration: none; }
 @media (hover: hover) and (pointer: fine) {
-  :is(.project-page, .plan-dialog) .project-inline:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  :is(.project-page, .plan-dialog) .project-inline:hover:not(:disabled, label, .chip) { background: var(--hover); color: var(--text); }
 }
-.project-page .project-header { justify-content: flex-start; font-size: 13px; }
+.project-page .project-header { justify-content: flex-start; gap: var(--panel-identity-gap); font-size: var(--text-list); }
 .project-page > .project-header { height: auto; }
-.project-header .project-header-title { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 500; }
-.project-mark { display: grid; width: 16px; height: 16px; color: var(--folder-color); flex: none; }
-.project-page .project-mark .ui-icon { width: 100%; height: 100%; color: inherit; stroke-width: 1.8; }
-.project-views { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.project-view-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; padding: 8px var(--panel-header-padding-x); gap: 4px; }
-.project-tabs { display: flex; flex: none; align-items: center; min-height: var(--panel-header-action-size); gap: 5px; }
-.project-view-bar .project-view-actions, .project-view-actions > div { display: contents; }
-.project-tabs .button {
-  min-height: 30px;
-  padding: 4px 11px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  font-size: 13px;
-  font-weight: 500;
+.project-header :is(.project-header-title, #project-issue-dialog-title) {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-list);
+  font-weight: var(--panel-title-weight);
+  line-height: var(--panel-title-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.project-tabs .button[aria-selected="true"] { color: var(--text); background: var(--selected); border-color: transparent; }
-.project-tabs .button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
-.project-scroll.registry-scroll { position: relative; padding: 0; }
+:is(.project-header, .conversation-identity) .icon-forward { width: 13px; height: 13px; flex: none; color: var(--muted); }
+.project-crumb-host { max-width: 44%; }
+.project-crumb-host, .project-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.project-crumb {
+  max-width: 100%;
+  min-height: var(--panel-header-action-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: var(--panel-title-weight) var(--text-list)/var(--panel-title-line) var(--ui-font);
+}
+.conversation-identity .project-crumb {
+  flex: none;
+  max-width: 40%;
+}
+[data-single-panel="true"] .conversation-identity .project-crumb {
+  max-width: 36%;
+}
+.project-crumb > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container project (max-width: 720px) {
+  .project-header > .icon-forward { display: none; }
+  .project-crumb-host { max-width: 100%; }
+}
+.project-mark { display: block; width: 16px; height: 16px; color: var(--folder-color); flex: none; }
+.project-leading .project-mark { width: 100%; height: 100%; }
+.project-views { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.project-view-bar { --chip-hit-slop: 6px; display: flex; flex: none; align-items: center; flex-wrap: wrap; padding: 8px var(--panel-header-padding-x); gap: 4px; }
+.project-tabs { display: flex; flex: none; align-items: center; min-height: var(--panel-header-action-size); gap: 4px; }
+.project-view-bar .project-view-actions, .project-view-actions > div { display: contents; }
+.project-view-bar .project-insights-toggle { margin-left: auto; }
+.project-insights-toggle .ui-icon { transform: scaleX(-1); }
+.project-workspace { display: flex; position: relative; flex: 1; min-height: 0; overflow: clip; }
+.project-scroll.registry-scroll { position: relative; min-width: 0; padding: 0; }
 .project-body {
   width: min(100%, 920px);
   margin-inline: auto;
   padding: clamp(16px, 3cqw, 40px) 40px 56px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-ui);
+  line-height: var(--line-list);
 }
 .project-body[data-tab="Issues"] { width: 100%; padding: 0 var(--panel-header-padding-x); }
+.project-overview { min-width: 0; }
 .project-description { margin-top: 24px; }
-.project-description .project-markdown { margin-top: 6px; min-height: 3lh; font-size: 15px; line-height: 1.55; }
+.project-description .project-markdown { margin-top: 6px; min-height: 3lh; }
 .project-description .project-markdown[data-empty="true"]::before { opacity: .72; }
 .project-emblem {
   display: grid;
@@ -67,10 +106,8 @@
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--folder-color) 15%, var(--panel));
 }
-.project-header .project-emblem { width: 28px; height: 28px; background: transparent; }
-.project-header .project-emblem .project-mark { width: 15px; height: 15px; }
+.panel-header .project-emblem { width: 16px; height: 16px; background: transparent; }
 .project-intro .project-mark { width: 23px; height: 23px; }
-.project-emblem:focus-visible { box-shadow: inset 0 0 0 1px var(--folder-color); }
 .project-emblem[data-expanded] { background: color-mix(in srgb, var(--folder-color) 20%, var(--panel)); }
 .project-appearance {
   width: calc(6 * var(--menu-row-height) + 10px);
@@ -96,56 +133,38 @@
   z-index: -1;
   border-radius: calc(var(--radius) - 2px);
 }
-.project-appearance input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.project-appearance label > .ui-icon { width: 18px; height: 18px; stroke-width: 1.8; }
-.project-appearance input:checked + .ui-icon { color: var(--folder-color); }
-.project-appearance label:has(input:checked + .ui-icon)::before { background: color-mix(in srgb, var(--folder-color) 15%, var(--panel)); }
-.project-appearance label:has(:focus-visible)::before { outline: 1px solid var(--text); }
+.project-appearance input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: default; }
+.project-appearance .project-mark { width: 18px; height: 18px; }
+.project-appearance label:has(input:checked + .project-mark)::before { background: color-mix(in srgb, var(--folder-color) 15%, var(--panel)); }
+.project-appearance .folder-color-dot { width: 20px; height: 20px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .1); }
+.project-appearance input:checked + .folder-color-dot { outline: 3px solid color-mix(in srgb, var(--folder-color) 18%, transparent); }
+.project-appearance label:has(:focus-visible)::before { background: var(--control-focus); }
 @media (hover: hover) and (pointer: fine) {
-  .project-emblem:hover { background: color-mix(in srgb, var(--folder-color) 22%, var(--panel)); }
-  .project-appearance label:hover { color: var(--text); }
-  .project-appearance label:hover:has(input:not(:checked) + .ui-icon)::before { background: var(--hover); }
-  .project-appearance label:hover .folder-color-dot { box-shadow: 0 0 0 3px var(--hover); }
+  button.project-emblem:hover { background: color-mix(in srgb, var(--folder-color) 22%, var(--panel)); }
+  .project-appearance label:hover:has(input:not(:checked) + .project-mark)::before { background: var(--hover); }
 }
-.project-intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.project-title { min-width: 0; font-size: 26px; line-height: 1.28; font-weight: 600; letter-spacing: -.025em; }
-.project-overview input.project-summary { margin-top: 2px; color: var(--muted); font-size: 16px; }
+.project-intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.project-title { min-width: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: var(--weight-semibold); letter-spacing: -.025em; }
+.project-overview input.project-summary { margin-top: 2px; color: var(--muted); font-size: var(--text-input); }
 .project-page .project-summary:focus { color: var(--text); }
-.project-details { margin-block: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.project-plan-timing, .project-values { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
-.project-plan-timing > .project-status { flex: none; }
-.project-plan-timing :is(.select-control-trigger, .project-due) {
-  box-shadow: inset 0 0 0 1px var(--line);
-  border-radius: var(--radius);
-}
-.project-plan-timing .project-add-resource {
-  width: 32px;
-  height: 32px;
-  color: var(--muted);
-  --action-icon-size: var(--chrome-icon-size);
-}
+.project-overview .project-summary::placeholder { opacity: .7; }
+.project-details { margin-block: 18px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.project-plan-timing, .project-chips, .project-values { display: flex; align-items: center; gap: 6px 8px; font-size: var(--text-list); }
+.project-plan-timing, .project-values { flex-wrap: wrap; margin-inline: -8px; }
+.project-chips { min-width: 0; }
+.project-chips > .project-status { flex: none; }
+.project-chips .project-due span { overflow: hidden; text-overflow: ellipsis; }
 .project-resource-menu { width: min(236px, calc(100vw - 16px)); }
-.resource-menu-label { padding: 5px 9px; font-size: 12px; color: var(--muted); }
+.resource-menu-label { padding: 5px 9px; font-size: var(--text-caption); color: var(--muted); }
 .project-resource-menu .context-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .project-section-title, .project-problem { display: flex; align-items: center; gap: var(--panel-header-gap); }
 .project-status-icon { width: 15px; height: 15px; flex: none; color: var(--muted); }
-.project-status-icon[data-status="Planned"] { color: light-dark(#ac7b09, #edc353); }
-.project-status-icon[data-status="In progress"] { color: light-dark(#456bc0, #89aeff); }
-.project-status-icon[data-status="Completed"] { color: light-dark(#288459, #62c497); }
-.project-status .select-control-trigger {
-  width: auto;
-  min-height: 30px;
-  padding: 4px 8px;
-  border: none;
-  line-height: 20px;
-  font-size: inherit;
-  background: transparent;
-}
+.project-status-icon[data-status="Planned"] { color: light-dark(#456bc0, #89aeff); }
+.project-status-icon[data-status="In progress"] { color: var(--plan-started); }
+.project-status-icon[data-status="Completed"] { color: var(--plan-completed); }
+.project-status { min-width: 0; max-width: 100%; }
+.project-status .select-control-trigger { width: auto; max-width: 100%; }
 .project-status .select-control-trigger > :last-child { display: none; }
-.project-status .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--hover); }
-@media (hover: hover) and (pointer: fine) {
-  .project-status .select-control-trigger:hover { background: var(--hover); }
-}
 .select-control-content.project-status-options { min-width: 168px; }
 .select-control-content:is(.project-health-options, .issue-options) {
   min-width: 156px;
@@ -155,7 +174,6 @@
   .select-control-content:is(.project-health-options, .issue-options) { --menu-row-height: 40px; }
 }
 .project-document-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-values { margin-inline: -8px; }
 .project-values :is(.project-inline, .project-web-link) { flex: none; }
 .project-values .project-web-link a { flex: 0 1 auto; }
 .project-links, .project-documents { display: contents; }
@@ -164,7 +182,7 @@
 .plan-section-body[inert]:not([data-folding]) { display: none; }
 .plan-section-body[data-folding] { overflow: clip; }
 .project-section-title { min-height: var(--panel-header-action-size); gap: 5px; }
-.project-section-title h2 { color: var(--muted); font-size: 14px; font-weight: 500; }
+.project-section-title h2 { color: var(--muted); font-size: var(--text-ui); font-weight: var(--weight-medium); }
 .plan-actions, .plan-toggle { display: flex; align-items: center; gap: 4px; }
 .plan-toggle {
   min-height: var(--sidebar-row-height);
@@ -186,10 +204,11 @@
   :where(.project-overview) .project-section-title:not(:hover, :focus-within) .plan-toggle[aria-expanded="true"] .ui-icon { opacity: 0; }
 }
 /* The editor scrolls independently; the dialog also hosts the property popovers. */
-.plan-dialog.modal { width: min(600px, calc(100vw - 24px)); overflow: visible; box-shadow: var(--menu-shadow); }
+.plan-dialog.modal { width: min(600px, calc(100vw - 24px)); overflow: visible; }
 .plan-dialog .modal-heading { border: 0; padding: 8px 10px 4px 20px; }
-.plan-dialog .modal-heading :is(h2, button) { color: var(--muted); font-size: 13px; }
-.plan-dialog > :is(.plan-editor, .issue-detail, .milestone-editor) {
+.plan-dialog .modal-heading :is(h2, button) { font-size: var(--text-list); }
+.plan-dialog .modal-heading :is(h2, button:not(.primary, .destructive)) { color: var(--muted); }
+.plan-dialog > :is(.plan-editor, .issue-detail) {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -202,16 +221,16 @@
   max-height: none;
   padding: var(--canvas-top) var(--canvas-right) var(--canvas-bottom) 0;
   border: none;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--popup-edge);
   border-radius: 0;
   transform: none;
   container: project / inline-size;
 }
 .plan-drawer .modal-heading { padding: 6px 10px 6px 22px; gap: 4px; }
 .plan-drawer .modal-heading h2 { margin-right: auto; }
-.plan-drawer .modal-heading .button.primary { color: var(--panel); min-height: 30px; }
+.plan-drawer .modal-heading .button.primary { min-height: 30px; }
 .plan-drawer .modal-heading .ui-icon { width: 16px; height: 16px; }
-.plan-drawer > :is(.issue-detail, .milestone-editor) { flex: 1; padding: 18px 28px 36px; }
+.plan-drawer > .issue-detail { flex: 1; padding: 18px 28px 36px; }
 .plan-dialog textarea.editor-title {
   display: block;
   field-sizing: content;
@@ -219,9 +238,9 @@
   max-height: none;
   padding: 0;
   border: none;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: var(--text-dialog-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-control);
   letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
@@ -230,11 +249,11 @@
   .modal.plan-dialog.plan-drawer { width: 100%; border: 0; padding-left: var(--canvas-left); }
   .plan-drawer .modal-heading { padding: 2px 6px 2px 18px; }
   .plan-drawer .modal-heading .button.primary { min-height: 34px; }
-  .plan-drawer > :is(.issue-detail, .milestone-editor) { padding: 10px 18px 28px; }
+  .plan-drawer > .issue-detail { padding: 10px 18px 28px; }
 }
-.plan-dialog :is(textarea, input.inline-text, input:not([type])):focus { background: transparent; }
+:is(.project-page, .plan-dialog) :is(textarea, input.inline-text, .plan-editor input) { background: transparent; }
 .session-info-fields .session-issue { display: block; max-width: 100%; text-align: left; white-space: normal; height: auto; }
-.plan-actions .icon-button {
+.plan-actions .icon-button:where(:not(.chip)) {
   width: var(--panel-header-action-size);
   height: var(--panel-header-action-size);
   min-height: var(--panel-header-action-size);
@@ -243,35 +262,26 @@
 }
 .project-body :is(.session-list, .milestone-list) { margin-inline: -8px; }
 .project-empty { margin: 0; padding: 8px; color: var(--muted); }
-.project-problem, .document-confirm .danger { color: light-dark(#b33f38, #f39d98); font-size: 13px; }
+.project-problem, .document-confirm .danger { color: light-dark(#b33f38, #f39d98); font-size: var(--text-list); }
 :root[data-compact="true"] .project-page {
-  .project-header-title { font-size: 16px; }
-  .project-tabs .button { min-height: 36px; }
   .project-body { padding: 14px 20px 32px; }
   .project-body[data-tab="Issues"] { padding: 0 12px; }
   .project-description { margin-top: 16px; }
-  .project-description .project-markdown { font-size: 16px; min-height: 2lh; }
-  .project-header .project-emblem { width: 44px; height: 44px; margin-inline: -6px -2px; }
-  .project-header .project-mark { width: 18px; height: 18px; }
+  .project-description .project-markdown { font-size: var(--text-input); min-height: 2lh; }
   .project-intro { gap: 10px; }
   .project-intro .project-emblem { width: 40px; height: 40px; }
-  .project-title { font-size: 24px; }
   .project-details { margin-block: 14px; gap: 8px; }
-  .project-plan-timing { gap: 4px; flex-wrap: nowrap; margin-inline: -4px; }
-  .project-plan-timing .project-due span { overflow: hidden; text-overflow: ellipsis; }
-  .project-plan-timing .project-add-resource { flex-basis: 36px; min-height: 36px; height: 36px; }
-  .project-status .select-control-trigger, .project-values .project-inline, .project-due { min-height: 32px; font-size: 13px; }
-  .project-status .select-control-trigger:is(:focus-visible, [data-expanded]), .project-values .project-inline:is(:focus-visible, [aria-expanded="true"], :active) { background: var(--hover); }
+  .project-plan-timing { gap: 6px; margin-inline: -4px; }
+  .project-chips { gap: 6px; }
+  .project-values .project-inline, .project-due:not(.chip-group *, .issue-project-properties *) { min-height: 32px; font-size: var(--text-list); }
+  .project-values .project-inline:not(label):is(:focus-visible, [aria-expanded="true"], :active) { background: var(--hover); }
   .project-overview .plan-section { margin-top: 16px; }
   .plan-toggle { min-height: var(--panel-header-action-size); }
-  .plan-actions { gap: 0; }
+  .plan-actions:not(.issue-toolbar) { gap: 0; }
   @container project (max-width: 380px) {
     .project-body { padding-inline: 16px; }
-    .project-plan-timing { gap: 3px; }
-    .project-plan-timing .select-control-trigger, .project-plan-timing .project-due { font-size: 12px; }
-    .project-plan-timing .project-due[data-empty="true"] span { display: none; }
-    .project-plan-timing .project-due[data-empty="false"] .ui-icon { display: none; }
-    .project-plan-timing .project-due { justify-content: center; min-width: 32px; }
-    .project-status:not(.project-health) .select-control-trigger, .project-plan-timing .project-due { padding-inline: 6px; gap: 4px; }
+  }
+  @container project (max-width: 340px) {
+    .project-tabs .button { padding-inline: 6px; }
   }
 }

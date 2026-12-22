@@ -15,9 +15,9 @@ export function PlanDialog(props: {
 }
 
 export function PlanSection(props: {
-  title: string; actions?: JSX.Element; children: JSX.Element;
+  title: string; actions?: JSX.Element; children: JSX.Element; collapsed?: boolean;
 }) {
-  const [expanded, setExpanded] = createSignal(true);
+  const [expanded, setExpanded] = createSignal(!props.collapsed);
   const id = createUniqueId();
   let body!: HTMLDivElement;
   return <section class="plan-section" classList={{ "project-session-section": props.title === "Sessions" }}

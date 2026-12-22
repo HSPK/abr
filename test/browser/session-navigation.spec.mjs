@@ -20,7 +20,7 @@ const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`
 async function sidebarColors(page) {
   return page.evaluate(() => {
     const sample = document.createElement("span");
-    document.body.append(sample);
+    document.querySelector("#session-panel").append(sample);
     const color = name => {
       sample.style.color = `var(--${name})`;
       return getComputedStyle(sample).color;
@@ -102,7 +102,7 @@ test("Info inspects the right-clicked session without retargeting the conversati
     writeText: async value => { window.__copiedInfo = value; },
   } }));
   await expect(page.locator("#session-inspector details,#session-inspector summary")).toHaveCount(0);
-  await expect(page.locator("#inspector-session-title")).toHaveCSS("font-weight", "400");
+  await expect(page.locator("#inspector-session-title")).toHaveCSS("font-weight", "450");
   await page.locator("#copy-session").click();
   await expect.poll(() => page.evaluate(() => window.__copiedInfo)).toBe(DOCS);
   await page.screenshot({ path: info.outputPath("session-info-desktop.png"), animations: "disabled" });
@@ -177,7 +177,7 @@ test("collapsed navigation previews a selectable panel without resizing or pinni
   await expect(page.locator("#sessions-tab")).toHaveAccessibleName("Projects");
   await expect(page.locator("#session-pin")).toHaveAccessibleName("Collapse sidebar");
   await expect(page.locator("#session-pin")).toBeFocused();
-  await expect(page.locator("#session-add .icon-plus")).toBeVisible();
+  await expect(page.locator("#session-add .icon-compose")).toBeVisible();
   await expect(page.locator("#navigation-rail").getByRole("button", { name: "Global search" })).toBeVisible();
   await expect(page.locator("#app .icon-sidebar:visible")).toHaveCount(1);
   expect(await pin.locator("svg").boundingBox()).toEqual(position);
@@ -203,15 +203,16 @@ for (const width of [390, 320]) test(`mobile Info and session selection fit at $
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("opening a group reveals only the clipped rows without scrolling the session list", async ({ page }) => {
+test("opening a group reveals only the clipped rows without scrolling the session list", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 380 });
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await control(request, "machine", { id: randomUUID(), hostname: "worker", connected: true });
   await login(page);
   const nav = page.locator("#workspace-tabs");
   const sessions = page.locator("#session-browser .registry-scroll");
   const machines = page.locator("#machines-tab");
-  await sessions.evaluate(list => { list.scrollTop = 32; });
-  await expect(sessions).toHaveJSProperty("scrollTop", 32);
+  await sessions.evaluate(list => { list.scrollTop = 29; });
+  await expect(sessions).toHaveJSProperty("scrollTop", 29);
   await expect(nav).toHaveJSProperty("scrollTop", 0);
   await machines.press("Enter");
   const reveal = await nav.evaluate(element => ({
@@ -221,7 +222,7 @@ test("opening a group reveals only the clipped rows without scrolling the sessio
   expect(reveal.offset).toBeGreaterThan(0);
   expect(reveal.remaining).toBe(0);
   await expect(machines).toBeFocused();
-  await expect(sessions).toHaveJSProperty("scrollTop", 32);
+  await expect(sessions).toHaveJSProperty("scrollTop", 29);
 });
 
 test("collapsed lists restore their offsets and the search shortcut reveals Sessions", async ({ page, request }) => {
@@ -230,7 +231,7 @@ test("collapsed lists restore their offsets and the search shortcut reveals Sess
   await login(page);
   const sessions = page.locator("#sessions-tab"), machines = page.locator("#machines-tab");
   const list = page.locator("#session-browser .registry-scroll"), tree = page.locator("#machine-tree-scroll");
-  await list.evaluate(el => { el.scrollTop = 32; });
+  await list.evaluate(el => { el.scrollTop = 29; });
   await sessions.click();
   await machines.click();
   await tree.evaluate(el => { el.scrollTop = 64; });
@@ -245,7 +246,7 @@ test("collapsed lists restore their offsets and the search shortcut reveals Sess
   await page.keyboard.press("/");
   await expect(page.locator("#session-search")).toBeFocused();
   await expect(page.locator("#session-search")).toBeInViewport({ ratio: 1 });
-  await expect(list).toHaveJSProperty("scrollTop", 32);
+  await expect(list).toHaveJSProperty("scrollTop", 29);
   await page.locator("#connections-tab").focus();
   await page.locator("#workspace-tabs").evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect(sessions).not.toBeInViewport();
@@ -266,13 +267,18 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await expect(page.locator(".connection-select").first()).toBeInViewport({ ratio: 1 });
     const palette = await sidebarColors(page);
     await expect(page.locator("#session-panel")).toHaveCSS("background-color", palette.background);
-    await expect(page.locator("#navigation-rail")).toHaveCSS("font-size", "14px");
-    await expect(page.locator("#navigation-rail")).toHaveCSS("font-weight", "600");
-    await expect(page.locator("#sessions-tab")).toHaveCSS("font-size", "12px");
-    await expect(page.locator("#sessions-tab")).toHaveCSS("font-weight", "500");
+    const fontSize = width === 1440 ? "13px" : "14px";
+    for (const label of ["#navigation-rail", "#sessions-tab", ".project-name", ".session-card .card-title"]) {
+      const item = page.locator(`#session-panel ${label}`).first();
+      await expect(item).toHaveCSS("font-size", fontSize);
+      await expect(item).toHaveCSS("font-weight", "475");
+      await expect(item).toHaveCSS("cursor", "default");
+    }
     await expect(page.locator("#sessions-tab")).toHaveCSS("color", palette.muted);
-    await expect(page.locator("#sessions-tab .icon-chevron")).toHaveCSS("width", "12px");
-    await expect(page.locator("#session-add .icon-plus")).toHaveCSS("width", "16px");
+    const caret = page.locator("#sessions-tab .icon-caret");
+    await expect(caret).toHaveCSS("fill", palette.muted);
+    await expect(caret).toHaveCSS("stroke", "none");
+    await expect(page.locator("#session-add .icon-compose")).toHaveCSS("width", "16px");
     for (const name of ["sessions", "machines", "connections"]) {
       await expect(page.locator(`#${name}-group .search-field`)).toHaveCSS("clip-path", "inset(50%)");
     }
@@ -295,39 +301,40 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         row(".connection-select", ".session-leading", ".inventory-title")];
     });
     expect(metrics[0].background).toBe("rgba(0, 0, 0, 0)");
-    const fontSize = width === 1440 ? "13px" : "14px";
     const panel = await page.locator("#session-panel").boundingBox();
-    const leadingCenter = panel.x + 12 + 8 + 8;
+    const leadingCenter = panel.x + 12 + 8 + 7;
     expect(metrics[0].center).toBe(leadingCenter);
-    expect(metrics[0].left).toBe(leadingCenter + 16);
-    expect(metrics[0].font).toEqual([fontSize, "500", "20px"]);
-    expect(metrics[1]).toEqual({ ...metrics[0], font: [fontSize, "400", "20px"] });
+    expect(metrics[0].left).toBe(leadingCenter + 7 + 6);
+    expect(metrics[0].font).toEqual([fontSize, "475", "16px"]);
+    expect(metrics[1]).toEqual(metrics[0]);
     expect(metrics[2]).toEqual(metrics[1]);
     const gaps = await page.locator("#session-panel").evaluate(panel => {
       const between = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
       const [first, next] = panel.querySelectorAll(".project-group");
       const [machine, other] = panel.querySelectorAll(".machine-select");
-      const [sessions, machines, connections] = panel.querySelectorAll(".navigation-group");
+      const groups = [...panel.querySelectorAll(".navigation-group")];
+      const headings = groups.map(group => {
+        const toggle = group.querySelector(".group-toggle");
+        const highlight = getComputedStyle(toggle, "::before");
+        const rect = toggle.getBoundingClientRect();
+        return { top: rect.top + parseFloat(highlight.top), bottom: rect.bottom - parseFloat(highlight.bottom) };
+      });
       return {
-        headers: [sessions, machines, connections].map(group => {
-          const toggle = group.querySelector(".group-toggle");
-          const highlight = getComputedStyle(toggle, "::before");
-          return [parseFloat(highlight.height), between(toggle, group.querySelector(".group-body")) + parseFloat(highlight.bottom)];
-        }),
+        headers: headings.map(({ top, bottom }, i) =>
+          [bottom - top, groups[i].querySelector(".inventory-row").getBoundingClientRect().top - bottom]),
         rows: [between(first.querySelector(".project-toggle"), first.querySelector(".session-card")), between(machine, other)],
-        connectionOffset: panel.querySelector(".connection-select").getBoundingClientRect().top - panel.querySelector("#connections-group").getBoundingClientRect().top,
         projects: between(first.querySelector(".project-sessions"), next),
-        sections: [between(sessions, machines), between(machines, connections)],
+        sections: headings.slice(1).map(({ top }, i) => top - groups[i].getBoundingClientRect().bottom),
       };
     });
-    expect(gaps).toEqual({ headers: metrics.map(row => [row.height, 4]), rows: [4, 4], connectionOffset: 0, projects: 8, sections: [6, 6] });
+    expect(gaps).toEqual({ headers: metrics.map(row => [row.height, 6]), rows: [1, 1], projects: 2, sections: [8, 8] });
     const settings = page.locator("#workspace-menu-toggle");
     await expect(settings).toHaveAccessibleName("Settings");
     await expect(settings).toHaveAttribute("title", "Settings");
     await expect(settings).toHaveText("");
     await expect(settings).toHaveCSS("color", palette.label);
     const icon = await settings.locator("svg").boundingBox();
-    expect([icon.x + icon.width / 2, icon.width, icon.height]).toEqual([leadingCenter, 16, 16]);
+    expect([icon.x + icon.width / 2, icon.width, icon.height]).toEqual([leadingCenter, 14, 14]);
     await page.screenshot({ path: info.outputPath("shared-sidebar.png"), fullPage: true, animations: "disabled" });
 
     for (const name of ["connections", "machines", "sessions"]) {
@@ -343,9 +350,9 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         heights: [projects.height, machines.height, connections.height],
       };
     });
-    expect(collapsed.firstGap).toBeGreaterThanOrEqual(0);
-    expect(collapsed.firstGap).toBeLessThanOrEqual(6);
-    expect(collapsed.gaps).toEqual([6, 6]);
+    const inset = (collapsed.heights[0] - metrics[0].height) / 2;
+    expect(collapsed.firstGap + inset).toBe(8);
+    expect(collapsed.gaps.map(gap => gap + 2 * inset)).toEqual([8, 8]);
     expect(Math.min(...collapsed.heights)).toBeGreaterThanOrEqual(width < 820 ? 36 : 32);
     await page.mouse.move(0, 0);
     await page.locator("#session-panel").evaluate(panel => {
@@ -354,13 +361,13 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await page.screenshot({ path: info.outputPath("collapsed-sidebar.png"), fullPage: true, animations: "disabled" });
   });
 
-  test("folder and leading status share a rail while stars stay at the trailing edge", async ({ page }, info) => {
+  test("project mark and leading status share a rail while stars stay at the trailing edge", async ({ page }, info) => {
     await login(page);
     if (width < 820) await page.locator("#conversation-nav-toggle").tap();
     const session = card(page, PAYMENTS), row = session.locator("..");
     const group = page.locator('.project-group[data-project="/workspace/services/payments-api"]');
     const project = group.locator(".project-toggle");
-    const folderOpen = project.locator(".icon-folder-open"), folderClosed = project.locator(".icon-folder");
+    const mark = project.locator(".project-mark.icon-cube");
     const star = row.locator(".favorite-toggle");
     const search = page.locator("#session-search");
     const field = search.locator("..");
@@ -385,8 +392,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     await expect(project).toHaveClass(/inventory-row/);
     await expect(session.locator(".session-avatar, .session-source-icon")).toHaveCount(0);
     await expect(session.locator('.session-leading > .session-indicator[role="img"]')).toHaveAccessibleName("Working");
-    await expect(folderOpen).toHaveCSS("opacity", "1");
-    await expect(folderClosed).toHaveCount(0);
+    await expect(mark).toBeVisible();
     await expect(group.locator(".project-heading .icon-chevron")).toHaveCount(0);
     await expect(project.locator(".project-machine")).toHaveCount(0);
     if (width > 820) await row.hover();
@@ -399,7 +405,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     const geometry = await group.evaluate(element => {
       const rect = selector => element.querySelector(selector).getBoundingClientRect();
       const session = rect(".session-card"), projectRow = rect(".project-toggle"), dot = rect(".session-card .session-indicator");
-      const leading = rect(".session-leading"), folderEl = element.querySelector(".project-leading .icon-folder-open"), folder = folderEl.getBoundingClientRect();
+      const leading = rect(".session-leading"), icon = rect(".project-leading .project-mark");
       const titleEl = element.querySelector(".session-card .card-title"), projectEl = element.querySelector(".project-name");
       const title = titleEl.getBoundingClientRect(), project = projectEl.getBoundingClientRect();
       const titleStyle = getComputedStyle(titleEl), projectStyle = getComputedStyle(projectEl);
@@ -408,8 +414,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       const star = rect(".project-sessions .inventory-row-shell > .favorite-toggle");
       const projectStarCount = element.querySelectorAll(".project-heading > .favorite-toggle").length;
       const railIcon = document.querySelector("#workspace-menu-toggle svg");
-      return { height: session.height, projectHeight: projectRow.height, folderFill: getComputedStyle(folderEl).fill,
-        folderStroke: getComputedStyle(folderEl).strokeWidth, railStroke: getComputedStyle(railIcon).strokeWidth,
+      return { height: session.height, projectHeight: projectRow.height,
         railColor: getComputedStyle(railIcon).color, projectStarCount,
         slot: [leading.width, leading.height], dot: [dot.width, dot.height],
         titleFont: [titleStyle.fontFamily, titleStyle.fontSize, titleStyle.fontWeight, titleStyle.lineHeight],
@@ -417,26 +422,25 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         titleColor: titleStyle.color, projectColor: projectStyle.color,
         headingFont: headingStyle.fontFamily, titleSpacing: titleStyle.letterSpacing,
         navigationText: [navigationStyle.fontSize, navigationStyle.lineHeight, navigationStyle.letterSpacing],
-        railDifference: folder.x + folder.width / 2 - dot.x - dot.width / 2, titleDifference: title.x - project.x,
+        railDifference: icon.x + icon.width / 2 - dot.x - dot.width / 2, titleDifference: title.x - project.x,
         dotBeforeTitle: dot.right <= title.left, starAfterTitle: star.left >= title.right,
         starTarget: [star.width, star.height], titleGap: star.left - title.right,
         starCenter: star.y + star.height / 2 - session.y - session.height / 2 };
     });
     expect(geometry.height).toBeCloseTo(width === 1440 ? 28 : 32, 1);
     expect(geometry.projectHeight).toBeCloseTo(geometry.height, 1);
-    expect(geometry.folderFill).toBe("none");
-    expect(geometry.folderStroke).toBe(geometry.railStroke);
-    expect(geometry.railColor).toBe(await folderOpen.evaluate(el => getComputedStyle(el).color));
+    await expect(mark).toHaveCSS("fill", geometry.railColor);
     expect(geometry.projectStarCount).toBe(0);
-    expect(geometry.titleFont[0]).toBe(`"Inventory Han", ${geometry.headingFont}`);
+    expect(geometry.titleFont[0]).toBe(geometry.headingFont);
+    expect(await page.evaluate(async () => (await document.fonts.load('475 13px "Inter Variable"')).length)).toBe(1);
     expect(geometry.navigationText).toEqual([geometry.titleFont[1], geometry.titleFont[3], geometry.titleSpacing]);
-    expect(geometry.titleFont[2]).toBe("400");
-    expect(geometry.projectFont).toEqual([geometry.titleFont[0], geometry.titleFont[1], "500", geometry.titleFont[3]]);
+    expect(geometry.titleFont[2]).toBe("475");
+    expect(geometry.projectFont).toEqual(geometry.titleFont);
     const palette = await sidebarColors(page);
     expect(geometry.titleColor).toBe(palette.text);
     expect(geometry.projectColor).toBe(palette.label);
     expect(geometry.titleColor).not.toBe(geometry.projectColor);
-    expect(geometry.slot).toEqual([16, 16]);
+    expect(geometry.slot).toEqual([14, 14]);
     expect(geometry.dot).toEqual([6, 6]);
     expect(Math.abs(geometry.railDifference)).toBeLessThanOrEqual(1);
     expect(Math.abs(geometry.titleDifference)).toBeLessThanOrEqual(1);
@@ -465,13 +469,13 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         await expect(group.locator(".project-heading")).toHaveCSS("background-color", palette.hover);
         await expect(target).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       }
-      await expect(folderOpen).toHaveCSS("color", palette.text);
-      await page.screenshot({ path: info.outputPath("project-folder-hover.png"), animations: "disabled" });
+      await expect(mark).toHaveCSS("color", palette.muted);
+      await page.screenshot({ path: info.outputPath("project-mark-hover.png"), animations: "disabled" });
       await page.locator("#sessions-tab").hover();
-      await expect(folderOpen).toHaveCSS("opacity", "1");
+      await expect(mark).toHaveCSS("opacity", "1");
       await page.keyboard.press("Tab");
       await project.focus();
-      await expect(folderOpen).toHaveCSS("opacity", "1");
+      await expect(mark).toHaveCSS("opacity", "1");
       await expect(group.locator(".project-heading")).toHaveCSS("background-color", palette.hover);
       await expect(project).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await session.focus();
@@ -484,14 +488,12 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
         return Math.abs(button.y + button.height / 2 - card.y - card.height / 2);
       }).toBeLessThanOrEqual(1);
     }
-    if (width < 820) await folderOpen.tap();
-    else await folderOpen.click();
+    if (width < 820) await mark.tap();
+    else await mark.click();
     await expect(project).toHaveAttribute("aria-expanded", "false");
     await expect(session).toBeHidden();
-    await expect(folderOpen).toHaveCount(0);
-    await expect(folderClosed).toHaveCount(1);
-    await expect(folderClosed).toHaveCSS("opacity", "1");
-    await folderClosed.click();
+    await expect(mark).toBeVisible();
+    await mark.click();
     await expect(session).toBeVisible();
     await expect(page.locator("#sessions-page")).toBeVisible();
     await group.locator(".project-name").click();

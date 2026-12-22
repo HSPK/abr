@@ -36,8 +36,8 @@ test("one sidebar keeps the active draft across independent groups and project d
   await expect(page.locator("#global-search-input")).toBeFocused();
   await page.keyboard.press("Escape");
   await page.locator("#session-add").click();
-  await expect(page.locator("#new-session-dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("#message")).toBeEditable();
+  await expect(page.locator("#new-session-dialog")).toBeHidden();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await page.locator("#message").fill("Keep this workspace draft");
   await expect(page.locator("#app .inventory-sidebar")).toHaveCount(1);

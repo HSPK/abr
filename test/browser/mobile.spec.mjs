@@ -101,6 +101,7 @@ test("mobile message navigation survives toolbar page switches", async ({ page, 
 });
 
 test("keyboard paging keeps working when focused user markers leave the virtual window", async ({ page, request }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await control(request, "reset", { smoothHistory: 200 });
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, "End 0199.");
@@ -154,6 +155,9 @@ test("keyboard paging keeps working when focused user markers leave the virtual 
   await page.keyboard.press("Escape");
   await expect(rail).not.toHaveClass(/is-open/);
   await expect(page.locator("#user-overview")).toBeFocused();
+  await expect(page.locator("#user-overview")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.locator("#user-overview")).toHaveCSS("border-radius", "0px");
+  await page.screenshot({ path: info.outputPath("focused-mobile-rail.png"), animations: "disabled" });
   await expect(page.locator("#message")).toHaveValue("Keep the selected draft while browsing the index.");
   expect(await page.locator("#events").evaluate((element) => element.scrollTop)).toBe(historyTop);
   expect(jumpReads).toBe(0);

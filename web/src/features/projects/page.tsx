@@ -1,26 +1,31 @@
 import { Tabs } from "@kobalte/core/tabs";
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { emptyProjectPlan, issueKey, projectSchema, type Project, type ProjectDocument, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { setView, view } from "../../app/state.ts";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId, shortId } from "../../shared/short-id.ts";
-import { openNewSessionDialog } from "../sessions/create.tsx";
 import { AliasInput } from "../sessions/inventory-aliases.tsx";
 import { projectAppearance } from "../sessions/project-colors.ts";
 import { SessionList, type SessionListProps } from "../sessions/list.tsx";
 import { DocumentPage } from "./document.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import type { createDocumentWorkspace, DocumentDraft } from "./document-draft.ts";
+import { ProjectCrumb, ProjectMark } from "./identity.tsx";
 import { ProjectAppearance, ProjectProperties } from "./properties.tsx";
 import type { ProjectRequest } from "./client.ts";
 import { PlanSection } from "./plan-section.tsx";
-import { PlanResources, PlanTiming } from "./plan-facts.tsx";
+import { PlanResources } from "./plan-facts.tsx";
+import { ProjectInsights } from "./issue-insights.tsx";
 import { Milestones } from "./milestones.tsx";
+import { projectNavigation, type ProjectNavigation } from "./navigation.ts";
 import { Issues } from "./issues.tsx";
+import { IssueSurface } from "./issues-detail.tsx";
 import { Updates } from "./updates.tsx";
 import { startIssueSession } from "./issue-launch.ts";
 import type { PlanningProps } from "./plan.ts";
@@ -37,18 +42,33 @@ export function ProjectPage(props: SessionListProps & {
   let viewport!: HTMLDivElement;
   let toolbar!: HTMLDivElement;
   let issueHost!: HTMLDivElement;
+  let workspace!: HTMLDivElement;
+  let insightsHost!: HTMLElement;
   const key = props.id;
   const [editor, setEditor] = createSignal(props.documents.get(key));
   const [returned, setReturned] = createSignal<Project>();
+  const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
+  const size = paneWidth(() => workspace, preferredWidth, 360, 256, Infinity, 358);
+  const overlay = createMemo(() => view.compact || size.max() === size.min);
+  const [insights, setInsights] = createSignal(!overlay());
+  createEffect(on(overlay, narrow => setInsights(!narrow), { defer: true }));
+  function showContent() {
+    if (overlay()) setInsights(false);
+  }
   const tab = createMemo<ProjectTab>(() => view.projectRoute === "/a" ? "Activity" :
     view.projectRoute.startsWith("/i") || view.projectRoute.endsWith("/i") ? "Issues" : "Overview");
-  const scroll = { Overview: 0, Activity: 0, Issues: 0 };
+  const navigation = projectNavigation.get(key) ?? {
+    route: "", issueList: "/i", filters: {}, scroll: { Overview: 0, Activity: 0, Issues: 0, issueRows: 0 },
+  };
+  projectNavigation.set(key, navigation);
+  const { scroll } = navigation;
+  createEffect(() => { navigation.route = view.projectRoute; });
   createEffect(on(tab, (next, previous) => {
     if (viewport && previous) scroll[previous] = viewport.scrollTop;
     queueMicrotask(() => {
       if (viewport?.isConnected && tab() === next) viewport.scrollTop = scroll[next];
     });
-  }, { defer: true }));
+  }));
   let opener: HTMLElement | undefined;
   let disposed = false;
   onCleanup(() => {
@@ -82,14 +102,13 @@ export function ProjectPage(props: SessionListProps & {
   }, { defer: true }));
   const first = createMemo(() => view.inventorySessions.find(s => projectKey(s.machineId, s.cwd) === props.id));
   const title = () => first()?.projectAlias || projectFolderName(first()?.cwd ?? "");
-  const location = () => [first()?.machineName, first()?.cwd].filter(Boolean).join(" · ");
   const appearance = () => projectAppearance(key);
   const sessions = () => <PlanSection title="Sessions" actions={
-    <Button class="button icon-button" aria-label="New session in project" title="New session in project"
-      disabled={!first()?.machineConnected || !first()?.cwd} onClick={openNewSessionDialog}><Icon name="plus" /></Button>
+    <Button class="button icon-button" aria-label="New session in project"
+      disabled={!first()?.machineConnected || !first()?.cwd} onClick={() => props.app.conversations.open(first())}><Icon name="compose" /></Button>
   }>
     <div class="session-list">
-      <SessionList projectId={props.id} viewport={viewport} actions={props.actions} selectCreation={props.selectCreation} />
+      <SessionList projectId={props.id} actions={props.actions} selectCreation={props.selectCreation} />
     </div>
   </PlanSection>;
   return <section id="project-page" class="page-panel project-page" aria-labelledby={editor() ? "document-crumb" : "project-heading"}
@@ -99,11 +118,20 @@ export function ProjectPage(props: SessionListProps & {
     }</Show>
     <header class="panel-header project-header" hidden={Boolean(editor())}>
       <Show when={first()}>{session => <>
-        <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
-        <h1 class="project-header-title" id="project-heading" tabIndex="-1" aria-label={title()} title={location()}>
-          <AliasInput controller={props.app.aliases} target={{ kind: "project", machineId: session().machineId, cwd: session().cwd }}
-            title={title()} label="Rename project" />
-        </h1>
+        <div class="project-crumb-host">
+          <Show when={session().cwd} fallback={<>
+            <span class="project-emblem"><ProjectMark icon={appearance().icon} /></span>
+            <h1 id="project-heading" tabIndex="-1">{title()}</h1>
+          </>}>
+            <h1 class="project-header-title" id="project-heading" tabIndex="-1">
+              <ProjectCrumb session={session()} open={id => {
+                props.actions.openProject(id);
+                showContent();
+              }} />
+            </h1>
+          </Show>
+        </div>
+        <div id="project-issue-header" />
       </>}</Show>
     </header>
     <Show when={first()} fallback={<h1 class="project-empty" id="project-heading" tabIndex="-1">This project is no longer available.</h1>}>{session =>
@@ -114,38 +142,53 @@ export function ProjectPage(props: SessionListProps & {
         <div ref={issueHost} />
         <div class="project-view-bar" hidden={!session().cwd}>
           <Tabs.List class="project-tabs" aria-label="Project view">
-            <For each={projectTabs}>{item => <Tabs.Trigger class="button" value={item}>{item}</Tabs.Trigger>}</For>
+            <For each={projectTabs}>{item => <Tabs.Trigger class="button chip" value={item}>{item}</Tabs.Trigger>}</For>
           </Tabs.List>
           <div class="project-view-actions plan-actions" ref={toolbar} hidden={tab() === "Activity"} />
+          <Button class="button chip icon-button project-insights-toggle" aria-label="Project insights" title="Project insights"
+            aria-expanded={insights()} aria-controls="issue-insights" onClick={() => setInsights(!insights())}>
+            <Icon name="sidebar" />
+          </Button>
         </div>
-        <div class="project-scroll registry-scroll" ref={viewport}>
-          <div class="project-body" data-tab={tab()}>
-            <Show when={session().cwd} fallback={<>
-              <p class="project-empty">A working directory is required to save project details.</p>
-              {sessions()}
-            </>}>
-              <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
-                initial={props.app.projectRequest.cached(key)} selectSession={props.app.selectSession}
-                tab={tab()} issueHost={issueHost} toolbar={toolbar} editor={editor()} returned={returned()} notify={props.app.notify}
-                openDocument={(project, doc, pending, trigger) => {
-                  const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
-                  if (!next) {
-                    props.app.notify("Save or discard a pending project draft before opening another document.");
-                    return;
-                  }
-                  opener = trigger;
-                  setEditor(next);
-                  if (doc) setView("projectRoute", documentRoute(doc.id));
-                }}
-                intro={<div class="project-intro">
-                  <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
-                  <div class="project-title" title={location()}>
-                    <AliasInput controller={props.app.aliases} target={{ kind: "project", machineId: session().machineId, cwd: session().cwd }} title={title()} />
-                  </div>
-                </div>}>
+        <div class="project-workspace" ref={workspace} style={{ "--insights-width": `${size.width()}px` }}>
+          <div class="project-insights-frame" data-overlay={overlay() || undefined} hidden={!session().cwd} inert={!insights()}>
+            <PaneResize label="Resize project insights" controls="project-content issue-insights" direction="left"
+              width={size.width()} min={size.min} max={size.max()} preferred={preferredWidth()} change={setPreferredWidth}
+              disabled={!insights() || overlay() || !!editor()} />
+            <aside ref={insightsHost} id="issue-insights" class="project-insights issue-insights" aria-label="Project insights" />
+          </div>
+          <div id="project-content" class="project-scroll registry-scroll" ref={viewport}
+            onScroll={() => { scroll[tab()] = viewport.scrollTop; }}
+            inert={!!session().cwd && overlay() && insights()}>
+            <div class="project-body" data-tab={tab()}>
+              <Show when={session().cwd} fallback={<>
+                <p class="project-empty">A working directory is required to save project details.</p>
                 {sessions()}
-              </ProjectInfo>
-            </Show>
+              </>}>
+                <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
+                  initial={props.app.projectRequest.cached(key)} agent={props.app.issueAgent} navigation={navigation}
+                  tab={tab()} insightsHost={insightsHost} showContent={showContent} issueHost={issueHost} toolbar={toolbar}
+                  editor={editor()} returned={returned()} notify={props.app.notify}
+                  openDocument={(project, doc, pending, trigger) => {
+                    const next = props.documents.open(key, project, doc, props.app.projectRequest, pending);
+                    if (!next) {
+                      props.app.notify("Save or discard a pending project draft before opening another document.");
+                      return;
+                    }
+                    opener = trigger;
+                    setEditor(next);
+                    if (doc) setView("projectRoute", documentRoute(doc.id));
+                  }}
+                  intro={<div class="project-intro">
+                    <ProjectAppearance id={key} target={{ machineId: session().machineId, cwd: session().cwd }} save={props.app.setProjectColor} />
+                    <div class="project-title">
+                      <AliasInput controller={props.app.aliases} target={{ kind: "project", machineId: session().machineId, cwd: session().cwd }} title={title()} />
+                    </div>
+                  </div>}>
+                  {sessions()}
+                </ProjectInfo>
+              </Show>
+            </div>
           </div>
         </div>
       </Tabs>
@@ -155,8 +198,10 @@ export function ProjectPage(props: SessionListProps & {
 
 function ProjectInfo(props: {
   target: ProjectTarget; request: ProjectRequest; notify(message: string): void;
-  tab: ProjectTab; issueHost: HTMLDivElement; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
-  selectSession(id: string): void;
+  navigation: ProjectNavigation;
+  tab: ProjectTab; insightsHost: HTMLElement; showContent(): void;
+  issueHost: HTMLDivElement; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
+  agent: PlanningProps["agent"];
   editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
   openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger?: HTMLElement): void;
 }) {
@@ -282,7 +327,8 @@ function ProjectInfo(props: {
   const issueList = createMemo<string>(previous => {
     if (props.tab !== "Issues") return "/i";
     return view.projectRoute.endsWith("/i") ? view.projectRoute : previous;
-  }, "/i");
+  }, props.navigation.issueList);
+  createEffect(() => { props.navigation.issueList = issueList(); });
   const milestone = createMemo(() => {
     const parts = props.tab === "Issues" ? issueList().split("/") : route();
     return parts[1] === "m" ? resolveId(current()?.plan?.milestones.map(item => item.id) ?? [], parts[2]) : undefined;
@@ -309,34 +355,39 @@ function ProjectInfo(props: {
     get issueId() { return route()[1] === "i" && route()[2] ? Number(route()[2]) : undefined; },
     openIssue: id => setView("projectRoute", id ? `/i/${id}` : issueList()),
     get milestoneId() { return props.tab === "Issues" ? milestone() : undefined; },
-    filterMilestone: id => setView("projectRoute", id ? `${milestoneRoute(id)}/i` : "/i"),
+    filterMilestone: id => {
+      setView("projectRoute", id ? `${milestoneRoute(id)}/i` : "/i");
+      props.showContent();
+    },
     get editingMilestone() { return props.tab === "Overview" ? milestone() : undefined; },
     editMilestone: id => setView("projectRoute", id ? milestoneRoute(id) : ""),
     save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
-    selectSession: props.selectSession,
+    agent: props.agent,
     startSession: issue => startIssueSession(current()!, issue),
   };
-  const properties = (labeled = false) => <>
-    <Show when={labeled}><span>Status</span></Show>
-    <ProjectProperties value={planning.project} busy={Boolean(problem())} save={save} />
-    <PlanTiming {...planning} labeled={labeled} />
-  </>;
-  return <>
-    <Show when={loading()}><LoadingPlaceholder label="Loading project" variant="overlay" /></Show>
-    <Show when={current() && !props.editor && !busy() && (route()[1] === "d" && !linkedDocument() || route()[1] === "m" && !milestone())}>
-      <div class="project-problem" role="alert">This project link is no longer available.
-        <Button class="button text-button" onClick={() => setView("projectRoute", "")}>Back to project</Button>
-      </div>
-    </Show>
+  const loadState = () => <>
+    <Show when={loading()}><LoadingPlaceholder label={planning.issueId ? "Loading issue" : "Loading project"} variant="overlay" /></Show>
     <Show when={problem()}>
       <div class="project-problem" role="alert">{problem()}
         <Button class="button text-button" onClick={() => { discard(); void load(); }}>Reload</Button>
       </div>
     </Show>
+  </>;
+  return <>
+    <Show when={!current() && planning.issueId} fallback={loadState()}>{id =>
+      <IssueSurface mount={props.issueHost} title={issueKey(props.target, id())} close={() => planning.openIssue()}>
+        {loadState()}
+      </IssueSurface>
+    }</Show>
+    <Show when={current() && !props.editor && !busy() && (route()[1] === "d" && !linkedDocument() || route()[1] === "m" && !milestone())}>
+      <div class="project-problem" role="alert">This project link is no longer available.
+        <Button class="button text-button" onClick={() => setView("projectRoute", "")}>Back to project</Button>
+      </div>
+    </Show>
     <Tabs.Content value="Overview" class="project-overview" forceMount={overview()} hidden={props.tab !== "Overview"}>
       {props.intro}
       <input class="project-summary inline-text" id="project-summary" aria-label="Project summary" placeholder={current() ? "Add a short summary…" : ""} maxLength={280}
-        value={draft()?.summary ?? current()?.summary ?? ""} title={current()?.summary} autocomplete="off" enterkeyhint="done"
+        value={draft()?.summary ?? current()?.summary ?? ""} autocomplete="off" enterkeyhint="done"
         disabled={!current()} onInput={event => editText({ summary: event.currentTarget.value })}
         onBlur={commitText} onKeyDown={event => {
           if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
@@ -345,12 +396,12 @@ function ProjectInfo(props: {
           event.currentTarget.blur();
         }} />
       <div class="project-details" aria-busy={loading() || busy()}>
-        <Show when={current()}>{value =>
-          <PlanResources {...planning} documents={value().documents}
+        <Show when={current()}>
+          <PlanResources {...planning} documents={planning.project.documents}
             openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
-            <Show when={props.tab !== "Issues"}>{properties()}</Show>
+            <ProjectProperties value={planning.project} busy={planning.disabled} save={save} />
           </PlanResources>
-        }</Show>
+        </Show>
       </div>
       <Show when={current()}>
         <Updates {...planning} latest />
@@ -363,13 +414,18 @@ function ProjectInfo(props: {
       </Show>
       <Show when={!loading()}>{props.children}</Show>
     </Tabs.Content>
+    <Show when={current()}>
+      <Portal mount={props.insightsHost}>
+        <ProjectInsights {...planning} saveProject={save}
+          openActivity={() => { setView("projectRoute", "/a"); props.showContent(); }} />
+      </Portal>
+    </Show>
     <Tabs.Content value="Activity">
       <Show when={current()}><Updates {...planning} /></Show>
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
-      <Issues {...planning} issueHost={props.issueHost} toolbar={props.toolbar} active={props.tab === "Issues"} ready={!!current()} saveProject={save}>
-        <Show when={props.tab === "Issues"}>{properties(true)}</Show>
-      </Issues>
+      <Issues {...planning} navigation={props.navigation} issueHost={props.issueHost} toolbar={props.toolbar}
+        active={props.tab === "Issues"} ready={!!current()} />
     </Tabs.Content>
   </>;
 }

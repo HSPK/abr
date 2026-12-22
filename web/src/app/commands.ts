@@ -4,7 +4,7 @@ import type { InputComposer } from "../features/composer/controller.ts";
 import { slashName } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import { MAX_PENDING_COMMANDS, draftKey, modelChangePending, pendingCommand, pendingInputBytes } from "./runtime-state.ts";
-import { isConversationPage } from "./state.ts";
+import { isConversationPage, view, setView } from "./state.ts";
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand, ComposerCommand } from "./runtime-state.ts";
 import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
@@ -60,6 +60,9 @@ export function createCommands(context: CommandContext) {
     record.status = status;
     timeline.outbox.update(record.command.id, status, result);
     context.onCommand?.(record, result);
+    if (record.origin === "issue" && view.issueAgent?.commandId === record.command.id) {
+      setView("issueAgent", "status", status === "completed" ? "accepted" : status);
+    }
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
     }
@@ -192,7 +195,7 @@ export function createCommands(context: CommandContext) {
     let record: PendingCommand | undefined;
     try {
       const current = confirmedTarget();
-      if (revision !== state.revision || !current?.connected || current.restarting) { notice("action-error", "The target changed before submission. Nothing was sent."); return; }
+      if (revision !== state.revision || !isConversationPage(state.page) || !current?.connected || current.restarting) { notice("action-error", "The target changed before submission. Nothing was sent."); return; }
       record = prepared;
       state.pendingCommands.set(command.id, record);
       state.feedbackCommandId = command.id;

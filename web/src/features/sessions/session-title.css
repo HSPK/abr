@@ -32,8 +32,8 @@
 /* Keep iOS from zooming on focus without changing the title or its hit area. */
 @media (pointer: coarse) {
   .session-title > input {
-    --title-scale: calc(var(--panel-title-px) / 16);
-    font-size: 16px;
+    --title-scale: calc(var(--panel-title-px) / var(--input-px));
+    font-size: var(--text-input);
     line-height: normal;
     width: calc(100% / var(--title-scale));
     height: calc(100% / var(--title-scale));

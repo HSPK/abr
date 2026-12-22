@@ -98,7 +98,7 @@ for (const width of [1440, 390]) {
     expect(Math.max(...row.map((item) => item.middle)) - Math.min(...row.map((item) => item.middle))).toBeLessThan(1);
     expect(row[0].right).toBeLessThanOrEqual(row[1].left);
     expect(row[1].right).toBeLessThanOrEqual(row[2].left);
-    await expect(page.locator("#session-add .icon-plus")).toBeVisible();
+    await expect(page.locator("#session-add .icon-compose")).toBeVisible();
     await expect(page.locator("#navigation-rail #session-add")).toHaveCount(0);
     const search = page.getByRole("button", { name: "Global search", exact: true });
     await search.press("Enter");

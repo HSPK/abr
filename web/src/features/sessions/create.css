@@ -9,14 +9,10 @@
 .new-session-dialog > .modal-heading h2 { font-size: var(--field-text); line-height: var(--panel-title-line); }
 .new-session-dialog .modal-heading .icon-button { margin-inline-end: -8px; color: var(--muted); }
 .new-session-form.modal-form { padding: 6px var(--form-inset) var(--form-inset); gap: var(--form-gap); }
-.new-session-form.modal-form label { color: var(--muted); font-size: 12px; line-height: 18px; font-weight: 400; }
+.new-session-form.modal-form label { color: var(--muted); font-size: var(--text-caption); line-height: var(--line-caption); font-weight: var(--weight-regular); }
 .new-session-form .new-session-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--form-gap); align-items: start; }
 .new-session-form .new-session-field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; }
 .new-session-form .new-session-wide { grid-column: 1 / -1; }
-.new-session-form.modal-form :is(.select-control-trigger, .select-search-control, .new-session-field > input) {
-  border: 0;
-  background: var(--surface);
-}
 .new-session-form .select-control-trigger:disabled[data-placeholder-shown] { opacity: 1; }
 .new-session-form .select-control-trigger .ui-icon { color: var(--muted); }
 .new-session-form .select-search-control {
@@ -26,44 +22,35 @@
   overflow: clip;
 }
 .new-session-form .select-search-control input { width: 100%; min-height: 0; padding-inline: var(--field-padding); font-size: var(--field-text); }
-.new-session-form .select-search-control .ui-icon { stroke-width: 1.6; }
-.new-session-form.modal-form :is(.select-control-trigger[data-expanded], .select-control-trigger:focus-visible, .select-search-control:focus-within, .new-session-field > input:focus-visible) {
-  background: var(--selected);
-}
-.new-session-form > .button.primary {
+.launch-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padding: 0; border: 0; min-width: 0; }
+.launch-actions > .button {
   min-height: var(--field-height);
-  padding-inline: 16px;
+  padding-inline: 14px;
   font-size: var(--field-text);
-  font-weight: 500;
-  color: var(--text);
-  background: var(--selected);
-}
-.new-session-form > .button.primary:disabled { color: var(--muted); background: var(--surface); opacity: 1; }
-@media (hover: hover) and (pointer: fine) {
-  .new-session-form :is(.select-control-trigger, .select-search-control, .new-session-field > input):hover:not(:disabled, :focus-within) { background: var(--hover); }
-  .new-session-form > .button.primary:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--text) 8%, var(--selected)); }
+  font-weight: var(--weight-medium);
 }
 .new-session-feedback, .new-session-options-error {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px;
   border-radius: var(--radius); background: var(--surface); color: var(--muted);
-  font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+  font-size: var(--text-caption); line-height: var(--leading-ui); overflow-wrap: anywhere;
 }
 .new-session-options-error .button { flex: none; margin-inline-start: auto; font-size: inherit; }
 .new-session-feedback { display: grid; }
-.new-session-feedback .event-content { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono); color: var(--muted); }
+.new-session-feedback .event-content { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--text-caption)/var(--leading-prose) var(--mono); color: var(--muted); }
 .new-session-startup { position: relative; min-height: 160px; }
-.selected-workspace[data-creating] :is(#history-state, #conversation-view, #history-footer, #composer-feedback, #interaction-slot, .composer-footer) { display: none; }
+.selected-workspace[data-creating] :is(#history-state, #conversation-view, #history-footer, #composer-feedback, #interaction-slot),
+.selected-workspace[data-creating]:not([data-draft]) .composer-footer { display: none; }
 .new-session-dialog > .field-help { margin: 12px 16px; }
 @media (max-width: 820px), (pointer: coarse) {
   .new-session-dialog { --form-inset: 12px; }
-  .new-session-form > .button.primary { justify-self: stretch; }
+  .launch-actions > .button { flex: 1; padding-inline: 8px; }
 }
 /* Keep the same visible type and hit area without triggering iOS focus zoom. */
 @media (pointer: coarse) {
   .new-session-form .new-session-field:has(> input) { grid-template-rows: auto var(--field-height); overflow: clip; }
   .new-session-form.modal-form .new-session-field input {
-    --input-scale: calc(var(--panel-title-px) / 16);
-    font-size: 16px;
+    --input-scale: calc(var(--panel-title-px) / var(--input-px));
+    font-size: var(--text-input);
     width: calc(100% / var(--input-scale));
     height: calc(var(--field-height) / var(--input-scale));
     padding-inline: calc(var(--field-padding) / var(--input-scale));

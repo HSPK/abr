@@ -86,12 +86,15 @@ for (const width of [1440, 390]) {
       return { width: rect.width, height: rect.height, x: content.left - rect.left, y: content.top - rect.top, margin: getComputedStyle(element).margin };
     });
     const before = await geometry();
+    const bandColor = () => user.evaluate(element => getComputedStyle(element, "::before").backgroundColor);
+    const normal = await bandColor();
+    expect(normal).not.toBe(spacing.canvas);
+    expect(normal).not.toBe("rgba(0, 0, 0, 0)");
     await openUserIndex(page);
     await page.getByRole("button", { name: /Jump to user message: First user request/ }).click();
     await expect(user).toHaveClass(/user-anchor-active/);
-    await expect(user).not.toHaveCSS("background-color", spacing.userStyle.background);
+    expect(await bandColor()).not.toBe(normal);
     expect(await geometry()).toEqual(before);
-    expect(await user.evaluate((element) => getComputedStyle(element, "::before").content)).toBe("none");
     await page.screenshot({ path: info.outputPath("flat-message-rhythm.png") });
   });
 }

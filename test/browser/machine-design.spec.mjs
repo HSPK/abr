@@ -36,7 +36,7 @@ for (const width of [1440, 390]) test(`machine inventory shares session rows and
   await expect(page.locator("#machine-overview .machine-overview-grid")).toBeVisible();
   await expect(page.locator(".machine-stat-strip")).toHaveCount(0);
   await expect(page.locator(".machine-detail-heading .machine-tabs")).toBeVisible();
-  await expect(page.locator(".machine-tab").first()).toHaveCSS("font-family", /^system-ui\b/);
+  await expect(page.locator(".machine-tab").first()).toHaveCSS("font-family", /^"Inter Variable",/);
   await expect(page.getByRole("tab", { name: "Overview", exact: true }).locator(".icon-machines")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Settings", exact: true })).toHaveCount(0);
   await expect(page.locator("#machine-overview #machine-default-directory")).toBeVisible();
@@ -81,7 +81,9 @@ for (const width of [1440, 390, 320]) test(`machine overview supports inline edi
   const isolated = page.getByRole("radio", { name: "New isolated session" });
   await expect(isolated).toBeChecked();
   const directory = page.getByLabel("Default directory", { exact: true });
+  const background = await directory.evaluate(el => getComputedStyle(el).backgroundColor);
   await directory.fill("/workspace/custom");
+  await expect(directory).toHaveCSS("background-color", background);
   await expect(directory).toHaveCSS("outline-width", "0px");
   await expect(directory).toHaveCSS("box-shadow", "none");
   await expect(directory).toHaveCSS("border-top-width", "1px");

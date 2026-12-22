@@ -1,5 +1,17 @@
 import { expect } from "@playwright/test";
 
+export async function expectMenuSpacing(rows) {
+  const [first, second] = await rows.evaluateAll(items => items.slice(0, 2).map(item => {
+    const { top, bottom } = item.getBoundingClientRect();
+    const style = getComputedStyle(item);
+    const inset = edge => style.backgroundClip === "padding-box" && style[`border${edge}Color`] === "rgba(0, 0, 0, 0)"
+      ? parseFloat(style[`border${edge}Width`]) : 0;
+    return { top, bottom, fillTop: top + inset("Top"), fillBottom: bottom - inset("Bottom") };
+  }));
+  expect(second.top).toBeCloseTo(first.bottom);
+  expect(second.fillTop - first.fillBottom).toBeCloseTo(2);
+}
+
 export async function expectDividerCentered(handle, before, after, orientation = "vertical") {
   await expect(handle).toBeVisible();
   await expect.poll(async () => {
@@ -28,6 +40,12 @@ export async function openSidebar(page) {
   if (await page.locator("#session-panel").getAttribute("inert") !== null) {
     await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
   }
+}
+
+export async function openLaunchDialog(page) {
+  await page.locator("#session-add").click();
+  await page.getByRole("button", { name: "New session options" }).click();
+  await page.getByRole("menuitem", { name: "Start session" }).click();
 }
 
 export async function chooseSessionFilter(page, kind, value) {

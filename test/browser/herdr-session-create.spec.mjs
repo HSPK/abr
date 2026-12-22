@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { openSidebar, openLaunchDialog } from "./panels.mjs";
 
 async function openForm(page, request) {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
@@ -11,7 +11,7 @@ async function openForm(page, request) {
   await page.locator("#message").fill("Do not change this draft");
   await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();
 }
 async function setup(page, request) {
@@ -153,7 +153,7 @@ test("old daemon capabilities cannot silently ignore the Herdr target", async ({
   });
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } }); expect(reset.ok()).toBe(true);
   await page.goto("/"); await page.locator("#token").fill(TEST_TOKEN); await page.locator("#connect").click();
-  await page.locator("#session-add").click(); await page.locator("#new-session-launcher").click();
+  await openLaunchDialog(page); await page.locator("#new-session-launcher").click();
   await page.getByRole("option", { name: "Herdr", exact: true }).click();
   await expect(page.locator("#new-session-dialog")).toContainText("Update the daemon");
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeDisabled();

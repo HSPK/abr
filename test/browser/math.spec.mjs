@@ -87,8 +87,8 @@ for (const width of [1440, 390]) test(`renders the experiment formulas with loca
   await expect(page.locator(".math-status")).toHaveCount(0);
   expect(await page.locator(".math-content .katex-strut").first().evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(10);
   expect(await page.locator(".math-content .frac-line").first().evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(5);
-  await page.evaluate(async () => { await document.fonts.load('16px "Noto Sans SC"', "该轮次输出数"); await document.fonts.ready; });
-  expect(await page.evaluate(() => document.fonts.check('16px "Noto Sans SC"', "该轮次输出数"))).toBe(true);
+  await page.evaluate(async () => { await document.fonts.load('16px "ABR Han"', "该轮次输出数"); await document.fonts.ready; });
+  expect(await page.evaluate(() => document.fonts.check('16px "ABR Han"', "该轮次输出数"))).toBe(true);
   expect(failures).toEqual([]);
   expect(await page.evaluate(() => window.mathStyleViolations)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -1,5 +1,5 @@
 import type { CommandResult } from "../../../src/protocol.ts";
-import { MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
+import { MAX_PENDING_INPUT_BYTES, type ImageAttachment } from "../../../extensions/copilot/image-input.mjs";
 import { promptSyntaxError } from "../../../extensions/copilot/input.mjs";
 import { commandId, supportsSecureIds } from "../shared/command-id.ts";
 import { failureMessage, RequestFailure, type Request } from "../shared/request.ts";
@@ -14,7 +14,7 @@ export function createTargetedSubmit(context: {
   disconnect(message: string): void;
   refresh(): void;
 }) {
-  function validate(target: SessionTarget, text: string, timeline: TimelineController) {
+  function validate(target: SessionTarget, text: string, timeline: TimelineController, issue?: { images?: ImageAttachment[] | undefined }) {
     const { state } = context;
     const session = state.sessions.find(item => item.id === target.id && item.generation === target.generation);
     const active = isConversationPage(state.page) &&
@@ -31,18 +31,25 @@ export function createTargetedSubmit(context: {
     if (syntax) throw new Error(syntax);
     if (!supportsSecureIds()) throw new Error("Secure randomness is unavailable in this browser.");
     if (state.pendingCommands.size >= MAX_PENDING_COMMANDS || !timeline.outbox.canAdd(text)) throw new Error("Too many messages are awaiting delivery or native history.");
+    if (issue?.images?.length && (!session.capabilities.input?.images ||
+        session.models?.find(model => model.id === session.model)?.supportsImages === false)) {
+      throw new Error("Choose an image-capable model to send this issue.");
+    }
     const command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "prompt" as const, text,
+      ...(issue?.images?.length ? { attachments: issue.images.map(image => ({ ...image })) } : {}),
       ...(session.capabilities.input?.modes.includes("immediate") ? { mode: "immediate" as const } : {}) };
-    const record = pendingCommand(command, { origin: "message-edit" });
+    const record = pendingCommand(command, { origin: issue ? "issue" : "message-edit" });
     if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) throw new Error("Too much input is awaiting delivery.");
     return { session, record };
   }
-  async function submit(target: SessionTarget, text: string, timeline: TimelineController) {
+  async function submit(target: SessionTarget, text: string, timeline: TimelineController,
+    issue?: { images?: ImageAttachment[] | undefined; started(id: string): void }) {
     const { state } = context;
-    const { session, record } = validate(target, text, timeline);
+    const { session, record } = validate(target, text, timeline, issue);
     const { command } = record;
     const epoch = state.epoch;
     state.pendingCommands.set(command.id, record);
+    issue?.started(command.id);
     timeline.outbox.add(command, session, timeline.liveCursor, timeline.historyEpoch, timeline.live.newest);
     timeline.showOutgoing();
     try {

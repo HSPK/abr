@@ -2,10 +2,11 @@ import { Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { Selection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
-import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectPlan, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { DeferredSelect, Picker, SelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { insertIssueImages } from "./issue-images.tsx";
+import { milestoneChoices, MilestoneMark } from "./milestones.tsx";
 import { prepareImage } from "../composer/images.ts";
 
 export function IssueStatusIcon(props: { status: ProjectIssue["status"] }) {
@@ -49,19 +50,22 @@ export const priorities = issuePriorities.map(priority => ({
 
 export function IssueMenus(props: {
   issue: Pick<ProjectIssue, "id" | "title" | "status" | "priority">; disabled: boolean; compact?: boolean; children?: JSX.Element;
+  priorityPlaceholder?: string; subIssue?: boolean;
   change(patch: Partial<Pick<ProjectIssue, "status" | "priority">>, note: string): void;
 }) {
   const compact = props.compact;
+  const prefix = props.subIssue ? "sub-issue" : "issue";
   const suffix = compact ? `-${props.issue.id}` : "";
   const label = (field: string) => compact ? `${field} of ${props.issue.title}` : `Issue ${field.toLowerCase()}`;
   const Control = compact ? DeferredSelect : SelectControl;
-  const status = <Control id={`issue-status${suffix}`} label={label("Status")} value={props.issue.status}
+  const status = <Control id={`${prefix}-status${suffix}`} label={label("Status")} value={props.issue.status}
     title={compact ? props.issue.status : undefined} options={statuses} sameWidth={false} contentClass="issue-options"
     disabled={props.disabled} onChange={value => {
       const status = issueStatuses.find(option => option === value);
       if (status) props.change({ status }, `Changed status from ${props.issue.status} to ${status}`);
     }} />;
-  const priority = <Control id={`issue-priority${suffix}`} label={label("Priority")} value={props.issue.priority}
+  const priority = <Control id={`${prefix}-priority${suffix}`} label={label("Priority")} value={props.issue.priority}
+    triggerLabel={props.issue.priority === "None" ? props.priorityPlaceholder : undefined}
     title={compact ? (props.issue.priority === "None" ? "No priority" : `${props.issue.priority} priority`) : undefined}
     options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
     onChange={value => {
@@ -76,21 +80,26 @@ export function IssueMenus(props: {
 }
 
 export function issueChoice(project: ProjectTarget, issue: ProjectIssue) {
-  return { value: String(issue.id), label: `${issueKey(project, issue.id)} · ${issue.title}` };
+  return { value: String(issue.id), label: issue.title, hint: issueKey(project, issue.id), icon: () => statusIcon(issue.status) };
 }
 
 export function IssueMilestone(props: {
-  milestones: ProjectMilestone[]; value?: string; inherited?: string; placeholder: string;
-  disabled: boolean; change(milestoneId?: string): void;
+  plan: ProjectPlan; value?: string; parentMilestoneId?: string; placeholder: string;
+  disabled: boolean; subIssue?: boolean; change(milestoneId?: string): void;
 }) {
-  return <Picker id="issue-milestone" label="Issue milestone" search="Search milestones" icon="milestone"
-    clearable disabled={props.disabled || !props.milestones.length} value={props.value} onChange={props.change}
-    placeholder={props.inherited ? `Inherited: ${props.inherited}` : props.placeholder}
-    options={props.milestones.map(item => ({ value: item.id, label: item.title }))} />;
+  const locked = () => !!props.subIssue && !props.value && !!props.parentMilestoneId;
+  const options = () => {
+    const items = milestoneChoices(props.plan);
+    if (props.parentMilestoneId && !props.value) return items;
+    return [{ value: "", label: props.parentMilestoneId ? "Use parent milestone" : "No milestone", icon: () => <MilestoneMark /> }, ...items];
+  };
+  return <Picker id={props.subIssue ? "sub-issue-milestone" : "issue-milestone"} label="Issue milestone" search="Search milestones"
+    icon="milestone" placeholder={props.placeholder} options={options()} value={props.value ?? props.parentMilestoneId}
+    disabled={locked() || props.disabled || !props.plan.milestones.length} onChange={props.change} />;
 }
 
 export function IssueDescription(props: {
-  value: string; disabled: boolean; images: ProjectIssue["images"];
+  value: string; disabled: boolean; images: ProjectIssue["images"]; subIssue?: boolean;
   change(body: Pick<ProjectIssue, "description" | "images">): void;
   preparing: boolean; setPreparing(value: boolean): void; pickerRef(el: HTMLInputElement): void;
 }) {
@@ -129,7 +138,8 @@ export function IssueDescription(props: {
   return <div class="issue-description" aria-busy={props.preparing}>
     <input type="file" hidden multiple accept="image/*" ref={props.pickerRef} aria-label="Choose issue images"
       onChange={event => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ""; }} />
-    <FormattedBody id="issue-description" label="Issue description" placeholder="Add description…"
+    <FormattedBody id={props.subIssue ? "sub-issue-description" : "issue-description"}
+      label={props.subIssue ? "Sub-issue description" : "Issue description"} placeholder="Add description…"
       value={props.value} locked={props.disabled || props.preparing} images={props.images}
       editorRef={view => { editor = view; }} addImages={attach}
       change={(description, _, images) => props.change({ description, images })} />

@@ -1,14 +1,12 @@
 import { For, Show, createUniqueId } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import { folderColors, projectIcons, type ProjectColorMutation, type ProjectIcon } from "../../../../src/protocol/project-colors.ts";
-import { projectStatuses, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issuePriorities, projectStatuses, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { Icon, PopoverTrigger } from "../../components/index.ts";
 import { SelectControl } from "../../components/select-control.tsx";
 import { projectAppearance } from "../sessions/project-colors.ts";
-
-export function ProjectMark(props: { icon: ProjectIcon }) {
-  return <span class="project-mark"><Icon name={props.icon} /></span>;
-}
+import { ProjectMark } from "./identity.tsx";
+import { priorities } from "./issues-fields.tsx";
 
 const iconLabels: Record<ProjectIcon, string> = {
   cube: "Cube", folder: "Folder", code: "Code", terminal: "Terminal", fork: "Branch", grid: "Grid",
@@ -42,7 +40,7 @@ export function ProjectAppearance(props: {
             <label>
               <input type="radio" name={`${group}-icon`} aria-label={iconLabels[icon]} checked={current().icon === icon}
                 onChange={() => void props.save({ ...props.target, icon })} />
-              <Icon name={icon} />
+              <ProjectMark icon={icon} />
             </label>
           }</For>
         </div>
@@ -66,13 +64,29 @@ const statusOptions = projectStatuses.map(status => ({
   value: status, label: status, icon: () => <StatusIcon status={status} />,
 }));
 
-export function ProjectProperties(props: { value: Project; busy: boolean; save(next: Project): Promise<boolean> }) {
-  return <div class="project-status" data-status={props.value.status}>
-    <SelectControl id="project-status" label="Project status" value={props.value.status} disabled={props.busy}
-      options={statusOptions} sameWidth={false} contentClass="project-status-options"
-      onChange={selected => {
-        const status = projectStatuses.find(s => s === selected);
-        if (status) void props.save({ ...props.value, status });
-      }} />
-  </div>;
+export function ProjectProperties(props: {
+  value: Project; busy: boolean; save(next: Project): Promise<boolean>; labeled?: boolean;
+}) {
+  const prefix = props.labeled ? "insights" : "project";
+  return <>
+    <Show when={props.labeled}><span>Status</span></Show>
+    <div class="project-status" data-status={props.value.status}>
+      <SelectControl id={`${prefix}-status`} label="Project status" value={props.value.status} disabled={props.busy}
+        options={statusOptions} sameWidth={false} contentClass="project-status-options"
+        onChange={selected => {
+          const status = projectStatuses.find(s => s === selected);
+          if (status) void props.save({ ...props.value, status });
+        }} />
+    </div>
+    <Show when={props.labeled}><span>Priority</span></Show>
+    <div class="project-status" data-priority={props.value.priority ?? "None"}>
+      <SelectControl id={`${prefix}-priority`} label="Project priority" value={props.value.priority ?? "None"}
+        triggerLabel={!props.labeled && (!props.value.priority || props.value.priority === "None") ? "Priority" : undefined}
+        options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.busy}
+        onChange={value => {
+          const priority = issuePriorities.find(item => item === value);
+          if (priority) void props.save({ ...props.value, priority });
+        }} />
+    </div>
+  </>;
 }

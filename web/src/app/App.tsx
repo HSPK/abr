@@ -1,11 +1,11 @@
-import { For, Show, createEffect, createMemo, getOwner, onMount, runWithOwner } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, getOwner, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
 import { BrandMark, Button, EmptyState, Icon, Notice } from "../components/index.ts";
 import { projectFolderName } from "../domain/project-groups.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
-import { view, isConversationPage, notice } from "./state.ts";
+import { view, isConversationPage, issueAgentOpen, notice } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
@@ -16,10 +16,13 @@ import { SettingsPage } from "../features/settings/page.tsx";
 import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page.tsx";
 import { MachineBrowser, MachinesPage } from "../features/machines/page.tsx";
 import { ProjectPage } from "../features/projects/page.tsx";
+import { ProjectCrumb } from "../features/projects/identity.tsx";
 import { createDocumentWorkspace } from "../features/projects/document-draft.ts";
 import { MessageRecovery } from "../features/messages/panel.tsx";
 import { SessionFilters } from "../features/sessions/filters.tsx";
 import { NewSessionDialog } from "../features/sessions/create.tsx";
+import { activeDraft } from "../features/sessions/conversation-drafts.ts";
+import { DraftActions, DraftOptions } from "../features/sessions/draft-options.tsx";
 import { SessionToolsPanel, SessionPanelHeading } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
@@ -29,6 +32,7 @@ import { InteractionPanel } from "../features/interactions/panel.tsx";
 import { GlobalSearch } from "../features/global-search/panel.tsx";
 import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
 import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
+import "../styles/typography.css";
 import "../styles/style.css";
 import "../styles/console.css";
 import "../styles/auth.css";
@@ -38,6 +42,7 @@ import "../features/machines/machines.css";
 import "../features/machines/explorer.css";
 import "../features/sessions/favorites.css";
 import "../styles/workspace.css";
+import "../components/chip.css";
 
 function workspaceTitle() {
   if (!view.signedIn) return;
@@ -65,8 +70,36 @@ export function App() {
   const toastText = createMemo<string>(previous => view.signedIn ? view.toast || previous : "", "");
   const statusState = () => view.activeCreation ? "creating" : view.target.statusState;
   const statusText = () => view.activeCreation ? "Creating" : view.target.status;
+  const sessionProject = createMemo(() => {
+    if (view.page !== "sessions") return;
+    const draft = activeDraft();
+    if (draft) return view.inventorySessions.find(row => row.machineId === draft.machineId && row.cwd === draft.cwd);
+    const id = view.activeCreation || view.selectedId;
+    const session = view.activeCreation ? view.creations.find(row => row.id === id) : view.inventorySessions.find(row => row.id === id);
+    return session?.cwd ? session : undefined;
+  });
   const showStatus = () => statusState() === "creating" || statusState() === "restarting";
   const mobileMergedHeader = () => view.compact && view.page === "sessions" && (view.selected || Boolean(view.activeCreation));
+  const [maximized, setMaximized] = createSignal(false);
+  createEffect(() => { if (!issueAgentOpen()) setMaximized(false); });
+  const controlsOnTools = () => !!view.sessionPanel &&
+    (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation || view.sessionPanelSide === "right");
+  function closeWindow() {
+    const trigger = document.querySelector<HTMLElement>('.issue-session-pill[aria-expanded="true"]');
+    actions.issueAgent.close();
+    trigger?.focus({ preventScroll: true });
+  }
+  function WindowControls() {
+    const label = () => maximized() ? "Restore session window" : "Maximize session window";
+    return <>
+      <Button class="button icon-button" aria-label={label()} title={label()} onClick={() => setMaximized(value => !value)}>
+        <Icon name={maximized() ? "shrink" : "expand"} />
+      </Button>
+      <Button class="button icon-button" aria-label="Close agent" title="Return to issue" onClick={closeWindow}>
+        <Icon name="close" />
+      </Button>
+    </>;
+  }
   const owner = getOwner();
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport, documents.confirmSignOut); })));
   const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
@@ -87,7 +120,10 @@ export function App() {
     contextFor: (target: Element | null) => actions.contextFor(target),
     contextAction: (action: ContextAction, context: ContextTarget) => actions.contextAction(action, context),
   };
-  const selectCreation = (id: string) => { if (actions.openWorkspace("sessions")) actions.sessionCreations.select(id); };
+  const selectCreation = (id: string) => {
+    if (id.startsWith("draft:")) actions.conversations.select(id);
+    else if (actions.openWorkspace("sessions")) actions.sessionCreations.select(id);
+  };
   return <>
     <a class="skip-link" href="#main">Skip to workspace</a>
     <main id="main">
@@ -117,13 +153,13 @@ export function App() {
           </div>
         </form>
       </section>
-      <ContextSurface actions={callbacks} class={`app-shell app-layout${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
+      <ContextSurface actions={callbacks} class={`app-shell app-layout${view.theme === "dark" ? " dark-workspace" : ""}${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
           <SidebarToggle id="sidebar-trigger" actions={() => actions}
             hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)} />
           <div id="sidebar-backdrop" aria-hidden="true" />
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Navigation" tabIndex="-1">
           <Navigation actions={() => actions}>
-            <NavigationGroup name="sessions" label="Projects">
+            <NavigationGroup name="sessions" label="Projects" compose={() => actions.conversations.open()}>
             <InventoryToolbar searchId="session-search" label="Search sessions" icon={<Icon name="search" />}>
               <Button id="filter-toggle" class="button icon-button" aria-label={view.registry.activeFilters ? `Filter sessions (${view.registry.activeFilters} active)` : "Filter sessions"}
                 aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options" data-active={Boolean(view.registry.activeFilters) || view.registry.sort === "updated"}><Icon name="filter-lines" /></Button>
@@ -133,7 +169,7 @@ export function App() {
               <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={!view.registry.activeFilters}>
                 <For each={["status", "starred", "age", "machine", "tag"]}>{name =>
                   <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]}>
-                    <Button id={`clear-${name}-filter`} class="button active-filter-chip" aria-label={`Clear ${name} filter`}>
+                    <Button id={`clear-${name}-filter`} class="button chip chip-hit-area active-filter-chip" aria-label={`Clear ${name} filter`}>
                       <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>
                       <Show when={name === "starred"}><Icon name="star" /></Show>
                       <span id={`${name}-scope-label`}>{view.registry.scopes[name]}</span><Icon name="close" />
@@ -143,7 +179,7 @@ export function App() {
               </div>
               <div class="registry-scroll" ref={el => { sessionViewport = el; inventoryScrollEdges(el); }}>
                 <div id="session-list" class="session-list" aria-label="Available sessions">
-                  <SessionList viewport={sessionViewport} actions={callbacks} selectCreation={selectCreation} />
+                  <SessionList actions={callbacks} selectCreation={selectCreation} />
                 </div>
                 <EmptyState id="no-sessions" hidden={view.registry.matches > 0 || view.creations.length > 0} loading={view.page === "sessions" && Boolean(view.refreshing)}
                   role="status" title="No sessions found" />
@@ -159,13 +195,20 @@ export function App() {
           </Navigation>
             <div id="sidebar-resize" class="sidebar-resize pane-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
-          <div id="workspace-pages" class="workspace-pages">
+          <div id="workspace-pages" class="workspace-pages" classList={{ "with-issue-agent": issueAgentOpen(), "agent-maximized": maximized() }}>
           <SettingsPage actions={() => actions} />
           <ConnectionsPage actions={() => actions} />
           <Show keyed when={view.signedIn && view.page === "project" && view.projectId}>{id =>
             <ProjectPage id={id} app={actions} documents={documents} actions={callbacks} selectCreation={selectCreation} />
           }</Show>
-          <section id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!isConversationPage(view.page)}>
+          <section id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!isConversationPage(view.page)}
+            onKeyDown={event => {
+              if (!issueAgentOpen() || event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+                !event.currentTarget.contains(event.target) || event.target.closest("[aria-expanded=true], input, [contenteditable=true]")) return;
+              event.preventDefault();
+              if (maximized()) setMaximized(false);
+              else closeWindow();
+            }}>
           <section id="workspace" class="workspace" aria-label="Session workspace">
             <Show when={!view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
             <div id="choose-session" class="empty-workspace" hidden={view.selected || Boolean(view.activeCreation)}>
@@ -174,7 +217,8 @@ export function App() {
                 <Button class="button text-button" onClick={() => actions.showSessions()}>Browse projects</Button>
               </Show>
             </div>
-            <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation} data-creating={view.activeCreation ? true : undefined}>
+            <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation}
+              data-draft={activeDraft() ? true : undefined} data-creating={view.activeCreation && (!activeDraft() || activeDraft()?.busy) ? true : undefined}>
               <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column"
                 data-narrow={sessionToolsView.narrowConversation || undefined} inert={sessionToolsView.collapsedConversation}>
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
@@ -182,8 +226,12 @@ export function App() {
                     <SidebarToggle id="conversation-nav-toggle" actions={() => actions} hidden={!mobileMergedHeader()} />
                     <SessionPanelHeading actions={() => actions} kind="conversation" path={view.activeCreation ? undefined : view.target.path}
                       label={view.activeCreation ? "New session" : view.target.title}
+                      leading={<Show when={sessionProject()}>{session => <>
+                        <ProjectCrumb session={session()} open={callbacks.openProject} />
+                        <Icon name="forward" />
+                      </>}</Show>}
                       showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}
-                      trailing={<span class="conversation-status" title={statusText()}>
+                      trailing={<span class="conversation-status" hidden={!!activeDraft() && !activeDraft()?.busy} title={statusText()}>
                         <Show when={sessionToolsView.singlePanel || showStatus()}>
                           <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
                         </Show>
@@ -204,17 +252,29 @@ export function App() {
                         aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
                     </Show>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" hidden><Icon name="refresh" /></Button>
+                    <div id="issue-agent-actions" hidden={!issueAgentOpen()} />
+                    <Show when={activeDraft()}><DraftActions settings={() => actions.openWorkspace("settings")} /></Show>
                     <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" title="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
+                    <Show when={issueAgentOpen() && !controlsOnTools()}><WindowControls /></Show>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <section id="history-state" class="history-state" aria-label="Conversation status">
-                    <div class="history-first-message" role="status"><Icon name="messages" /><p>Send a message to start</p></div>
+                    <div class="history-first-message" role="status"><Icon name="messages" /><p>{activeDraft() ? "What can I help with?" : "Send a message to start"}</p></div>
                     <Notice id="session-notice" class="history-session-status" />
                     <div id="history-source-notice" class="history-source-notice" role="status" hidden>
                       <p id="history-source-message" />
                       <Button id="history-source-retry" class="button secondary">Reload</Button>
                     </div>
                   </section>
+                  <Show keyed when={activeDraft()?.busy && activeDraft()}>{draft =>
+                    <div class="draft-outgoing" role="status" aria-label="Starting session">
+                      <article class="event user">
+                        <div class="event-content">{actions.images.storageText(draft, draft.text)}
+                          <For each={imageView.items}>{image => <img src={image.url} alt={image.name} />}</For>
+                        </div>
+                      </article>
+                    </div>
+                  }</Show>
                   <div id="conversation-view" class="timeline-scroll">
                     <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabIndex="0"><div id="history-empty" class="empty-copy" role="status">Loading conversation…</div></div>
                     <UserNavigation actions={() => actions.userNavigation} hidden={!view.controls.userNavigation} />
@@ -244,7 +304,7 @@ export function App() {
                     aria-orientation="horizontal" aria-controls="message" aria-valuemin="44" aria-valuemax="420" aria-valuenow="44" tabIndex={0} />
                   <label for="message" class="visually-hidden">Instruction</label>
                   <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message..." enterkeyhint="send" hidden={imageView.items.length > 0}
-                    readOnly={!view.activeCreation && view.controls.readOnly} onPaste={event => actions.images.paste(event)}
+                    readOnly={(!view.activeCreation || !!activeDraft()) && view.controls.readOnly} onPaste={event => actions.images.paste(event)}
                     onDragOver={event => { if (!event.currentTarget.readOnly && [...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault(); }}
                     onDrop={event => { if (!event.currentTarget.readOnly) actions.images.drop(event); }} aria-describedby="draft-notice input-help character-count"
                     aria-controls="slash-suggestions" aria-expanded="false" aria-keyshortcuts="Enter Shift+Enter Control+Enter Meta+Enter" autocomplete="off" />
@@ -255,7 +315,7 @@ export function App() {
                   <div class="composer-footer">
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
-                    <CameraCapture actions={() => actions.images} visible={view.compact && !view.activeCreation} />
+                    <CameraCapture actions={() => actions.images} visible={view.compact && (!view.activeCreation || !!activeDraft())} />
                     <Button id="input-mode" class="button icon-button queue-control" aria-label="Queue next prompt" title="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
                       aria-description="When selected, queue the next prompt. Otherwise send immediately.">
                       <Icon name="queue" />
@@ -271,7 +331,10 @@ export function App() {
                     </div>
                   </div>
                 </form>
-              </div><SessionToolsPanel actions={() => actions} /></div>
+                <Show keyed when={activeDraft()}>{draft => <DraftOptions draft={draft} actions={actions} />}</Show>
+              </div><SessionToolsPanel actions={() => actions}>
+                <Show when={issueAgentOpen() && controlsOnTools()}><WindowControls /></Show>
+              </SessionToolsPanel></div>
             </div>
           </section>
         </section>

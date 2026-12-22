@@ -15,14 +15,26 @@ const optionKey = (option: Choice) => `option:${encodeURIComponent(option.value)
 interface Option extends Omit<Choice, "value"> { key: string; value: string | undefined }
 
 const popupMount = (trigger?: HTMLElement) => trigger?.closest<HTMLElement>('dialog, .modal[role="dialog"]') ?? undefined;
+export function createSelectGroup() {
+  const [active, setActive] = createSignal<string>();
+  return (id: string) => ({
+    id,
+    get open() { return active() === id; },
+    onOpenChange(open: boolean) {
+      if (open || active() === id) setActive(open ? id : undefined);
+    },
+  });
+}
 
 export interface SelectControlProps {
   id: string;
   label: string;
+  triggerLabel?: string;
   title?: string;
   options: Choice[];
   value: string | undefined;
   onChange: (value: string | undefined) => void;
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   placeholder?: string;
   clearable?: boolean;
@@ -54,7 +66,8 @@ export function DeferredSelect(props: SelectControlProps) {
 }
 
 export function SelectControl(props: SelectControlProps & { activation?: "focus" | "open"; onRelease?: () => void }) {
-  const [open, setOpen] = createSignal(false);
+  const [localOpen, setOpen] = createSignal(false);
+  const open = () => props.open ?? localOpen();
   let trigger!: HTMLButtonElement;
   let content: HTMLDivElement | undefined;
   const options = createMemo<Option[]>(() => [
@@ -76,6 +89,7 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
   }
   createEffect(() => {
     if (!props.disabled) return;
+    if (props.open) props.onOpenChange?.(false);
     setOpen(false);
     releaseIfIdle();
   });
@@ -94,9 +108,10 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
     validationState={props.invalid ? "invalid" : "valid"} disallowEmptySelection
     placeholder={props.placeholder ?? "Choose…"} modal={false} preventScroll={false}
     placement="bottom-start" gutter={4} fitViewport overflowPadding={8} sameWidth={props.sameWidth ?? true}
-    itemComponent={item => <Select.Item item={item.item} class="select-control-option" data-value={item.item.rawValue.value}>
+    itemComponent={item => <Select.Item item={item.item} class="select-control-option" data-value={item.item.rawValue.value}
+      title={item.item.rawValue.hint} aria-description={item.item.rawValue.hint}>
       <Select.ItemLabel classList={{ "select-icon-label": !!item.item.rawValue.icon }}>
-        {item.item.rawValue.icon?.()}{item.item.rawValue.label}{item.item.rawValue.detail && <small>{item.item.rawValue.detail}</small>}
+        {item.item.rawValue.icon?.()}<span>{item.item.rawValue.label}</span>{item.item.rawValue.detail && <small>{item.item.rawValue.detail}</small>}
       </Select.ItemLabel>
       <Select.ItemIndicator><Icon name="check" /></Select.ItemIndicator>
     </Select.Item>}>
@@ -104,7 +119,7 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
       aria-describedby={props.describedBy} aria-invalid={Boolean(props.invalid)}
       onBlur={() => { if (!content?.isConnected) releaseIfIdle(); }}>
       <Select.Value<Option> classList={{ "select-icon-label": !!selected()?.icon }}>
-        {state => <>{state.selectedOption()?.icon?.()}{state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</>}
+        {state => <>{state.selectedOption()?.icon?.()}<span>{props.triggerLabel ?? state.selectedOption()?.label ?? props.placeholder ?? "Choose…"}</span></>}
       </Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
@@ -150,7 +165,7 @@ function createSearchFilter() {
 
 function SearchItem(props: ComboboxRootItemComponentProps<Choice>) {
   const option = () => props.item.rawValue;
-  return <Combobox.Item item={props.item} class="select-control-option" data-value={option().value} title={option().hint}>
+  return <Combobox.Item item={props.item} class="select-control-option" data-value={option().value} title={option().hint} aria-description={option().hint}>
     <Combobox.ItemLabel class="select-icon-label">
       {option().icon?.()}<span>{option().label}{option().detail && <small>{option().detail}</small>}</span>
     </Combobox.ItemLabel>
@@ -159,7 +174,8 @@ function SearchItem(props: ComboboxRootItemComponentProps<Choice>) {
 }
 
 export function PickerPopover(props: {
-  id?: string; label: string; disabled?: boolean; class: string; trigger: JSX.Element;
+  id?: string; label: string; description?: string; disabled?: boolean; class: string; trigger: JSX.Element;
+  open?: boolean; onOpenChange?: (open: boolean) => void;
   children(close: () => void): JSX.Element;
 }) {
   function Content() {
@@ -176,8 +192,8 @@ export function PickerPopover(props: {
       </Popover.Content>
     </Popover.Portal></Show>;
   }
-  return <Popover modal={false} preventScroll={false} placement="bottom-start" gutter={4} fitViewport overflowPadding={8}>
-    <PopoverTrigger id={props.id} class={props.class} aria-label={props.label} disabled={props.disabled}>
+  return <Popover open={props.open} onOpenChange={props.onOpenChange} modal={false} preventScroll={false} placement="bottom-start" gutter={4} fitViewport overflowPadding={8}>
+    <PopoverTrigger id={props.id} class={props.class} aria-label={props.label} aria-description={props.description} disabled={props.disabled}>
       {props.trigger}
     </PopoverTrigger>
     <Content />
@@ -207,7 +223,7 @@ export function PickerList(props: PickerListProps) {
   });
   return <Combobox<Choice, { label: string; items: Choice[] }> open allowsEmptyCollection
     options={groups()} optionGroupChildren="items" optionValue={optionKey} optionTextValue="label"
-    optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents
+    optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents disallowEmptySelection
     value={selected()}
     onChange={o => { if (o && !o.disabled) props.onChange(o.value || undefined); }}
     modal={false} preventScroll={false} itemComponent={SearchItem}
@@ -223,10 +239,12 @@ export function PickerList(props: PickerListProps) {
 }
 
 export function Picker(props: PickerListProps & {
-  id?: string; search: string; placeholder?: string; disabled?: boolean; icon?: string;
+  id?: string; search: string; placeholder?: string; description?: string; disabled?: boolean; icon?: string;
+  open?: boolean; onOpenChange?: (open: boolean) => void;
 }) {
   const selected = createMemo(() => selectedChoice(props));
   return <PickerPopover id={props.id} label={props.label} disabled={props.disabled} class="select-control-trigger picker-trigger"
+    description={props.description} open={props.open} onOpenChange={props.onOpenChange}
     trigger={<>
       {selected()?.icon?.() ?? (props.icon && <Icon name={props.icon} />)}
       <span>{selected()?.label ?? props.placeholder ?? props.label}</span>
@@ -263,8 +281,9 @@ function InlineSearchTrigger(props: { label: string; disabled?: boolean }) {
       context.toggle(false, "manual");
     }}><Icon name="chevron" /></button>;
 }
-export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "label" | "options" | "value" | "placeholder" | "disabled"> & {
+export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "label" | "options" | "value" | "placeholder" | "disabled" | "sameWidth"> & {
   inline?: boolean;
+  triggerMode?: ComboboxTriggerMode;
   onChange(value: string): void;
   onSearchStart?(): void;
 }) {
@@ -286,8 +305,8 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
       setOpenMode(open ? trigger ?? "manual" : undefined);
       if (open) props.onSearchStart?.();
     }} noResetInputOnBlur={Boolean(props.onSearchStart) && openMode() === "input"}
-    placeholder={props.placeholder ?? "Search…"} disabled={props.disabled} triggerMode="input" allowsEmptyCollection
-    modal={false} preventScroll={false} sameWidth gutter={4} fitViewport overflowPadding={8}
+    placeholder={props.placeholder ?? "Search…"} disabled={props.disabled} triggerMode={props.triggerMode ?? "input"} allowsEmptyCollection
+    modal={false} preventScroll={false} sameWidth={props.sameWidth ?? true} gutter={4} fitViewport overflowPadding={8}
     defaultFilter={matches} itemComponent={SearchItem}>
     <Combobox.Control class="select-search-control">
       <Combobox.Input id={props.id} ref={input} aria-label={props.label} onFocus={e => e.currentTarget.select()}

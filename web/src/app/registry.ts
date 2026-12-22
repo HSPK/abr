@@ -1,6 +1,7 @@
 import { sessionStatus, sourceLabels, readablePath, currentModelName, summarize, type Session } from "../domain/model.ts";
 import { setView, updateRows, view } from "./state.ts";
-import { restoreDraft, type RuntimeState } from "./runtime-state.ts";
+import { draftKey, restoreDraft, type RuntimeState } from "./runtime-state.ts";
+import type { ImageDrafts } from "../features/composer/images.ts";
 import type { UIElements } from "../shared/dom.ts";
 import { reconcile } from "solid-js/store";
 import { batch } from "solid-js";
@@ -20,6 +21,14 @@ export class RegistryRenderer {
   private ageTimer?: ReturnType<typeof setTimeout>;
 
   clear() { this.inventory = undefined; this.tags = []; clearTimeout(this.ageTimer); }
+
+  draftIndicator(id: string, state: RuntimeState, ui: UIElements, images: ImageDrafts) {
+    const index = view.registry.sessions.findIndex(session => session.id === id);
+    if (index < 0) return;
+    const card = view.registry.sessions[index];
+    const text = state.selection?.id === id ? ui.message.value : state.drafts.get(draftKey(card))?.text;
+    setView("registry", "sessions", index, { draftState: text || images.has(card) ? "draft" : "" });
+  }
 
   private publishInventory(context: RegistryContext) {
     const { state, machineLabel } = context;
@@ -88,7 +97,7 @@ export class RegistryRenderer {
       const status = sessionStatus(session);
       const machineName = machineLabel(session.machineId);
       return {
-        id: session.id, generation: session.generation, title: safe(session.title || session.nativeSessionId),
+        id: session.id, generation: session.generation, title: safe(session.title || "Untitled session"),
         cwd: safe(session.cwd), projectAlias: session.projectAlias, path: readablePath(session.cwd), selected, starred: Boolean(session.starred), status: status.label, statusTone: status.tone,
         source: session.adapter === "extension" ? "SDK" : session.adapter === "process" ? "Process" : session.adapter,
         sourceLabel: sourceLabels[session.adapter], machineId: session.machineId,

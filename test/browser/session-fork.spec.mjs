@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { openSidebar, openLaunchDialog } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 
 async function control(request, operation, data = {}) {
@@ -101,7 +101,7 @@ test("old daemon cannot silently create an empty session instead of a fork", asy
   await expect(page.locator("#new-session-launcher")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Fork session", exact: true })).toBeHidden();
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await openLaunchDialog(page);
   await expect(page.getByRole("dialog", { name: "New session", exact: true })).toBeVisible();
   await expect(page.locator("#new-session-machine")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Create session", exact: true })).toBeEnabled();

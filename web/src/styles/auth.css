@@ -8,9 +8,9 @@
   overscroll-behavior: none;
   text-align: center;
 }
-.auth-restore { justify-content: safe center; gap: 12px; color: var(--muted); font-size: 12px; }
+.auth-restore { justify-content: safe center; gap: 12px; color: var(--muted); font-size: var(--text-caption); }
 .auth-restore .brand-mark { width: 24px; height: 24px; opacity: .6; }
-.auth-restore-error { max-width: 360px; line-height: 1.6; }
+.auth-restore-error { max-width: 360px; line-height: var(--leading-prose); }
 .auth-card {
   flex: none;
   width: min(100%, 328px);
@@ -24,13 +24,13 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 32px;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
   letter-spacing: -.04em;
 }
 .auth-brand .brand-mark { width: 32px; height: 32px; }
-.auth-origin, .auth-feedback { font-size: 13px; line-height: 19px; color: var(--muted); overflow-wrap: anywhere; }
+.auth-origin, .auth-feedback { font-size: var(--text-list); line-height: var(--line-list); color: var(--muted); overflow-wrap: anywhere; }
 .auth-entry {
   display: flex;
   align-items: center;
@@ -50,7 +50,7 @@
   background: transparent;
 }
 @media (any-pointer: coarse) {
-  .auth-entry input { font-size: 16px; }
+  .auth-entry input { font-size: var(--text-input); }
 }
 .auth-entry #connect {
   position: relative;

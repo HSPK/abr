@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { openSidebar, openLaunchDialog } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME, SAVED_SESSION, INPUT_CAPABILITIES } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -253,7 +253,7 @@ test("recent sessions button and shared tmux helper copy are removed", async ({ 
   await setup(page, request);
   await sidebar(page);
   await expect(page.locator("#session-recents")).toHaveCount(0);
-  await page.locator("#session-add").click();
+  await openLaunchDialog(page);
   const dialog = page.getByRole("dialog", { name: "New session", exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: /tmux target/i }).click();

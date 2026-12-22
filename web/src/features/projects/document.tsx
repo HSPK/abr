@@ -5,7 +5,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
 import type { DocumentDraft } from "./document-draft.ts";
 import { canEditFormatted, FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
-import { ProjectMark } from "./properties.tsx";
+import { ProjectMark } from "./identity.tsx";
 import "./document.css";
 
 function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(callback: () => void): void }) {

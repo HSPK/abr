@@ -8,6 +8,7 @@ import { HealthIcon, HealthPicker, PlanEditor } from "./plan-facts.tsx";
 import type { PlanningProps } from "./plan.ts";
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 function draftUpdate(props: PlanningProps) {
   const lines: string[] = [];
@@ -51,7 +52,7 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
     save={save} remove={saved && remove}>
     <textarea ref={body} id="project-update-text" aria-label="Update text" placeholder="Write an update in Markdown…" rows={4} maxLength={8192}
       required value={text()} onInput={event => setText(event.currentTarget.value)} />
-    <div class="plan-update-options">
+    <div class="plan-update-options chip-group">
       <HealthPicker id="update-health" label="Update health" value={health()} disabled={props.disabled} change={setHealth} />
       <Show when={!saved}>
         <Button type="button" class="button text-button" disabled={!!text().trim() || !props.plan.issues.length}
@@ -91,9 +92,11 @@ export function Updates(props: PlanningProps & { latest?: boolean }) {
             <article class="plan-update" data-update-id={id}>
               <header>
                 <Show when={item().health}>{health =>
-                  <span class="plan-update-health"><HealthIcon value={health()} />{health()}</span>
+                  <span class="plan-update-health" data-health={health()}><HealthIcon value={health()} />{health()}</span>
                 }</Show>
-                <time dateTime={item().at}>{date.format(new Date(item().at))}</time>
+                <time dateTime={item().at} title={date.format(new Date(item().at))}>
+                  {(props.latest ? day : date).format(new Date(item().at))}
+                </time>
                 <Button class="button icon-button text-button" aria-label="Edit update" disabled={props.disabled || !!editing()}
                   onClick={() => setEditing(id)}><Icon name="edit" /></Button>
               </header>

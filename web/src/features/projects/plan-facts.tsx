@@ -77,7 +77,7 @@ export function PlanEditor(props: {
       <Button class="button text-button" type="button" disabled={saving()} onClick={cancel}>Cancel</Button>
       <Button class="button primary"
         type="submit" disabled={confirm() !== "discard" && (locked() || !confirm() && props.invalid)}
-        title={action()} aria-label={`${confirm() === "delete" ? "Confirm delete" : action()} ${props.kind}`}>
+        aria-label={`${confirm() === "delete" ? "Confirm delete" : action()} ${props.kind}`}>
         {action()}
       </Button>
     </div>
@@ -173,12 +173,13 @@ export function TargetDate(props: {
 }
 
 export function PlanTiming(props: PlanningProps & { labeled?: boolean }) {
+  const prefix = props.labeled ? "insights" : "project";
   return <>
     <Show when={props.labeled}><span>Health</span></Show>
-    <HealthPicker id="project-health" label="Project health" placeholder={props.labeled ? "Not set" : "Health"} value={props.plan.health} disabled={props.disabled}
+    <HealthPicker id={`${prefix}-health`} label="Project health" placeholder={props.labeled ? "Not set" : "Health"} value={props.plan.health} disabled={props.disabled}
       change={health => void props.save({ ...props.plan, health })} />
     <Show when={props.labeled}><span>Target date</span></Show>
-    <TargetDate id="project-target-date" label="Project target date" value={props.plan.targetDate} disabled={props.disabled}
+    <TargetDate id={`${prefix}-target-date`} label={props.labeled ? "Insights target date" : "Project target date"} value={props.plan.targetDate} disabled={props.disabled}
       placeholder={props.labeled ? "Set date" : undefined}
       change={date => void props.save({ ...props.plan, targetDate: date || undefined })} />
   </>;
@@ -192,32 +193,35 @@ export function PlanResources(props: PlanningProps & {
   const documents = createMemo(() => new Map(props.documents.map(doc => [doc.id, doc])));
   let trigger!: HTMLButtonElement;
   return <>
-    <div class="project-plan-timing" role="group" aria-label="Project properties">
-      {props.children}
-      <DropdownMenu modal={false} placement="bottom-start" gutter={5} overflowPadding={8}>
-        <DropdownMenu.Trigger ref={trigger} class="button icon-button project-add-resource" aria-label="Add resource"
-          title="Add resource" disabled={props.disabled}><Icon name="plus" /></DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content class="context-menu project-resource-menu" ref={stabilizeMenuPointer} aria-label="Add resource"
-            onCloseAutoFocus={event => {
-              if (editing() !== undefined || trigger.closest("[hidden]")) event.preventDefault();
-            }}>
-            <DropdownMenu.Item class="context-item" disabled={documents().size >= 32}
-              onSelect={() => props.openDocument(undefined, trigger)}><Icon name="file" />Document</DropdownMenu.Item>
-            <DropdownMenu.Item class="context-item" disabled={props.plan.resources.length >= 32}
-              onSelect={() => { trigger.focus({ preventScroll: true }); setEditing(-1); }}><Icon name="link" />Link…</DropdownMenu.Item>
-            <Show when={documents().size}>
-              <DropdownMenu.Separator class="context-separator" />
-              <div class="resource-menu-label">Existing documents</div>
-              <For each={[...documents().keys()]}>{id =>
-                <DropdownMenu.Item class="context-item" onSelect={() => props.openDocument(documents().get(id), trigger)}>
-                  <Icon name="file" /><span>{documents().get(id)?.title}</span>
-                </DropdownMenu.Item>
-              }</For>
-            </Show>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu>
+    <div class="project-plan-timing chip-group" role="group" aria-label="Project properties">
+      <div class="project-chips">{props.children}</div>
+      <div class="project-chips">
+        <PlanTiming {...props} />
+        <DropdownMenu modal={false} placement="bottom-start" gutter={5} overflowPadding={8}>
+          <DropdownMenu.Trigger ref={trigger} class="button chip icon-button project-add-resource" aria-label="Add resource"
+            title="Add resource" disabled={props.disabled}><Icon name="plus" /></DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="context-menu project-resource-menu" ref={stabilizeMenuPointer} aria-label="Add resource"
+              onCloseAutoFocus={event => {
+                if (editing() !== undefined || trigger.closest("[hidden]")) event.preventDefault();
+              }}>
+              <DropdownMenu.Item class="context-item" disabled={documents().size >= 32}
+                onSelect={() => props.openDocument(undefined, trigger)}><Icon name="file" />Document</DropdownMenu.Item>
+              <DropdownMenu.Item class="context-item" disabled={props.plan.resources.length >= 32}
+                onSelect={() => { trigger.focus({ preventScroll: true }); setEditing(-1); }}><Icon name="link" />Link…</DropdownMenu.Item>
+              <Show when={documents().size}>
+                <DropdownMenu.Separator class="context-separator" />
+                <div class="resource-menu-label">Existing documents</div>
+                <For each={[...documents().keys()]}>{id =>
+                  <DropdownMenu.Item class="context-item" onSelect={() => props.openDocument(documents().get(id), trigger)}>
+                    <Icon name="file" /><span>{documents().get(id)?.title}</span>
+                  </DropdownMenu.Item>
+                }</For>
+              </Show>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
+      </div>
     </div>
     <Show when={documents().size || props.plan.resources.length}>
       <section class="project-resources project-values" aria-label="Resources">

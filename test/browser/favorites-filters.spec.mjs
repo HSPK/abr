@@ -217,6 +217,7 @@ test("projects can be reordered arbitrarily by drag-and-drop, context menu, and 
   await page.mouse.down();
   await page.mouse.move(targetBox.x + 24, targetBox.y + 8, { steps: 8 });
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"]')).toHaveAttribute("data-dragging", "true");
+  await expect(source.locator(".project-open")).toHaveCSS("cursor", "default");
   await expect.poll(projectPaths).toEqual(["/workspace/services/payments-api", "/workspace/archive", "/workspace/docs"]);
   const list = page.locator("#session-list"), dragged = list.locator('.project-group[data-dragging="true"]');
   const bounds = await list.boundingBox();

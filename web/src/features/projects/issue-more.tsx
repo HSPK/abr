@@ -19,7 +19,7 @@ const properties = {
 
 export function IssueMore(props: {
   project: ProjectTarget; issues: ProjectIssue[]; parent?: ProjectIssue; draft: IssueDraft; disabled: boolean;
-  edit(patch: Partial<IssueDraft>): void;
+  fixedParent?: boolean; edit(patch: Partial<IssueDraft>): void;
 }) {
   const parentId = createMemo(() => props.draft.parentId);
   const links = createMemo(() => props.draft.relations);
@@ -58,26 +58,30 @@ export function IssueMore(props: {
   function chip(type: Property, id: number) {
     const parent = type === "Parent issue";
     const label = () => parent ? type : `${type} ${issueKey(props.project, id)}`;
-    const selected = () => parent ? props.parent && !props.parent.parentId && issueChoice(props.project, props.parent).label :
-      choice()(id)?.label;
+    const selected = createMemo(() => {
+      if (!parent) return choice()(id);
+      if (props.parent && !props.parent.parentId) return issueChoice(props.project, props.parent);
+    });
     return <PickerPopover id={parent ? "issue-parent" : undefined} class="select-control-trigger picker-trigger"
-      label={label()} disabled={props.disabled} trigger={<><Icon name={properties[type][0]} /><span>{selected() || label()}</span></>}>
+      label={label()} disabled={props.disabled} trigger={<>
+        {selected()?.icon() ?? <Icon name={properties[type][0]} />}<span>{selected()?.label || label()}</span>
+      </>}>
       {close => list(type, close, id)}
     </PickerPopover>;
   }
-  const date = (close?: () => void) => <TargetDate id="issue-due-date" label="Due date" placeholder="Due date"
+  const date = (close?: () => void) => <TargetDate id={props.fixedParent ? "sub-issue-due-date" : "issue-due-date"} label="Due date" placeholder="Due date"
     menuItem={!!close} value={props.draft.dueDate} disabled={props.disabled}
     change={value => { close?.(); props.edit({ dueDate: value || undefined }); }} />;
   return <>
     <Show when={props.draft.dueDate}>{date()}</Show>
-    <Show when={parentId()} keyed>{id => chip("Parent issue", id)}</Show>
+    <Show when={!props.fixedParent && parentId()} keyed>{id => chip("Parent issue", id)}</Show>
     <For each={links()}>{link => chip(link.type, link.issueId)}</For>
-    <PickerPopover class="button icon-button" label="More properties" disabled={props.disabled} trigger={<Icon name="ellipsis" />}>
+    <PickerPopover class="button chip icon-button" label="More properties" disabled={props.disabled} trigger={<Icon name="ellipsis" />}>
       {close => {
         const [property, setProperty] = createSignal<Property>();
         return <Show when={property()} keyed fallback={<>
           <Show when={!props.draft.dueDate}>{date(close)}</Show>
-          <For each={Object.keys(properties) as Property[]}>{type =>
+          <For each={(Object.keys(properties) as Property[]).filter(type => !props.fixedParent || type !== "Parent issue")}>{type =>
             <Button class="context-item" disabled={(type !== "Parent issue" && links().length >= 64) ||
               !props.issues.some(item => available(item, type))}
               onClick={() => setProperty(type)}>

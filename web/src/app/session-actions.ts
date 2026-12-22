@@ -21,12 +21,14 @@ import { modelCatalogView } from "../features/composer/model-catalog.ts";
 import { setRenaming, type InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { MessageControls } from "../features/messages/controller.ts";
 import { createTargetedSubmit } from "./targeted-commands.ts";
+import { createIssueAgent } from "./issue-agent.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
+import { activeDraft, setDraftSettings } from "../features/sessions/conversation-drafts.ts";
 import { issueFromMessage } from "../features/projects/session-issues.tsx";
 import { animateProjectFlip, animateSessionFlip } from "../shared/inventory-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
@@ -57,6 +59,8 @@ interface SessionActionsContext {
   renderMachines: () => void;
   renderTarget: () => void;
   selectSession: (id: string) => void;
+  selectEmbedded(id: string, restored?: SessionTarget): void;
+  refreshEmbedded(): void;
   openInspector: (id?: string) => void;
   openSessionFiles: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
@@ -82,16 +86,18 @@ export function createSessionActions(context: SessionActionsContext) {
           state.sessions.some(s => s.id === target.id && s.generation === target.generation)) selectSession(target.id);
     };
   }
-  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify, persist,
+  const editSubmission = createTargetedSubmit({ state, request, update: context.updateCommand,
+    disconnect, refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
+  const issueAgent = createIssueAgent({ state, timeline: context.timeline, submit: editSubmission.submit,
+    select: context.selectEmbedded, refresh: context.refreshEmbedded, notify });
+  const sessionCreations = new SessionCreations({ state, issueAgent, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify, persist,
     projectAlias: (machineId, cwd) => aliases.name({ kind: "project", machineId, cwd }),
-    markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; layout.resizeComposer(); } });
+    markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; renderTarget(); layout.resizeComposer(); } });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
   const teamsConnection = new TeamsConnection({ state, request, disconnect, notify });
   const sessionUserSwitch = new SessionUserSwitch({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.refreshAccount });
-  const editSubmission = createTargetedSubmit({ state, request, update: context.updateCommand,
-    disconnect, refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
   const messageControls = new MessageControls({ ...context, editSubmission });
   render.setMessageControls(messageControls);
   let annotationEdit: AnnotationEdit | null = null;
@@ -109,27 +115,30 @@ export function createSessionActions(context: SessionActionsContext) {
   }
   function openMode() {
     if (view.composerPanel === "mode") { setComposerPanel(""); return; }
-    const session = confirmedTarget();
+    const session = confirmedTarget() ?? activeDraft();
     if (!session || !view.controls.modelEnabled || !view.controls.canChangeMode) return;
     modelTarget = { id: session.id, generation: session.generation };
     layout.close();
     setComposerPanel("mode");
   }
   function applyMode(mode: "interactive" | "plan" | "autopilot") {
-    const session = confirmedTarget();
+    const session = confirmedTarget() ?? activeDraft();
     if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
         view.composerPanel !== "mode" || !view.controls.canChangeMode || !view.controls.modelEnabled) {
       setComposerPanel("");
       return;
     }
-    if (mode !== session.agentMode) void context.submitModel(`/mode ${mode}`, modelTarget);
+    if (session === activeDraft()) {
+      setDraftSettings({ agentMode: mode === "interactive" ? undefined : mode });
+      renderTarget();
+    } else if (mode !== session.agentMode) void context.submitModel(`/mode ${mode}`, modelTarget);
     setComposerPanel("");
     ui.message.focus({ preventScroll: true });
     layout.resizeComposer();
   }
   function openModel() {
     if (view.composerPanel === "model") { setComposerPanel(""); return; }
-    const session = confirmedTarget();
+    const session = confirmedTarget() ?? activeDraft();
     if (!session || !view.controls.modelEnabled || !view.controls.canChangeModel) return;
     modelTarget = { id: session.id, generation: session.generation };
     layout.close();
@@ -138,14 +147,15 @@ export function createSessionActions(context: SessionActionsContext) {
   }
 
   function applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context") {
-    const session = confirmedTarget();
+    const session = confirmedTarget() ?? activeDraft();
     const model = modelId.trim();
     if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
         view.composerPanel !== "model" || !view.controls.canChangeModel || !view.controls.modelEnabled) {
       notice("model-error", "The target or connection changed. Reopen model selection for the current session.");
       return;
     }
-    const option = modelCatalogView.binding === `${session.id}\0${session.generation}` ? modelCatalogView.rows.find(item => item.id === model) : undefined;
+    const local = session === activeDraft();
+    const option = local || modelCatalogView.binding === `${session.id}\0${session.generation}` ? modelCatalogView.rows.find(item => item.id === model) : undefined;
     if (!option || modelCatalogView.loading || !model || /\s/.test(model)) {
       notice("model-error", "Reopen the picker and select an available model."); return;
     }
@@ -158,7 +168,11 @@ export function createSessionActions(context: SessionActionsContext) {
     if (contextTier !== undefined && !option.contextTiers?.some(tier => tier.id === contextTier)) {
       notice("model-error", "Choose a context length advertised by this model."); return;
     }
-    void context.submitModel(`/model ${model}${effort}${contextTier === undefined ? "" : ` --context ${contextTier}`}`, modelTarget);
+    const command = `/model ${model}${effort}${contextTier === undefined ? "" : ` --context ${contextTier}`}`;
+    if (local) {
+      setDraftSettings({ selection: model === "auto" ? undefined : { option, command, reasoningEffort: reasoningEffort ?? undefined, contextTier } });
+      renderTarget();
+    } else void context.submitModel(command, modelTarget);
     setComposerPanel("");
     ui.message.focus({ preventScroll: true });
     layout.resizeComposer();
@@ -421,5 +435,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor, { x: button.right, y: header?.bottom ?? button.bottom });
   }
 
-  return { closeSelection, messageControls, teamsConnection, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
+  return { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
 }

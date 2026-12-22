@@ -1,5 +1,6 @@
 import type { Project, ProjectIssue, ProjectPlan } from "../../../../src/protocol/projects.ts";
 import type { ProjectRequest } from "./client.ts";
+import type { ApplicationActions } from "../../app/contracts.ts";
 
 export interface PlanningProps {
   request: ProjectRequest;
@@ -14,6 +15,6 @@ export interface PlanningProps {
   editMilestone(id?: string): void;
   issueId?: number | undefined;
   openIssue(id?: number): void;
-  selectSession(id: string): void;
+  agent: ApplicationActions["issueAgent"];
   startSession(issue: ProjectIssue): void;
 }

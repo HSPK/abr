@@ -1,42 +1,36 @@
-/* Resolve Han glyphs before Chromium caches a missing system-ui glyph on cold load. */
-@font-face {
-  font-family: "Inventory Han";
-  src: local("PingFang SC"), local("Microsoft YaHei"), local("Noto Sans CJK SC"),
-    url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff2") format("woff2");
-  unicode-range: U+3400-4DBF, U+4E00-9FFF;
-  font-display: swap;
-}
-.inventory-row, .project-name, .project-title, .project-header-title,
-.project-body, .project-document {
-  font-family: "Inventory Han", var(--ui-font);
-}
 .app-layout {
   --sidebar-toggle-size: var(--panel-header-action-size);
+  --sidebar-toggle-gap: 6px;
   --sidebar-toggle-top: calc((var(--panel-header-height) - var(--sidebar-toggle-size)) / 2);
 }
 .session-panel {
   --action-icon-size: var(--chrome-icon-size);
   --nav-inset: 12px;
+  --nav-padding: 8px;
+  --nav-icon: 14px;
+  --nav-gap: 6px;
+  --row-gap: 1px;
+  --row-step: calc(var(--sidebar-row-height) + var(--row-gap));
+  --hover: light-dark(#e7e7e5, #212120);
+  --selected: light-dark(#e1e1df, #2b2b29);
 }
 .session-panel :is(.sidebar-destination, .icon-button) > .ui-icon {
   width: var(--action-icon-size);
   height: var(--action-icon-size);
 }
+.session-panel, .session-panel button { cursor: default; }
 .sidebar-brand {
   gap: 0;
   padding-left: var(--panel-header-toolbar-x);
   padding-right: var(--nav-inset);
   border: 0;
-  font-size: 14px;
-  font-weight: 600;
 }
 .sidebar-brand #session-pin {
   --panel-header-action-size: var(--sidebar-toggle-size);
-  margin-right: 6px;
+  margin-right: var(--sidebar-toggle-gap);
 }
 .sidebar-brand > span { margin-right: auto; }
 .workspace-navigation {
-  --group-gap: 6px;
   container-type: size;
   display: flex;
   flex-direction: column;
@@ -53,19 +47,32 @@
   justify-content: flex-start;
   margin-inline: var(--nav-inset);
   gap: 8px;
-  padding: 0 8px;
+  padding: 0 var(--nav-padding);
   min-height: var(--sidebar-row-height);
   border: none;
   flex-shrink: 0;
-  font-weight: 500;
-  line-height: 20px;
 }
-.sidebar-destination, .workspace-navigation .project-name {
+.sidebar-brand, .sidebar-destination, .group-toggle, .workspace-navigation :is(.project-name, .inventory-row) {
   font-size: var(--sidebar-text-size);
-  line-height: 20px;
+  line-height: var(--line-compact);
+  font-weight: var(--weight-regular);
+}
+.workspace-navigation .inventory-row { gap: var(--nav-gap); }
+.workspace-navigation :is(.project-leading, .session-leading) {
+  flex-basis: var(--nav-icon);
+  width: var(--nav-icon);
+  height: var(--nav-icon);
+}
+.workspace-navigation .project-heading .project-toggle {
+  flex-basis: calc(var(--nav-padding) + var(--nav-icon) + var(--nav-gap));
+  padding-inline: var(--nav-padding) var(--nav-gap);
+}
+.session-panel :is(.session-leading, .sidebar-destination) > .ui-icon {
+  width: var(--nav-icon);
+  height: var(--nav-icon);
 }
 .sidebar-destination, .workspace-navigation .inventory-row { color: var(--nav-label); }
-.workspace-navigation .project-name { font-weight: 500; }
+.workspace-navigation .project-heading[data-selected] .project-open { color: var(--text); }
 .sidebar-destination:not([aria-current="page"], [aria-pressed="true"]) .ui-icon,
 .workspace-navigation .project-toggle { color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
@@ -81,19 +88,24 @@
 #workspace-menu-toggle { align-self: flex-start; margin-block: 12px max(0px, 8px - var(--canvas-bottom)); }
 .navigation-group {
   --toolbar-end: var(--nav-inset);
+  /* Measure gaps from the visible header, not its larger hit area. */
   --header-inset: calc((var(--panel-header-action-size) - var(--sidebar-row-height)) / 2);
-  --body-gap: calc(var(--row-gap) - var(--header-inset));
+  --group-gap: calc(8px - var(--header-inset));
+  --collapsed-gap: calc(var(--group-gap) - var(--header-inset));
+  --body-gap: calc(6px - var(--header-inset));
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
-  margin-top: var(--group-gap);
+  margin-top: var(--collapsed-gap);
 }
-/* Keep the same number of whole rows when one section is open. */
-.navigation-group:first-child { margin-top: calc(var(--group-gap) - var(--body-gap)); }
+.navigation-group:first-child,
+.navigation-group:has(> .group-body:not([inert])) + .navigation-group { margin-top: var(--group-gap); }
 .navigation-group:has(> .group-action) { --toolbar-end: calc(var(--nav-inset) + var(--panel-header-action-size)); }
 .navigation-group > .group-action { position: absolute; top: 0; right: var(--nav-inset); color: var(--muted); }
-.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add, .plan-actions { --action-highlight-size: 28px; }
+.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add, .plan-actions {
+  --action-hover-background: var(--toolbar-hover);
+}
 @media (hover: hover) and (pointer: fine) {
   #filter-toggle[data-active="true"]:not(:hover, :focus-visible, [aria-expanded="true"])::before { background: transparent; }
 }
@@ -101,7 +113,6 @@
   --action-highlight-size: var(--sidebar-row-height);
   color: var(--muted);
   margin-right: var(--toolbar-end);
-  font-size: 12px;
   gap: 4px;
   min-height: var(--panel-header-action-size);
 }
@@ -109,12 +120,16 @@
 .navigation-group:has(.sidebar-toolbar > .icon-button) .group-toggle[aria-expanded="true"] {
   margin-right: calc(var(--panel-header-action-size) + var(--toolbar-end));
 }
-.group-toggle .ui-icon {
+.group-toggle .icon-caret {
   width: 12px;
   height: 12px;
+  fill: currentColor;
+  stroke: none;
+  opacity: .6;
   transition: transform var(--motion-hover) var(--ease-out);
 }
-.group-toggle[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }
+.group-toggle[aria-expanded="false"] .icon-caret { transform: rotate(-90deg); }
+.group-toggle:is(:hover, :focus-visible) .icon-caret { opacity: 1; }
 .group-body:not([inert]) { margin-top: var(--body-gap); }
 /* Keep a layout box for both scrollports so page restoration works while collapsed. */
 .group-body[inert]:not([data-folding]) { height: 0; overflow: clip; visibility: hidden; }
@@ -127,7 +142,8 @@
   overflow: clip;
 }
 .group-body > div {
-  --available: max(4 * var(--row-step) - var(--row-gap), 100cqh - 3 * (var(--panel-header-action-size) + var(--group-gap)));
+  --available: max(4 * var(--row-step) - var(--row-gap), 100cqh - 3 * var(--panel-header-action-size) -
+    2 * var(--group-gap) - var(--collapsed-gap) - var(--body-gap));
   max-height: var(--available);
   max-height: calc(round(down, var(--available) + var(--row-gap), var(--row-step)) - var(--row-gap));
 }
@@ -222,9 +238,9 @@
 }
 #sidebar-trigger:not([hidden]) ~ .workspace-pages {
   & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading),
-  & .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
-  & .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {
-    padding-left: calc(var(--panel-header-action-size) + var(--panel-header-toolbar-x) + 6px);
+  &:not(.with-issue-agent:not(.agent-maximized)) .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
+  &:not(.with-issue-agent:not(.agent-maximized)) .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {
+    padding-left: calc(var(--sidebar-toggle-size) + var(--panel-header-toolbar-x) + var(--sidebar-toggle-gap));
   }
 }
 
@@ -246,12 +262,11 @@
     padding-right: calc(var(--nav-inset) - var(--sidebar-grip, 0px));
   }
 }
-:root[data-compact="true"] { --sidebar-font-px: 14; }
 /* Match the row text without triggering iOS focus zoom or shrinking the hit area. */
 @media (pointer: coarse) {
   .group-body .sidebar-toolbar .search-field input {
-    --search-scale: calc(var(--sidebar-font-px) / 16);
-    font-size: 16px;
+    --search-scale: calc(var(--sidebar-font-px) / var(--input-px));
+    font-size: var(--text-input);
     width: calc(100% / var(--search-scale));
     height: calc(var(--panel-header-action-size) / var(--search-scale));
     transform: scale(var(--search-scale));

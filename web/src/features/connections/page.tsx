@@ -3,6 +3,7 @@ import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { InventoryRow, InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
+import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { setView, view } from "../../app/state.ts";
 import { TEAMS_BOT_PACKAGE } from "../../../../src/protocol/teams-protocol.ts";
@@ -82,12 +83,13 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
   const changed = () => { const current = row(); return Boolean(current && !current.busy && current.revision !== status()?.revision); };
   const selectionKey = createMemo(() => props.controller.sessionKey(row()?.selected ?? null));
   const availableOptions = createMemo(() => state().sessions.map(session => ({
-    value: props.controller.sessionKey(session), label: `${session.title} · ${session.machine}`,
+    ...sessionChoice(session), value: props.controller.sessionKey(session),
+    hint: [session.status, session.machine].filter(Boolean).join(" · "),
   })));
   const selectionAvailable = () => availableOptions().some(option => option.value === selectionKey());
   const unavailableKey = createMemo(() => selectionKey() && !selectionAvailable() ? selectionKey() : "");
   const sessionOptions = createMemo(() => [
-    ...(unavailableKey() ? [{ value: unavailableKey(), label: "Selected session unavailable", disabled: true }] : []),
+    ...(unavailableKey() ? [{ value: unavailableKey(), label: "Selected session unavailable", disabled: true, icon: () => <SessionDot /> }] : []),
     ...availableOptions(),
   ]);
   const boundKey = () => status()?.sessionId && status()?.generation
@@ -131,7 +133,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
             </Show>
           </div>
           <Show when={status()?.sessionId && !sameTarget()}><p class="connection-bound-target"><span>Current session</span>
-            <strong>{state().sessions.find(session => session.id === status()?.sessionId && session.generation === status()?.generation)?.title ?? status()?.title ?? status()?.sessionId}</strong>
+            <strong>{state().sessions.find(session => session.id === status()?.sessionId && session.generation === status()?.generation)?.title ?? status()?.title ?? "Unavailable session"}</strong>
           </p></Show>
         </div>
         <Show when={error()}><p class="connection-error" role="alert">{error()}</p></Show>

@@ -63,6 +63,34 @@ test("local search and selection reuse inventory projections while fresh snapsho
   expect(result.sessionsAfterReset).toBe(150);
 });
 
+test("a first scroll through many expanded projects keeps the same scroll range", async ({ page, request }) => {
+  const reset = await request.post(`${CONTROL_URL}/reset`, {
+    headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 500, projectGroups: 100 },
+  });
+  expect(reset.ok()).toBe(true);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.locator("#session-search").fill("Build worker");
+  const viewport = page.locator("#session-browser .registry-scroll");
+  await expect(viewport.locator(".session-card").first()).toBeVisible();
+  while (await page.locator("#more-sessions").isVisible()) await page.locator("#more-sessions").click();
+  await expect(viewport.locator(".session-card")).toHaveCount(500);
+  const drift = await viewport.evaluate(async el => {
+    await document.fonts.ready;
+    const height = el.scrollHeight;
+    let drift = 0;
+    for (let y = 0; y < height; y += el.clientHeight) {
+      el.scrollTop = y;
+      await new Promise(requestAnimationFrame);
+      drift = Math.max(drift, Math.abs(height - el.scrollHeight));
+    }
+    return drift;
+  });
+  expect(drift).toBe(0);
+  await expect(viewport.locator(".session-card").last()).toBeInViewport();
+});
+
 test("working dots stay static across long lists and activity changes", async ({ page, request }) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, {
     headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 100 },

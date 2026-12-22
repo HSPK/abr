@@ -1,12 +1,11 @@
 import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button, Icon } from "../components/index.ts";
 import { inventoryScrollEdges, toggleInventorySection } from "../components/inventory.tsx";
-import { openNewSessionDialog } from "../features/sessions/create.tsx";
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import { updateAvailable } from "../features/settings/updates.ts";
 
-export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element }) {
+export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element; compose?(): void }) {
   const expanded = () => view.sidebarGroups[props.name];
   let group!: HTMLElement;
   let body!: HTMLDivElement;
@@ -20,11 +19,11 @@ export function NavigationGroup(props: { name: SidebarGroup; label: string; chil
         // Releasing a long press can also dispatch a click on the group.
         if (!view.contextOpen) toggleInventorySection(body, event, () => setView("sidebarGroups", props.name, !expanded()), reveal);
       }}>
-      <span>{props.label}</span><Icon name="chevron" />
+      <span>{props.label}</span><Icon name="caret" />
     </Button>
     <Show when={props.name === "sessions"}>
-      <Button id="session-add" class="button icon-button group-action" aria-label="New session" title="New session"
-        onClick={openNewSessionDialog}><Icon name="plus" /></Button>
+      <Button id="session-add" class="button icon-button group-action" aria-label="New session"
+        onClick={() => props.compose?.()}><Icon name="compose" /></Button>
     </Show>
     <div ref={body} id={`${props.name}-group`} class="group-body" inert={!expanded()}>
       <div>{props.children}</div>

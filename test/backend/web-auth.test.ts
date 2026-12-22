@@ -391,8 +391,10 @@ test("public assets support cache validators while HTML, workers and authenticat
 
 test("font assets retain exact source bytes and an explicit GET-only allowlist", async context => {
   const token = "6".repeat(64), { base } = await startIsolated(context, token);
-  for (const format of ["woff2", "woff", "ttf"]) {
-    const path = `/assets/KaTeX_Main-Regular.${format}`;
+  for (const path of ["/assets/inter-latin-wght-normal.woff2", "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2",
+    "/assets/noto-sans-sc-chinese-simplified-500-normal.woff2", "/assets/KaTeX_Main-Regular.woff2",
+    "/assets/KaTeX_Main-Regular.woff", "/assets/KaTeX_Main-Regular.ttf"]) {
+    const format = path.split(".").at(-1);
     const response = await fetch(`${base}${path}?version=fixture`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), `font/${format}`);

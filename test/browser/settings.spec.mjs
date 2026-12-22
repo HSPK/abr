@@ -187,7 +187,7 @@ test("dark mode uses a white home-screen mark and composer controls stay muted i
   const checkToolbar = async () => {
     const muted = await page.locator("#message").evaluate(el => getComputedStyle(el, "::placeholder").color);
     await expect(page.locator("#composer-model")).toHaveCSS("color", muted);
-    await expect(page.locator("#composer-model")).toHaveCSS("font-weight", "400");
+    await expect(page.locator("#composer-model")).toHaveCSS("font-weight", "450");
     for (const selector of [".icon-plus", ".icon-camera", ".icon-queue", ".icon-chevron"]) {
       const icon = page.locator(`.composer-controls ${selector}`);
       await expect(icon).toHaveCSS("stroke", muted);

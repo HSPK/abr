@@ -1,34 +1,26 @@
-import { For, Show, createMemo, type JSX } from "solid-js";
-import { issuePriorities, type Project } from "../../../../src/protocol/projects.ts";
+import { For, Show, createMemo } from "solid-js";
+import type { Project } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { SelectControl } from "../../components/select-control.tsx";
 import { textHint } from "../../shared/text-hint.ts";
-import { priorities } from "./issues-fields.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { createMilestoneOrder, MilestoneDate, MilestoneMark, MilestoneStats } from "./milestones.tsx";
+import { PlanTiming } from "./plan-facts.tsx";
 import { PlanSection } from "./plan-section.tsx";
+import { ProjectProperties } from "./properties.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-insights.css";
 
-export type IssueWorkspace = PlanningProps & { children: JSX.Element; saveProject(project: Project): Promise<boolean> };
-
-export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtered(): void }) {
+export function ProjectInsights(props: PlanningProps & {
+  saveProject(project: Project): Promise<boolean>; openActivity(): void;
+}) {
   const order = createMilestoneOrder(props);
   const progress = createMemo(() => issueProgress(props.plan, props.milestoneId));
   const width = (count: number) => `${count / (progress().total || 1) * 100}%`;
-  return <aside id="issue-insights" class="issue-insights" aria-label="Project insights" hidden={props.hidden}>
+  return <>
     <PlanSection title="Properties">
       <div class="issue-project-properties">
-        {props.children}
-        <span>Priority</span>
-        <div class="project-status">
-          <SelectControl id="project-priority" label="Project priority" value={props.project.priority ?? "None"}
-            options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
-            onChange={value => {
-              const priority = issuePriorities.find(item => item === value);
-              if (priority) void props.saveProject({ ...props.project, priority });
-            }} />
-        </div>
+        <ProjectProperties value={props.project} busy={props.disabled} save={props.saveProject} labeled />
+        <PlanTiming {...props} labeled />
       </div>
     </PlanSection>
     <Show when={props.plan.milestones.length}>
@@ -43,10 +35,10 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
                 onClick={event => {
                   if (order.suppress(event)) return;
                   props.filterMilestone(active() ? undefined : id);
-                  props.filtered();
                 }}>
-                <Show when={active()} fallback={<MilestoneMark percent={stats().percent} />}><Icon name="close" /></Show>
+                <MilestoneMark percent={stats().percent} />
                 <span class="inventory-title" ref={textHint}>{item().title}</span>
+                <Show when={active()}><Icon name="check" /></Show>
               </Button>
               <MilestoneDate item={item()} compact disabled={props.disabled} change={targetDate => {
                 const milestones = props.plan.milestones.map(row => row.id === id ? { ...row, targetDate } : row);
@@ -68,5 +60,12 @@ export function IssueInsights(props: IssueWorkspace & { hidden: boolean; filtere
         <span style={{ width: width(progress().done) }} /><span style={{ width: width(progress().started) }} />
       </div>
     </PlanSection>
-  </aside>;
+    <PlanSection title="Activity" collapsed>
+      <Button class="inventory-row" onClick={props.openActivity}>
+        <Icon name="pulse" />
+        <span class="inventory-title">{props.plan.updates.length} {props.plan.updates.length === 1 ? "update" : "updates"}</span>
+        <Icon name="arrow" />
+      </Button>
+    </PlanSection>
+  </>;
 }

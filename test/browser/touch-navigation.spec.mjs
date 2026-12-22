@@ -57,6 +57,7 @@ for (const width of [390, 320]) test(`tapping the session title edits in place b
   const menu = page.locator("#message-panel-choice");
   const geometry = () => Promise.all([title, menu, page.locator(".conversation-status"), page.locator("#session-actions-toggle")].map(el => el.boundingBox()));
   const before = await geometry();
+  const truncated = await title.evaluate(el => el.scrollWidth > el.clientWidth);
   const titleGap = before[1].x - before[0].x - before[0].width;
   expect(titleGap).toBeCloseTo(4, 1);
   expect(before[0].height).toBeCloseTo(44, 1);
@@ -75,7 +76,8 @@ for (const width of [390, 320]) test(`tapping the session title edits in place b
   await expect(title).toHaveValue("Long mobile session title ".repeat(6).slice(0, 128).trim());
   const after = await geometry();
   expect(after[0]).toEqual({ ...before[0], width: expect.any(Number) });
-  expect(after[0].width).toBeGreaterThan(before[0].width);
+  if (truncated) expect(after[0].width).toBeCloseTo(before[0].width, 1);
+  else expect(after[0].width).toBeGreaterThan(before[0].width);
   expect(after[1].x).toBeCloseTo(after[0].x + after[0].width + 4, 1);
   expect(after[3]).toEqual(before[3]);
 });

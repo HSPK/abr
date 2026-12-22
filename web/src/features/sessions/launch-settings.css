@@ -6,7 +6,7 @@
 }
 .session-launch-settings .tmux-target-fields { display: contents; }
 .launch-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.launch-choices label { position: relative; display: grid; align-items: center; min-height: var(--field-height); cursor: pointer; }
+.launch-choices label { position: relative; display: grid; align-items: center; min-height: var(--field-height); cursor: default; }
 .launch-choices input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 .launch-choices label span { min-width: 68px; padding: 5px 8px; border-radius: var(--radius); text-align: center; }
 .launch-choices input:checked + span { color: var(--text); background: var(--selected); }
@@ -18,4 +18,4 @@
 @media (forced-colors: active) {
   .launch-choices input:checked + span { border-bottom: 2px solid Highlight; }
 }
-.session-launch-settings > .button { justify-self: start; font-size: 13px; }
+.session-launch-settings > .button { justify-self: start; font-size: var(--text-list); }

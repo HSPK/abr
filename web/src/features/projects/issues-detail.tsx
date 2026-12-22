@@ -1,15 +1,21 @@
-import { For, Show, batch, children, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, batch, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { issueKey, issueRelations, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { guardHistory } from "../../app/state.ts";
+import { guardHistory, issueAgentOpen, view } from "../../app/state.ts";
+import { projectFolderName } from "../../domain/project-groups.ts";
+import { projectAppearance } from "../sessions/project-colors.ts";
 import { copyText } from "../../shared/clipboard.ts";
+import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
+import { SessionDot } from "../sessions/session-choice.tsx";
 import { issueChoice, IssueDescription, IssueMenus, IssueMilestone, IssueStatusIcon } from "./issues-fields.tsx";
-import { IssueDiscussion } from "./issues-discussion.tsx";
+import { IssueDiscussion, IssueSessions } from "./issues-discussion.tsx";
+import { CreateIssue } from "./issue-create.tsx";
 import { dependents, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
-import { PlanDialog } from "./plan-section.tsx";
+import { ProjectMark } from "./identity.tsx";
 import type { PlanningProps } from "./plan.ts";
 
 interface DetailProps {
@@ -17,10 +23,7 @@ interface DetailProps {
   id: number;
   full: boolean;
   mount: HTMLElement;
-  expanded: boolean;
-  toggleExpanded(): void;
   close(): void;
-  addChild(id: number): void;
 }
 
 const fields = {
@@ -47,9 +50,9 @@ export function IssueDetail(props: DetailProps) {
   const seed = createMemo<ProjectIssue | undefined>(previous =>
     previous ?? props.planning.plan.issues.find(item => item.id === props.id));
   return <Show keyed when={seed()} fallback={
-    <PlanDialog drawer id="project-issue-dialog" title="Issue" focus="missing-issue" close={props.close} closeLabel="Back to issues">
+    <IssueSurface mount={props.mount} title={issueKey(props.planning.project, props.id)} close={props.close}>
       <p id="missing-issue" tabIndex={-1} class="project-empty">This issue is no longer available.</p>
-    </PlanDialog>
+    </IssueSurface>
   }>
     {initial => <IssueEditor {...props} initial={initial} />}
   </Show>;
@@ -72,24 +75,30 @@ function CopyIssueId(props: { id: string }) {
   </Button>;
 }
 
-function IssueSurface(props: {
-  mount: HTMLElement; expanded: boolean; toggleExpanded(): void; title: string; close(): void;
-  actions: JSX.Element; children: JSX.Element;
+function IssueProject(props: { cwd: string }) {
+  const appearance = () => projectAppearance(view.projectId);
+  return <span class="issue-project-name" data-folder-color={appearance().color} title={props.cwd}>
+    <ProjectMark icon={appearance().icon} /><span>{view.projectSessions[0]?.projectAlias || projectFolderName(props.cwd)}</span>
+  </span>;
+}
+
+export function IssueSurface(props: {
+  mount: HTMLElement; title: string; summary?: string; close(): void; titleControl?: JSX.Element; children: JSX.Element;
 }) {
-  // Keep the live formatted editor and its undo history when switching surfaces.
-  const body = children(() => props.children);
-  const actions = children(() => <><CopyIssueId id={props.title} />{props.actions}</>);
-  const toggle = <Button class="button icon-button issue-expand" aria-label={props.expanded ? "Collapse editor" : "Expand editor"}
-    title={props.expanded ? "Open in side panel" : "Open in full page"} onClick={props.toggleExpanded}>
-    <Icon name={props.expanded ? "shrink" : "expand"} />
-  </Button>;
-  return <Show when={props.expanded} fallback={
-    <PlanDialog drawer id="project-issue-dialog" title={props.title} focus="issue-detail" closeLabel="Back to issues"
-      close={props.close} beforeTitle={toggle} actions={actions()}>{body()}</PlanDialog>
-  }>
+  return <>
+    <Portal mount={document.getElementById("project-issue-header")!}>
+      <Icon name="forward" />
+      <h2 id="project-issue-dialog-title">
+        {props.titleControl ?? <Button class="project-crumb" aria-description="Back to issues" onClick={props.close}>
+          <span>{props.title}</span>
+        </Button>}
+      </h2>
+      <CopyIssueId id={props.title} />
+      <Show when={props.summary}>{text => <span class="issue-crumb-summary">{text()}</span>}</Show>
+    </Portal>
     <Portal mount={props.mount}>
-      <section class="modal plan-dialog plan-drawer is-expanded" id="project-issue-dialog" aria-labelledby="project-issue-dialog-title"
-        ref={el => queueMicrotask(() => el.querySelector<HTMLElement>("#issue-detail")?.focus({ preventScroll: true }))}
+      <section class="modal plan-dialog plan-drawer issue-page" id="project-issue-dialog" aria-labelledby="project-issue-dialog-title"
+        ref={el => queueMicrotask(() => el.querySelector<HTMLElement>("#issue-detail, #missing-issue")?.focus({ preventScroll: true }))}
         onKeyDown={event => {
           if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
               event.currentTarget.contains(event.target) && !event.target.closest("[aria-expanded=true]")) {
@@ -97,15 +106,23 @@ function IssueSurface(props: {
             props.close();
           }
         }}>
-        <header class="modal-heading">
-          {toggle}<h2 id="project-issue-dialog-title">{props.title}</h2>
-          {actions()}
-          <Button class="button icon-button" aria-label="Back to issues" onClick={props.close}><Icon name="close" /></Button>
-        </header>
-        {body()}
+        {props.children}
       </section>
     </Portal>
-  </Show>;
+  </>;
+}
+
+function SubIssueProgress(props: { issues: ProjectIssue[] }) {
+  const active = createMemo(() => props.issues.filter(issue => issue.status !== "Canceled"));
+  const done = createMemo(() => active().filter(issue => issue.status === "Done").length);
+  return <span class="sub-issue-progress">
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.5" stroke="var(--line)" />
+      <circle cx="8" cy="8" r="6.5" stroke="var(--plan-completed)" pathLength="100"
+        stroke-dasharray={`${100 * done() / (active().length || 1)} 100`} transform="rotate(-90 8 8)" />
+    </svg>
+    {done()}/{active().length}
+  </span>;
 }
 
 function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
@@ -120,6 +137,12 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const [removing, setRemoving] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [preparing, setPreparing] = createSignal(false);
+  const [linking, setLinking] = createSignal(false);
+  const [addingChild, setAddingChild] = createSignal(false);
+  const [childrenOpen, setChildrenOpen] = createSignal(true);
+  let canLeaveChild: (() => boolean) | undefined;
+  let focusLink = false;
+  let addChild!: HTMLButtonElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<boolean> | undefined;
   let composing = false;
@@ -140,10 +163,13 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const parentId = createMemo(() => value().parentId);
   const milestoneId = createMemo(() => value().milestoneId);
   const parent = createMemo(() => p.plan.issues.find(item => item.id === parentId()));
-  const inherited = createMemo(() => p.plan.milestones.find(item => item.id === parent()?.milestoneId));
+  const siblings = createMemo(() => parentId()
+    ? p.plan.issues.filter(item => item.id === initial.id || item.parentId === parentId()) : []);
   const choices = createMemo(() => new Map(p.plan.issues.map(item => [item.id, issueChoice(p.project, item)])));
   const parents = createMemo(() => p.plan.issues.filter(item => !item.parentId && item.id !== initial.id)
     .map(item => choices().get(item.id)!));
+  const showParent = () => (!parent() || linking()) && !children().length && parents().length > 0;
+  const changeParent = (id?: string) => edit({ parentId: id ? Number(id) : undefined });
   const committedLabels = createMemo(() => value().labels);
   const labels = createMemo(() => [...new Set([...committedLabels(), ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
   const labelError = () => labels().length > 20 ? "Use at most 20 labels." :
@@ -193,7 +219,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     base = source();
   }
   async function leave(action: () => void) {
-    if (removing()) return;
+    if (removing() || canLeaveChild && !canLeaveChild()) return;
     commitLabels();
     if (dirty() && (!valid() || failed() || comment().trim())) { setConfirm({ discard: action }); return; }
     if (await save() && !disposed && !dirty() && !confirm()) action();
@@ -252,19 +278,46 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     if (ok) props.close();
   }
 
-  return <IssueSurface mount={props.mount} expanded={props.expanded} toggleExpanded={props.toggleExpanded} title={key(initial.id)} close={back}
-    actions={<Show when={!confirm()}>
-      <Button class="button icon-button" aria-label="Add issue images" title="Add images"
-        disabled={disabled() || preparing()} onClick={() => imagePicker.click()}><Icon name="image" /></Button>
-      <Button class="button icon-button issue-danger" title="Delete issue" aria-label="Delete issue"
-        disabled={disabled() || !saved()} onClick={() => setConfirm("delete")}><Icon name="trash" /></Button>
-    </Show>}>
+  return <IssueSurface mount={props.mount} title={key(initial.id)} summary={value().title} close={back}
+    titleControl={
+      <DropdownMenu modal={false} placement="bottom-start" gutter={4}>
+        <DropdownMenu.Trigger class="project-crumb" aria-description="Issue actions" disabled={!!confirm()}>
+          <span>{key(initial.id)}</span>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content class="context-menu" data-kb-top-layer="" ref={stabilizeMenuPointer}
+            onCloseAutoFocus={event => {
+              if (confirm()) event.preventDefault();
+              else if (focusLink) {
+                focusLink = false;
+                event.preventDefault();
+                document.getElementById("issue-relation-type")?.focus();
+              }
+            }}>
+            <DropdownMenu.Item class="context-item" onSelect={back}><Icon name="back" />Back to issues</DropdownMenu.Item>
+            <Show when={p.plan.issues.length > 1}>
+              <DropdownMenu.Item class="context-item" disabled={disabled()} onSelect={() => { focusLink = setLinking(value => !value); }}>
+                <Icon name="link" />{linking() ? "Hide link controls" : "Link issue"}
+              </DropdownMenu.Item>
+            </Show>
+            <DropdownMenu.Separator class="context-separator" />
+            <DropdownMenu.Item class="context-item issue-danger" disabled={disabled() || !saved() || addingChild()}
+              onSelect={() => setConfirm("delete")}><Icon name="trash" />Delete issue</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu>
+    }>
     <div class="issue-detail" id="issue-detail" tabIndex={-1} data-issue-id={value().id} aria-busy={saving()}
       onCompositionStart={() => { composing = true; clearTimeout(timer); }}
       onCompositionEnd={() => { composing = false; queue(); }}
       onKeyDown={event => {
         if (event.defaultPrevented || event.isComposing || !event.currentTarget.contains(event.target) ||
             event.target.closest("[aria-expanded=true]")) return;
+        if (event.key === "Escape" && issueAgentOpen() && !confirm()) {
+          event.preventDefault();
+          p.agent.close();
+          return;
+        }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !confirm()) {
           event.preventDefault();
           commitLabels();
@@ -283,98 +336,134 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           </Button>
         </div>
       }</Show>
-      <div inert={!!confirm()}>
-        <textarea ref={title} class="editor-title" id="issue-title" aria-label="Issue title" placeholder="Issue title"
-          rows={1} autocomplete="off" maxLength={160} value={value().title} readOnly={disabled()}
-          onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") })}
-          onBlur={() => { if (!composing) void save(); }}
-          onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void save(); } }} />
-        <Show when={!value().title.trim()}><p class="project-problem" role="alert">Give this issue a title.</p></Show>
-        <Show when={failed() && !stale()}>
-          <div class="project-problem" role="alert">Issue not saved.
-            <Button class="button text-button" onClick={() => { setFailed(false); void save(); }}>Retry</Button>
-            <Button class="button text-button" onClick={reset}>Discard</Button>
-          </div>
-        </Show>
-        <Show when={stale()}>
-          <div class="project-problem" role="alert">
-            {saved() ? "This issue changed. Copy your edits before reloading." : "This issue was deleted."}
-            <Show when={saved()}><Button class="button text-button" onClick={reset}>Reload issue</Button></Show>
-          </div>
-        </Show>
-        <IssueDescription pickerRef={el => { imagePicker = el; }} value={value().description} disabled={disabled()} change={edit}
-          images={images()} preparing={preparing()} setPreparing={busy => {
-            setPreparing(busy);
-            if (!busy && changed().length) queue();
-          }} />
-        <div class="issue-properties">
-          <IssueMenus issue={value()} disabled={disabled()} change={edit} />
-          <div class="issue-property">
-            <span>Due date</span>
-            <TargetDate id="issue-due-date" label="Due date" placeholder="Set date" value={value().dueDate} disabled={disabled()}
+      <div class="issue-layout" inert={!!confirm()}>
+        <div class="issue-heading">
+          <textarea ref={title} class="editor-title" id="issue-title" aria-label="Issue title" placeholder="Issue title"
+            rows={1} autocomplete="off" maxLength={160} value={value().title} readOnly={disabled()}
+            onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") })}
+            onBlur={() => { if (!composing) void save(); }}
+            onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void save(); } }} />
+          <Show when={parent()}>{item =>
+            <div class="issue-parent-line">
+              <span class="issue-parent-label">Sub-issue of</span>
+              <Button class="project-inline issue-parent-link" aria-label="Open parent issue" aria-description={item().title}
+                onClick={() => open(item().id)}>
+                <IssueStatusIcon status={item().status} /><span class="issue-key">{key(item().id)}</span>
+                <span class="issue-parent-title">{item().title}</span>
+              </Button>
+              <SubIssueProgress issues={siblings()} />
+            </div>
+          }</Show>
+          <Show when={!value().title.trim()}><p class="project-problem" role="alert">Give this issue a title.</p></Show>
+          <Show when={failed() && !stale()}>
+            <div class="project-problem" role="alert">Issue not saved.
+              <Button class="button text-button" onClick={() => { setFailed(false); void save(); }}>Retry</Button>
+              <Button class="button text-button" onClick={reset}>Discard</Button>
+            </div>
+          </Show>
+          <Show when={stale()}>
+            <div class="project-problem" role="alert">
+              {saved() ? "This issue changed. Copy your edits before reloading." : "This issue was deleted."}
+              <Show when={saved()}><Button class="button text-button" onClick={reset}>Reload issue</Button></Show>
+            </div>
+          </Show>
+        </div>
+        <aside class="issue-properties chip-group" aria-label="Issue properties">
+          <h3>Properties</h3>
+          <IssueMenus issue={value()} disabled={disabled()} change={edit} priorityPlaceholder="Set priority" />
+          <Show when={saved()}>{item =>
+            <IssueSessions planning={p} issue={item()} dirty={dirty()} />
+          }</Show>
+          <div id="issue-more-properties">
+            <TargetDate id="issue-due-date" label="Due date" placeholder="Set due date" value={value().dueDate} disabled={disabled()}
               change={date => edit({ dueDate: date || undefined })} />
-          </div>
-          <Show when={p.plan.milestones.length}>
-            <div class="issue-property">
-              <span>Milestone</span>
-              <IssueMilestone milestones={p.plan.milestones} disabled={disabled()} placeholder="None"
-                inherited={inherited()?.title} value={milestoneId()} change={milestoneId => edit({ milestoneId })} />
-            </div>
-          </Show>
-          <Show when={!children().length && parents().length}>
-            <div class="issue-property">
-              <span>Parent</span>
+            <Show when={showParent()}>
               <div class="issue-reference">
-                <Picker id="issue-parent" label="Parent issue" search="Search parent issues" icon="fork" placeholder="None" value={parentId()?.toString()}
-                  clearable disabled={disabled()} options={parents()} onChange={id => edit({ parentId: id ? Number(id) : undefined })} />
-                <Show when={parent()}>{item =>
-                  <Button class="button icon-button" title="Open parent issue" aria-label="Open parent issue"
-                    onClick={() => open(item().id)}><Icon name="arrow-up" /></Button>
-                }</Show>
+                <Picker id="issue-parent" label="Parent issue" search="Search parent issues" icon="fork" placeholder="Set parent"
+                  value={parentId()?.toString()} clearable disabled={disabled() || addingChild()} options={parents()} onChange={changeParent} />
               </div>
+            </Show>
+            <section classList={{ "issue-labels-row": showParent() !== (p.plan.milestones.length > 0) }}>
+              <h3>Labels</h3>
+              <div class="issue-labels">
+                <For each={value().labels}>{label =>
+                  <Button class="project-inline chip" disabled={disabled()} aria-label={`Remove label ${label}`}
+                    onClick={() => edit({ labels: value().labels.filter(item => item !== label) })}>{label}<Icon name="close" /></Button>
+                }</For>
+                <label class="project-inline">
+                  <Icon name="label" />
+                  <input id="issue-labels" class="inline-text" autocomplete="off" aria-label="Issue labels" placeholder="Add label" title="Separate labels with commas"
+                    maxLength={840} value={labelText()} readOnly={disabled()} aria-invalid={!!labelError()}
+                    onInput={event => setLabelText(event.currentTarget.value)} onBlur={commitLabels}
+                    onKeyDown={event => {
+                      if (event.key !== "Enter" || event.isComposing || labelError()) return;
+                      event.preventDefault();
+                      commitLabels();
+                    }} />
+                </label>
+              </div>
+            </section>
+            <section>
+              <h3>Project</h3>
+              <IssueProject cwd={p.project.cwd} />
+              <Show when={p.plan.milestones.length}>
+                <div class="issue-milestone" data-empty={!milestoneId() && !parent()?.milestoneId}>
+                  <IssueMilestone plan={p.plan} disabled={disabled()} placeholder="Set milestone"
+                    parentMilestoneId={parent()?.milestoneId} value={milestoneId()} change={milestoneId => edit({ milestoneId })} />
+                </div>
+              </Show>
+            </section>
+          </div>
+          <Show when={labelError()}><p class="project-problem" role="alert">{labelError()}</p></Show>
+        </aside>
+        <div class="issue-content">
+          <IssueDescription pickerRef={el => { imagePicker = el; }} value={value().description} disabled={disabled()} change={edit}
+            images={images()} preparing={preparing()} setPreparing={busy => {
+              setPreparing(busy);
+              if (!busy && changed().length) queue();
+            }} />
+          <div class="issue-content-tools">
+            <Button class="button icon-button" aria-label="Add issue images" title="Add images"
+              disabled={disabled() || preparing()} onClick={() => imagePicker.click()}><Icon name="paperclip" /></Button>
+          </div>
+          <IssueRelations planning={p} choices={choices()} issue={value()} disabled={disabled()} open={open} change={edit} linking={linking()} />
+          <Show when={!value().parentId || addingChild()}>
+            <div class="issue-children">
+              <Show when={children().length}>
+                <Button class="project-inline sub-issue-toggle" aria-expanded={childrenOpen()} onClick={() => setChildrenOpen(open => !open)}>
+                  <Icon name="caret" />Sub-issues <SubIssueProgress issues={children()} />
+                </Button>
+              </Show>
+              <Button ref={addChild} class="chip chip-quiet sub-issue-add" aria-label="Add sub-issue" aria-expanded={addingChild()}
+                disabled={disabled() || props.full || !saved() || !!saved()?.parentId}
+                onClick={() => {
+                  setChildrenOpen(true);
+                  if (addingChild()) document.getElementById("sub-issue-title")?.focus();
+                  else setAddingChild(true);
+                }}>
+                <Icon name="plus" /><Show when={!children().length}>Add sub-issues</Show>
+              </Button>
+              <Show when={childrenOpen()}>
+                <For each={children()}>{item =>
+                  <Button class="project-inline issue-link sub-issue-link" aria-label={`Open issue ${item.title}`} onClick={() => open(item.id)}>
+                    <IssueStatusIcon status={item.status} /><span>{item.title}</span>
+                    <Show when={item.sessionIds.at(-1)} fallback={<Icon name="unassigned" />}>{id =>
+                      <SessionDot session={view.projectSessions.find(row => row.id === id())} />
+                    }</Show>
+                  </Button>
+                }</For>
+              </Show>
+              <Show when={addingChild()}>
+                <CreateIssue planning={p} request={p.request} target={p.project} initial={{ parentId: initial.id }}
+                  inline={check => { canLeaveChild = check; }}
+                  close={() => { canLeaveChild = undefined; setAddingChild(false); addChild.focus({ preventScroll: true }); }} />
+              </Show>
             </div>
           </Show>
+          <Show when={saved()}>{item =>
+            <IssueDiscussion planning={p} issue={item()} comment={comment()} setComment={setComment} />
+          }</Show>
         </div>
-        <div class="issue-property">
-          <span>Labels</span>
-          <div class="issue-labels">
-            <For each={value().labels}>{label =>
-              <Button class="project-inline" disabled={disabled()} aria-label={`Remove label ${label}`}
-                onClick={() => edit({ labels: value().labels.filter(item => item !== label) })}>{label}<Icon name="close" /></Button>
-            }</For>
-            <label class="project-inline">
-              <Icon name="tag" />
-              <input id="issue-labels" class="inline-text" autocomplete="off" aria-label="Issue labels" placeholder="Add labels" title="Separate labels with commas"
-                maxLength={840} value={labelText()} readOnly={disabled()} aria-invalid={!!labelError()}
-                onInput={event => setLabelText(event.currentTarget.value)} onBlur={commitLabels}
-                onKeyDown={event => {
-                  if (event.key !== "Enter" || event.isComposing || labelError()) return;
-                  event.preventDefault();
-                  commitLabels();
-                }} />
-            </label>
-          </div>
-        </div>
-        <Show when={labelError()}><p class="project-problem" role="alert">{labelError()}</p></Show>
-        <IssueRelations planning={p} choices={choices()} issue={value()} disabled={disabled()} open={open} change={edit} />
-        <Show when={!value().parentId}>
-          <div class="issue-property">
-            <span>Sub-issues</span>
-            <div>
-              <For each={children()}>{item =>
-                <Button class="project-inline issue-link" aria-label={`Open issue ${item.title}`} onClick={() => open(item.id)}>
-                  <IssueStatusIcon status={item.status} /><span class="issue-key">{key(item.id)}</span><span>{item.title}</span>
-                </Button>
-              }</For>
-              <Button class="project-inline issue-add" aria-label="Add sub-issue" disabled={disabled() || props.full || !saved() || !!saved()?.parentId}
-                onClick={() => leave(() => props.addChild(initial.id))}><Icon name="plus" />Add</Button>
-            </div>
-          </div>
-        </Show>
-        <Show when={saved()}>{item =>
-          <IssueDiscussion planning={p} issue={item()} comment={comment()} setComment={setComment}
-            leave={leave} dirty={dirty()} />
-        }</Show>
       </div>
     </div>
   </IssueSurface>;
@@ -382,13 +471,14 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
 
 function IssueRelations(props: {
   planning: Pick<PlanningProps, "plan" | "project">; issue: ProjectIssue; disabled: boolean; open?(id: number): void; change(patch: IssueEdit): void;
+  linking: boolean;
   choices: ReadonlyMap<number, ReturnType<typeof issueChoice>>;
 }) {
   const p = props.planning;
   const [kind, setKind] = createSignal<typeof issueRelations[number]>("Blocked by");
   const id = createMemo(() => props.issue.id);
   const relations = createMemo(() => props.issue.relations);
-  const title = (id: number) => props.choices.get(id)?.label ?? `${issueKey(p.project, id)} · `;
+  const title = (id: number) => `${issueKey(p.project, id)} · ${props.choices.get(id)?.label ?? ""}`;
   const blocked = createMemo(() => dependents(p.plan.issues, id()));
   const targets = createMemo(() => {
     const excluded = kind() === "Blocked by" ? new Set(blocked()) : new Set([id()]);
@@ -400,34 +490,31 @@ function IssueRelations(props: {
   const incoming = createMemo(() => p.plan.issues.flatMap(item => item.relations.filter(link =>
     link.issueId === id()).map(link => ({ id: item.id, type: link.type === "Blocked by" ? "Blocks" : link.type }))));
   return <Show when={p.plan.issues.some(item => item.id !== id())}>
-    <div class="issue-property">
-      <span>Relations</span>
-      <div class="issue-relations">
-        <div class="issue-select-pair">
-          <SelectControl id="issue-relation-type" label="Relation type" value={kind()} disabled={props.disabled}
-            options={issueRelations.map(type => ({ value: type, label: type }))}
-            onChange={value => setKind(issueRelations.find(type => type === value) ?? kind())} />
-          <SearchSelectControl id="issue-relation" label="Related issue" placeholder="Link issue…" value={undefined}
-            disabled={props.disabled || !targets().length || relations().length >= 64} options={targets()}
-            onChange={id => props.change({ relations: [...relations(), { type: kind(), issueId: Number(id) }] })} />
-        </div>
-        <For each={relations()}>{link =>
-          <div class="issue-link-row">
-            <Button class="project-inline issue-link" disabled={!props.open} onClick={() => props.open?.(link.issueId)}>
-              <span class="muted">{link.type}</span><span>{title(link.issueId)}</span>
-            </Button>
-            <Button class="button icon-button" aria-label={`Remove relation to ${issueKey(p.project, link.issueId)}`}
-              disabled={props.disabled} onClick={() => props.change({ relations: relations().filter(item => item !== link) })}>
-              <Icon name="close" />
-            </Button>
-          </div>
-        }</For>
-        <For each={incoming()}>{link =>
-          <Button class="project-inline issue-link" onClick={() => props.open?.(link.id)}>
-            <span class="muted">{link.type}</span><span>{title(link.id)}</span>
-          </Button>
-        }</For>
+    <div class="issue-relations" id="issue-links">
+      <div class="issue-select-pair" hidden={!props.linking}>
+        <SelectControl id="issue-relation-type" label="Relation type" value={kind()} disabled={props.disabled}
+          options={issueRelations.map(type => ({ value: type, label: type }))}
+          onChange={value => setKind(issueRelations.find(type => type === value) ?? kind())} />
+        <SearchSelectControl id="issue-relation" label="Related issue" placeholder="Link issue…" value={undefined}
+          disabled={props.disabled || !targets().length || relations().length >= 64} options={targets()}
+          onChange={id => props.change({ relations: [...relations(), { type: kind(), issueId: Number(id) }] })} />
       </div>
+      <For each={relations()}>{link =>
+        <div class="issue-link-row">
+          <Button class="project-inline issue-link" disabled={!props.open} onClick={() => props.open?.(link.issueId)}>
+            <span class="muted">{link.type}</span><span>{title(link.issueId)}</span>
+          </Button>
+          <Button class="button icon-button" aria-label={`Remove relation to ${issueKey(p.project, link.issueId)}`}
+            disabled={props.disabled} onClick={() => props.change({ relations: relations().filter(item => item !== link) })}>
+            <Icon name="close" />
+          </Button>
+        </div>
+      }</For>
+      <For each={incoming()}>{link =>
+        <Button class="project-inline issue-link" onClick={() => props.open?.(link.id)}>
+          <span class="muted">{link.type}</span><span>{title(link.id)}</span>
+        </Button>
+      }</For>
     </div>
   </Show>;
 }

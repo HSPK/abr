@@ -1,6 +1,6 @@
 import { lowerBound, mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
-import { measureRows, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
+import { measureRows, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
 import { retainsSuffix, visiblePrependAnchor } from "./virtual-list-prepend.ts";
 
 import type { CachedItem, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
@@ -170,17 +170,21 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     };
     viewport.addEventListener("scroll", () => {
       if (!this.canLayout()) return;
-      const nativeDelta = viewport.scrollTop - this.lastNativeScrollTop;
-      this.lastNativeScrollTop = viewport.scrollTop;
+      const nativeTop = viewport.scrollTop;
+      const nativeDelta = nativeTop - this.lastNativeScrollTop;
+      this.lastNativeScrollTop = nativeTop;
       if (this.origin === "end" && nativeDelta === 0) {
         if (this.changedExtent || this.dimensionsChanged()) this.requestLayout();
         return;
       }
-      const maximum = this.scrollMaximum();
-      // Content can shrink and clamp the tail before ResizeObserver updates our geometry.
-      if (this.following && (this.lastScrollTop ?? 0) > maximum + 1 && Math.abs(this.scrollTop - maximum) <= 1) {
-        this.requestLayout();
-        return;
+      if (this.following) {
+        // Content can shrink and clamp the tail before ResizeObserver updates our geometry.
+        const maximum = this.scrollMaximum();
+        const gap = this.origin === "end" ? -nativeTop : maximum - nativeTop;
+        if ((this.lastScrollTop ?? 0) > maximum + 1 && Math.abs(gap) <= 1) {
+          this.requestLayout();
+          return;
+        }
       }
       if (performance.now() > this.suppressedUntil) this.lastUserScroll = performance.now();
       this.scheduleScrollEnd();
@@ -188,7 +192,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
         this.requestLayout(); return;
       }
       if (performance.now() > this.suppressedUntil) {
-        const delta = this.origin === "end" ? nativeDelta : this.scrollTop - (this.lastScrollTop ?? this.scrollTop);
+        const delta = this.origin === "end" ? nativeDelta : nativeTop - (this.lastScrollTop ?? nativeTop);
         if (delta !== 0) this.scrollDirection = delta < 0 ? "older" : "newer";
         updateFollowing();
       }
@@ -580,7 +584,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       return;
     }
     const anchor = savedAnchor === undefined ? this.anchor(scrollTop) : savedAnchor;
-    const previous = slackMode === "keep" && !pass && !remeasure && !this.following && !this.endSlack && !this.startSlack &&
+    const previous = slackMode === "keep" && !pass && !remeasure && !this.endSlack && !this.startSlack &&
       !this.measureFrame && this.drawn?.rows === this.layoutRows ? this.drawn : undefined;
     const { first: firstRow, last: lastRow } = mountedRowRange(this.layoutRows, this.prefix, scrollTop - this.leadingSpace,
       this.viewport.clientHeight, this.overscan, this.maximum, previous);
@@ -693,8 +697,9 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (firstChanged < this.layoutRows.length) {
       updateRowOffsets(this.layoutRows, this.prefix, firstChanged);
       scrollTop = this.offset(anchor, this.following);
+      // A new measurement need not remount the window if it still covers the visible rows and reserve.
       const range = mountedRowRange(this.layoutRows, this.prefix, scrollTop - this.leadingSpace,
-        this.layoutHeight, this.overscan, this.maximum);
+        this.layoutHeight, this.overscan, this.maximum, slackMode === "keep" ? { first: firstRow, last: lastRow } : undefined);
       if (range.first !== firstRow || range.last !== lastRow) {
         if (pass < 2) { this.draw(scrollTop, pass + 1, false, anchor, slackMode); return; }
         this.requestLayout();
@@ -729,12 +734,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     }
     if (data.cachedItems !== String(this.cache.size)) data.cachedItems = String(this.cache.size);
     if (data.cachedWeight !== String(this.cachedCost)) data.cachedWeight = String(this.cachedCost);
-    if (this.heights.size > Math.max(6000, this.items.length + 1000)) {
-      for (const key of this.heights.keys()) {
-        if (!this.positions.has(key)) this.heights.delete(key);
-        if (this.heights.size <= 4000) break;
-      }
-    }
+    pruneHeights(this.heights, this.positions);
     // Readers must see the final range and anchor, including any measurement passes.
     this.drawn = { rows: this.layoutRows, first: firstRow, last: lastRow };
     const notifications = [...this.pendingMounts.values()];

@@ -15,7 +15,7 @@ const css = read("styles/style.css");
 test("console assets retain strict same-origin CSP and no inline event handlers", () => {
   assert.match(html, /<script type="module" src="\/src\/app\/App\.tsx"><\/script>/);
   assert.doesNotMatch(html, /\bon\w+\s*=|\bstyle\s*=|<style\b/i);
-  assert.doesNotMatch(html + css, /https?:\/\/|@import\b/i);
+  assert.doesNotMatch(html + css + read("styles/typography.css"), /https?:\/\/|@import\b/i);
   assert.doesNotMatch(app + renderer + markdown, /\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML|document\.write|\beval\s*\(|new Function/);
   assert.match(renderer, /markdownCache\.read\(/);
   assert.match(markdown, /sanitizeMarkdownFragment\(html\)/);
@@ -66,11 +66,11 @@ test("tool pills use a neutral baseline and failure tint while chrome has no foc
   const action = /\.activity-action\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
   assert.match(action, /min-height: 28px/);
   assert.match(action, /color: var\(--muted\)/);
-  const chrome = `${/:root\s*\{[^}]*\}/.exec(css)?.[0] ?? ""}${action}`;
+  const root = /:root\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  const chrome = root.replace(/--(?:accent|accent-hover|accent-active|plan-started|plan-completed|connected):[^;]+;/g, "") + action;
   assert.match(chrome, /--muted:/);
   for (const [, value] of chrome.matchAll(/#([a-f\d]{3,8})(?![a-z\d_-])/gi)) {
     assert.ok(value);
-    if (value.toLowerCase() === "2da44e") continue;
     const hex = value.length <= 4 ? value.slice(0, 3).split("").map((digit) => digit + digit).join("") : value.slice(0, 6);
     const channels = [0, 2, 4].map(start => parseInt(hex.slice(start, start + 2), 16));
     // The warm neutral palette has up to five levels of RGB channel separation.

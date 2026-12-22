@@ -43,32 +43,25 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     const dialog = page.locator("#global-search-dialog"), input = page.locator("#global-search-input");
     const results = page.locator(".global-search-result");
     await expect(results.first().locator(".global-search-result-title")).toHaveText("ABR interface polish");
-    await expect(results.first().locator(".global-search-project")).toHaveText("payments-api");
-    await expect(results.first().locator("time")).toHaveText("06:17");
-    await expect(results.first().locator("time")).toHaveAttribute("title", "2026-03-02 06:17");
+    await expect(results.first()).toHaveText("ABR interface polish");
+    await expect(results.first()).toHaveAttribute("title", /payments-api .*2026-03-02 06:17/);
     await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-    const firstProject = await results.first().locator(".global-search-project").boundingBox();
-    const secondProject = await results.nth(1).locator(".global-search-project").boundingBox();
-    expect(firstProject.x).toBe(secondProject.x);
-    if (hasTouch) {
-      const title = await results.first().locator(".global-search-result-title").boundingBox();
-      expect(firstProject.y).toBeGreaterThanOrEqual(title.y + title.height);
-      expect((await results.first().boundingBox()).height).toBeGreaterThanOrEqual(44);
-    }
+    const dot = await results.first().locator(".session-indicator").boundingBox();
+    const label = await results.first().locator(".global-search-result-title").boundingBox();
+    expect(dot.y + dot.height / 2).toBeCloseTo(label.y + label.height / 2, 0);
+    if (hasTouch) expect((await results.first().boundingBox()).height).toBeGreaterThanOrEqual(44);
     expect(await results.first().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(results.first().locator(":scope > :first-child")).toHaveAccessibleName("Working");
     await expect(results.first().locator(".session-indicator")).toHaveCSS("animation-name", "none");
     await expect(results.locator("svg")).toHaveCount(0);
     await expect(input).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(input).toHaveCSS("border-top-width", "0px");
-    await expect(results.first().locator(".global-search-result-title")).toHaveCSS("font-weight", "400");
+    await expect(results.first().locator(".global-search-result-title")).toHaveCSS("font-weight", "450");
     await expect(dialog).toHaveCSS("border-radius", "8px");
     await expect(page.locator(".global-search-scopes .button").first()).toHaveCSS("text-decoration-line", "none");
     if (hasTouch) {
       await expect(input).toHaveCSS("font-size", "16px");
-      for (const selector of [".global-search-result-title", ".global-search-project"]) {
-        expect(await results.first().locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      }
+      expect(await results.first().locator(".global-search-result-title").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     const box = await dialog.boundingBox();
     expect(box.width).toBeLessThanOrEqual(600);
@@ -84,7 +77,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     const before = await title.boundingBox();
     await input.press("ArrowDown");
     await expect(results.nth(1)).toHaveAttribute("aria-selected", "true");
-    await expect(title).toHaveCSS("font-weight", "400");
+    await expect(title).toHaveCSS("font-weight", "450");
     expect(await title.boundingBox()).toEqual(before);
     await input.fill("no-matching-session");
     await expect(page.locator(".global-search-empty")).toContainText("No results");
@@ -149,10 +142,8 @@ test("search result time zone applies immediately and survives reload", async ({
     if (reload) await page.reload();
     await expect(page.locator("#search-time-zone")).toHaveText("UTC+5:45");
     await page.keyboard.press("Meta+k");
-    const time = page.getByRole("option", { name: /ABR interface polish/ }).locator("time");
-    await expect(time).toHaveAttribute("datetime", "2026-03-01T22:17:00.000Z");
-    await expect(time).toHaveText("03-02");
-    await expect(time).toHaveAttribute("title", "2026-03-02 04:02");
+    const session = page.getByRole("option", { name: /ABR interface polish/ });
+    await expect(session).toHaveAttribute("title", /2026-03-02 04:02$/);
     await page.keyboard.press("Escape");
   }
 });

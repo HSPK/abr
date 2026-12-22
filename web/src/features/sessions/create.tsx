@@ -3,6 +3,7 @@ import { Button, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { projectChoices } from "./project-choices.tsx";
+import { activeDraft } from "./conversation-drafts.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
@@ -117,7 +118,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     }
     const failed = recovery;
     recovery = undefined;
-    const selected = view.page === "project" && !failed && !fixedTarget() ? view.projectSessions[0] : undefined;
+    const selected = !failed && !fixedTarget() ? activeDraft() : undefined;
     const project = selected && { machineId: selected.machineId, cwd: selected.cwd };
     setMachine(failed?.machine ?? fixedTarget()?.machineId ?? project?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
     setCreating(false); setPendingHeight(0); setAttempted(failed?.unconfirmed ?? false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setError(undefined);
@@ -146,7 +147,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       if (token !== version) return;
       if (reply.operation !== "session-capabilities") throw new RequestFailure("protocol");
       setCapabilities(reply);
-      const preferred = failed?.launcher ?? reply.settings?.defaultLauncher ?? "tmux";
+      const preferred = failed?.launcher ?? (!fixedTarget() && activeDraft()?.machineId === id ? activeDraft()?.launcher : undefined) ?? reply.settings?.defaultLauncher ?? "tmux";
       setLauncher(reply.launchers?.find(item => item.available && item.id === preferred)?.id
         ?? reply.launchers?.find(item => item.available)?.id ?? preferred);
       setTmux(failed?.tmux ?? reply.settings?.tmux ?? { mode: "isolated" });
@@ -183,7 +184,10 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
     const issue = issueTarget();
     const id = launchId(), machineId = issue?.machineId ?? machine(), cwd = issue?.cwd ?? directory().trim(), token = version, source = forkTarget();
-    const pendingIssue = issue && { target: issue, request: props.actions().projectRequest, text: form()?.failed?.issueText };
+    if (issue && (view.page !== "project" || view.projectId !== projectKey(issue.machineId, issue.cwd) ||
+        view.projectRoute !== `/i/${issue.issueId}`)) { showError("Reopen the issue to create a session."); return; }
+    const pendingIssue = issue && { target: issue, request: props.actions().projectRequest, text: form()?.failed?.issueText,
+      dispatch: event.submitter?.getAttribute("value") === "dispatch" };
     const selectedLauncher = launcher(), selectedHerdr = selectedLauncher === "herdr" ? herdrTarget() : undefined;
     const names = capabilities()?.launchNames ? { project: projectName(), title: initialTitle() } : undefined;
     const draft = { machine: machineId, cwd, launcher: selectedLauncher, tmux: tmux(), herdr: herdr(),
@@ -194,7 +198,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       setPendingHeight(event.currentTarget.getBoundingClientRect().height);
       setCreating(true);
     } else {
-      if (!props.actions().openWorkspace("sessions")) { setAttempted(false); return; }
+      if (!issue && !props.actions().openWorkspace("sessions")) { setAttempted(false); return; }
       if (!props.actions().sessionCreations.begin(pendingId, machineId, issue?.cwd ?? projectPath(), pendingIssue)) {
         setAttempted(false); showError("Too many pending launches. Wait for a session to connect."); return;
       }
@@ -275,7 +279,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
           }</Show>
         </div>
         <Show when={issueTarget()}>{issue =>
-          <p class="new-session-wide field-help">{issueKey(issue(), issue().issueId)} will open as a draft. Nothing is sent automatically.</p>
+          <p class="new-session-wide field-help">Create a draft or send {issueKey(issue(), issue().issueId)} once the session connects and is assigned. Closing the Agent panel before then cancels dispatch.</p>
         }</Show>
       </div>
       <Show when={launcher() === "tmux" && capabilities()?.background}>
@@ -301,9 +305,14 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         <Show when={notice().unconfirmed}><p class="field-help">Check the session list before trying again; no automatic retry.</p></Show>
       </div>}</Show>
       <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
-      <Button class="button primary" type="submit" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
-        {forkTarget() ? "Fork session" : "Create session"}
-      </Button>
+      <fieldset class="launch-actions" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
+        <Button class={`button ${issueTarget() ? "secondary" : "primary"}`} type="submit" aria-label={issueTarget() ? "Create session" : undefined}>
+          {forkTarget() ? "Fork session" : issueTarget() ? "Create draft" : "Create session"}
+        </Button>
+        <Show when={issueTarget()}>
+          <Button class="button primary" type="submit" value="dispatch">Create &amp; dispatch</Button>
+        </Show>
+      </fieldset>
     </form>}>
       <div class="new-session-startup" aria-busy="true" style={{ "min-height": `${pendingHeight()}px` }}>
         <LoadingPlaceholder variant="overlay" label={forkTarget() ? "Forking session" : "Creating session"} />

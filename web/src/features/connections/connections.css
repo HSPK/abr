@@ -2,7 +2,7 @@
 .connection-empty { padding: 24px; }
 .connection-content { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .connection-account-heading h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.connection-state { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; font-size: var(--text-caption); color: var(--muted); }
 .connection-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .connection-state[data-state="connected"] .connection-state-dot { background: var(--connected); }
 .connection-state[data-state="connecting"] .connection-state-dot { background: light-dark(#2563eb, #60a5fa); }
@@ -13,8 +13,8 @@
   width: min(100%, 744px);
   padding: clamp(24px, 4cqw, 48px) 40px;
   margin-inline: auto;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-list);
+  line-height: var(--line-list);
 }
 .connection-target, .connection-server, .connection-metadata > div {
   display: grid;
@@ -28,8 +28,8 @@
 .connection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .connection-actions .button { min-height: var(--field-height); }
 .connection-bound-target { grid-column: 2 / -1; margin: 0; overflow-wrap: anywhere; }
-.connection-bound-target strong { margin-left: 8px; font-weight: 400; }
-.connection-error { color: light-dark(#b33f38, #f39d98); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.connection-bound-target strong { margin-left: 8px; font-weight: var(--weight-regular); }
+.connection-error { color: light-dark(#b33f38, #f39d98); font-size: var(--text-caption); line-height: var(--leading-prose); overflow-wrap: anywhere; }
 .connection-server { margin-block: 16px; }
 .connection-server > span + span, .connection-metadata code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connection-footer {
@@ -44,7 +44,7 @@
 .connection-metadata { margin: 8px 0 0; }
 .connection-metadata > div { grid-template-columns: var(--connection-label) minmax(0, 1fr); min-height: 36px; }
 .connection-metadata dd { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }
-.connection-metadata code { font-size: 12px; }
+.connection-metadata code { font-size: var(--text-caption); }
 .connection-metadata .icon-button { flex: none; color: var(--muted); }
 @container connection (max-width: 660px) {
   .connection-body { padding: 20px; --connection-label: 80px; }

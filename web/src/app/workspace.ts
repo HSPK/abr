@@ -47,8 +47,11 @@ export class WorkspaceLayout {
       direction: "up", shiftStep: 40,
       size: () => this.composer.visibleInput.getBoundingClientRect().height,
       limits: () => this.composerLimits(),
-      preferred: () => this.composer.manualHeight,
-      change: height => { this.composer.manualHeight = height; this.resizeComposer(); },
+      preferred: () => this.composer.manualHeight === null ? null : this.composer.manualHeight * this.composer.zoom,
+      change: height => {
+        this.composer.manualHeight = height === null ? null : Math.max(44, Math.round(height / this.composer.zoom));
+        this.resizeComposer();
+      },
     });
     this.sidebarResize = new ResizeHandle(ui["sidebar-resize"], {
       direction: "right", size: () => ui["session-panel"].getBoundingClientRect().width,
@@ -182,7 +185,7 @@ export class WorkspaceLayout {
     cancelAnimationFrame(this.composerFrame);
     this.composerFrame = 0;
     this.fullComposerResize = false;
-    const { max: manualMax } = this.composerLimits();
+    const manualMax = Math.floor(this.composerLimits().max / this.composer.zoom);
     const style = getComputedStyle(this.composer.visibleInput);
     const fiveLines = Math.ceil(parseFloat(style.lineHeight) * 5 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
     const max = Math.min(manualMax, Math.max(44, fiveLines));
@@ -198,7 +201,10 @@ export class WorkspaceLayout {
     const chrome = form.getBoundingClientRect().height - this.composer.visibleInput.getBoundingClientRect().height
       + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
     const available = height - this.ui["interaction-slot"].getBoundingClientRect().height;
-    return { min: 44, max: Math.max(44, Math.floor(Math.min(420, available * .55, available - chrome - 120))) };
+    // The resize handle moves in viewport pixels; the input measures in local CSS pixels.
+    const zoom = this.composer.zoom;
+    const min = Math.round(44 * zoom);
+    return { min, max: Math.max(min, Math.floor(Math.min(420 * zoom, available * .55, available - chrome - 120))) };
   }
   setViewportCoordinator(coordinate: (change: () => void) => void) { this.coordinateViewport = coordinate; }
   changeViewport(change: () => void) {

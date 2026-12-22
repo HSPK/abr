@@ -362,7 +362,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   function createInputView(ui: UIElements, choose: (command: SlashCommand) => void) {
     const [suggestions, setSuggestions] = createSignal<SlashCommand[]>([]);
     mount(() => <For each={suggestions()}>{(command, index) =>
-      <Button class="slash-option" role="option" id={`slash-option-${index()}`} onClick={() => choose(command)}>
+      <Button class="menu-row slash-option" role="option" id={`slash-option-${index()}`} onClick={() => choose(command)}>
         <strong>/{command.name}</strong><span>{command.description}</span>
       </Button>
     }</For>, ui["slash-list"]);

@@ -4,8 +4,6 @@
   max-height: calc(var(--viewport-height, 100dvh) - 40px);
   padding: 0;
   overflow: hidden;
-  background: var(--panel);
-  box-shadow: var(--menu-shadow);
 }
 .global-search-dialog > .modal-heading {
   position: absolute;
@@ -32,8 +30,8 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-ui);
+  line-height: var(--line-list);
   appearance: none;
 }
 .global-search-dialog .global-search-input:focus-visible { background: transparent; }
@@ -45,8 +43,8 @@
   border-radius: var(--radius);
   color: var(--muted);
   background: transparent;
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
   box-shadow: none;
 }
 .global-search-dialog .global-search-scopes .button[aria-selected="true"] { background: var(--surface); color: var(--text); }
@@ -54,38 +52,20 @@
 .global-search-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .global-search-results { flex: 1; min-height: 0; overflow: auto; margin-block: 9px; padding-inline: 8px; overscroll-behavior: none; }
 .global-search-result + .global-search-result { margin-top: var(--row-gap); }
-.global-search-result[data-kind="sessions"] {
-  display: grid;
-  grid-template-columns: 6px minmax(0, 1fr) 24% 68px;
-  grid-template-areas: "dot title project updated";
-}
 .global-search-result:is([aria-selected="true"], :focus-visible) { background: var(--hover); text-decoration: none; }
-.global-search-result-title, .global-search-project { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.global-search-result-title { flex: 1; font-weight: 400; }
-.global-search-result[data-kind="sessions"] .global-search-result-title { grid-area: title; }
-.global-search-project, .global-search-updated { color: var(--muted); font-size: 11px; line-height: 16px; }
-.global-search-project { grid-area: project; }
-.global-search-updated { grid-area: updated; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.global-search-result > .session-indicator { grid-area: dot; margin: 0; }
+.global-search-result-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: var(--weight-regular); }
 .global-search-empty { inset-inline: 16px; pointer-events: none; }
-.global-search-empty .empty-state-title { color: var(--muted); font-size: 13px; font-weight: 400; }
+.global-search-empty .empty-state-title { color: var(--muted); font-size: var(--text-list); font-weight: var(--weight-regular); }
 .global-search-empty[role="alert"] { background: var(--panel); }
 @media (max-width: 600px) {
   .global-search-results { margin-block: 7px; }
   .global-search-scopes { gap: 2px; }
   .global-search-dialog .global-search-scopes .button { flex: 1; padding-inline: 2px; }
-  .global-search-result[data-kind="sessions"] {
-    height: 48px;
-    grid-template-columns: 6px minmax(0, 1fr) auto;
-    grid-template-areas: "dot title title" ". project updated";
-    grid-template-rows: 20px 16px;
-    align-content: center;
-    row-gap: 0;
-  }
+  .global-search-result[data-kind="sessions"] { min-height: 44px; }
 }
 @media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .global-search-dialog.modal { width: calc(100vw - 16px); max-width: 600px; height: min(448px, calc(var(--viewport-height, 100dvh) - 24px)); max-height: calc(var(--viewport-height, 100dvh) - 24px); }
-  .global-search-dialog .global-search-input { font-size: 16px; }
+  .global-search-dialog .global-search-input { font-size: var(--text-input); }
 }
 @media (hover: none) and (pointer: coarse) {
   .global-search-scopes { flex-basis: 46px; }

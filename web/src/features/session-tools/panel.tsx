@@ -38,11 +38,13 @@ export function SessionPanelHeading(props: {
   label?: string;
   path?: string;
   showPicker?: boolean;
+  leading?: JSX.Element;
   children: JSX.Element;
   trailing?: JSX.Element;
 }) {
   const conversation = props.kind === "conversation";
   return <div class="session-panel-identity" classList={{ "conversation-identity": conversation }}>
+    {props.leading}
     <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" title={props.path} aria-label={props.label}
       ref={element => { if (!conversation) textHint(element); }}>{props.children}</Dynamic>
     <Show when={props.showPicker !== false}>
@@ -84,7 +86,7 @@ function progress(status: string) {
   if (["failed", "error", "blocked", "needs_auth"].includes(value)) return "failed";
   return "pending";
 }
-export function SessionToolsPanel(props: { actions: () => ApplicationActions }) {
+export function SessionToolsPanel(props: { actions: () => ApplicationActions; children?: JSX.Element }) {
   const [dragging, setDragging] = createSignal(false);
   let cancelDrag: (() => void) | undefined;
   createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, sessionToolsView.singlePanel] as const, () => {
@@ -221,6 +223,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions }) 
               if (available() && sessionToolsView.online) props.actions().sessionTools.refresh();
             }}><Icon name="refresh" /></Button>
           <Button class="button icon-button" aria-label="Close session tools" hidden={sessionToolsView.singlePanel} onClick={() => props.actions().sessionTools.setPanel("")}><Icon name="close" /></Button>
+          {props.children}
         </div>
       </header>
       <Show when={status()}><p class="session-tools-status" role="status">{status()}</p></Show>

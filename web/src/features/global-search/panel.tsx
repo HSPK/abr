@@ -18,7 +18,6 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   const [messageLoading, setLoading] = createSignal(false);
   const [messageError, setError] = createSignal("");
   const [active, setActive] = createSignal(0);
-  const today = createMemo(() => view.dialogs["global-search-dialog"] ? formatSearchTime(new Date().toISOString()).slice(0, 10) : "");
   let list: HTMLDivElement | undefined;
   let version = 0;
   const connections = () => view.signedIn && view.dialogs["global-search-dialog"] && scope() === "connections"
@@ -59,7 +58,8 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   });
   function sessionResult(session: GlobalSessionResult): Result {
     return {
-      title: session.title, detail: `${session.project} · ${session.machine}`,
+      title: session.title || "Untitled session",
+      detail: [session.project, session.machine, session.historyUpdatedAt && formatSearchTime(session.historyUpdatedAt)].filter(Boolean).join(" · "),
       session, run: () => {
         closeDialog("global-search-dialog");
         if (props.actions().openWorkspace("sessions")) props.actions().selectSession(session.id);
@@ -157,17 +157,6 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
               <span class="session-indicator" role="img" aria-label={indicator().label} title={indicator().label} data-state={indicator().state} />
             }</Show>
             <span class="global-search-result-title">{result.title}</span>
-            <Show when={result.session}>{session => <>
-              <span class="global-search-project">{session().project}</span>
-              <span class="global-search-updated">
-                <Show when={session().historyUpdatedAt} fallback={<span title="No history update recorded">—</span>}>{timestamp => {
-                  const full = createMemo(() => formatSearchTime(timestamp()));
-                  const short = () => full().startsWith(today()) ? full().slice(11)
-                    : full().slice(0, 4) === today().slice(0, 4) ? full().slice(5, 10) : full().slice(0, 10);
-                  return <time dateTime={timestamp()} title={full()} aria-label={full()}>{short()}</time>;
-                }}</Show>
-              </span>
-            </>}</Show>
           </button>}</For>
       </div>
       <Show when={loading() && !error()}>

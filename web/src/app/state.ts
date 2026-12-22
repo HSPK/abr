@@ -7,7 +7,15 @@ import type { AgentMode } from "../../../src/protocol.ts";
 export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings";
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project">;
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
-export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string }
+export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string; draftId?: string }
+export interface IssueAgent {
+  projectId: string;
+  issueId: number;
+  id: string;
+  generation: string;
+  status: "starting" | "linking" | "ready" | "sending" | "queued" | "accepted" | "delivery_unknown" | "rejected";
+  commandId: string;
+}
 type InventorySession = Pick<Session, "id" | "generation" | "cwd" | "machineId" | "connected" | "updatedAt" | "historyUpdatedAt"> & {
   title: string; projectAlias: string; machineName: string; machineConnected: boolean;
   status: string; statusTone: string;
@@ -103,6 +111,7 @@ export interface UIState {
   projectRoute: string;
   projectRefresh: number;
   projectSessions: SessionRow[];
+  issueAgent: IssueAgent | null;
   sidebar: boolean;
   sidebarCollapsed: boolean;
   sidebarGroups: Record<SidebarGroup, boolean>;
@@ -194,6 +203,7 @@ function initialView(): UIState { return {
   projectRoute: "",
   projectRefresh: 0,
   projectSessions: [],
+  issueAgent: null,
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
   dialogs: {},
   toast: "",
@@ -249,5 +259,15 @@ export function closeDialog(id: string) {
   closeHandlers.get(id)?.();
 }
 
-export function isConversationPage(page: string) { return page === "sessions"; }
+export function issueAgentOpen() {
+  const agent = view.issueAgent;
+  return !!agent && view.page === "project" && view.projectId === agent.projectId && view.projectRoute === `/i/${agent.issueId}`;
+}
+export function isConversationPage(page: string) {
+  if (page === "sessions") return true;
+  const agent = view.issueAgent;
+  return page === "project" && issueAgentOpen() && !!agent && (agent.generation
+    ? view.selectedId === agent.id && view.target.generation === agent.generation
+    : view.activeCreation === agent.id);
+}
 export function dialogOpen(id: string) { return view.dialogs[id] === true; }

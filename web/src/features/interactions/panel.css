@@ -18,7 +18,7 @@
   gap: 8px;
   padding-block: 10px 6px;
 }
-.interaction-heading h2 { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.interaction-heading h2 { flex: 1; min-width: 0; font-size: var(--text-list); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .interaction-heading > .ui-icon { width: 16px; height: 16px; color: var(--muted); }
 .interaction-picker { display: flex; flex: 0 0 auto; gap: 4px; padding: 6px 12px; overflow-x: auto; overscroll-behavior: none; border-bottom: 1px solid var(--line); }
 .interaction-picker .button { flex: 0 0 auto; max-width: 240px; }
@@ -27,14 +27,14 @@
 .interaction-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: none; padding: 12px; }
 .interaction-body article { display: grid; gap: 8px; min-width: 0; }
 .interaction-message, .interaction-details { white-space: pre-wrap; overflow-wrap: anywhere; }
-.interaction-message { font-size: 13px; line-height: 1.6; }
-.interaction-details { margin: 0; padding: 8px; font: 11px/1.5 var(--mono); background: var(--surface); border-radius: var(--radius); }
-.interaction-note { font-size: 11px; color: var(--muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+.interaction-message { font-size: var(--text-list); line-height: var(--leading-prose); }
+.interaction-details { margin: 0; padding: 8px; font: var(--text-meta)/var(--leading-ui) var(--mono); background: var(--surface); border-radius: var(--radius); }
+.interaction-note { font-size: var(--text-meta); color: var(--muted); margin: 0 0 6px; overflow-wrap: anywhere; }
 .interaction-warning { color: light-dark(#856319, #d2b369); }
-.interaction-feedback { font-size: 12px; overflow-wrap: anywhere; }
+.interaction-feedback { font-size: var(--text-caption); overflow-wrap: anywhere; }
 .interaction-body form, .interaction-fields, .interaction-field { display: grid; gap: 8px; min-width: 0; }
 .interaction-field { gap: 4px; align-content: start; border: 0; padding: 0; margin: 0; }
-.interaction-field > label, .interaction-field > legend { font-size: 12px; }
+.interaction-field > label, .interaction-field > legend { font-size: var(--text-caption); }
 .interaction-field > legend { padding: 0; margin-bottom: 4px; }
 .interaction-field textarea { min-height: 54px; max-height: 100px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); }
 .interaction-field input:not([type="checkbox"]):not([type="radio"]) { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
@@ -42,15 +42,15 @@
 .interaction-choice input[type="radio"], .interaction-choice input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; margin: 3px 0 0; flex: 0 0 auto; accent-color: var(--text); }
 .interaction-choice:focus-within { background: var(--surface); }
 .interaction-options-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.interaction-options-inline .interaction-choice { align-items: center; padding: 5px 7px; border-radius: var(--radius); min-height: 30px; font-size: 12px; }
+.interaction-options-inline .interaction-choice { align-items: center; padding: 5px 7px; border-radius: var(--radius); min-height: 30px; font-size: var(--text-caption); }
 .interaction-options-inline .interaction-choice:has(input:checked) { background: var(--surface); }
 .interaction-options-inline .interaction-choice input { margin-top: 0; }
-.interaction-options-inline .interaction-clear { min-height: 28px; padding: 3px 6px; font-size: 11px; color: var(--muted); }
+.interaction-options-inline .interaction-clear { min-height: 28px; padding: 3px 6px; font-size: var(--text-meta); color: var(--muted); }
 .interaction-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
 .interaction-actions .button { min-height: 30px; padding-inline: 10px; }
 .interaction-panel [aria-invalid="true"] { border-color: light-dark(#856319, #d2b369); }
 .interaction-body:focus-visible { background: var(--surface); }
-.interaction-slot, .interaction-select-menu { --interaction-text: 13px; }
+.interaction-slot, .interaction-select-menu { --interaction-text: var(--text-list); }
 .interaction-slot { background: var(--panel); }
 .interaction-slot .interaction-panel { border-top: 1px solid var(--line); overflow: auto; overscroll-behavior: none; }
 .interaction-slot .interaction-picker { border: 0; padding-block: 0 6px; }
@@ -75,6 +75,6 @@
   .interaction-heading, .interaction-picker { padding-inline: 10px; }
   .interaction-body { padding: 10px; }
   .interaction-actions .button, .interaction-field input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
-  .interaction-field textarea { font-size: 16px; }
-  .interaction-slot .interaction-field :is(input[type="text"], textarea):focus { font-size: 16px; }
+  .interaction-field textarea { font-size: var(--text-input); }
+  .interaction-slot .interaction-field :is(input[type="text"], textarea):focus { font-size: var(--text-input); }
 }

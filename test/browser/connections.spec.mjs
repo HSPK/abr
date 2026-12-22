@@ -272,7 +272,7 @@ test("the shared session select keeps a stale generation explicit instead of ret
   await expect(row.getByRole("button", { name: "Connect", exact: true })).toBeDisabled();
   await sessionControl(row).click();
   await expect(page.getByRole("option", { name: "Selected session unavailable", exact: true })).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("option", { name: "Documentation build · dev-workstation", exact: true }).click();
+  await page.getByRole("option", { name: "Documentation build", exact: true }).click();
   await expect(sessionControl(row)).toHaveAttribute("data-value", JSON.stringify([DOCS, "generation-2"]));
   await expect(row.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
   const activity = await control(request, "commands");
@@ -303,9 +303,13 @@ for (const width of [1440, 390, 320]) test(`connection settings use the shared s
   await expect(options).toBeVisible();
   await expect(options.getByRole("option", { name: "Select a session", exact: true })).toBeFocused();
   await page.keyboard.press("End");
-  await expect(options.getByRole("option", { name: "Payments API · dev-workstation", exact: true })).toBeFocused();
+  const payments = options.getByRole("option", { name: "Payments API", exact: true });
+  await expect(payments).toBeFocused();
+  await expect(payments).toHaveAccessibleDescription(/dev-workstation/);
+  await expect(payments.locator(".session-indicator")).toHaveAttribute("data-state", "working");
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("data-value", JSON.stringify([PAYMENTS, "generation-1"]));
+  await expect(trigger.locator(".session-indicator")).toBeVisible();
   await row.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(row.locator(".connection-state")).toHaveText("Connected");
   await expect(row.locator(".connection-metadata")).toBeHidden();

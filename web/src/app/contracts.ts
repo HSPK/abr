@@ -15,6 +15,8 @@ export interface ApplicationActions {
   projectRequest: ReturnType<typeof import("../features/projects/client.ts").createProjectRequest>;
   updateRequest: import("../features/settings/updates.ts").UpdateRequest;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;
+  conversations: import("../features/sessions/conversation-drafts.ts").ConversationDrafts;
+  issueAgent: ReturnType<typeof import("./issue-agent.ts").createIssueAgent>;
   messageControls: import("../features/messages/controller.ts").MessageControls;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;

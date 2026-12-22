@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { expectDividerCentered, openSidebar } from "./panels.mjs";
+import { expectDividerCentered, expectMenuSpacing, openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -218,7 +218,7 @@ test("Ctrl+K searches recent sessions and opens matching messages", async ({ pag
   await expect(page.locator("#global-search-dialog")).toBeVisible();
   const results = page.locator(".global-search-result");
   await expect(results.first().locator(".global-search-result-title")).toHaveText("Payments API");
-  await expect(results.first().locator(".global-search-project")).toHaveText("payments-api");
+  await expect(results.first()).toHaveAttribute("title", /payments-api/);
   await expect(results.first()).toHaveAccessibleDescription(/payments-api/);
   await expect(results.first().getByRole("img", { name: "Working" })).toHaveAttribute("data-state", "working");
 
@@ -478,11 +478,7 @@ for (const width of [1440, 390]) test(`tabs, hover bounds and model effort layou
   for (const selector of [".model-option", ".effort-option"]) {
     const choices = page.locator(selector);
     await choices.nth(1).hover();
-    const gaps = await choices.evaluateAll(items => items.slice(0, 2).map(item => {
-      const style = getComputedStyle(item);
-      return style.backgroundClip === "padding-box" ? parseFloat(style.borderBlockStartWidth) : 0;
-    }));
-    expect(gaps).toEqual([1, 1]);
+    await expectMenuSpacing(choices);
   }
   await page.getByRole("radio", { name: "medium", exact: true }).hover();
   await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeInViewport({ ratio: 1 });

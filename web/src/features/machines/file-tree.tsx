@@ -78,7 +78,7 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
     }</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
-        const row = () => visibleRows().get(key)!.row;
+        const row = createMemo(() => visibleRows().get(key)!.row);
         const branch = () => props.model.branches().get(row().path);
         return <div id={row().id} class="file-tree-row" role="treeitem" tabIndex="-1" data-path={row().path}
           data-file-action={row().kind === "directory" ? "directory" : ["file", "link"].includes(row().kind) ? "file" : undefined}

@@ -62,7 +62,7 @@ export function TmuxTargetFields(props: {
   </div>;
 }
 
-export function SessionLaunchSettingsPanel(props: { machineId: string; active: boolean; online: boolean; actions: MachineActions }) {
+export function SessionLaunchSettingsPanel(props: { machineId: string; active: boolean; online: boolean; actions: MachineActions; launcherOnly?: boolean }) {
   const [settings, setSettings] = createSignal<SessionLaunchSettings>();
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [target, setTarget] = createSignal<TmuxTarget>({ mode: "isolated" });
@@ -183,7 +183,7 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
           setLauncher(value); save();
         }} />
       <Show when={settings() && settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
-      <Show when={settings() && launcher() === "tmux"}>
+      <Show when={!props.launcherOnly && settings() && launcher() === "tmux"}>
         <TmuxTargetFields inline value={target()} change={changeTarget} disabled={loading() || conflict()} />
       </Show>
       <Show when={error()}><p class="field-help" role="alert">{error()}</p></Show>
